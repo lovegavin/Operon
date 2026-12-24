@@ -175,7 +175,10 @@ ROUND_TRIP = DRIVER + r"""
   reads.length = 0;
   await click('lookup');
   check(empty() && reads.length === 1 && reads[0].code === 'not_found' &&
-    status.textContent.includes('No such analysis record'), 'denied without JSON fallback');
+    status.textContent.includes('当前账户找不到这条记录'), 'denied without JSON fallback');
+  language('en');
+  check(empty() && reads.length === 1 && status.textContent.includes('No such analysis record'), 'localized denial');
+  language('zh');
   await logout(); await login('Alice');
   input('capsule', capsule); input('run-id', first);
   check(await named('lookup') === first, 'read on return');
@@ -248,6 +251,8 @@ REJECTION = DRIVER + r"""
     (r, f) => { f.bytes++; },
     (r, f) => { f.media_type = 'text/plain'; },
     r => { r.result_sha256 = '0'.repeat(64); },
+    r => { r.revision = '0'.repeat(64); },
+    (r, f) => { r.files['unrequested.json'] = f; },
     r => { r.run_id = 'run_' + '0'.repeat(32); },
     r => { r.capsule_id = 'cap_' + '0'.repeat(64); }
   ];
@@ -255,7 +260,7 @@ REJECTION = DRIVER + r"""
     reads.length = 0;
     await click('lookup');
     check(reads.length === 2 && reads[1].code === 'ok' && empty() &&
-      status.textContent.includes('Operation error') && field('run-id').value === first,
+      status.textContent.includes('Download verification failed') && field('run-id').value === first,
       'reject damaged output ' + faults.indexOf(change));
   }
   change = faults[0];

@@ -177,7 +177,7 @@
           "flag": "--dest",
           "required": false,
           "type": "string",
-          "help": "Destination directory; defaults to <data>/asset-files."
+          "help": "Destination directory. Installed libraries default to asset-files/<plan_id> in your workspace. Explicit plans default to <data>/asset-files."
         },
         {
           "name": "concurrency",
@@ -249,7 +249,7 @@
           "flag": "--dest",
           "required": false,
           "type": "string",
-          "help": "Directory to check; defaults to <data>/asset-files."
+          "help": "Directory to check. Installed libraries default to asset-files/<plan_id> in your workspace. Explicit plans default to <data>/asset-files."
         },
         {
           "name": "digest-limit",
@@ -292,7 +292,7 @@
           "flag": "--dest",
           "required": false,
           "type": "string",
-          "help": "Fetch destination; defaults to <data>/asset-files."
+          "help": "Fetch destination. Installed libraries default to asset-files/<plan_id> in your workspace. Explicit plans default to <data>/asset-files."
         }
       ],
       "file_flag": null

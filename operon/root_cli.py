@@ -1084,10 +1084,11 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     library_installer_fetch.add_argument("--library", default=None)
     library_installer_fetch.add_argument("--version", default=None)
     library_installer_fetch.add_argument("--plan", default=None)
-    library_installer_fetch.add_argument(
-        "--dest", default=None,
-        help="download directory. To deploy with --library and --fetched-dir, choose a directory in your workspace",
+    fetch_dest_help = (
+        "download directory. Installed libraries default to asset-files/<plan_id> in your workspace. "
+        "Pass the reported directory to deploy-assets --fetched-dir. Explicit plans default to <data>/asset-files"
     )
+    library_installer_fetch.add_argument("--dest", default=None, help=fetch_dest_help)
     library_installer_fetch.add_argument("--concurrency", type=int, default=8)
     library_installer_fetch.add_argument("--no-resume", dest="resume", action="store_false")
     library_installer_fetch.set_defaults(resume=True)
@@ -1100,7 +1101,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     library_installer_verify.add_argument("--library", default=None)
     library_installer_verify.add_argument("--version", default=None)
     library_installer_verify.add_argument("--plan", default=None)
-    library_installer_verify.add_argument("--dest", default=None)
+    library_installer_verify.add_argument("--dest", default=None, help=fetch_dest_help)
     library_installer_verify.add_argument("--digest-limit", dest="digest_limit", type=int, default=None)
     library_installer_status = library_installer_sub.add_parser(
         "fetch-status", help="recheck recorded downloads and count separate local links offline"
@@ -1108,7 +1109,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     library_installer_status.add_argument("--library", default=None)
     library_installer_status.add_argument("--version", default=None)
     library_installer_status.add_argument("--plan", default=None)
-    library_installer_status.add_argument("--dest", default=None)
+    library_installer_status.add_argument("--dest", default=None, help=fetch_dest_help)
     library_installer_uninstall = library_installer_sub.add_parser(
         "uninstall", help="remove one installed library version (admin ticket)"
     )
@@ -3067,6 +3068,7 @@ class RootApp:
                 version=args.version,
                 plan=args.plan,
                 dest=args.dest,
+                account=self._receipt_account,
                 concurrency=max(1, int(args.concurrency or 8)),
                 resume=bool(args.resume),
                 dry_run=bool(args.dry_run),
@@ -3108,6 +3110,7 @@ class RootApp:
                 version=args.version,
                 plan=args.plan,
                 dest=args.dest,
+                account=self._receipt_account,
                 digest_limit=args.digest_limit,
             )
         except LibraryError as error:
@@ -3174,6 +3177,7 @@ class RootApp:
                 version=args.version,
                 plan=args.plan,
                 dest=args.dest,
+                account=self._receipt_account,
             )
         except LibraryError as error:
             raise CLIError(error.code, str(error), EXIT_TARGET) from error

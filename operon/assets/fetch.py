@@ -701,11 +701,13 @@ def _intact(item: dict, record: dict) -> bool:
 
 
 def _stage(item: dict, chunks: int) -> Path:
-    target = Path(item["target"])
+    # Keep a pooled mirror's partial file with the entry that declared its URL.
+    stage_target = item.get("source_targets", {}).get(item["url"], item["target"])
+    target = Path(stage_target)
     directory = target.parent.parent / ".fetch-parts"
     AssetStore._check_directory(directory)
     AssetStore._check_directory(directory / ".fetch-chunks")
-    identity = [item["target"], item["url"], item.get("sha256"), item.get("size"),
+    identity = [stage_target, item["url"], item.get("sha256"), item.get("size"),
                 chunks, os.environ.get("OPERON_FETCH_SUBRANGES", "8")]
     key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     part = directory / (key + ".part")
@@ -801,11 +803,14 @@ def _pooled_sources(group: list[dict]) -> dict:
         return group[0]
     # A pooled URL must still identify the member and mirror that provided it.
     origins = {}
+    source_targets = {}
     for item in group:
         for index, url in enumerate((item["url"], *item.get("mirrors", ()))):
+            source_targets.setdefault(url, item["target"])
             origins.setdefault(url, {"entry": item["entry"], "platform": item["platform"],
                                      "version": item["version"], "path": item["path"], "source": index})
-    pooled = {**group[0], "mirrors": list(origins)[1:], "origins": list(origins.values())}
+    pooled = {**group[0], "mirrors": list(origins)[1:], "origins": list(origins.values()),
+              "source_targets": source_targets}
     # A single verified digest may satisfy only some of the selected file lengths.
     pooled["min_bytes"] = min(member.get("min_bytes", 0) for member in group)
     if all("max_bytes" in member for member in group):
@@ -978,6 +983,7 @@ def _run_transfers(items, pending, available, queue, dest, state, result, concur
     records = state["files"]
     result["state_file"] = str(path)
     skipped = _host_skip_list()
+    downloaded, aliases = set(), set()
     if queue:
         free = shutil.disk_usage(dest).free
         partial = sum(_partial_bytes(item) for item in queue) if resume else 0
@@ -1010,6 +1016,7 @@ def _run_transfers(items, pending, available, queue, dest, state, result, concur
             except (OSError, AssetError) as exc:
                 failure(item, exc, [])
             else:
+                aliases.add(item["target"])
                 result["linked"] += 1
                 records[item["target"]] = linked
 
@@ -1056,6 +1063,7 @@ def _run_transfers(items, pending, available, queue, dest, state, result, concur
                         else:
                             record["attempts"] = attempts
                             records[record["target"]] = record
+                            downloaded.add(record["target"])
                             result["fetched"] += 1
                             publish_aliases(record, [m for m in group if m["target"] != record["target"]])
                             records[item["target"]]["attempts"] = attempts
@@ -1067,6 +1075,22 @@ def _run_transfers(items, pending, available, queue, dest, state, result, concur
                 stop.set()
                 sampler.join()
                 _record_sample(state_for_samples, live)
+    # Recheck all selected bytes after the last transfer, including reused aliases.
+    for item in items:
+        target = item["target"]
+        record = records[target]
+        if record["status"] != "done":
+            continue
+        try:
+            _file_target(dest, item)
+            if not _intact(item, record):
+                raise AssetError("asset_mismatch", "Missing or changed after download")
+        except (AssetError, OSError) as error:
+            if target in downloaded:
+                result["fetched"] -= 1
+            if target in aliases:
+                result["linked"] -= 1
+            failure(item, error, record.get("attempts", []))
     result["done"] = result["failed"] == 0 and all(records[item["target"]]["status"] == "done" for item in items)
     result["verified"] = result["done"] and all(item.get("sha256") for item in items)
     result["transfers"] = [

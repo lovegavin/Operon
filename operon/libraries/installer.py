@@ -873,6 +873,26 @@ def search_library_asset(
     return {"registries": path.parent.name and str(path), "results": results}
 
 
+def _fetch_destination(root, document, path, dest, account):
+    """Keep installed selections in the current workspace, ready for offline deployment."""
+    if dest is not None or path is not None or not account:
+        return Path(dest) if dest else Path(root) / "asset-files"
+
+    from ..assets.errors import AssetError
+    from ..assets.resolver import _workspace_root
+    from ..assets.store import AssetStore
+
+    try:
+        workspace = _workspace_root(root, account["username"], created_at=account["created_at"])
+        base = workspace / "asset-files"
+        directory = base / document["plan_id"]
+        AssetStore._check_directory(base)
+        AssetStore._check_directory(directory)
+        return directory
+    except (AssetError, KeyError, OSError, RuntimeError, ValueError) as error:
+        raise LibraryError("asset_path_denied", "Invalid workspace download directory", "dest") from error
+
+
 def fetch_library_assets(
     root: str | Path,
     *,
@@ -880,6 +900,7 @@ def fetch_library_assets(
     version: str | None = None,
     plan: str | None = None,
     dest: str | Path | None = None,
+    account=None,
     concurrency: int = 8,
     resume: bool = True,
     dry_run: bool = False,
@@ -894,7 +915,7 @@ def fetch_library_assets(
     document, name, selected, path = _find_deploy_plan(
         root, library=library, version=version, plan=plan
     )
-    destination = Path(dest) if dest else Path(root) / "asset-files"
+    destination = _fetch_destination(root, document, path, dest, account)
     try:
         result = fetch_assets(
             document,
@@ -1010,6 +1031,7 @@ def verify_library_assets(
     version: str | None = None,
     plan: str | None = None,
     dest: str | Path | None = None,
+    account=None,
     digest_limit: int | None = None,
 ) -> dict:
     """Check every fetched file against an asset plan without touching the network.
@@ -1030,7 +1052,7 @@ def verify_library_assets(
     document, name, selected, path = _find_deploy_plan(
         root, library=library, version=version, plan=plan
     )
-    destination = Path(dest) if dest else Path(root) / "asset-files"
+    destination = _fetch_destination(root, document, path, dest, account)
     entries = [item for item in document.get("entries") or [] if isinstance(item, dict)]
     limits = _file_limits(document)
     counts = {"ok": 0, "missing": 0, "size_mismatch": 0, "digest_mismatch": 0, "no_source": 0}
@@ -1174,6 +1196,7 @@ def fetch_status(
     version: str | None = None,
     plan: str | None = None,
     dest: str | Path | None = None,
+    account=None,
 ) -> dict:
     """Summarise a fetch loop's durable state without touching the network."""
     document, name, selected, path = _find_deploy_plan(
@@ -1182,7 +1205,7 @@ def fetch_status(
     from ..assets.errors import AssetError
     from ..assets.fetch import _file_limits, _intact, _load_state, _partial_bytes, _plan_files, _private_file
 
-    destination = (Path(dest) if dest else Path(root) / "asset-files").resolve()
+    destination = _fetch_destination(root, document, path, dest, account).resolve()
     state_path = destination / ".fetch-state.json"
     bytes_done = covered_files = partial_files = declared = verified = 0
     failed = []

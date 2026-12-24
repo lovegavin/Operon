@@ -4659,8 +4659,15 @@ async function showGroupedFiles(record, field, current) {
     verifiedContent(record.files?.["report.txt"], "text/plain"),
   ]);
   if (!current()) return;
+  // Match the frozen result digest using the original group JSON, preserving the
+  // exact decimal spelling (docs/protocol/capsule-run.md).
+  const payload = '{"chart":' + JSON.stringify(chart) + ',"groups":' + table +
+    ',"report":' + JSON.stringify(report) + '}';
+  const resultHash = await contentDigest(new TextEncoder().encode(payload));
+  if (!current()) return;
   const groups = JSON.parse(table);
-  if (!Array.isArray(groups) || !groups.length) {
+  if (Object.keys(record.files).length !== 3 || resultHash !== record.result_sha256 ||
+      !Array.isArray(groups) || !groups.length) {
     throw new Error(L("未收到匹配的完整成功记录。", "No matching complete success record."));
   }
   const svg = staticChart(chart);
@@ -5375,11 +5382,24 @@ const analysisPage = (() => {
           "Run outcome unconfirmed. Refresh history or retry with the same ID.");
   }
 
+  const resultLabels = {...jobLabels, unverified: ["无法核验", "Unverified"]};
+
+  function syncResultStatus(capsule, run, status) {
+    for (const option of field("matches").options) {
+      if (option.value === run && option.dataset.capsule === capsule) option.dataset.status = status;
+    }
+    const job = jobs.find(item => item.run_id === run && item.capsule_id === capsule);
+    if (!job || job.state === status) return;
+    if (status === "unverified" && ["queued", "started", "cancel_requested"].includes(job.state)) return;
+    if (job.run_id === value("jobs")) jobNotice = null;
+    setJobs(jobs.map(item => item === job ? {...item, state: status} : item), value("jobs"), unreadableJobs);
+  }
+
   function renderJobs() {
     const select = field("jobs");
     const selected = jobs.find(item => item.run_id === select.value);
     for (const option of select.querySelectorAll("option")) {
-      option.text = option.value ? L(...jobLabels[option.dataset.state]) + " · " + option.value
+      option.text = option.value ? L(...resultLabels[option.dataset.state]) + " · " + option.value
         : L("选择后台运行", "Choose a background run");
     }
     select.disabled = !jobs.length;
@@ -5387,7 +5407,7 @@ const analysisPage = (() => {
     field("job-cancel").disabled = !["queued", "started"].includes(selected?.state);
     const lines = [];
     if (jobNotice) lines.push(L(...jobNotice));
-    if (selected) lines.push(L(...jobLabels[selected.state]) + " · " + selected.run_id, selected.capsule_id);
+    if (selected) lines.push(L(...resultLabels[selected.state]) + " · " + selected.run_id, selected.capsule_id);
     if (unreadableJobs) lines.push(L(`另有 ${unreadableJobs} 项无法核验。`, `${unreadableJobs} other runs could not be verified.`));
     field("job-status").textContent = lines.join("\n");
   }
@@ -5578,9 +5598,9 @@ const analysisPage = (() => {
       option.text = L("最新保存", "Latest save") + " · " + graphNames.get(option.value) + " · " + option.value;
     }
     for (const option of field("matches").querySelectorAll("option")) {
-      const status = option.dataset.status === "succeeded" ? L("成功", "Succeeded") : L("失败", "Failed");
       const name = graphNames.get(option.dataset.revision) || option.dataset.revision;
-      option.text = option.value ? `${status} · ${name} · ${option.value}` : L("选择一条运行记录", "Choose a run");
+      option.text = option.value ? `${L(...resultLabels[option.dataset.status])} · ${name} · ${option.value}` :
+        L("选择一条运行记录", "Choose a run");
     }
     field("chart").alt = L("各组均值", "Group means");
     field("status").textContent = notice ? L(...notice) : "";
@@ -5814,8 +5834,26 @@ const analysisPage = (() => {
       record = await request("export", {capsule, run, format: "json"});
     }
     if (epoch !== state.sessionEpoch) return;
+    try {
+      await displayExport(capsule, run, epoch, executed, record, named);
+    } catch {
+      if (epoch !== state.sessionEpoch) return;
+      clearResult();
+      syncResultStatus(capsule, run, "unverified");
+      notice = ["下载文件核验失败。请用保留的运行号再次查询结果。",
+        "Download verification failed. Use Look up result with the saved run ID."];
+      return;
+    }
+    if (epoch === state.sessionEpoch) syncResultStatus(capsule, run, "succeeded");
+  }
+
+  async function displayExport(capsule, run, epoch, executed, record, named) {
+    const selected = capsules.find(item => item.capsule_id === capsule);
+    const match = field("matches").selectedOptions[0];
     if (record?.status !== "succeeded" || record.capsule_id !== capsule || record.run_id !== run ||
         !/^[0-9a-f]{64}$/.test(record.revision) || !/^[0-9a-f]{64}$/.test(record.result_sha256) ||
+        (selected && selected.revision !== record.revision) ||
+        (match?.value === run && match.dataset.capsule === capsule && match.dataset.revision !== record.revision) ||
         (executed && (record.result_sha256 !== executed.result_sha256 || record.revision !== executed.revision))) {
       throw new Error(L("未收到匹配的完整成功记录。", "No matching complete success record."));
     }
@@ -5824,7 +5862,8 @@ const analysisPage = (() => {
       const content = await verifiedContent(file, "application/json");
       if (epoch !== state.sessionEpoch) return;
       const outputs = JSON.parse(content);
-      if (file.sha256 !== record.result_sha256 || !outputs || typeof outputs !== "object" ||
+      if (Object.keys(record.files).length !== 1 || file.sha256 !== record.result_sha256 ||
+          !outputs || typeof outputs !== "object" ||
           Array.isArray(outputs) || !Object.keys(outputs).length ||
           Object.keys(outputs).some(key => !/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(key))) {
         throw new Error(L("输出与运行记录不符。", "Outputs do not match the run record."));
@@ -6146,11 +6185,34 @@ const analysisPage = (() => {
         notice = action === "build" ? inputMessage : null;
         return;
       }
-      if (confirmed) {
+      if (confirmed || action === "result") {
         clearResult();
-        notice = ["运行已成功，结果读取失败。请用已保留的运行号查询结果。",
-          "Run succeeded. The result could not be loaded. Use Look up result with the saved run ID."];
-        return;
+        const id = value("run-id"), plan = value("capsule");
+        if (error.detail?.status === "failed" && error.detail.run_id === id && error.detail.capsule_id === plan) {
+          syncResultStatus(plan, id, error.code === "cancelled" ? "cancelled" : "failed");
+        } else if (["integrity_error", "invalid_plan", "not_found"].includes(error.code)) {
+          if (error.code === "not_found" && jobs.some(item => item.run_id === id && item.capsule_id === plan &&
+              ["queued", "started", "cancel_requested"].includes(item.state))) {
+            notice = ["暂未找到结果。请刷新后台运行，待任务结束后再查询结果。",
+              "No result yet. Refresh background runs and select Look up result when the run finishes."];
+            return;
+          }
+          syncResultStatus(plan, id, "unverified");
+          notice = error.code === "not_found"
+            ? ["当前账户找不到这条记录。请核对胶囊号和运行号，再点“查询结果”。",
+              "No such analysis record in this account. Check both IDs and select Look up result."]
+            : ["无法核验运行记录或打包计划。请在记录恢复后用原运行号查询结果。",
+              "Cannot verify the run record or plan. Once restored, use Look up result with the original run ID."];
+          return;
+        } else if (error instanceof TypeError) {
+          notice = ["连接中断。请在恢复连接后用原运行号查询结果。",
+            "Check the connection and select Look up result with the original run ID."];
+          return;
+        } else if (confirmed) {
+          notice = ["未能读取完整的导出内容。请用保留的运行号查询结果。",
+            "The export could not be loaded. Use Look up result with the saved run ID."];
+          return;
+        }
       }
       if (submission) {
         pending = null;

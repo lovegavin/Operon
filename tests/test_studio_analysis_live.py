@@ -1665,7 +1665,7 @@ async function exercise() {
     check(field('scope').hidden && /No such analysis record/.test(field('status').textContent), 'Bob preview');
     await click('lookup');
     check(field('result').hidden && !field('report').textContent &&
-          /No such analysis record/.test(field('status').textContent), 'Bob lookup');
+          field('status').textContent.includes('当前账户找不到这条记录'), 'Bob lookup');
     await logout();
     await login('Alice');
     check(options('saved').includes(edited) && options('capsules').includes(capsule), 'restored history');
