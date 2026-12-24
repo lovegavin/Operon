@@ -259,7 +259,7 @@ def _compute_access(root: Path, accounts: Accounts, body: dict, accept_capsules:
 
 def _execute_received(inbox, request):
     try:
-        inbox.execute(request)
+        inbox.dispatch(request)
     except Exception:
         # The original run can be queried or resubmitted after an interrupted dispatch.
         logging.getLogger(__name__).warning("Compute worker could not finish dispatch")

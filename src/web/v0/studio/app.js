@@ -5058,7 +5058,7 @@ const analysisPage = (() => {
   const value = name => field(name).value.trim();
   let example, graph, revision, capsules, notice, busy, preview;
   let baseRevision, conflict;
-  let reviewed, retryRemote, receipt;
+  let reviewed, retryRemote, receipt, pendingRun;
   const regionOperator = "table.m49_region";
   const regionNode = source => Array.isArray(source?.nodes) && source.nodes.find(n => n.operator?.name === regionOperator);
   const graphNames = new Map();
@@ -5433,6 +5433,23 @@ const analysisPage = (() => {
     return currentReview(row) && preview.pending_runs?.includes(value("run-id")) === true;
   }
 
+  function syncPendingRun(row) {
+    const run = value("run-id");
+    if (canCollect(row)) {
+      pendingRun = {run, name:row.name, root:row.root_id, account:row.account};
+    } else if (pendingRun) {
+      // Remember an uncollected ID across an outage, but never show it for a different account.
+      const peer = row || state.rootTargets.find(item => item.name === pendingRun.name);
+      if (run !== pendingRun.run || receipt?.collected ||
+          capsules.some(item => item.capsule_id === value("capsule") && item.runs.includes(run))) {
+        pendingRun = null;
+      } else if (peer?.account && (peer.account !== pendingRun.account || peer.root_id !== pendingRun.root)) {
+        field("run-id").value = "";
+        pendingRun = null;
+      }
+    }
+  }
+
   function renderDelegation() {
     const row = selectedLocation();
     if (preview?.target && !currentReview(row)) preview = null;
@@ -5754,7 +5771,9 @@ const analysisPage = (() => {
     field("preview").disabled = !value("capsule");
     field("capsule-files").disabled = unavailable;
     field("queue").disabled = field("run").disabled = Boolean(pending) || unavailable;
-    field("review").disabled = unavailable || !selectedLocation();
+    const location = selectedLocation();
+    syncPendingRun(location);
+    field("review").disabled = unavailable || !location;
     field("lookup").disabled = !value("capsule") || !value("run-id");
     field("revision").textContent = revision || "—";
     field("graph").textContent = graph ? pretty(graph) : "";
@@ -5910,7 +5929,7 @@ const analysisPage = (() => {
 
   function reset() {
     example = graph = notice = preview = conflict = pending = null;
-    reviewed = retryRemote = receipt = null;
+    reviewed = retryRemote = receipt = pendingRun = null;
     jobNotice = null;
     field("queue-panel").open = false;
     field("transfer").open = false;

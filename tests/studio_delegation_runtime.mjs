@@ -183,6 +183,33 @@ for (const state of ["succeeded","failed"]) {
   assert.match(field("remote-status").textContent,state === "succeeded" ? /Collected.*Look up result/ : /Failed.*\nRun record collected/);
 }
 
+const different = {...profile, account:"reviewer", accounts:{reviewer:{expires_at:expires}}};
+select(different);
+assert.equal(field("run-id").value,run); // The collected result belongs to this local capsule.
+assert.equal(field("lookup").disabled,false);
+select();
+input("run-id","");
+await action("review",pending);
+await action("collect",() => ({ok:false,error:{code:"remote_unreachable"}}));
+assert.equal(field("run-id").value,run);
+const renewed = new Date(Date.parse(expires)+60000).toISOString();
+select({...profile,session_expires_at:renewed,accounts:{worker:{expires_at:renewed}}});
+assert.equal(field("run-id").value,run);
+await action("review",pending);
+assert.equal(field("collect").hidden,false);
+select(different);
+assert.equal(field("run-id").value,"");
+assert.equal(field("lookup").disabled,true);
+assert.equal(field("collect").hidden,true);
+await action("review",{...offer,target:{...target,account:"reviewer"}});
+assert.equal(field("run-id").value,"");
+input("run-id",secondRun);
+select();
+assert.equal(field("run-id").value,secondRun);
+await action("review",pending);
+assert.equal(field("run-id").value,run);
+assert.equal(field("collect").hidden,false);
+
 const checked = select();
 await action("review",offer);
 assertOffer();
@@ -297,4 +324,4 @@ assert.equal(field("run-id").value,"");
 assert.equal(calls.some(c => ["analysis.submit","analysis.run","analysis.group"].includes(c.command)),false);
 console.log(JSON.stringify({status:"passed",network:false,acceptance:false,invalid_offers:invalid.length,
   confirmed_retry_same_id:true,pending_recovered:true,multiple_pending:true,mismatched_receipt_blocked:true,legacy_check:true,local_before_review:true,late_picker_reply_ignored:true,changed_root_removed:true,storage_checked:true,eligible_https_picker:true,pending_retry_confirmed:true,manual_cancel:true,
-  collected:["succeeded","failed","cancelled"],revocation:true,expiry:true,account_change:true,late_receipt_ignored:true}));
+  collected:["succeeded","failed","cancelled"],revocation:true,expiry:true,account_change:true,pending_account_change:true,late_receipt_ignored:true}));

@@ -119,6 +119,32 @@ def test_queued_receipt_then_collect_after_exhaustion_and_revoke(receiver, recor
                     "status": done["state"], "usage": usage, "sha256": record["result_sha256"]}))
 
 
+def test_dispatch_warns_on_publication_failure_and_recovers_record(receiver, monkeypatch, caplog):
+    from operon import analysis_delegation
+
+    root, accounts, out, request, plan = receiver
+    target = request["target"]
+    _allocate(accounts, target)
+    token = accounts.issue_remote_session("worker")["session_token"]
+    base = dict(remote_session=token, request=request)
+    publish = analysis_delegation._publish
+
+    def unavailable(path, value):
+        if path.parent.name == "runs":
+            raise OSError("Private storage details")
+        publish(path, value)
+
+    with TestClient(create_app(root, accept_capsules=True), base_url="https://localhost") as peer:
+        with monkeypatch.context() as broken:
+            broken.setattr(analysis_delegation, "_publish", unavailable)
+            assert _call(peer, dict(base, method="submit", plan=plan))["state"] == "queued"
+        assert caplog.messages.count("Compute worker could not finish dispatch") == 1
+        assert "Private storage details" not in caplog.text
+        assert _call(peer, dict(base, method="status"))["state"] == "succeeded"
+        reply = _call(peer, dict(base, method="fetch"))
+        assert out.collect(request["run_id"], target, reply)["status"] == "succeeded"
+
+
 def test_pending_cancellation_and_session_revocation(receiver):
     root, accounts, _, request, plan = receiver
     target = request["target"]

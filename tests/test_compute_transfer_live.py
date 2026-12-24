@@ -186,9 +186,10 @@ def test_original_scopes_do_not_acquire_transfer_privileges(scope):
 
 
 @pytest.mark.parametrize("action", ["cancel", "local_logout", "remote_logout", "revoke"])
-def test_cancel_between_steps_over_https(analysts, service, tmp_path, monkeypatch, record_property, action):
+def test_cancel_between_steps_over_https(analysts, service, tmp_path, monkeypatch, record_property, action, caplog):
     from threading import Event
     from operon.analysis import interpreter
+    from src.web.v0 import app
 
     alice, _ = analysts
     remote, pin, wire = service
@@ -202,8 +203,17 @@ def test_cancel_between_steps_over_https(analysts, service, tmp_path, monkeypatc
     rev = alice.http("save", graph=_json(example["graph"]))["revision"]
     cap = alice.cli("build", revision=rev, inputs=_json(example["inputs"]))["capsule_id"]
     review = alice.http("review", capsule=cap, **dest)
-    reached, resume = Event(), Event()
+    reached, resume, finished = Event(), Event(), Event()
     original, calls = interpreter._run, []
+    dispatch = app._execute_received
+
+    def observe_dispatch(*args):
+        try:
+            return dispatch(*args)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(app, "_execute_received", observe_dispatch)
 
     def after_first_step(*args):
         result = original(*args)
@@ -233,10 +243,7 @@ def test_cancel_between_steps_over_https(analysts, service, tmp_path, monkeypatc
         resume.set()
     # Restore access only after publication so the old session is tested during execution.
     published = incoming / "capsules" / cap / "runs" / (run + ".json")
-    deadline = time.monotonic() + 30
-    while not published.exists():
-        assert time.monotonic() < deadline
-        time.sleep(.05)
+    assert finished.wait(30) and published.exists()
     if action == "local_logout":
         response = alice.client.post("/api/auth/login", json={"account": "alice", "password": "alice-Test-12345"})
         alice.token = response.raise_for_status().json()["token"]
@@ -268,6 +275,7 @@ def test_cancel_between_steps_over_https(analysts, service, tmp_path, monkeypatc
     assert methods.count("submit") == methods.count("fetch") == 1
     record_property("https_cancel", _json(dict(capsule=cap, run=run, sha256=_sha(source.read_bytes()),
                                                methods=methods, usage=usage, action=action, steps=calls, state=state)))
+    assert "Compute worker could not finish dispatch" not in caplog.messages
 
 
 def test_signed_in_account_still_needs_a_capsule_review(analysts, service, tmp_path, record_property):

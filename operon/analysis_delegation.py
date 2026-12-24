@@ -531,6 +531,11 @@ class Inbox:
         return self.status(request)
 
     def execute(self, request):
+        self.dispatch(request)
+        return self.status(request)
+
+    def dispatch(self, request):
+        """A background worker may publish a cancellation after its session has ended."""
         job, directory = self._paths(request)
         capsule, run = request['capsule_id'], request['run_id']
         verified = Workspace._verify_plan(capsule, _read(directory / 'plan.json'))
@@ -546,10 +551,10 @@ class Inbox:
                     except (AnalysisError, OSError):
                         # Cancellation may have won while the execution claim was still open.
                         if (job / 'claim.json').exists():
-                            return self.status(request)
+                            return
                         raise
                     if not _create(job / 'claim.json', {'action': 'execute'}):
-                        return self.status(request)
+                        return
                 obj = Workspace._execute(capsule, run, *verified, environment, data=self.accounts.data_root,
                                          cancelled=lambda: self._cancelled(job, limits))
                 pending = self._runs._stage(cache, binding, obj)
@@ -558,7 +563,6 @@ class Inbox:
                 _publish(path, obj)
                 if pending is not None:
                     pending.unlink()
-        return self.status(request)
 
     def fetch(self, request):
         job, directory = self._paths(request)
