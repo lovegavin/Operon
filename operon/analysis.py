@@ -398,7 +398,7 @@ def _ambiguous(name, version):
                          {'name': name, 'version': version})
 
 
-def _graph_catalog(graph, *, data, building=False):
+def _graph_catalog(graph, *, data, building=False, sources=None):
     tables = _catalog()
     requested = set()
     if isinstance(graph.get('nodes'), list):
@@ -406,7 +406,7 @@ def _graph_catalog(graph, *, data, building=False):
             ref = node.get('operator') if isinstance(node, dict) else None
             if isinstance(ref, dict) and all(isinstance(ref.get(k), str) for k in ('name', 'version')):
                 requested.add((ref['name'], ref['version']))
-    catalog, _, conflicts = _available(data, tables, requested=requested, building=building)
+    catalog, _, conflicts = _available(data, tables, requested=requested, building=building, sources=sources)
     for key in sorted(requested):
         if key in conflicts:
             raise _ambiguous(*key)
@@ -922,8 +922,9 @@ class Workspace(_RunStorage):
         graph = self.show(revision)['graph']
         raw = _parse(inputs, _MAX_INPUT, 'invalid_inputs')
         try:
-            catalog = _graph_catalog(graph, data=self.data, building=True)
-            plan = frozen.freeze(graph, raw, catalog)
+            sources = {}
+            catalog = _graph_catalog(graph, data=self.data, building=True, sources=sources)
+            plan = frozen.freeze(graph, raw, catalog, sources=sources)
             _check_table_columns(graph, catalog)
         except ValueError as exc:
             raise AnalysisError('build_failed', str(exc)) from exc
@@ -934,27 +935,38 @@ class Workspace(_RunStorage):
             _publish(path, plan)
         return {'revision': revision, 'capsule_id': capsule}
 
-    def _plan(self, capsule, *, review=False):
+    def _plan(self, capsule, *, review=False, history=False):
         path = self.capsules / _id(_CAPSULE, capsule) / 'plan.json'
         _local_paths(self.base.parent, self.base, self.capsules, path.parent)
         plan = _read(path)
-        return plan, self._verify_plan(capsule, plan, review=review)
+        return plan, self._verify_plan(capsule, plan, review=review, history=history)
 
     def _verified(self, capsule):
         return self._plan(capsule)[1]
+
+    def capsule_asset_plan(self, creator, capsule):
+        """Wrap the exact file from docs/protocol/capsule.md in a local selection."""
+        from .assets.plan import finalize_plan
+
+        plan, _ = self._plan(capsule, review=True)
+        content = plan['files'][frozen.ASSET_PLAN]
+        original = {'content': content, 'sha256': plan['manifest'][frozen.ASSET_PLAN]}
+        body = json.loads(content)
+        if creator is not None:
+            body['created_by'] = creator
+        return finalize_plan({**body, 'capsule_id': capsule}), original
 
     def asset_plan(self, creator, *, capsule=None, names=None, version=None):
         if capsule is not None:
             if names or version is not None:
                 raise AnalysisError('invalid_argument', 'Select a library or a frozen capsule')
-            _, (_, _, operators) = self._plan(capsule, review=True)
-        else:
-            if not names or len(names) != len(set(names)):
-                raise AnalysisError('invalid_argument', 'Select distinct installed operators')
-            operators = _table_assets(self.data, names, version)
-            if len(operators) != len(names) or {key[0] for key in operators} != set(names):
-                raise AnalysisError('operator_not_found', 'Selected operator or implementation is unavailable')
-        return local_files.selection(operators, creator, capsule=capsule)
+            return self.capsule_asset_plan(creator, capsule)[0]
+        if not names or len(names) != len(set(names)):
+            raise AnalysisError('invalid_argument', 'Select distinct installed operators')
+        operators = _table_assets(self.data, names, version)
+        if len(operators) != len(names) or {key[0] for key in operators} != set(names):
+            raise AnalysisError('operator_not_found', 'Selected operator or implementation is unavailable')
+        return local_files.selection(operators, creator)
 
     def _requirements(self, capsule):
         if capsule is None:
@@ -996,18 +1008,35 @@ class Workspace(_RunStorage):
         return {'capsule_id': capsule, 'files': receipts}
 
     @staticmethod
-    def _verify_plan(capsule, plan, *, review=False):
+    def _verify_plan(capsule, plan, *, review=False, history=False):
         try:
             if not isinstance(plan, dict) or plan.get('capsule_id') != capsule:
                 raise ValueError('Unexpected capsule identity')
             # Static inspection of local plans cannot confer run admission (docs/protocol/capsule-run.md).
-            graph, raw, operators = frozen.verify(plan, check_operators=None if review else interpreter.check_trusted)
+            inspect = frozen.verify
+            if history and isinstance(plan.get('files'), dict) and frozen.ASSET_PLAN not in plan['files']:
+                inspect = frozen.inspect_archive
+            graph, raw, operators = inspect(plan, check_operators=None if review else interpreter.check_trusted)
             if (len(graph['nodes']) > 16 or len(_encode(graph)) > _MAX_GRAPH
                     or len(_encode(raw)) > _MAX_INPUT):
                 raise ValueError('Analysis exceeds input or graph limits')
             return graph, raw, operators
         except (ValueError, RecursionError) as exc:
             raise AnalysisError('invalid_plan', str(exc)) from exc
+
+    @staticmethod
+    def _reject_archived(directory):
+        """Keep verified historical queues and interrupted markers read-only."""
+        try:
+            _local_paths(directory.parent.parent, directory.parent, directory)
+            plan = _read(directory / 'plan.json')
+            if not isinstance(plan.get('files'), dict) or frozen.ASSET_PLAN in plan['files']:
+                return
+            Workspace._verify_plan(directory.name, plan, history=True)
+        except AnalysisError:
+            # Keep the normal failure/recovery rules for damaged current plans.
+            return
+        raise AnalysisError('invalid_plan', 'Archived capsules are read-only')
 
     def preview(self, capsule, *, require_approved=False):
         """Describe the verified plan, not transport overhead or an authorization."""
@@ -1023,7 +1052,7 @@ class Workspace(_RunStorage):
             'capsule_id': capsule, 'revision': _digest(graph), 'plan_bytes': len(_encode(plan)),
             'inputs': inputs, 'input_bytes': sum(item['bytes'] for item in inputs),
             'operators': [{'name': name, 'version': version} for name, version in sorted(operators)],
-            'includes': ['graph', 'raw_inputs', 'operator_source', 'operator_metadata', 'manifest'],
+            'includes': ['graph', 'raw_inputs', 'operator_source', 'operator_metadata', 'asset_plan', 'manifest'],
             'excludes': ['run_results', 'asset_contents', 'environments', 'interpreter'],
             'sent': False, 'target': None, 'cost': None,
         }
@@ -1107,6 +1136,7 @@ class Workspace(_RunStorage):
                 or binding != self._marker(capsule, run, revision, claim, binding.get('resume'))
                 or (claim and (claim['capsule_id'] != capsule or claim['run_id'] != run))):
             raise AnalysisError('integrity_error', 'Invalid running analysis binding')
+        self._reject_archived(self.capsules / capsule)
         pending = self._staging(run)
         if pending.exists():
             obj = self._staged(pending, binding['sha256'], capsule, run, revision, binding)
@@ -1250,7 +1280,7 @@ class Workspace(_RunStorage):
         return self._record(capsule, run)[1]
 
     def _record(self, capsule, run, *, request=None):
-        graph, _, operators = self._verified(capsule)
+        graph, _, operators = self._plan(capsule, history=True)[1]
         path = self.capsules / capsule / 'runs' / (_id(_RUN, run) + '.json')
         _local_paths(path.parent)
         obj = self._published(path)
@@ -1450,7 +1480,8 @@ class Workspace(_RunStorage):
             if not _CAPSULE.fullmatch(capsule):
                 continue
             try:
-                graph, _, operators = self._plan(capsule, review=include_unsupported and not filtered)[1]
+                plan, (graph, _, operators) = self._plan(capsule, review=include_unsupported and not filtered,
+                                                         history=True)
                 if filtered and not _matches_columns(graph, group, value):
                     continue
             except (AnalysisError, OSError):
@@ -1459,7 +1490,8 @@ class Workspace(_RunStorage):
             runs = []
             if not filtered:
                 row = {'capsule_id': capsule, 'revision': _digest(graph), 'runs': runs}
-                if any(not _supported(key, pair) for key, pair in operators.items()):
+                if frozen.ASSET_PLAN not in plan['files'] or any(
+                        not _supported(key, pair) for key, pair in operators.items()):
                     row['run_supported'] = False
                 result['capsules'].append(row)
             try:

@@ -11,6 +11,7 @@ from operon.graphs.bindings import normalize
 from .sources import SourceTree, check_imports, collect, entry_text
 
 
+ASSET_PLAN = "asset-plan.json"
 _Operators = dict[tuple[str, str], tuple[dict, str | SourceTree]]
 
 
@@ -126,9 +127,20 @@ def _identity(manifest: dict[str, str]) -> str:
     return "cap_" + _digest(_json(manifest))
 
 
-def freeze(graph: dict, inputs: dict[str, str], operators: _Operators) -> dict:
+def _asset_file(operators: _Operators, sources) -> str:
+    from ..assets import AssetError, local_files
+
+    try:
+        return _json(local_files.selection_body(operators, frozen=True, sources=sources))
+    except (AssetError, KeyError, TypeError, ValueError) as error:
+        raise ValueError("invalid capsule acquisition instructions") from error
+
+
+def freeze(graph: dict, inputs: dict[str, str], operators: _Operators, *, sources=None) -> dict:
     """Snapshot only referenced implementations. The graph digest identifies its revision."""
-    _, files = _build(graph, inputs, operators)
+    graph, files = _build(graph, inputs, operators)
+    selected = {key: operators[key] for key in _references(graph)}
+    files[ASSET_PLAN] = _asset_file(selected, sources)
     manifest = _manifest(files)
     return {"capsule_id": _identity(manifest), "manifest": manifest, "files": files}
 
@@ -162,7 +174,18 @@ def asset_declarations(plan: dict):
 
 def verify(plan: dict, *, check_operators=None) -> tuple[dict, dict[str, str], _Operators]:
     """Verify integrity, not authorization; return fresh data without executing source."""
+    return _verify_contents(_verified_files(plan), check_operators, archived=False)
+
+
+def inspect_archive(plan: dict, *, check_operators=None) -> tuple[dict, dict[str, str], _Operators]:
+    """Read historical records only. Never admit these plans to execution or extraction."""
     files = _verified_files(plan)
+    if ASSET_PLAN in files:
+        raise ValueError("unexpected archived capsule contents")
+    return _verify_contents(files, check_operators, archived=True)
+
+
+def _verify_contents(files, check_operators, *, archived):
     # Look up only derived paths. Rebuild to reject extras, aliases and non-normal graph order.
     try:
         graph = _object(files["graph.json"])
@@ -178,6 +201,18 @@ def verify(plan: dict, *, check_operators=None) -> tuple[dict, dict[str, str], _
     if check_operators is not None:
         check_operators(operators)
     graph, expected = _build(graph, inputs, operators)
+    if not archived:
+        # Only mirror locations and a narrower size can come from the packaged plan.
+        # Derive every reference, placement and total again from the frozen declarations.
+        try:
+            entries = _object(files[ASSET_PLAN])["entries"]
+            if not isinstance(entries, list):
+                raise ValueError("invalid capsule acquisition entries")
+            sources = {entry["id"]: {k: entry[k] for k in ("sources", "size") if k in entry}
+                       for entry in entries}
+        except (KeyError, TypeError) as error:
+            raise ValueError("missing or malformed capsule asset plan") from error
+        expected[ASSET_PLAN] = _asset_file(operators, sources)
     if files != expected:
         raise ValueError("unexpected plan paths or non-normalized graph")
     return graph, inputs, operators

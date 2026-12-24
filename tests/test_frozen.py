@@ -47,8 +47,9 @@ class FrozenTests(unittest.TestCase):
 
     def test_deterministic_exact_snapshot_and_no_execution(self):
         self.assertEqual(self.plan, repack(self.files))
-        self.assertEqual(len(self.files), 5)
-        self.assertEqual(len({path.casefold() for path in self.files}), 5)
+        self.assertEqual(len(self.files), 6)
+        self.assertEqual(len({path.casefold() for path in self.files}), 6)
+        self.assertEqual(json.loads(self.files["asset-plan.json"])["operators"], {KEY[0]: []})
         self.assertEqual(self.files[self.meta], canonical(self.metadata))
         self.assertEqual(self.files[self.source], SOURCE)
         self.assertEqual([n["id"] for n in self.graph["nodes"]], ["b", "a"])

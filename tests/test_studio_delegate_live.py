@@ -130,16 +130,22 @@ DELEGATE = r"""
   start.click();
   await wait('review here', () => !el('page-analysis').hidden && field('target').value === 'lab' &&
     field('transfer').open && !field('delegate').hidden);
-  check(['Free', 'worker', '0/1', '0/3', capsule, executor, 'All raw inputs'].every(
-    item => field('scope').textContent.includes(item)) && field('delegate').getClientRects().length, 'review scope');
+  check(['Free', 'worker', '0/1', '0/3', capsule, executor, 'All raw inputs', 'asset plan with its sources',
+         'Excludes results, asset files'].every(item => field('scope').textContent.includes(item)) &&
+         field('delegate').getClientRects().length, 'review scope');
+  select(el('lang'), 'zh');
+  check(field('scope').textContent.includes('资产计划及其来源信息') &&
+        field('scope').textContent.includes('不含运行结果、资产文件'), 'Chinese review scope');
   let accept = false, prompts = 0;
   doc.defaultView.confirm = msg => {
-    check([capsule, 'worker', executor, 'https://'].every(item => msg.includes(item)), 'confirm destination');
+    const disclosure = accept ? ['asset plan with its sources', 'Asset files are excluded'] : ['资产计划及其来源信息', '不含资产文件'];
+    check([capsule, 'worker', executor, 'https://', ...disclosure].every(item => msg.includes(item)), 'confirm destination');
     prompts++;
     return accept;
   };
   await click('delegate');
   check(prompts === 1 && !field('run-id').value, 'declined');
+  select(el('lang'), 'en');
   await observe({probe:'declined', capsule});
   accept = true;
   await click('delegate');

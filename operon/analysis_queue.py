@@ -203,7 +203,7 @@ class LocalQueue:
                 if obj == _invalid(entry):
                     state = 'failed'
                 else:
-                    graph, _, operators = self.workspace._verified(capsule)
+                    graph, _, operators = self.workspace._plan(capsule, history=True)[1]
                     record = self.workspace._verify_record(capsule, run, graph, operators, obj)
                     self.workspace._verify_reuse(record, graph, operators, entry)
                     state = record['status']
@@ -269,6 +269,7 @@ class LocalQueue:
         status = self._status(entry)
         if status['state'] not in ('queued', 'started', 'cancel_requested'):
             return status
+        self.workspace._reject_archived(self.workspace.capsules / entry['capsule_id'])
         if (_create(job / 'action.json', {'action': 'cancel', 'sha256': _digest(entry)})
                 or _action(job, entry) == 'cancel'):
             self._finish(entry, _cancelled(entry))
@@ -290,6 +291,7 @@ class LocalQueue:
                     _action(job, entry)
                 if _present(self._result(entry)) and not self.workspace._staging(entry['run_id']).exists():
                     # A worker can die between result publication and index removal.
+                    self.workspace._reject_archived(self.workspace.capsules / entry['capsule_id'])
                     self.workspace._retire_progress(entry['run_id'])
                     index.unlink(missing_ok=True)
                     continue
@@ -309,6 +311,7 @@ class LocalQueue:
         job = self._job(entry['key'])
         if self._lookup(entry['run_id']) != entry:
             _damaged()
+        self.workspace._reject_archived(self.workspace.capsules / entry['capsule_id'])
         cache = self.base / 'cache' / entry['run_id']
         binding = _digest(entry)
         fresh = not _present(job / 'action.json')

@@ -258,7 +258,11 @@ def test_codex_can_freeze_unapproved_declarations_but_cannot_run_or_queue(tmp_pa
             expected = [entry.read_bytes(), helper.read_bytes(), b""]
             assert sorted(source_digests.values()) == sorted(hashlib.sha256(b).hexdigest() for b in expected)
             assert sorted(plan["files"][k].encode() for k in source_digests) == sorted(expected)
-            assert frozen.freeze(*frozen.verify(plan)) == plan
+            sources = {
+                "prices": {"sources": [{"kind": "https", "url": "https://example.invalid/prices.csv"}]},
+                "regions": {"sources": [{"kind": "local", "mode": "hardlink", "path": "现有/regions.csv"}]},
+            }
+            assert frozen.freeze(*frozen.verify(plan), sources=sources) == plan
             assert list(selected) == [(identity["name"], identity["version"])]
             with pytest.raises(ValueError, match="unapproved operator"):
                 interpreter.check_trusted(selected)

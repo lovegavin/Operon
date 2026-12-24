@@ -898,6 +898,8 @@ def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
     require_current_plan(plan)
     check_artifact_fields(plan)
     source = plan.get("source") or {}
+    if not dry_run and "files" in source and source.get("type") == "capsule":
+        raise AssetError("permission_denied", "Deploy capsule files with administrator approval")
     if not dry_run and "files" in source and source.get("library_version"):
         if installed_data is None:
             raise AssetError("permission_denied", "Deploy selected files with administrator approval")

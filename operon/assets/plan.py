@@ -298,11 +298,12 @@ def finalize_plan_edit(document: Mapping[str, Any], existing: Mapping[str, Any],
     candidate["bytes_total"] = _entry_bytes(candidate.get("entries"))
     checked = finalize_plan(candidate, created_at=existing.get("created_at"),
                             require_complete=require_complete)
-    if "files" in checked["source"] and checked["source"].get("library_version"):
+    if "files" in checked["source"] and (checked["source"].get("library_version")
+                                         or checked["source"]["type"] == "capsule"):
         from .library_files import source_choices
 
         if source_choices(checked) != source_choices(existing):
-            raise _fail("An edit cannot change the library's download locations")
+            raise _fail("An edit cannot change declared download locations")
     checked["content_sha256"] = checked["plan_id"]
     checked["plan_id"] = saved_id
     return validate_plan(checked, require_complete=require_complete)

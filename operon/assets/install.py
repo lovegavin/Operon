@@ -359,7 +359,9 @@ def probe_plan(plan: Mapping[str, Any], base_dir: str | os.PathLike[str] | None 
     """Probe every source of a validated plan without installing or downloading."""
 
     plan = validate_plan(plan)
-    if "files" in plan["source"] and plan["source"].get("library_version"):
+    if "files" in plan["source"] and (plan["source"].get("library_version") or (
+            plan["source"]["type"] == "capsule" and any(
+                s["kind"] == "https" for entry in plan["entries"] for s in entry["sources"]))):
         raise AssetError("permission_denied", "Deploy selected files with administrator approval")
     prober = Downloader() if transport is None else transport
     base = Path(base_dir) if base_dir is not None else Path.cwd()

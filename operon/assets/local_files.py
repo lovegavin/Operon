@@ -167,15 +167,15 @@ def _operator_keys(identities, *, frozen):
             for name, version in sorted(identities)}
 
 
-def selection(operators, creator, *, capsule=None, library=None, sources=None):
-    """Project only the selected operators' file requirements into the asset plan."""
-    from .plan import SCHEMA_ID, finalize_plan
+def selection_body(operators, *, frozen, library=None, sources=None):
+    """Project the selected operators' acquisition instructions without any local identity."""
+    from .plan import SCHEMA_ID, _entry_bytes
 
-    keys = _operator_keys(operators, frozen=capsule is not None)
+    keys = _operator_keys(operators, frozen=frozen)
     files = requirements(operators)["requirements"]
-    source = {"type": "library" if capsule is None else "capsule",
+    source = {"type": "capsule" if frozen else "library",
               "implementations": {key: version for key, (_, version) in keys.items()}, "files": files}
-    if capsule is None:
+    if not frozen:
         source["name"] = library["name"] if library else "tables"
         if library:
             source["library_version"] = library["version"]
@@ -183,11 +183,26 @@ def selection(operators, creator, *, capsule=None, library=None, sources=None):
             "operators": {key: [_reference(item) for item in operators[identity][0]["assets"]]
                           for key, identity in keys.items()},
             "entries": [_entry(item, item["mount"]) for item in files]}
+    for item, entry in zip(files, body["entries"], strict=True):
+        if sources and entry["id"] in sources:
+            selected = sources[entry["id"]]
+            if not isinstance(selected, dict) or selected.keys() - {"sources", "size"}:
+                raise AssetError("asset_plan_invalid", "Unexpected acquisition fields")
+            entry.update(selected)
+        if frozen:
+            from .library_files import validate_sources
+
+            validate_sources(item, entry, frozen=True)
+    body["bytes_total"] = _entry_bytes(body["entries"])
+    return body
+
+
+def selection(operators, creator, *, capsule=None, library=None, sources=None):
+    from .plan import finalize_plan
+
+    body = selection_body(operators, frozen=capsule is not None, library=library, sources=sources)
     if creator is not None:
         body["created_by"] = creator
-    for entry in body["entries"]:
-        if sources and entry["id"] in sources:
-            entry.update(sources[entry["id"]])
     if capsule is not None:
         body["capsule_id"] = capsule
     return finalize_plan(body)
@@ -251,13 +266,13 @@ def validate_selection(document):
             or {ref for refs in operators.values() for ref in refs} != {_reference(f) for f in files}
             or len(document["entries"]) != len(files)):
         raise AssetError("asset_plan_invalid", "File references must match the selected operators")
-    if packaged:
-        from . import library_files
+    from . import library_files
 
+    if packaged:
         library_files.validate_origin(source)
     for item, entry in zip(files, document["entries"], strict=True):
-        if packaged:
-            library_files.validate_sources(item, entry)
+        if packaged or source["type"] == "capsule":
+            library_files.validate_sources(item, entry, frozen=source["type"] == "capsule")
             continue
         sources = entry.get("sources")
         if not isinstance(sources, list) or len(sources) != 1:
@@ -292,6 +307,39 @@ def _planned_files(document):
         yield item, entry
 
 
+def check_capsule_copy(document, original):
+    """Only workspace link paths may differ from the verified original."""
+    from .library_files import source_choices
+
+    if (any(document.get(key) != original[key] for key in ("capsule_id", "source", "operators", "bytes_total"))
+            or source_choices(document) != source_choices(original)):
+        raise AssetError("asset_plan_changed", "Saved selection differs from the frozen asset plan")
+    return document["entries"] != original["entries"]
+
+
+def check_capsule_origin(data, document):
+    """Bind the selection to its creator's own verified capsule before acquisition."""
+    from ..accounts import Accounts, AccountsError
+    from ..analysis import AnalysisError, Workspace
+    from ..root_state import root_fingerprint
+
+    creator = document.get("created_by")
+    try:
+        if (not isinstance(creator, dict) or creator.keys() != {"username", "root_id", "account_created_at"}
+                or not isinstance(creator["username"], str) or not creator["username"]
+                or not creator["root_id"] or creator["root_id"] != root_fingerprint(data.parent)):
+            raise ValueError
+        accounts = Accounts(data, data.parent / "secrets")
+        account, = accounts.list(only=creator["username"])
+        if (account["created_at"] != creator["account_created_at"] or account["status"] != "active"
+                or account["locked"]):
+            raise ValueError
+        original, _ = Workspace(data, account).capsule_asset_plan(creator, document["capsule_id"])
+    except (AccountsError, AnalysisError, OSError, ValueError) as exc:
+        raise AssetError("permission_denied", "Cannot verify the creator's frozen capsule") from exc
+    check_capsule_copy(document, original)
+
+
 def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_bytes, approved=False,
                      fetched_dir=None):
     """Perform administrator-approved links under docs/protocol/asset-library.md."""
@@ -309,7 +357,9 @@ def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_byte
     if not document["entries"]:
         raise AssetError("asset_plan_empty", "No external files are required")
     actor = account["username"]
-    if document["source"].get("library_version"):
+    if document["source"]["type"] == "capsule":
+        check_capsule_origin(data, document)
+    elif document["source"].get("library_version"):
         library_files.check_provenance(data, document)
     workspace = resolver._workspace_root(data, actor, created_at=account["created_at"])
     fetched = {} if fetched_dir is None else _fetched_paths(workspace, fetched_dir, document["entries"])

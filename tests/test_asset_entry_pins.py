@@ -369,8 +369,9 @@ def _verify_archived_plan(document):
     # Preserve the historical digest assertion independently of current admission.
     body = {k: v for k, v in document.items() if k not in ("plan_id", "created_at")}
     assert hashlib.sha256(canonical_bytes(body)).hexdigest() == document["plan_id"]
-    with pytest.raises(AssetError, match="configure an environment"):
+    with pytest.raises(AssetError) as denied:
         validate_plan(document)
+    assert denied.value.code == "asset_plan_read_only"
 
 
 def test_seed_generated_union_has_only_four_affected_entries():

@@ -796,7 +796,7 @@ operon account bootstrap</pre>
         <article class="asset-step">
           <div class="asset-step-no">02</div>
           <div class="asset-step-body">
-            <div class="asset-step-heading"><div><h3>按本根胶囊提取</h3><p class="muted">选择你在本根工作空间的胶囊，从冻结的算子声明提取资产需求。</p></div></div>
+            <div class="asset-step-heading"><div><h3>按本根胶囊提取</h3><p class="muted">提取后可下载胶囊中的计划原件。编辑和部署使用本根的副本。</p></div></div>
             <p id="asset-history-warning" class="small" role="status" data-no-i18n hidden></p>
             <div class="asset-step-controls">
               <label class="asset-control asset-grow">胶囊 <select id="asset-plan-capsule"><option value="">正在读取本根胶囊…</option></select></label>
@@ -869,6 +869,10 @@ operon account bootstrap</pre>
               <button id="asset-editor-close" class="ghost" type="button">关闭编辑</button>
             </div>
           </header>
+          <p id="asset-original" class="asset-notice small" role="status" data-no-i18n hidden>
+            <span id="asset-copy-note"></span>
+            <a id="asset-original-download" class="text-link" download="asset-plan.json" hidden></a>
+          </p>
           <p id="asset-editor-note" class="asset-editor-note small"></p>
           <p id="asset-editor-access" class="asset-editor-access small" hidden></p>
 

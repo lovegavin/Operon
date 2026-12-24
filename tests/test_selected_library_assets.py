@@ -7,16 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from operon import root_modules
+from operon import analysis, analysis_catalog, root_modules
 from operon.accounts import Accounts
-from operon.assets import AssetError, blob_store, plan, saved
-from operon.libraries import LibraryError, deploy_assets
+from operon.assets import AssetError, blob_store, library_files, plan, saved
+from operon.libraries import LibraryError, build_library_wheel, deploy_assets, install_library
 from sales_library import FILES, NAME, VERSION, _install, _requirement, _source, _write
 from test_asset_install_cli import local_mirror
 
 
 def _select(folder, manifest, names, creator=None):
-    from operon.assets import library_files
     return library_files.selection(folder, manifest, names, creator or {"username": "alice"})
 
 
@@ -92,6 +91,165 @@ def test_reject_unrelated_or_conflicting_source_declarations(tmp_path, defect):
     path.write_text(json.dumps(plan.finalize_plan(doc)), encoding="utf-8")
     with pytest.raises(AssetError):
         _select(folder, manifest, ["count"])
+
+
+_COUNT = (NAME + ".count", "1.2.0")
+_TOTAL = (NAME + ".total", "1.2.0")
+
+
+def _snapshot(data, keys, sources, *, building=True):
+    return analysis_catalog.select(data, {}, requested=set(keys), building=building, sources=sources)
+
+
+@pytest.mark.parametrize("separate,union", [(True, False), (False, True), (True, True), (False, False)])
+def test_capsule_sources_use_the_same_verified_wheel_as_the_code(
+        tmp_path, monkeypatch, record_property, separate, union):
+    from operon.libraries.installer import library_path
+    from operon.libraries.package import WHEEL_DIST
+
+    data = tmp_path / "data"
+    _install(tmp_path, "https://example.invalid", separate=separate, union=union)
+    installed = library_path(data, NAME, VERSION) / WHEEL_DIST / NAME
+    original = analysis_catalog._snapshot
+    reads = []
+
+    def replace_after_read(*args):
+        result = original(*args)
+        reads.append(args[1:])
+        for path in installed.rglob("*asset-plan.json"):
+            path.write_bytes(b"changed after verification")
+        return result
+
+    monkeypatch.setattr(analysis_catalog, "_snapshot", replace_after_read)
+    monkeypatch.setattr(plan, "load_plan", lambda *_: pytest.fail("reopened a wheel plan"))
+    monkeypatch.setattr(plan, "_host_platform", lambda: pytest.fail("selected by build platform"))
+    sources = {}
+    selected, titles, ambiguous = _snapshot(data, [_COUNT], sources)
+    assert list(selected) == [_COUNT] and list(titles) == [_COUNT] and not ambiguous
+    assert reads == [(NAME, VERSION)]
+    expected = {
+        "prices": {"size": len(FILES["prices"]), "sources": [
+            {"kind": "https", "url": "https://example.invalid/prices.csv"}]},
+        "regions": {"size": len(FILES["regions"]), "sources": [
+            {"kind": "local", "mode": "hardlink", "path": "现有/regions.csv"}]},
+    }
+    assert sources == (expected if separate or union else {})
+    assert not plan._plan_files(data)
+    record_property("wheel_projection", json.dumps({"selected": sorted(selected), "reads": reads,
+                                                     "separate": separate, "union": union, "sources": sources}))
+
+
+def test_capsule_mirror_priority_across_selected_versions_and_shared_files(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    newer = (_COUNT[0], "1.3.0")
+    for release, version, host in [("1.0.0", newer[1], "a"), ("2.0.0", _COUNT[1], "z")]:
+        folder = tmp_path / release
+        manifest = _source(folder, "https://common.invalid", version=release, union=True)
+        manifest["operators"][0]["version"] = version
+        (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
+        path = folder / "operators/count.asset-plan.json"
+        document = plan.load_plan(path)
+        first = document["entries"][0]
+        first["sources"].insert(0, {"kind": "https", "url": f"https://{host}.invalid/prices.csv"})
+        document["entries"].append({**first, "platform": "linux-x64",
+                                    "sources": [{"kind": "local", "path": "linux-only.csv"}]})
+        document.pop("bytes_total")
+        path.write_text(json.dumps(plan.finalize_plan(document)), encoding="utf-8")
+        install_library(data, build_library_wheel(folder))
+    monkeypatch.setattr(plan, "_host_platform", lambda: pytest.fail("selected by build platform"))
+    for keys, hosts in [([newer], ["a", "common"]), ([_COUNT], ["z", "common"]),
+                        ([_TOTAL, newer, _COUNT], ["z", "common", "a"])]:
+        sources = {}
+        selected, _, ambiguous = _snapshot(data, keys, sources)
+        assert set(selected) == set(keys) and not ambiguous
+        assert [s["url"] for s in sources["prices"]["sources"]] == [
+            f"https://{host}.invalid/prices.csv" for host in hosts]
+        assert len(sources["regions"]["sources"]) == 1
+        assert ("totals" in sources) == (_TOTAL in keys)
+
+
+def test_exact_implementation_cannot_silently_choose_between_releases(tmp_path):
+    data = tmp_path / "data"
+    for release in ("1.0.0", "2.0.0"):
+        _install(tmp_path, "https://one.invalid", version=release)
+    sources = {}
+    assert not _snapshot(data, [_COUNT], sources)[2] and sources
+    _install(tmp_path, "https://two.invalid", version="3.0.0")
+    sources = {}
+    assert not _snapshot(data, [_COUNT], sources, building=False)[2] and not sources
+    selected, _, ambiguous = _snapshot(data, [_COUNT], sources)
+    assert ambiguous == {_COUNT} and not selected and not sources
+    assert not _snapshot(data, [(NAME + ".empty", "1.2.0")], sources)[2] and not sources
+
+
+@pytest.mark.parametrize("defect", ["query", "control", "credentials", "fragment", "http", "empty",
+                                    "duplicate", "duplicate-urls", "path", "platform", "digest", "malformed"])
+def test_capsule_rejects_invalid_selected_sources_even_with_a_second_installation(tmp_path, defect):
+    data = tmp_path / "data"
+    folder = tmp_path / NAME
+    _source(folder, "https://example.invalid")
+    path = folder / "operators/count.asset-plan.json"
+    doc = plan.load_plan(path)
+    first, second = doc["entries"]
+    urls = {"query": "https://example.invalid/prices?token=private", "control": "https://example.invalid/\x01",
+            "credentials": "https://user:private@example.invalid/prices",
+            "fragment": "https://example.invalid/prices#", "http": "http://example.invalid/prices"}
+    if defect in urls:
+        first["sources"][0]["url"] = urls[defect]
+    elif defect == "empty":
+        del first["sources"]
+    elif defect == "duplicate":
+        first["sources"] *= 2
+    elif defect == "duplicate-urls":
+        first["urls"] = [{"url": first.pop("sources")[0]["url"]}] * 2
+    elif defect == "path":
+        second["sources"][0]["path"] = "../private.csv"
+    elif defect == "platform":
+        first["platform"] = plan._host_platform()
+    elif defect == "digest":
+        first["sha256"] = "b" * 64
+    path.write_bytes(b"{" if defect == "malformed" else json.dumps(plan.finalize_plan(doc)).encode())
+    install_library(data, build_library_wheel(folder))
+    _install(tmp_path, "https://example.invalid", version="2.0.0")
+    sources = {}
+    with pytest.raises(analysis.AnalysisError) as failed:
+        _snapshot(data, [_COUNT], sources)
+    assert failed.value.code == "build_failed" and not sources
+    assert all(value not in str(failed.value) for value in ("private", "example.invalid", str(tmp_path)))
+    if defect != "malformed":
+        assert not _snapshot(data, [_TOTAL], sources)[2] and "regions" not in sources
+
+
+def test_conflicting_shared_links_fail_before_returning_partial_sources(tmp_path):
+    folder = tmp_path / NAME
+    _source(folder, "https://example.invalid")
+    for name in ("count", "total"):
+        path = folder / f"operators/{name}.asset-plan.json"
+        doc = plan.load_plan(path)
+        prices = next(row for row in doc["entries"] if row["id"] == "prices")
+        prices["sources"] = [{"kind": "local", "path": f"{name}.csv"}]
+        path.write_text(json.dumps(plan.finalize_plan(doc)), encoding="utf-8")
+    data = tmp_path / "data"
+    install_library(data, build_library_wheel(folder))
+    sources = {}
+    with pytest.raises(analysis.AnalysisError) as failure:
+        _snapshot(data, [_TOTAL, _COUNT], sources)
+    assert failure.value.code == "build_failed" and not sources
+    assert not _snapshot(data, [_TOTAL], sources)[2]
+    assert sources["prices"]["sources"] == [{"kind": "local", "mode": "hardlink", "path": "total.csv"}]
+
+
+def test_frozen_validation_does_not_relax_local_path_and_size_types(tmp_path):
+    folder = tmp_path / NAME
+    manifest = _source(folder, "https://example.invalid")
+    selected = _select(folder, manifest, ["count"])
+    requirement = selected["source"]["files"][1]
+    entry = selected["entries"][1]
+    library_files.validate_sources(requirement, entry, frozen=True)
+    for invalid in ({"sources": [{"kind": "local", "path": 7, "mode": "hardlink"}]},
+                    {"sources": []}, {"size": True}, {"size": None}):
+        with pytest.raises(AssetError):
+            library_files.validate_sources(requirement, {**entry, **invalid}, frozen=True)
 
 
 def test_entry_sources_can_change_only_within_declaration(tmp_path):
@@ -309,7 +467,7 @@ def test_shared_bytes_cannot_hide_a_changed_source_even_on_complete_reuse(
 
 
 def test_selected_host_only_and_real_mirror_fallback(tmp_path, accounts, local_mirror):
-    from operon.libraries import build_library_wheel, fetch_library_assets, install_library
+    from operon.libraries import fetch_library_assets
 
     url, content, calls = local_mirror
     folder = tmp_path / "source"

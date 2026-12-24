@@ -147,6 +147,10 @@ def import_plan(data, document, access):
         candidate.pop(key, None)
     candidate["created_by"] = access.creator()
     checked = plan.finalize_plan(candidate, data_root=data, actor=access.username)
+    if checked["source"]["type"] == "capsule" and "files" in checked["source"]:
+        from .local_files import check_capsule_origin
+
+        check_capsule_origin(data, checked)
     target = data / plan.ASSET_PLAN_DIR / (checked["plan_id"] + ".json")
     with plan._exclusive(data):
         if saved_match(data, checked["plan_id"]):

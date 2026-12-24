@@ -92,7 +92,8 @@ def _sha(data):
 
 def _verify_snapshot(plan, graph, csv, files, record):
     contents = plan['files']
-    assert len(contents) == 10
+    assert len(contents) == 11
+    assert json.loads(contents['asset-plan.json'])['entries'][0]['id'] == 'm49_regions'
     assert plan['manifest'] == {path: _sha(text.encode()) for path, text in contents.items()}
     assert json.loads(contents['graph.json']) == graph
     assert plan['manifest']['graph.json'] == record['revision']

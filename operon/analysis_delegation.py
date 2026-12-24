@@ -8,6 +8,7 @@ import uuid
 
 from .accounts import LIMIT_FIELDS, AccountsError
 from .assets.plan import _exclusive as _asset_writer
+from .capsules.frozen import ASSET_PLAN
 from .engine.fs import FileLock
 from .analysis import (AnalysisError, Workspace, _CAPSULE, _REVISION, _RUN, _RunStorage, _create, _digest,
                        _encode, _id, _local_paths, _publish, _read, _regular_file, _request_claim, _retire_cache,
@@ -484,7 +485,7 @@ class Inbox:
         # A plan can outlive a failed queue publication. Count its bytes exactly once.
         usage = dict(stored_plan_bytes=0, accepted_runs=0, running=0, queued=0,
                      reserved_steps=0, recorded_steps=0, interrupted_steps=0)
-        plans, results = {}, set()
+        plans, results, archived = {}, set(), set()
         pending = {item.stem for item in _entries(base / 'running') if item.suffix in ('.pending', '.progress')}
         for directory in _entries(base / 'capsules'):
             if directory.is_symlink() or not _CAPSULE.fullmatch(directory.name):
@@ -496,7 +497,9 @@ class Inbox:
             if not path.exists():
                 continue
             plan = _read(path)
-            plans[capsule] = Workspace._verify_plan(capsule, plan)
+            plans[capsule] = Workspace._verify_plan(capsule, plan, history=True)
+            if ASSET_PLAN not in plan['files']:
+                archived.add(capsule)
             usage['stored_plan_bytes'] += len(_encode(plan))
         for job in _entries(base / 'jobs'):
             if job.is_symlink() or not _RUN.fullmatch(job.name):
@@ -521,7 +524,8 @@ class Inbox:
             pending.discard(run)
             results.discard((capsule, run))
             directory = base / 'capsules' / capsule
-            obj = terminal(request, job, directory, verified=verified)
+            read = _published if capsule in archived else terminal
+            obj = read(request, job, directory, verified=verified)
             if obj is None:
                 if _read(job / 'claim.json') == {'action': 'cancel'}:
                     # Cancellation won before execution, even if its record is still pending.
@@ -668,7 +672,8 @@ class Inbox:
         return _published(request, job, directory, verified=verified)
 
     def cancel(self, request):
-        job, _ = self._paths(request)
+        job, directory = self._paths(request)
+        Workspace._reject_archived(directory)
         if not _create(job / 'claim.json', {'action': 'cancel'}):
             if self.status(request)['state'] == 'started':
                 _publish(job / 'cancel.json', {'requested': True})

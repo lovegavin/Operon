@@ -4462,7 +4462,7 @@ const I18N_PLACEHOLDERS = {"remote root": "远端根目录", "Current password":
 const I18N_EN = {
   "从算子库或胶囊提取资产计划，也可以上传已有计划。保存后可核验本根已安装的文件。": "Extract an asset plan from a library or capsule, or upload an existing plan. Once saved, check the files installed on this root.",
   "选择已安装的算子库，勾选需要的算子。提取时只保存计划。": "Choose an installed library and select its operators. Extraction saves the plan without deploying it.",
-  "选择你在本根工作空间的胶囊，从冻结的算子声明提取资产需求。": "Choose a capsule in your workspace to read asset requirements from its frozen operator declarations.",
+  "提取后可下载胶囊中的计划原件。编辑和部署使用本根的副本。": "Extract to download the original plan from the capsule. Edit and deploy the copy on this root.",
   "“清单完整”表示已列出全部资源。打开计划，核验本根已安装的资产。": "“All entries listed” means the plan names every resource. Open the plan to verify the assets installed on this root.",
   "上传 JSON 文件即可创建自己的计划。更新已有计划需要原作者、所有者或管理员权限，作者和计划编号保持不变。": "Upload a JSON file to create a plan under your account. Only the original author, root owner or an administrator can update it. The author and plan ID stay the same.",
   "下载记录与文件核验": "Download history and file checks",
@@ -5138,7 +5138,7 @@ const analysisPage = (() => {
   const regionOperator = "table.m49_region";
   const regionNode = source => Array.isArray(source?.nodes) && source.nodes.find(n => n.operator?.name === regionOperator);
   const graphNames = new Map();
-  let catalog, regionVersion, checkedFiles, savedPlanId, libraryInfo, namedOutputs;
+  let catalog, regionVersion, checkedFiles, savedPlanId, savedPlanEdited, libraryInfo, namedOutputs;
   let stepTarget, stepRows, stepError, readingSteps;
   // Textareas normalize CRLF. Freeze the original text until the user edits it.
   let importedCSV, inputLimit, activeRead;
@@ -5710,8 +5710,8 @@ const analysisPage = (() => {
       let detail = resume ? "\n" + L("按原运行号重试 ", "Retry pending run ") + run : "";
       if (preview.resume_from) detail += "\n" + resumeDetails(preview.resume_from, preview.reused_steps) +
         L(" · 剩余步骤 ", " · Remaining steps ") + preview.steps;
-      const question = L("确认免费发送以下冻结胶囊并运行？包含全部原始输入、图和算子源码。",
-        "Send this frozen capsule and run it for free? Includes all raw inputs, the graph and operator source.");
+      const question = L("确认免费发送以下冻结胶囊并运行？将发送全部原始输入、图、算子源码、资产计划及其来源信息，不含资产文件。",
+        "Send this frozen capsule and run it for free? This sends all raw inputs, the graph, operator source and the asset plan with its sources. Asset files are excluded.");
       if (!window.confirm(`${question}\n${who}\n${capsule}\n${preview.plan_bytes} B` + detail) || !current() || !canDelegate(row)) return;
       args = {...target, capsule, confirmation:preview.confirmation};
       if (preview.resume_from) args.resume_from = preview.resume_from;
@@ -5798,6 +5798,7 @@ const analysisPage = (() => {
       L(`全部原始输入：${preview.input_bytes} 字节`, `All raw inputs: ${preview.input_bytes} bytes`), inputs,
       L("包括图、参数、文件清单及以下算子的源码与元数据：",
         "Includes graph, parameters, manifest and source and metadata for:"), operators,
+      L("包含资产计划及其来源信息。", "Includes the asset plan with its sources."),
       L("不含运行结果、资产文件、运行环境或解释器。",
         "Excludes results, asset files, environments and interpreter."),
       L("冻结修订：", "Frozen revision: ") + preview.revision,
@@ -5829,6 +5830,7 @@ const analysisPage = (() => {
   function setFiles(data) {
     checkedFiles = data;
     savedPlanId = "";
+    savedPlanEdited = false;
     const sources = field("sources");
     sources.replaceChildren();
     if (canLinkFiles() && data?.files.some(item => !item.verified)) {
@@ -5881,13 +5883,10 @@ const analysisPage = (() => {
     if (epoch !== state.sessionEpoch || checked !== checkedFiles || capsule !== value("capsule")) return;
     if (outcome?.ok === false && outcome.error) throw outcome.error;
     const result = outcome?.result, plan = result?.plan;
-    const ref = verificationRef(plan);
+    const verified = outcome?.ok === true && await checkedCapsuleAssetPlan(result, capsule);
+    if (epoch !== state.sessionEpoch || checked !== checkedFiles || capsule !== value("capsule")) return;
     const files = plan?.source?.files;
-    if (outcome?.ok !== true || !result?.plan_path || !ref || result.plan_id !== ref.plan_id ||
-        plan.capsule_id !== capsule || plan.source?.type !== "capsule" ||
-        assetPlanOwnerName(plan) !== state.account?.username ||
-        !Array.isArray(files) || files.length !== checked.files.length ||
-        !Array.isArray(plan.entries) || plan.entries.length !== files.length ||
+    if (!verified || files.length !== checked.files.length ||
         !checked.files.every(item => files.some(file => file.id === item.id && file.mount === item.mount &&
           file.selector?.sha256 === item.selector.sha256) &&
           plan.entries.some(entry => entry.id === item.id && entry.sha256 === item.selector.sha256))) {
@@ -5895,7 +5894,8 @@ const analysisPage = (() => {
         "Could not confirm the saved plan. Check the capsule ID and files on the Assets page."];
       return;
     }
-    savedPlanId = ref.plan_id;
+    savedPlanId = plan.plan_id;
+    savedPlanEdited = result.local_edits;
     notice = null;
   }
 
@@ -5911,6 +5911,8 @@ const analysisPage = (() => {
         "Give this plan ID to the administrator of this root to review and deploy on the Assets page. After deployment, check the capsule files again and start a new run.") :
       L("保存后，本根管理员可以在资产页查看文件需求。计划不含输入数据或运行结果，保存不会部署文件。",
         "An administrator on this root can review the saved plan on the Assets page. Saving excludes input data and results and does not deploy files.");
+    if (offer && savedPlanEdited) field("plan-note").textContent = L(
+      "已保留本地副本的修改。", "Your edits to the local copy were kept. ") + field("plan-note").textContent;
     field("plan-id").hidden = !offer || !savedPlanId;
     field("plan-id").textContent = offer ? savedPlanId : "";
     const panel = field("file-list");
@@ -7051,6 +7053,7 @@ function route(onAnalysis) {
     name = "overview";
     location.hash = "#/overview";
   }
+  if (name !== "assets" && !$("#page-assets").hidden) resetAssetPlan();
   applyPageTitle(name);
   for (const candidate of names) {
     $(`#page-${candidate}`).hidden = candidate !== name;
@@ -7234,6 +7237,7 @@ function bind() {
     output.hidden = false;
     output.textContent = `${b80ErrorBrief(error)}`;
   }));
+  $("#asset-plan-capsule").addEventListener("change", resetAssetPlan);
   $("#asset-plan-library").addEventListener("change", () => {
     resetAssetPlan();
     loadAssetPlanOperators().catch((error) => assetStatus(`${b80ErrorBrief(error)}`, true));
@@ -8014,8 +8018,89 @@ function assetShortSha(value) {
   return text.length > 16 ? `${text.slice(0, 16)}…` : text;
 }
 
+function finishAssetExtraction() {
+  state.assetMessages.delete(state.assetResolving.button);
+  state.assetResolving = false;
+  setExtractLabels();
+  syncAssetActions();
+}
+
 function resetAssetPlan() {
+  if (state.assetPlan?.plan.capsule_id || state.assetResolving?.capsule) assetStatus("");
+  if (state.assetResolving?.capsule) finishAssetExtraction();
   state.assetPlan = null;
+  const link = $("#asset-original-download");
+  if (link.hasAttribute("href")) URL.revokeObjectURL(link.href);
+  link.removeAttribute("href");
+  link.onclick = null;
+  link.hidden = $("#asset-original").hidden = true;
+  assetMessage(link, "");
+  assetMessage($("#asset-copy-note"), "");
+}
+
+// Compare the saved copy with the frozen document, allowing only edited hard-link paths.
+// Always hash and download the original UTF-8 bytes, never the editor's serialization.
+async function checkedCapsuleAssetPlan(result, capsule) {
+  const plan = result?.plan, frozen = result?.frozen_asset_plan;
+  if (!result?.plan_path || !verificationRef(plan) || result.plan_id !== plan.plan_id ||
+      plan.capsule_id !== capsule || plan.source?.type !== "capsule" || plan.schema !== "asset-plan" ||
+      plan.created_by?.username !== state.account?.username || !Array.isArray(plan.source.files) ||
+      !Array.isArray(plan.entries) || plan.entries.length !== plan.source.files.length ||
+      typeof result.local_edits !== "boolean" || !assetDigest(frozen?.sha256) ||
+      typeof frozen.content !== "string") return null;
+  try {
+    const original = JSON.parse(frozen.content);
+    let edited = false;
+    const relative = path => typeof path === "string" && !/[\\:\0]/.test(path) &&
+      path.split("/").every(part => part && part.trim() === part && part !== "." && part !== "..");
+    const entries = plan.entries.map((entry, i) => {
+      const sources = entry.sources.map((source, j) => {
+        if (source.kind !== "local") return source;
+        const prior = original.entries[i].sources[j];
+        if (source.mode !== "hardlink" || prior.kind !== "local" || prior.mode !== "hardlink" ||
+            !relative(source.path) || !relative(prior.path)) throw new Error();
+        if (source.path !== prior.path) edited = true;
+        return {...source, path:prior.path};
+      });
+      return {...entry, sources};
+    });
+    const {schema, source, operators, bytes_total} = plan;
+    const expected = JSON.stringify({schema, source, operators, entries, bytes_total}, (_, value) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+    if (edited !== result.local_edits || expected !== frozen.content) return null;
+    if (!crypto.subtle) return {bytes:null};
+    const bytes = new TextEncoder().encode(frozen.content);
+    return await contentDigest(bytes) === frozen.sha256 ? {bytes} : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function showOriginalPlan(verified, edited) {
+  const selection = state.assetPlan, epoch = state.sessionEpoch;
+  const {capsule_id, plan_id} = selection.plan;
+  const link = $("#asset-original-download");
+  $("#asset-original").hidden = false;
+  const note = edited ? ["已保留本地修改，当前显示的是副本。", "Local edits were kept. You are viewing the copy."]
+    : ["当前编辑的是本地副本。", "You are editing the local copy."];
+  if (verified.bytes) {
+    link.href = URL.createObjectURL(new Blob([verified.bytes], {type:"application/json;charset=utf-8"}));
+    link.onclick = event => {
+      if (epoch !== state.sessionEpoch || selection !== state.assetPlan || $("#page-assets").hidden ||
+          $("#asset-plan-capsule").value !== capsule_id || state.editingAssetPlan?.capsule_id !== capsule_id ||
+          state.editingAssetPlan.plan_id !== plan_id) {
+        event.preventDefault();
+        resetAssetPlan();
+      }
+    };
+    link.hidden = false;
+    assetMessage(link, ["下载计划原件（JSON）", "Download original plan (JSON)"]);
+  } else {
+    note[0] += "此页面无法核验原件摘要，下载已停用。";
+    note[1] += " This page cannot verify the original digest. Download is disabled.";
+  }
+  assetMessage($("#asset-copy-note"), note);
 }
 
 function selectedAssetOperators() {
@@ -8250,9 +8335,9 @@ async function loadAssets() {
       return `<option value="${esc(id)}"${counted ? ' data-steps="' + row.step_count + '"' : ""}>${esc(id + steps)}</option>`;
     }).join("");
   }
+  resetAssetPlan();
   if (libraryError) assetStatus(assetFailure(libraryError, "读取本根算子库失败", "Could not load installed libraries"), true);
   else if (capsuleError) assetStatus(assetFailure(capsuleError, "读取胶囊失败", "Could not load capsules"), true);
-  resetAssetPlan();
   if (libraries.length) {
     await loadAssetPlanOperators();
     if (!current()) return;
@@ -8295,41 +8380,47 @@ async function extractAssetPlan(button, args, progress) {
   const epoch = state.sessionEpoch;
   const output = $("#asset-result");
   resetAssetPlan();
-  if (output) output.hidden = true;
+  if (output) { output.hidden = true; output.textContent = ""; }
   assetStatus(progress);
-  state.assetResolving = true;
+  const request = state.assetResolving = {button, capsule:args.capsule};
+  const current = () => epoch === state.sessionEpoch && request === state.assetResolving &&
+    (!args.capsule || (!$("#page-assets").hidden && $("#asset-plan-capsule").value === args.capsule));
   syncAssetActions();
   assetMessage(button, ["正在提取…", "Extracting…"]);
   try {
     const outcome = await executeCommand("asset.resolve", args);
-    if (epoch !== state.sessionEpoch) return;
+    if (!current()) return;
     const result = outcome?.result;
-    if (output) { output.hidden = false; output.textContent = pretty(outcome); }
+    if (!args.capsule && output) { output.hidden = false; output.textContent = pretty(outcome); }
     if (!outcome?.ok || !result?.plan_path || !result.plan?.plan_id) {
       throw outcome?.error || {code: "asset_resolve_failed"};
     }
     const plan = result.plan;
-    state.assetPlan = { path: result.plan_path, plan };
+    const verified = args.capsule && await checkedCapsuleAssetPlan(result, args.capsule);
+    if (!current()) return;
+    if (args.capsule && !verified) {
+      assetStatus(["无法核对胶囊号、资产计划原件或摘要，请重新提取。", "Could not verify the capsule ID, original asset plan or digest. Extract again."], true);
+      return;
+    }
     await loadSavedAssetPlans();
-    if (epoch !== state.sessionEpoch) return;
+    if (!current()) return;
+    state.assetPlan = { path: result.plan_path, plan };
     const total = plan.entries?.length || 0;
     const where = args.library ? ["算子库", "library"] : ["胶囊", "capsule"];
     const next = !total ? ["", ""] : targetRootCanAdmin("local")
       ? ["请核验已安装资产，需要部署时再确认。", "Check installed assets, then confirm deployment if needed."]
       : ["可核验已安装资产。如有缺失，请本根管理员部署。", "Check installed assets. Ask an administrator to deploy missing items."];
-    assetStatus([`已从${where[0]}提取并保存计划 ${plan.plan_id}（${total} 项）。${next[0]}`,
-      `Saved ${where[1]} plan ${plan.plan_id} with ${total} ${total === 1 ? "item" : "items"}. ${next[1]}`]);
+    assetStatus(verified && result.local_edits
+      ? [`已保留本地副本 ${plan.plan_id} 的修改。${next[0]}`, `Kept local edits to the copy ${plan.plan_id}. ${next[1]}`]
+      : [`已从${where[0]}提取并保存计划 ${plan.plan_id}（${total} 项）。${next[0]}`,
+        `Saved ${where[1]} plan ${plan.plan_id} with ${total} ${total === 1 ? "item" : "items"}. ${next[1]}`]);
     await openAssetPlanEditor(plan);
+    if (verified && current() && state.editingAssetPlan?.plan_id === plan.plan_id) showOriginalPlan(verified, result.local_edits);
   } catch (error) {
-    if (epoch !== state.sessionEpoch) return;
+    if (!current()) return;
     assetStatus(assetFailure(error, "提取失败", "Could not extract the plan"), true);
   } finally {
-    if (epoch === state.sessionEpoch) {
-      state.assetResolving = false;
-      state.assetMessages.delete(button);
-      setExtractLabels();
-      syncAssetActions();
-    }
+    if (state.assetResolving === request) finishAssetExtraction();
   }
 }
 
@@ -9053,6 +9144,7 @@ function renderAssetPlanLabels() {
   $("#asset-editor-title").textContent = L("计划 ", "Plan ") + (plan.plan_id || L("（无编号）", "(no ID)"));
   $("#asset-editor-kind").textContent = kind;
   const bits = [assetTargetLabel(target)];
+  if (plan.capsule_id) bits.push(plan.capsule_id);
   if (plan.source?.type === "library" && plan.source.name && plan.source.library_version) {
     bits.push(plan.source.name + " · " + plan.source.library_version);
   }
@@ -9108,6 +9200,7 @@ function renderAssetPlanEditor() {
 }
 
 function closeAssetPlanEditor() {
+  resetAssetPlan();
   resetOfflineChoice();
   resetAssetCheck();
   state.editingAssetPlan = null;
@@ -9132,6 +9225,7 @@ function closeAssetPlanEditor() {
 }
 
 async function openAssetPlanEditor(plan) {
+  if (plan !== state.assetPlan?.plan) resetAssetPlan();
   if (!plan || typeof plan !== "object") { assetSavedStatus(["没有可编辑的资产计划。", "No asset plan to edit."], true); return; }
   const listed = (state.savedAssetPlans || []).find((row) => String(row.plan_id) === String(plan.plan_id || ""));
   const isRootAdmin = targetRootCanAdmin("local");

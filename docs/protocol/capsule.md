@@ -9,6 +9,7 @@ plan contains:
   graph;
 - the environment requirements declared by those operators;
 - the asset requirements declared by those operators;
+- one asset plan combined from the asset plans of those operators;
 - a manifest with digests covering every plan file.
 
 The capsule contains no interpreter, assembled environment, environment cache,

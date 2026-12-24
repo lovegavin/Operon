@@ -10,6 +10,7 @@ from ..libraries.manifest import LibraryError, operator_declaration, validate_li
 from ..libraries.package import WHEEL_DIST
 from . import local_files, plan
 from .errors import AssetError
+from .manifest import strict_loads
 from .media import guess_media_type
 from .sources import declared_size, entry_sources
 
@@ -52,7 +53,7 @@ def _source(item, raw):
     raise _conflict()
 
 
-def _project(declaration, entries):
+def _project(declaration, entries, *, frozen=False):
     """A packaged plan can supply a location, never another requirement."""
     files = {item["id"]: item for item in declaration["assets"]}
     if {entry["id"] for entry in entries} != files.keys():
@@ -60,7 +61,9 @@ def _project(declaration, entries):
     result = {}
     for name, item in files.items():
         matches = [entry for entry in entries if entry["id"] == name]
-        if any(entry["platform"] != "any" for entry in matches):
+        if frozen:
+            matches = [entry for entry in matches if entry["platform"] == "any"]
+        elif any(entry["platform"] != "any" for entry in matches):
             host = plan._host_platform()
             matches = [entry for entry in matches if entry["platform"] == host] or [
                 entry for entry in matches if entry["platform"] == "any"]
@@ -71,6 +74,8 @@ def _project(declaration, entries):
                 or entry.get("sha256") not in (None, item["selector"]["sha256"])):
             raise _conflict()
         sources = entry_sources(entry)
+        if frozen and len(sources) != len(entry.get("sources") or ()) + len(entry.get("urls") or ()):
+            raise _conflict()
         sizes = {source["size"] for source in sources if "size" in source}
         size = declared_size(entry)
         if size is not None:
@@ -82,26 +87,21 @@ def _project(declaration, entries):
         normalized = []
         for source in sources:
             checked = _source(item, source)
-            if checked not in normalized:
+            if frozen or checked not in normalized:
                 normalized.append(checked)
+        if frozen:
+            validate_sources(item, {**local_files._entry(item, item["mount"]), "sources": normalized}, frozen=True)
         result[name] = size, normalized
     return result
 
 
-def _packaged_sources(root, library, selected):
+def _projections(library, metadata, documents, *, frozen=False):
     name = library["name"]
-    union = root / plan.OPERATOR_PLAN_NAME
-    paths = plan.library_operator_plans(root)
-    if union.is_file():
-        paths.append(union)
-    metadata = {key[0]: record[0] for key, record in selected.items()}
-    sources = {}
-    for path in paths:
-        document = plan.load_plan(path)
+    for union, document in documents:
         origin = document["source"]
         if origin["type"] == "operator":
             mapping = {_operator(name, origin["operator"]): document["entries"]}
-        elif (origin["type"] == "library" and path == union
+        elif (origin["type"] == "library" and union
               and origin.get("name", name) == name
               and origin.get("library_version", library["version"]) == library["version"]
               and isinstance(document.get("operators"), dict) and "files" not in origin):
@@ -118,14 +118,78 @@ def _packaged_sources(root, library, selected):
         else:
             raise _conflict()
         for full in sorted(metadata.keys() & mapping.keys()):
-            for identifier, (size, alternatives) in _project(metadata[full], mapping[full]).items():
-                values = sources.setdefault(identifier, {})
-                if size is not None and values.setdefault("size", size) != size:
+            for identifier, (size, alternatives) in _project(metadata[full], mapping[full], frozen=frozen).items():
+                yield full, identifier, size, alternatives
+
+
+def _merge(sources, identifier, size, alternatives):
+    values = sources.setdefault(identifier, {})
+    if size is not None and values.setdefault("size", size) != size:
+        raise _conflict()
+    for source in alternatives:
+        choices = values.setdefault("sources", [])
+        if source not in choices:
+            choices.append(source)
+
+
+def _packaged_sources(root, library, selected):
+    union = root / plan.OPERATOR_PLAN_NAME
+    paths = plan.library_operator_plans(root)
+    if union.is_file():
+        paths.append(union)
+    metadata = {key[0]: record[0] for key, record in selected.items()}
+    documents = ((path == union, plan.load_plan(path)) for path in paths)
+    sources = {}
+    for _, identifier, size, alternatives in _projections(library, metadata, documents):
+        _merge(sources, identifier, size, alternatives)
+    return sources
+
+
+def snapshot_sources(payload, library, snapshot, requested):
+    """Project the same verified wheel bytes as the selected source, without reopening the installation."""
+    available = {item["name"]: item for item, _, _ in snapshot}
+    metadata = {name: item for name, item in available.items()
+                if requested is None or (name, item["version"]) in requested}
+    if not metadata:
+        return {}
+
+    def documents():
+        union = plan.OPERATOR_PLAN_NAME
+        paths = sorted(path for path in payload if path.endswith(union) and path != union
+                       and not {".git", "build", "dist"}.intersection(path.split("/")))
+        if union in payload:
+            paths.append(union)
+        for path in paths:
+            document = strict_loads(payload[path])
+            origin = document.get("source") if isinstance(document, dict) else None
+            if isinstance(origin, dict) and origin.get("type") == "operator":
+                short = origin.get("operator")
+                if not isinstance(short, str) or _operator(library["name"], short) not in available:
                     raise _conflict()
-                for source in alternatives:
-                    choices = values.setdefault("sources", [])
-                    if source not in choices:
-                        choices.append(source)
+                if _operator(library["name"], short) not in metadata:
+                    continue
+            yield path == union, plan.validate_plan(document)
+
+    result = {name: {} for name in metadata}
+    for full, identifier, size, alternatives in _projections(library, metadata, documents(), frozen=True):
+        _merge(result[full], identifier, size, alternatives)
+    return result
+
+
+def combine_sources(catalog, projections):
+    """Preserve each operator's mirror priority in deterministic implementation order."""
+    sources, declarations = {}, {}
+    for key in sorted(projections):
+        for item in catalog[key][0]["assets"]:
+            identifier = item["id"]
+            if declarations.setdefault(identifier, item) != item:
+                raise _conflict()
+            if identifier in projections[key]:
+                entry = projections[key][identifier]
+                _merge(sources, identifier, entry.get("size"), entry["sources"])
+    for identifier, entry in sources.items():
+        item = declarations[identifier]
+        validate_sources(item, {**local_files._entry(item, item["mount"]), **entry}, frozen=True)
     return sources
 
 
@@ -176,8 +240,21 @@ def validate_origin(source):
     raise AssetError("asset_plan_invalid", "Expected a concrete library selection")
 
 
-def validate_sources(item, entry):
+def validate_sources(item, entry, *, frozen=False):
+    if frozen and (not isinstance(entry, dict) or ("size" in entry and type(entry["size"]) is not int)):
+        raise _conflict()
     sources = entry.get("sources")
+    if frozen:
+        if not isinstance(sources, list) or not sources:
+            raise _conflict()
+        for index, source in enumerate(sources):
+            if not isinstance(source, dict) or source in sources[:index]:
+                raise _conflict()
+            value = source.get("path") if source.get("kind") == "local" else source.get("url")
+            if (not isinstance(value, str) or (source.get("kind") == "https" and (
+                    not value.startswith("https://") or "?" in value or "#" in value))
+                    or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in value)):
+                raise _conflict()
     expected = local_files._entry(item, item["mount"])
     if "size" in entry:
         _check_size(item, entry["size"])

@@ -213,7 +213,8 @@ def test_codex_named_outputs_from_two_inputs_and_read_only_reconnect(gateway, tm
         path, = (tmp_path / 'data/analysis').glob('*/capsules/' + capsule + '/plan.json')
         original = path.read_bytes()
         files = json.loads(original)['files']
-        assert len(files) == 11 and all(text in files.values() for text in INPUTS.values())
+        assert len(files) == 12 and all(text in files.values() for text in INPUTS.values())
+        assert json.loads(files['asset-plan.json'])['entries'][0]['id'] == 'm49_regions'
         missing = call('run', capsule=capsule)
         assert missing['isError'] and 'environment_failed' in missing['content'][0]['text']
         failed, = (path.parent / 'runs').glob('*.json')

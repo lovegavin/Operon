@@ -9,6 +9,7 @@ import stat
 
 from . import analysis_files as files
 from .analysis import AnalysisError
+from .assets import AssetError, library_files
 from .bytecode import io_path
 from .capsules.sources import SourceTree, collect, entry_text
 from .libraries.manifest import (
@@ -90,10 +91,12 @@ def _children(data, parts, validate):
             continue
 
 
-def select(data: Path, standalone: dict, *, requested=None, building=False):
+def select(data: Path, standalone: dict, *, requested=None, building=False, sources=None):
     """Resolve only exact implementation identities. Conflicts affect their own key."""
     selected = dict(standalone)
     titles, ambiguous, incomplete = {}, set(), set()
+    freezing = building and sources is not None
+    projections = {}
     relevant = None if requested is None else {key[0].partition(".")[0] for key in requested}
     for name in _children(data, ("libraries",), validate_library_name):
         if relevant is not None and name not in relevant:
@@ -103,6 +106,12 @@ def select(data: Path, standalone: dict, *, requested=None, building=False):
                 snapshot, payload = _snapshot(data, name, release)
             except (AnalysisError, LibraryError, KeyError, OSError, ValueError, RecursionError):
                 continue
+            if freezing:
+                try:
+                    library = {"name": name, "version": release}
+                    packaged = library_files.snapshot_sources(payload, library, snapshot, requested)
+                except (AssetError, KeyError, TypeError, ValueError, RecursionError):
+                    raise AnalysisError("build_failed", "Invalid or non-portable operator asset sources") from None
             entries = {entry for _, entry, _ in snapshot}
             for metadata, entry, title in snapshot:
                 key = metadata["name"], metadata["version"]
@@ -117,14 +126,22 @@ def select(data: Path, standalone: dict, *, requested=None, building=False):
                 if key in selected:
                     previous, code = selected[key]
                     different = entry_text(source) != entry_text(code) if key in incomplete else source != code
-                    if different or canonical_json_bytes(metadata) != canonical_json_bytes(previous):
+                    if (different or canonical_json_bytes(metadata) != canonical_json_bytes(previous)
+                            or (freezing and projections.get(key, {}) != packaged[key[0]])):
                         ambiguous.add(key)
                         del selected[key]
                     continue
                 selected[key] = metadata, source
                 titles[key] = title
+                if freezing:
+                    projections[key] = packaged[key[0]]
     if building and incomplete and not ambiguous:
         key = min(incomplete)
         raise AnalysisError("build_failed",
                             f"{key[0]} {key[1]} has incomplete or ambiguous library source")
+    if freezing and not ambiguous and (requested is None or set(requested) <= selected.keys()):
+        try:
+            sources.update(library_files.combine_sources(selected, projections))
+        except AssetError:
+            raise AnalysisError("build_failed", "Conflicting operator asset sources") from None
     return selected, titles, ambiguous

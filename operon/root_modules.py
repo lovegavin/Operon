@@ -592,9 +592,15 @@ def _table_asset_plan(ctx, payload, *, names=None, capsule=None):
         access = _asset_access(ctx)
         workspace = Workspace(ctx["data"], {"username": access.username, "role": access.role,
                                             "created_at": access.created_at})
-        document = workspace.asset_plan({"username": access.username}, capsule=capsule, names=names,
-                                        version=payload.get("version"))
         detail = {}
+        creator = {"username": access.username}
+        if capsule is not None:
+            if names or payload.get("version") is not None:
+                raise AssetError("invalid_argument", "A frozen capsule selects its own implementations")
+            document, original = workspace.capsule_asset_plan(creator, capsule)
+            detail.update(frozen_asset_plan=original, local_edits=False)
+        else:
+            document = workspace.asset_plan(creator, names=names, version=payload.get("version"))
         if persist:
             current = _asset_access(ctx, create=True)
             if current.created_at != access.created_at:
@@ -605,6 +611,10 @@ def _table_asset_plan(ctx, payload, *, names=None, capsule=None):
             record = saved_match(ctx["data"], document["plan_id"])
             if not record or record[0] != path:
                 raise AssetError("asset_plan_changed", "Saved selection changed during extraction")
+            if capsule is not None:
+                from .assets.local_files import check_capsule_copy
+
+                detail["local_edits"] = check_capsule_copy(record[1], document)
             document = record[1]
             if document.get("created_by") != current.creator():
                 raise AssetError("permission_denied", "This selection belongs to another account")

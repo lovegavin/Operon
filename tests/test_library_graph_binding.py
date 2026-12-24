@@ -520,6 +520,8 @@ def test_unapproved_freeze_keeps_only_referenced_assets_and_cannot_enter_either_
     document = ws.asset_plan({"username": "reader"}, capsule=capsule)
     assert [a["id"] for a in document["source"]["files"]] == ["prices", "regions"]
     assert document["source"]["implementations"] == {"sample-sales.count": "1.2.0"}
+    assert document["entries"] == json.loads(json.loads(before)["files"]["asset-plan.json"])["entries"]
+    assert document["entries"][0]["sources"] == [{"kind": "https", "url": "https://example.invalid/prices.csv"}]
     assert set(document["operators"]) == {"sample-sales.count"}
     assert "source was imported" not in str(document)
     assert not (data / "assets/blobs").exists()

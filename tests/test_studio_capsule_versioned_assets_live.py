@@ -1,6 +1,8 @@
 """Studio inspection of frozen references per docs/protocol/asset-plan.md."""
 
+import hashlib
 import json
+import time
 
 import pytest
 
@@ -60,3 +62,227 @@ def test_studio_filters_each_implementation_with_its_own_assets(live_studio, tmp
     assert observed["seen"] == [{"name": COUNT, "version": document["source"]["implementations"][key],
                                  "references": document["operators"][key]} for key in (OLD, NEW)]
     record_property("studio_frozen_versions", json.dumps(observed))
+
+
+ORIGINAL_PLAN = r"""
+  await observe({probe:'start'});
+  const win = doc.defaultView, q = selector => doc.querySelector(selector);
+  const el = name => doc.getElementById('asset-' + name);
+  const link = el('original-download'), resolve = el('resolve-capsule'), picker = el('plan-capsule');
+  const choose = (input, value) => {
+    input.value = value;
+    input.dispatchEvent(new win.Event('change', {bubbles:true}));
+  };
+  const assets = async count => {
+    q('#nav a[href="#/assets"]').click();
+    await wait('assets', () => !q('#page-assets').hidden && el('saved-count').textContent &&
+      picker.options.length === count && picker.value && !resolve.disabled);
+  };
+  const extract = async () => {
+    check(!resolve.disabled, 'extract available');
+    resolve.click();
+    await wait('resolution', () => !resolve.disabled);
+  };
+  const clear = () => link.hidden && !link.hasAttribute('href');
+  const revoked = async url => fetch(url).then(() => false, () => true);
+"""
+
+
+DOWNLOAD_ORIGINAL = ORIGINAL_PLAN + r"""
+  await assets(1);
+  const capsule = picker.value;
+  await extract();
+  check(link.getClientRects().length && link.download === 'asset-plan.json' &&
+        el('copy-note').textContent.includes('本地副本') && el('plan-edit-summary').textContent.includes(capsule),
+        'copy and frozen original ' + el('status').textContent);
+  const id = q('.asset-plan-row').dataset.planId, first = link.href;
+  check(!q('[data-asset-resource-edit="0"]') && q('[data-asset-resource-edit="1"]'),
+        'do not replace a collection of sources with one link');
+  await observe({probe:'copy', capsule, id});
+  await extract();
+  check(!clear() && await revoked(first) && el('copy-note').textContent.includes('已保留'),
+        'preserve local path within mixed sources ' + el('status').textContent);
+  q('[data-asset-resource-edit="1"]').click();
+  check(el('rs-path').value === '现有/regions.csv', 'original local path');
+  el('rs-path').value = '本地/地区.csv';
+  q('[data-asset-resource-apply="1"]').click();
+  el('plan-save').click();
+  await wait('saved local copy', () => !el('plan-save').disabled);
+  check(!el('plan-edit-status').classList.contains('error'), el('plan-edit-status').textContent);
+  await extract();
+  check(el('editor-title').textContent.includes(id) && el('resources-list').textContent.includes('本地/地区.csv') &&
+        el('status').textContent.includes('保留') && !el('result').textContent &&
+        el('original').innerText.includes('副本') && link.textContent.includes('原件'), 'show edited copy');
+  choose(q('#lang'), 'en');
+  check(el('copy-note').textContent.includes('Local edits were kept') && link.innerText.includes('original') &&
+        el('status').textContent.includes('Kept local edits'), 'English copy notice');
+  const url = link.href;
+  link.click();
+  await observe({downloading:true, capsule, id});
+  q('#nav a[href="#/analysis"]').click();
+  await wait('leave assets', () => q('#page-assets').hidden);
+  check(clear() && await revoked(url), 'leaving assets clears original');
+  await observe({done:true});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [DOWNLOAD_ORIGINAL], indirect=True, ids=["download-original"])
+def test_download_frozen_plan_and_preserve_local_paths(live_studio, tmp_path, monkeypatch, record_property):
+    import sales_library
+    from operon.analysis import Workspace
+    from operon.assets import saved
+    from test_frozen_asset_plan import _sales
+
+    observations, resume, accounts, _ = live_studio
+    assert observations.get(timeout=40) == {"probe": "start"}
+    user, = accounts.list(only="alice")
+    ws = Workspace(tmp_path / "data", user)
+    original_entry = sales_library._entry
+
+    def with_alternate(name, url):
+        entry = original_entry(name, url)
+        if name == "prices":
+            entry["sources"].append({"kind": "local", "mode": "link", "path": "备用/prices.csv"})
+        return entry
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sales_library, "_entry", with_alternate)
+        path = _sales(tmp_path, ws)
+    before = path.read_bytes()
+    bundle = json.loads(before)
+    capsule = bundle["capsule_id"]
+    raw = bundle["files"]["asset-plan.json"].encode("utf-8")
+    assert "现有/regions.csv" in raw.decode()
+    resume.set()
+    first = observations.get(timeout=45)
+    assert first.get("probe") == "copy" and first.get("capsule") == capsule, first
+    copy, = plan.list_plans(ws.data)
+    assert copy["plan_id"] == first["id"] and copy["entries"] == json.loads(raw)["entries"]
+    mirror, local = copy["entries"][0]["sources"]
+    assert mirror["kind"] == "https" and local["mode"] == "hardlink"
+    local["path"] = "备用/本地价格.csv"
+    access = saved.PlanAccess(accounts, user, saved.local_identity(tmp_path, ws.data))
+    saved.save_plan(ws.data, copy, access)
+    resume.set()
+    download = observations.get(timeout=45)
+    assert download == {"downloading": True, "capsule": capsule, "id": first["id"]}, download
+    file = tmp_path / "Downloads/asset-plan.json"
+    deadline = time.monotonic() + 10
+    while not file.is_file() and time.monotonic() < deadline:
+        time.sleep(.05)
+    assert file.read_bytes() == raw
+    digest = hashlib.sha256(file.read_bytes()).hexdigest()
+    assert digest == bundle["manifest"]["asset-plan.json"] and path.read_bytes() == before
+    edited, = plan.list_plans(ws.data)
+    assert edited["plan_id"] == first["id"] and edited["entries"][0]["sources"] == [mirror, local]
+    assert edited["entries"][1]["sources"][0]["path"] == "本地/地区.csv"
+    resume.set()
+    assert (done := observations.get(timeout=30)) == {"done": True}, done
+    record_property("studio_original", json.dumps({**first, "download_sha256": digest, "bytes": len(raw),
+                    "copy_sha256": edited["content_sha256"], "sources": edited["entries"],
+                    "bundle_unchanged": True, "url_revoked": True}, ensure_ascii=False))
+
+
+LATE_ORIGINAL = ORIGINAL_PLAN + r"""
+  await save();
+  await click('build');
+  const other = field('capsule').value;
+  await assets(2);
+  const capsule = Array.from(picker.options, row => row.value).find(id => id !== other);
+  check(other && capsule, 'two real capsules');
+  choose(picker, capsule);
+  const send = win.fetch.bind(win);
+  let change, hold, released;
+  win.fetch = async (url, init) => {
+    const reply = await send(url, init);
+    if (url !== '/api/execute' || JSON.parse(init.body).command !== 'asset.resolve') return reply;
+    const payload = await reply.json();
+    if (change) await change(payload.result);
+    if (hold) {
+      hold = false;
+      await new Promise(resolve => { released = resolve; });
+    }
+    return new win.Response(JSON.stringify(payload));
+  };
+  const delay = async () => {
+    released = null;
+    hold = true;
+    resolve.click();
+    await wait('response held', () => released);
+    return async () => {
+      released();
+      await new Promise(done => win.requestAnimationFrame(() => win.requestAnimationFrame(done)));
+    };
+  };
+  const late = await delay();
+  choose(picker, other);
+  choose(picker, capsule);
+  await extract();
+  const current = link.href;
+  await late();
+  check(!clear() && current === link.href && !resolve.disabled, 'late response cannot replace current URL');
+  choose(picker, other);
+  check(clear() && await revoked(current), 'switch clears original');
+  choose(picker, capsule);
+  el('editor-close').click();
+  const rejected = [];
+  for (const [problem, alter] of Object.entries({
+    capsule: result => result.plan.capsule_id = other,
+    owner: result => result.plan.created_by.username = 'bob',
+    digest: result => result.frozen_asset_plan.sha256 = '0'.repeat(64),
+    plan: result => result.plan.entries[0].sha256 = '0'.repeat(64),
+    path: result => { result.local_edits = true; result.plan.entries[0].sources[0].path = '../other.csv'; },
+    edits: result => result.local_edits = true,
+    content: async result => {
+      const original = result.frozen_asset_plan, parsed = JSON.parse(original.content);
+      parsed.bytes_total++;
+      original.content = JSON.stringify(parsed);
+      const digest = await win.crypto.subtle.digest('SHA-256', new TextEncoder().encode(original.content));
+      original.sha256 = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2,'0')).join('');
+    }
+  })) {
+    change = alter;
+    await extract();
+    check(clear() && el('original').hidden && el('plan-editor').hidden && el('status').classList.contains('error') &&
+          el('status').textContent.includes('核对') && !el('result').textContent, 'reject ' + problem);
+    rejected.push(problem);
+  }
+  change = null;
+  Object.defineProperty(win.crypto, 'subtle', {value:undefined, configurable:true});
+  await extract();
+  check(clear() && !el('plan-editor').hidden && !el('plan-save').disabled &&
+        el('copy-note').textContent.includes('下载已停用'), 'no unchecked downloads');
+  delete win.crypto.subtle;
+  el('editor-close').click();
+  const previous = await delay();
+  await logout();
+  win.location.hash = '#/analysis';
+  await login('Alice');
+  await assets(2);
+  choose(picker, capsule);
+  await previous();
+  check(clear() && el('plan-editor').hidden && !el('status').textContent && !resolve.disabled,
+        'same account, different session');
+  await extract();
+  const active = link.href;
+  check(!clear(), 'new session can extract');
+  await logout();
+  check(clear() && !el('copy-note').textContent && await revoked(active), 'logout clears original');
+  await observe({capsule, other, rejected, relogin:true});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [LATE_ORIGINAL], indirect=True, ids=["late-original"])
+def test_reject_unverified_or_late_original(live_studio, tmp_path, record_property):
+    observations, resume, accounts, _ = live_studio
+    assert observations.get(timeout=40) == {"probe": "start"}
+    alice, = accounts.list(only="alice")
+    ws, capsule = _frozen_versions(tmp_path, alice)
+    resume.set()
+    observed = observations.get(timeout=60)
+    assert observed.get("capsule") == capsule and observed["other"] != capsule and observed["relogin"], observed
+    assert observed["rejected"] == ["capsule", "owner", "digest", "plan", "path", "edits", "content"]
+    assert not list((tmp_path / "Downloads").iterdir())
+    copy, = plan.list_plans(ws.data)
+    assert copy["capsule_id"] == capsule and copy["created_by"]["username"] == "alice"
+    record_property("studio_original_rejections", json.dumps(observed))

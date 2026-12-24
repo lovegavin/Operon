@@ -89,7 +89,8 @@ def test_review_missing_asset_then_seven_steps_and_exact_receipts(analysts, serv
     plan, = (tmp_path / "data/analysis").glob(f"*/capsules/{capsule}/plan.json")
     original = plan.read_bytes()
     files = json.loads(original)["files"]
-    assert len(files) == 11 and all(value in files.values() for value in INPUTS.values())
+    assert len(files) == 12 and all(value in files.values() for value in INPUTS.values())
+    assert json.loads(files["asset-plan.json"])["entries"][0]["id"] == required["id"]
     other = tmp_path / "data/workspaces/alice/keep-local.csv"
     other.parent.mkdir(exist_ok=True, parents=True)
     other.write_text("private-sibling-file", encoding="utf-8")
