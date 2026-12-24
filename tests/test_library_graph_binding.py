@@ -244,19 +244,56 @@ def test_identical_implementation_in_two_releases_does_not_require_package_pins(
     _review_only(ws, saved)
 
 
-def test_only_approved_table_packages_supply_the_table_asset_selection(ws, monkeypatch):
+def test_explicit_tables_selection_does_not_follow_a_workspace_package(ws, monkeypatch):
     approved = _install_table_packages(ws)
     _install(ws)
+    creator = {"username": ws.username}
+    selected = ws.asset_plan(creator, names=["table.m49_region"], version="1.0.0")
+    assert selected["source"]["files"] == approved["table.m49_region", "1.0.0"][0]["assets"]
     monkeypatch.setattr(analysis, "TABLES", ws.data.parent / "absent")
     report = analysis.discover(data=ws.data, name="table.m49_region", version="1.0.0")
     assert "unsupported_operators" not in report
     assert report["example"] and report["table_library"]["state"] == "absent"
-    creator = {"username": ws.username}
-    selected = ws.asset_plan(creator, names=["table.m49_region"], version="1.0.0")
-    assert selected["source"]["files"] == approved["table.m49_region", "1.0.0"][0]["assets"]
     assert [row["mount"] for row in ws.assets()["files"]] == ["m49-regions.csv"]
+    for version in (None, "1.0.0"):
+        with pytest.raises(analysis.AnalysisError) as error:
+            ws.asset_plan(creator, names=["table.m49_region"], version=version)
+        assert error.value.code == "operator_not_found"
     with pytest.raises(analysis.AnalysisError):
         ws.asset_plan(creator, names=["prices.count"], version="1.2.0")
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_stale_table_selection_never_republishes_a_workspace_source(ws, monkeypatch, damaged):
+    import shutil
+
+    from operon.assets import plan
+    from test_selected_library_assets import _resolve
+
+    root = ws.data.parent
+    Accounts(ws.data, root / "secrets").create("alice", "agent")
+    _install_table_packages(ws)
+    name = "table.m49_region"
+    standalone = root / "standalone"
+    shutil.copytree(TABLES, standalone)
+    monkeypatch.setattr(analysis, "TABLES", standalone)
+    choice = {"library": "tables", "operators": name, "version": "1.0.0"}
+    selected = _resolve(root, **choice)["plan"]
+    workspace = _resolve(root, library="table", operators=name, version="7.0.0")["plan"]
+    assert workspace["source"]["library_version"] == "7.0.0"
+    assert selected["plan_id"] != workspace["plan_id"]
+    before = {path: path.read_bytes() for path in plan._plan_files(ws.data)}
+    if damaged:
+        (standalone / name / "operator.py").write_bytes(b"# damaged")
+    else:
+        (standalone / name).rename(root / "removed")
+    for names in (name, "table.group," + name):
+        failed = _resolve(root, **{**choice, "operators": names})
+        assert failed["status"] == "failed"
+        assert failed["code"] == ("library_invalid" if damaged else "operator_not_found")
+    assert _resolve(root, library="table", operators=name, version="7.0.0")["plan"] == workspace
+    assert {path: path.read_bytes() for path in plan._plan_files(ws.data)} == before
+    assert [row["mount"] for row in ws.assets()["files"]] == ["m49-regions.csv"]
 
 
 @pytest.mark.parametrize("change", ["source", "metadata"])
@@ -266,6 +303,9 @@ def test_package_identity_alone_never_grants_table_approval(ws, monkeypatch, cha
     identity = {"name": "table.group", "version": "1.0.0"}
     conflict = analysis.discover(data=ws.data)
     assert conflict["ambiguous_operators"] == [identity] and conflict["example"] is None
+    with pytest.raises(analysis.AnalysisError) as error:
+        ws.asset_plan({"username": ws.username}, names=["table.group"], version="1.0.0")
+    assert error.value.code == "operator_ambiguous"
     with pytest.raises(analysis.AnalysisError) as error:
         ws.save(json.dumps(example["graph"]))
     assert error.value.code == "operator_ambiguous"

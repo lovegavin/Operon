@@ -408,6 +408,10 @@ def _graph_catalog(graph, *, data, building=False):
 def _table_assets(data, names=None, version=None):
     tables = _catalog()
     available, _, conflicts = _available(data, tables)
+    # Named selections are published as "tables" (docs/protocol/asset-plan.md).
+    # Keep workspace conflicts, but never borrow a different library's source.
+    if names is not None:
+        available = tables
     for name in tables.invalid if names is None else names:
         tables.check(name, available, _TABLE_VERSION)
     for key in sorted(conflicts):
