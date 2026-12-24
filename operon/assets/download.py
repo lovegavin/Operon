@@ -16,6 +16,7 @@ from typing import Any, Callable, Mapping
 
 from .errors import AssetError
 from .manifest import check_artifact_fields
+from .sources import declared_size
 
 CHUNK = 1024 * 1024
 MAX_REDIRECTS = 5
@@ -181,8 +182,7 @@ class Downloader:
         target = Path(destination)
         target.parent.mkdir(parents=True, exist_ok=True)
         part = target.with_name(target.name + ".part")
-        declared_size = entry.get("size")
-        expected = int(declared_size) if declared_size else None
+        expected = declared_size(entry)
         if expected is not None and expected > self.max_bytes:
             raise AssetError("asset_quota_exceeded", f"{entry.get('id')} exceeds the download cap")
 
@@ -224,8 +224,10 @@ class Downloader:
 
     def _fetch_with_resume(self, url: str, part: Path, expected: int | None,
                            *, resume: bool) -> None:
+        import httpx
+
         existing = part.stat().st_size if resume and part.exists() else 0
-        if expected is not None and existing == expected:
+        if existing and existing == expected:
             # A complete-but-unverified part is re-hashed by the caller.
             return
         if expected is not None and existing > expected:
@@ -266,7 +268,7 @@ class Downloader:
                     if too_large:
                         raise AssetError(
                             "asset_quota_exceeded",
-                            f"payload exceeds the declared size ({expected or self.max_bytes} bytes)",
+                            f"payload exceeds the declared size ({expected if expected is not None else self.max_bytes} bytes)",
                         )
                     handle.write(chunk)
             if expected is not None and written != expected:
@@ -274,6 +276,9 @@ class Downloader:
                     "asset_signature_invalid",
                     f"payload is {written} bytes but the manifest declares {expected}",
                 )
+        except httpx.HTTPError as error:
+            # Let the caller try the next approved mirror after a stream interruption.
+            raise AssetError("asset_unreachable", type(error).__name__) from error
         except OSError as error:
             raise _os_error(error) from error
         finally:

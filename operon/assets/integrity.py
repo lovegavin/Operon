@@ -9,18 +9,18 @@ from typing import Any, Mapping
 from .errors import AssetError
 from .materialize import _file_sha256, _measure_file, measure_tree
 from .plan import STATUS_MISMATCH, STATUS_MISSING, STATUS_READY, STATUS_STALE
-from .sources import entry_sources, file_groups
+from .sources import declared_size, entry_sources, file_groups
 from .store import AssetStore
 
 
 def _source_matches(entry, digest, size):
     if entry.get("sha256") and entry["sha256"] != digest:
         return False
-    if entry.get("size") and entry["size"] != size:
+    if declared_size(entry) not in (None, size):
         return False
     sources = entry_sources(entry)
     return not sources or any(
-        source.get("sha256") in (None, digest) and source.get("size") in (None, 0, size)
+        source.get("sha256") in (None, digest) and source.get("size") in (None, size)
         for source in sources
     )
 
@@ -29,7 +29,7 @@ def _declared(entry, digest, size):
     if entry.get("sha256") == digest:
         return True
     sources = entry_sources(entry)
-    return any(source.get("sha256") == digest and source.get("size") in (None, 0, size)
+    return any(source.get("sha256") == digest and source.get("size") in (None, size)
                for source in sources)
 
 
@@ -93,7 +93,7 @@ def _check_bytes(path, entry, record, observed, observe):
                     return STATUS_MISMATCH, "installed file differs from the plan"
                 members_pinned &= _declared(selection, member_hash, member_size)
             pinned = entry.get("sha256") == actual or members_pinned
-            if entry.get("size") and entry["size"] != size:
+            if declared_size(entry) not in (None, size):
                 return STATUS_MISMATCH, "file set size differs from the plan"
             if entry.get("sha256") and entry["sha256"] != actual:
                 return STATUS_MISMATCH, "installed file set differs from the plan"

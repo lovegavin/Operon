@@ -736,29 +736,6 @@ def show_operator(
     return {**row, "declaration": operator_declaration(operator)}
 
 
-def _library_asset_plan(root: str | Path, name: str, version: str) -> Path | None:
-    base = library_path(root, name, version)
-    preferred = base / "operon_library" / name / "asset-plan.json"
-    if preferred.is_file():
-        return preferred
-    for candidate in sorted(base.rglob("asset-plan.json")):
-        return candidate
-    return None
-
-
-def _library_from_entry(root: str | Path, entry: Path) -> tuple[str, str] | None:
-    """Recover ``(name, version)`` from ``<libraries>/<name>/<version>/...``."""
-    base = libraries_root(root).resolve()
-    try:
-        relative = entry.resolve().relative_to(base)
-    except ValueError:
-        return None
-    parts = relative.parts
-    if len(parts) < 2:
-        return None
-    return parts[0], parts[1]
-
-
 def _read_asset_plan(path: Path) -> dict:
     from ..assets.errors import AssetError
     from ..assets.plan import load_any_plan
@@ -777,10 +754,15 @@ def _find_deploy_plan(
     library: str | None,
     version: str | None,
     plan: str | None,
-) -> tuple[dict, str | None, str | None, Path]:
+) -> tuple[dict, str | None, str | None, Path | None]:
+    from ..assets.errors import AssetError
+    from ..assets.library_files import installed_selection
+
     if plan is not None:
+        if library is not None or version is not None:
+            raise LibraryError("invalid_argument", "Choose either a plan or an installed library", "plan")
         path = Path(plan)
-        return _read_asset_plan(path), library, version, path
+        return _read_asset_plan(path), None, None, path
     rows = list_libraries(root, name=library)
     if version is not None:
         rows = [row for row in rows if row.get("version") == version]
@@ -790,24 +772,21 @@ def _find_deploy_plan(
             f"library {library or '<only>'} {version or ''}".strip() + " is not installed",
             "library",
         )
-    if library is None and len(rows) > 1:
+    if library is None and len({row["name"] for row in rows}) > 1:
         raise LibraryError(
             "library_ambiguous",
             "several libraries are installed; pass --library",
             "library",
-            {"available": [row.get("name") for row in rows]},
+            {"available": sorted({row["name"] for row in rows})},
         )
     row = rows[-1]
     name = str(row.get("name"))
     selected = str(row.get("version"))
-    path = _library_asset_plan(root, name, selected)
-    if path is None:
-        raise LibraryError(
-            "asset_plan_missing",
-            f"library {name} {selected} carries no asset-plan.json",
-            "library",
-        )
-    return _read_asset_plan(path), name, selected, path
+    try:
+        document = installed_selection(root, name, selected, None, None)
+    except AssetError as error:
+        raise LibraryError(error.code, str(error), "library") from error
+    return document, name, selected, None
 
 
 REGISTRIES_SCHEMA = "asset-registries/1"
@@ -925,13 +904,14 @@ def fetch_library_assets(
             dry_run=dry_run,
             only=only,
             max_entries=max_entries,
+            installed_data=Path(root) if path is None else None,
             on_progress=on_progress,
         )
     except AssetError as error:
         raise LibraryError(error.code, str(error), "plan") from error
     except OSError as error:
         raise LibraryError("asset_fetch_failed", str(error), "dest") from error
-    result.update(library=name, library_version=selected, plan_path=str(path))
+    result.update(library=name, library_version=selected, plan_path=str(path) if path is not None else None)
     return result
 
 
@@ -954,16 +934,7 @@ def deploy_assets(
     on_progress=None,
     expected_plan=None,
 ) -> dict:
-    """Materialise one library's asset plan into the asset store.
-
-    The command is a thin, deterministic wrapper over
-    :func:`operon.assets.install.install_plan`: the plan is read from the
-    installed library payload (or ``--plan``), every source is handled by the
-    same install pipeline the resolver already trusts, and the ``skipped`` list
-    is preserved verbatim.  No network step happens for local sources, and
-    entries above ``max_bytes`` are reported as skipped instead of failing the
-    whole deployment.
-    """
+    """Supply declared files per docs/protocol/asset-library.md or install an explicit resource plan."""
     from ..assets.errors import AssetError
     from ..assets.install import install_plan
 
@@ -973,6 +944,8 @@ def deploy_assets(
     # Check the validated document that will actually be used, including
     # edits which retain a saved plan's id (docs/protocol/asset-plan.md).
     if expected_plan is not None:
+        if path is None:
+            raise LibraryError("asset_plan_changed", "Approval requires the exact saved plan", "plan")
         digest = document.get("content_sha256") or document["plan_id"]
         if (document["plan_id"] != expected_plan["plan_id"]
                 or digest != expected_plan["content_sha256"]):
@@ -980,15 +953,18 @@ def deploy_assets(
     store_root = Path(store) if store else Path(root) / "assets"
     selected_files = isinstance(document.get("source"), dict) and "files" in document["source"]
     if selected_files:
-        if (store is not None or fetched_dir is not None or mode not in ("link", "auto") or force):
+        if store is not None or mode not in ("link", "auto") or force:
             raise LibraryError("invalid_argument", "Use the root's shared library and hardlinks", "plan")
+        if fetched_dir is not None and path is not None:
+            raise LibraryError("invalid_argument", "Use --fetched-dir with an installed library", "plan")
     try:
         if selected_files:
             from ..assets.local_files import deploy_selection
 
             result = deploy_selection(Path(root), account, document, dry_run=dry_run,
                                       max_bytes=max_bytes, budget_bytes=budget_bytes,
-                                      approved=expected_plan is not None)
+                                      approved=expected_plan is not None, fetched_dir=fetched_dir)
+            result.update(store=str(store_root), store_kind="root_files")
         else:
             result = install_plan(
                 document,
@@ -1010,7 +986,7 @@ def deploy_assets(
     payload.update(
         library=name,
         library_version=selected,
-        plan_path=str(path),
+        plan_path=str(path) if path is not None else None,
     )
     payload["bytes_installed"] = sum(
         int(item.get("size") or 0) for item in payload.get("installed", [])
@@ -1048,7 +1024,7 @@ def verify_library_assets(
     import hashlib
 
     from ..assets.errors import AssetError
-    from ..assets.fetch import _download_layout, _file_target
+    from ..assets.fetch import _download_layout, _file_limits, _file_target, _size_matches
     from ..assets.sources import supply_files
 
     document, name, selected, path = _find_deploy_plan(
@@ -1056,6 +1032,7 @@ def verify_library_assets(
     )
     destination = Path(dest) if dest else Path(root) / "asset-files"
     entries = [item for item in document.get("entries") or [] if isinstance(item, dict)]
+    limits = _file_limits(document)
     counts = {"ok": 0, "missing": 0, "size_mismatch": 0, "digest_mismatch": 0, "no_source": 0}
     results: list[dict] = []
     digest_checked = 0
@@ -1088,9 +1065,10 @@ def verify_library_assets(
                 raise LibraryError(error.code, str(error), "plan") from error
             declared = int(item["size"]) if item.get("size") is not None else None
             digest = str(item.get("sha256") or "")
-            if declared is not None:
+            bounds = limits.get(entry["id"], {})
+            if declared is not None or bounds:
                 length_expected += 1
-                bytes_expected += declared
+                bytes_expected += declared or 0
             if digest:
                 digest_expected += 1
             row = {
@@ -1102,6 +1080,7 @@ def verify_library_assets(
                 "target": str(target),
                 "bytes": None,
                 "expected_bytes": declared,
+                **bounds,
                 "sha256": digest or None,
                 "observed_sha256": None,
             }
@@ -1114,9 +1093,9 @@ def verify_library_assets(
             bytes_seen += actual
             row["bytes"] = actual
             status = "ok"
-            if declared is not None:
+            if declared is not None or bounds:
                 length_checked += 1
-                if actual != declared:
+                if not _size_matches({**item, **bounds}, actual):
                     status = "size_mismatch"
             observed = ""
             if status == "ok" and digest and (digest_limit is None or digest_checked < digest_limit):
@@ -1137,7 +1116,7 @@ def verify_library_assets(
             results.append(row)
     return {
         "plan_id": document.get("asset_plan_id") or document.get("plan_id"),
-        "plan_path": str(path),
+        "plan_path": str(path) if path is not None else None,
         "library": name,
         "library_version": selected,
         "dest": str(destination),
@@ -1201,7 +1180,7 @@ def fetch_status(
         root, library=library, version=version, plan=plan
     )
     from ..assets.errors import AssetError
-    from ..assets.fetch import _intact, _load_state, _partial_bytes, _plan_files, _private_file
+    from ..assets.fetch import _file_limits, _intact, _load_state, _partial_bytes, _plan_files, _private_file
 
     destination = (Path(dest) if dest else Path(root) / "asset-files").resolve()
     state_path = destination / ".fetch-state.json"
@@ -1211,7 +1190,7 @@ def fetch_status(
         state = _load_state(destination, document)
         _private_file(destination / ".fetch-samples.jsonl")
         files = state.get("files", {})
-        items, link_files = _plan_files(document.get("entries") or [], destination)
+        items, link_files = _plan_files(document.get("entries") or [], destination, limits=_file_limits(document))
         expected = len(items)
         for item in items:
             declared += item.get("size") or 0
@@ -1257,7 +1236,7 @@ def fetch_status(
             "%Y-%m-%dT%H:%M:%SZ", time.gmtime(samples[-1]["t"]))
     return {
         "plan_id": document.get("asset_plan_id") or document.get("plan_id"),
-        "plan_path": str(path),
+        "plan_path": str(path) if path is not None else None,
         "library": name,
         "library_version": selected,
         "dest": str(destination),

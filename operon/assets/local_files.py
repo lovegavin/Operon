@@ -52,10 +52,16 @@ def link_plan(data: Path, actor: str, requirements: dict, sources: dict, *, caps
     expected = {item["selector"]["sha256"] for item in checked["requirements"]}
     if not isinstance(sources, dict) or sources.keys() != expected:
         raise AssetError("asset_plan_incomplete", "select one local file per required digest")
+    paths = {item["id"]: sources[item["selector"]["sha256"]] for item in checked["requirements"]}
+    return _link_requirements(data, actor, checked, paths, capsule_id=capsule_id, created_at=created_at)
+
+
+def _link_requirements(data, actor, checked, paths, *, capsule_id=None, created_at=None):
+    """Check each declared path, including distinct filenames with identical bytes."""
     try:
         workspace = resolver._workspace_root(data, actor, created_at=created_at)
         entries = [{"requirement_id": item["id"], "mount": item["mount"], "kind": item["kind"],
-                    "path": str(_source(workspace, sources[item["selector"]["sha256"]]))}
+                    "path": str(_source(workspace, paths[item["id"]]))}
                    for item in checked["requirements"]]
         raw = {"schema": resolver.SCHEMA_ID, "created_by": {"username": actor},
                "requirements_sha256": requirement_lib.sha256(checked), "entries": entries, "unresolved": []}
@@ -91,10 +97,10 @@ def _apply_links(data: Path, actor: str, requirements: dict, plan: dict, *, down
         checked = resolver.validate_resolved(plan)
         created_at = checked["created_by"].get("account_created_at")
         workspace = resolver._workspace_root(data, actor, created_at=created_at)
-        sources = {item["sha256"]: Path(item["path"]).relative_to(workspace).as_posix()
-                   for item in checked["entries"]}
-        expected = link_plan(data, actor, requirements, sources, capsule_id=checked.get("capsule_id"),
-                             created_at=created_at)
+        paths = {item["requirement_id"]: Path(item["path"]).relative_to(workspace).as_posix()
+                 for item in checked["entries"]}
+        expected = _link_requirements(data, actor, _checked(requirements), paths,
+                                      capsule_id=checked.get("capsule_id"), created_at=created_at)
         expected["created_at"] = checked["created_at"]
         if canonical_bytes(expected) != canonical_bytes(checked):
             raise AssetError("asset_plan_invalid", "local file plan differs from its requirements")
@@ -128,13 +134,15 @@ def selection(operators, creator, *, capsule=None, library=None, sources=None):
         source["name"] = library["name"] if library else "tables"
         if library:
             source["library_version"] = library["version"]
-    body = {"schema": "asset-plan/1", "source": source, "created_by": creator,
+    body = {"schema": "asset-plan/1", "source": source,
             "operators": {name: [_reference(item) for item in meta["assets"]]
                           for (name, _), (meta, _) in operators.items()},
             "entries": [_entry(item, item["mount"]) for item in files]}
+    if creator is not None:
+        body["created_by"] = creator
     for entry in body["entries"]:
         if sources and entry["id"] in sources:
-            entry["sources"] = sources[entry["id"]]
+            entry.update(sources[entry["id"]])
     if capsule is not None:
         body["capsule_id"] = capsule
     return finalize_plan(body)
@@ -212,7 +220,32 @@ def validate_selection(document):
         validate_path(path)
 
 
-def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_bytes, approved=False):
+def _fetched_paths(workspace, directory, entries):
+    from .fetch import _plan_files
+
+    try:
+        folder = Path(directory).absolute()
+        if folder.resolve() != folder or not folder.is_relative_to(workspace):
+            raise ValueError
+        downloads, _ = _plan_files(entries, folder)
+        if not downloads:
+            raise AssetError("invalid_argument", "This library only requires workspace links")
+        return {item["entry"]: Path(item["target"]).relative_to(workspace).as_posix() for item in downloads}
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise AssetError("asset_path_denied", "Choose a download directory in your own workspace") from exc
+
+
+def _planned_files(document):
+    """Check narrower packaged sizes without changing the operator declaration."""
+    for item, entry in zip(document["source"]["files"], document["entries"], strict=True):
+        if "size" in entry:
+            selector = {**item["selector"], "min_bytes": entry["size"], "max_bytes": entry["size"]}
+            item = {**item, "selector": selector}
+        yield item, entry
+
+
+def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_bytes, approved=False,
+                     fetched_dir=None):
     """Perform administrator-approved links under docs/protocol/asset-library.md."""
     from contextlib import nullcontext
     from tempfile import TemporaryDirectory
@@ -220,7 +253,8 @@ def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_byte
     from ..authorization import is_admin
     from . import library_files
 
-    if not account or not is_admin(account) or account.get("status") != "active" or account.get("locked"):
+    if (not is_admin(account) or account.get("status") != "active" or account.get("locked")
+            or not account.get("username") or not account.get("created_at")):
         raise AssetError("permission_denied", "An active local administrator must supply shared files")
     if any(limit is not None and (type(limit) is not int or limit < 0) for limit in (max_bytes, budget_bytes)):
         raise AssetError("invalid_argument", "File limits must be non-negative byte counts")
@@ -229,8 +263,10 @@ def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_byte
     actor = account["username"]
     if document["source"].get("library_version"):
         library_files.check_provenance(data, document)
+    workspace = resolver._workspace_root(data, actor, created_at=account["created_at"])
+    fetched = {} if fetched_dir is None else _fetched_paths(workspace, fetched_dir, document["entries"])
     needed, paths, skipped, remote = [], {}, [], []
-    for item, entry in zip(document["source"]["files"], document["entries"], strict=True):
+    for item, entry in _planned_files(document):
         selector = item["selector"]
         digest = selector["sha256"]
         try:
@@ -239,23 +275,24 @@ def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_byte
             if exc.code != "asset_not_found":
                 raise AssetError(exc.code, exc.message) from exc
             path = next((s["path"] for s in entry["sources"] if s["kind"] == "local"), None)
-            if any(s["kind"] == "https" for s in entry["sources"]):
-                workspace = resolver._workspace_root(data, actor, created_at=account["created_at"])
-                if not path or not _source(workspace, path).is_file():
-                    remote.append((item, entry))
-                    continue
-            if paths.setdefault(digest, path) != path:
-                raise AssetError("asset_plan_invalid", "Choose one source for each digest")
+            if item["id"] in fetched:
+                path = fetched[item["id"]]
+            elif (any(s["kind"] == "https" for s in entry["sources"])
+                  and (not path or not _source(workspace, path).is_file())):
+                remote.append((item, entry))
+                continue
+            paths[item["id"]] = path
             needed.append(item)
         else:
             skipped.append({"id": item["id"], "mode": "existing", "sha256": digest, "size": size})
-    if remote and not (approved or dry_run):
-        raise AssetError("permission_denied", "Confirm this exact deployment before downloading")
-    request = {**requirement_lib.empty(), "requirements": needed}
-    checked = link_plan(data, actor, request, paths, capsule_id=document.get("capsule_id"),
-                        created_at=account["created_at"])
+    request = _checked({**requirement_lib.empty(), "requirements": needed})
+    checked = _link_requirements(data, actor, request, paths, capsule_id=document.get("capsule_id"),
+                                 created_at=account["created_at"])
     local = {row["sha256"]: row for row in checked["entries"]}
     transfers = {entry["sha256"] for _, entry in remote} - local.keys()
+    if transfers and not (approved or dry_run):
+        raise AssetError("permission_denied", "Save the selected files with asset resolve --save and "
+                         "approve that exact plan before downloading")
     directory = TemporaryDirectory(prefix=".acquire-", dir=data) if transfers and not dry_run else nullcontext()
     result = {"plan_id": document["plan_id"], "network_downloads": len(transfers),
               "mode": "hardlink", "dry_run": dry_run, "installed": [], "skipped": skipped}
@@ -290,7 +327,7 @@ def verify_selection(store, document, *, measure=False):
     from .plan import STATUS_MISMATCH, STATUS_MISSING, STATUS_READY, STATUS_STALE
 
     checks = []
-    for item in document["source"]["files"]:
+    for item, _ in _planned_files(document):
         check = {"id": item["id"], "state": STATUS_READY}
         try:
             if store.name != resolver.ASSET_DIR:

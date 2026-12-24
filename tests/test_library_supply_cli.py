@@ -1,5 +1,6 @@
 """Public CLI observations for docs/protocol/{asset-plan,asset-library}.md."""
 
+import io
 import json
 import os
 import subprocess
@@ -8,11 +9,12 @@ import sys
 import pytest
 
 from operon.accounts import Accounts
+from operon.assets import blob_store
 from operon.assets.plan import prepare_store_plan
 from test_asset_install_cli import local_mirror
 from test_library_acquisition import _entry, _save
 from test_mixed_library_supply import _fixture, _link
-from test_selected_library_assets import NAME, _install
+from test_selected_library_assets import FILES, NAME, VERSION, _install, _requirement, _resolve
 
 
 @pytest.fixture
@@ -74,6 +76,7 @@ def test_download_directory_is_separate_from_installation(tmp_path, cli, local_m
     assert not store.exists()
     installed = run("deploy-assets", *deploy)
     assert "3 installed now" in installed and str(store) in installed and str(target) in installed
+    assert "Asset store" in installed and "Root file library" not in installed
     assert prepare_store_plan(doc, store)["status"] == "plan_ready"
     again = run("deploy-assets", *deploy)
     assert "0 installed now" in again and "3 already installed" in again and "0 skipped" in again
@@ -163,9 +166,18 @@ def test_downloads_and_duplicate_bytes_are_counted_separately(tmp_path, cli, loc
     assert "local link" not in result and calls == ["/rows"]
 
 
+def _workspace_with_local_file(root, username="curator"):
+    workspace = Accounts.workspace_directory(root / "data", username)
+    source = workspace / "现有/regions.csv"
+    source.parent.mkdir(exist_ok=True, parents=True)
+    source.write_bytes(FILES["regions"])
+    return workspace
+
+
 def test_library_version_and_help_match_actual_options(cli, local_mirror):
     root, run = cli
     url, _, calls = local_mirror
+    _workspace_with_local_file(root)
     for version in ("1.9.0", "1.10.0"):
         _install(root, url, version=version, separate=False, union=True)
     for version in ("1.9.0", "1.10.0"):
@@ -179,7 +191,9 @@ def test_library_version_and_help_match_actual_options(cli, local_mirror):
     assert not calls
     help_text = " ".join(run("--help").split())
     assert "download directory" in help_text and "local links" in help_text
-    assert "--fetched-dir" in run("deploy-assets", "--help")
+    for verb in ("fetch-assets", "deploy-assets"):
+        detail = " ".join(run(verb, "--help").split())
+        assert "--fetched-dir" in detail and "your workspace" in detail
 
 
 def test_budget_skips_are_not_existing_assets(tmp_path, cli):
@@ -191,3 +205,94 @@ def test_budget_skips_are_not_existing_assets(tmp_path, cli):
     result = run("deploy-assets", "--plan", path, "--budget-bytes", "0")
     assert "0 installed now" in result and "0 already installed" in result and "1 skipped" in result
     assert "asset_over_budget" in result and "totals" in result
+
+
+@pytest.mark.parametrize("role", ["owner", "admin"])
+def test_remote_library_deployment_stays_unavailable(tmp_path, local_mirror, role):
+    url, _, calls = local_mirror
+    root = tmp_path / "remote root"
+    data = root / "data"
+    accounts = Accounts(data, root / "secrets")
+    created = accounts.create("supplier", role)
+    session = accounts.login_remote("supplier", created["password"])["session_token"]
+    _install(root, url, separate=False, union=True)
+    workspace = _workspace_with_local_file(root, "supplier")
+    dest = workspace / "下载"
+    for name in ("prices", "totals"):
+        (dest / name).mkdir(parents=True)
+        (dest / name / f"{name}.csv").write_bytes(FILES[name])
+
+    def snapshot():
+        return {path: path.read_bytes() for path in workspace.rglob("*") if path.is_file()}
+
+    before = snapshot()
+    request = {"method": "library.deploy_assets", "params": {
+        "remote_session": session, "library": NAME, "version": VERSION, "mode": "link", "fetched_dir": str(dest)}}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERON_")}
+    proc = subprocess.run([sys.executable, "-B", "-m", "operon.entry", "--root", str(root), "__remote-exec"],
+                          env=env, input=json.dumps(request).encode(), capture_output=True, timeout=20, check=True)
+    answer = json.loads(proc.stdout)
+    assert not answer["ok"] and answer["error"]["code"] == "remote_method_forbidden"
+    assert accounts.verify_remote_session(session)["sub"] == "supplier"
+    assert snapshot() == before and not (data / "assets").exists() and not calls
+
+
+def test_whole_library_downloads_are_rechecked_and_supplied(cli, local_mirror, record_property):
+    root, run = cli
+    url, content, calls = local_mirror
+    content.update({f"/{name}.csv": raw for name, raw in FILES.items()})
+    _install(root, url, separate=False, union=True)
+    dest = _workspace_with_local_file(root) / "下载 文件"
+    args = ["--library", NAME, "--version", VERSION]
+    preview = run("deploy-assets", *args, "--dry-run")
+    assert "Root file library" in preview and "2 downloads" in preview
+    assert f"asset resolve --library {NAME} --version {VERSION} --operators" in preview and "Studio" in preview
+    assert "permission_denied" in run("deploy-assets", *args, code=4)
+    assert not calls and not (root / "data/assets/store.json").exists()
+    fetch = [*args, "--dest", dest]
+    assert "2 downloaded" in run("fetch-assets", *fetch)
+    assert "2/2 recorded files intact" in run("fetch-status", *fetch)
+    assert "2/2 SHA-256 matches" in run("verify-assets", *fetch)
+    assert sorted(calls) == ["/prices.csv", "/totals.csv"]
+    calls.clear()
+    deploy = [*args, "--fetched-dir", dest, "--mode", "link"]
+    dry = run("deploy-assets", *deploy, "--dry-run")
+    assert "3 entries selected" in dry and "0 downloads" in dry
+    assert "asset_path_denied" in run("deploy-assets", *args, "--fetched-dir", root, code=4)
+    local = dest / "prices/prices.csv"
+    local.write_bytes(b"!" * len(FILES["prices"]))
+    assert "asset_mismatch" in run("deploy-assets", *deploy, code=4)
+    assert not (root / "data/assets/store.json").exists() and not calls
+    local.write_bytes(FILES["prices"])
+    first = run("deploy-assets", *deploy)
+    assert "3 installed now" in first and str(dest) in first and "Root file library" in first
+    assert "3 already installed" in run("deploy-assets", *deploy)
+    reuse = run("deploy-assets", *args, "--dry-run")
+    assert "3 entries selected" in reuse and "3 already installed" in reuse and "0 downloads" in reuse
+    assert "Studio" not in reuse
+    replay = run("deploy-assets", *args, "--budget-bytes", "0", machine=True)
+    assert replay["store_kind"] == "root_files" and replay["network_downloads"] == 0
+    assert not replay["installed"] and len(replay["skipped"]) == len(FILES)
+    for name, expected in FILES.items():
+        actual = io.BytesIO()
+        blob_store.supply(root / "data", _requirement(name)["selector"], actual)
+        assert actual.getvalue() == expected
+    assert not calls
+    record_property("root_supply", json.dumps({"installed": len(FILES), "verified": len(FILES),
+                                               "reused": len(replay["skipped"]), "extra_requests": len(calls)}))
+
+
+def test_saved_selection_preview_identifies_the_root_file_library(cli, local_mirror):
+    root, run = cli
+    url, _, calls = local_mirror
+    _install(root, url, separate=False, union=True)
+    _workspace_with_local_file(root)
+    Accounts(root / "data", root / "secrets").create("alice", "agent")
+    selected = _resolve(root, operators="count")
+    source = ["--plan", selected["plan_path"]]
+    preview = run("deploy-assets", *source, "--dry-run")
+    assert selected["plan_path"] in preview and "Root file library" in preview and "1 download planned" in preview
+    assert "Studio" in preview and "asset resolve" not in preview
+    assert "permission_denied" in run("fetch-assets", *source, code=4)
+    assert "permission_denied" in run("deploy-assets", *source, code=4)
+    assert not calls and not (root / "data/assets/store.json").exists()

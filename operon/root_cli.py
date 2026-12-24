@@ -1056,7 +1056,10 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     library_installer_deploy = library_installer_sub.add_parser(
         "deploy-assets", help="materialise one library's asset plan (admin ticket)"
     )
-    library_installer_deploy.add_argument("--library", default=None)
+    library_installer_deploy.add_argument(
+        "--library", default=None,
+        help="deploy the installed library's files into this root using verified local hardlinks",
+    )
     library_installer_deploy.add_argument("--version", default=None)
     library_installer_deploy.add_argument("--plan", default=None)
     library_installer_deploy.add_argument("--store", default=None)
@@ -1067,7 +1070,8 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     library_installer_deploy.add_argument("--budget-bytes", dest="budget_bytes", type=int, default=None)
     library_installer_deploy.add_argument(
         "--fetched-dir", dest="fetched_dir", default=None,
-        help="recheck and use files from this download directory alongside local sources",
+        help="recheck downloaded files alongside local sources. For --library, use a download directory "
+             "in your workspace. Saved file selections use their own sources",
     )
     library_installer_deploy.add_argument("--force", action="store_true")
     library_installer_deploy.add_argument("--dry-run", dest="dry_run", action="store_true")
@@ -1080,7 +1084,10 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     library_installer_fetch.add_argument("--library", default=None)
     library_installer_fetch.add_argument("--version", default=None)
     library_installer_fetch.add_argument("--plan", default=None)
-    library_installer_fetch.add_argument("--dest", default=None)
+    library_installer_fetch.add_argument(
+        "--dest", default=None,
+        help="download directory. To deploy with --library and --fetched-dir, choose a directory in your workspace",
+    )
     library_installer_fetch.add_argument("--concurrency", type=int, default=8)
     library_installer_fetch.add_argument("--no-resume", dest="resume", action="store_false")
     library_installer_fetch.set_defaults(resume=True)
@@ -3033,7 +3040,8 @@ class RootApp:
             if args.fetched_dir:
                 lines.append(f"Download directory {args.fetched_dir}")
             if result.get("store"):
-                lines.append(f"Asset store {result['store']}")
+                label = "Root file library" if result.get("store_kind") == "root_files" else "Asset store"
+                lines.append(f"{label} {result['store']}")
         lines.append(summary)
         return "\n".join(lines)
 
@@ -3225,14 +3233,25 @@ class RootApp:
             ]
         skipped = [row for row in result["skipped"] if row.get("mode") != "existing"]
         existing = len(result["skipped"]) - len(skipped)
+        root_preview = result.get("dry_run") and result.get("store_kind") == "root_files"
         if result.get("dry_run"):
-            selected = len(result.get("entries", []))
+            selected = len(result.get("entries", [])) + (existing if root_preview else 0)
             summary = f"Dry run. {selected} {'entry' if selected == 1 else 'entries'} selected"
             if existing:
                 summary += f", {existing} already installed"
         else:
             summary = f"{len(result['installed'])} installed now, {existing} already installed"
         summary += f", {len(skipped)} skipped."
+        if root_preview:
+            downloads = result["network_downloads"]
+            summary += f" {downloads} download{'s' if downloads != 1 else ''} planned."
+            if downloads:
+                if not args.plan:
+                    summary += (
+                        f"\nSave the selection with asset resolve --library {result['library']} "
+                        f"--version {result['library_version']} --operators IDS --save."
+                    )
+                summary += "\nTo download during deployment, confirm the saved plan in Studio."
         if result.get("unverified"):
             summary += " Some sources lack a declared SHA-256."
         for row in skipped[:5]:

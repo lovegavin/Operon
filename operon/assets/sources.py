@@ -9,6 +9,14 @@ from .errors import AssetError
 from .plan import source_kind
 
 
+def declared_size(entry: Mapping[str, Any]) -> int | None:
+    """Old unresolved operator entries used the pair {sha256: null, size: 0}."""
+    size = entry.get("size")
+    if size == 0 and "sha256" in entry and entry["sha256"] is None:
+        return None
+    return size
+
+
 def entry_sources(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     sources = list(entry.get("sources") or ())
     for item in entry.get("urls") or ():
@@ -61,10 +69,12 @@ def supply_files(entry, *, layout=None):
                 if field == "sha256":
                     raise AssetError("asset_plan_conflict", "Mirrors disagree on the file digest")
                 item["mirror_size_mismatch"] = True
-            declared = entry.get(field) if len(groups) == 1 else None
-            if declared and values and declared != values[0]:
+            declared = declared_size(entry) if field == "size" else entry.get(field)
+            if len(groups) > 1:
+                declared = None
+            if declared is not None and values and declared != values[0]:
                 raise AssetError("asset_plan_conflict", f"Source {field} differs from entry")
-            item[field] = values[0] if values else declared or None
+            item[field] = values[0] if values else declared
         urls = list(dict.fromkeys(s["url"] for s in sources
                                   if source_kind(s) != "local" and s.get("url")))
         if urls:

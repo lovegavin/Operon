@@ -112,6 +112,17 @@ def _file_target(destination: Path, item: dict[str, Any]) -> Path:
     return target
 
 
+def _file_limits(plan):
+    return {item["id"]: {key: value for key, value in item["selector"].items()
+                          if key in ("min_bytes", "max_bytes")}
+            for item in (plan.get("source") or {}).get("files", [])}
+
+
+def _size_matches(item, observed):
+    return (item.get("size") in (None, observed)
+            and item.get("min_bytes", 0) <= observed <= item.get("max_bytes", observed))
+
+
 def _download_one(item: dict[str, Any], part: Path, *, client: httpx.Client,
                   on_progress: Callable[[dict[str, Any]], None] | None,
                   live: dict[str, int]) -> None:
@@ -142,12 +153,13 @@ def _download_one(item: dict[str, Any], part: Path, *, client: httpx.Client,
                     declared = int(total)
                 else:
                     raise AssetError("asset_range_invalid", "Unexpected partial response")
-                if length.isdigit() and declared not in (None, have + int(length)):
+                if length.isdigit() and (declared not in (None, have + int(length))
+                                         or not _size_matches(item, have + int(length))):
                     raise AssetError("asset_size_mismatch", "Unexpected payload length")
                 with part.open("ab" if have else "wb") as stream:
                     for piece in response.iter_bytes(CHUNK):
                         have += len(piece)
-                        if declared is not None and have > declared:
+                        if (declared is not None and have > declared) or have > item.get("max_bytes", have):
                             raise AssetError("asset_size_mismatch", "Payload exceeds declared length")
                         stream.write(piece)
                         live["bytes"] += len(piece)
@@ -511,10 +523,15 @@ def _download_chunk(item: dict[str, Any], target: Path, index: int, start: int, 
         raise errors[0]
 
 
-def _assemble(item: dict[str, Any], part: Path) -> dict[str, Any]:
+def _assemble(item: dict[str, Any], part: Path, members=()) -> dict[str, Any]:
     """Check the completed staged file before replacing any existing target."""
     got = part.stat().st_size
-    if item.get("size") not in (None, got):
+    if members:
+        eligible = next((member for member in members if _size_matches(member, got)), None)
+        if eligible is None:
+            raise AssetError("asset_size_mismatch", f"{item['path']}: unexpected length")
+        item = {**eligible, "url": item["url"]}
+    elif not _size_matches(item, got):
         raise AssetError("asset_size_mismatch", f"{item['path']}: unexpected length")
     digest = _file_sha256(part)
     if item.get("sha256") and item["sha256"] != digest:
@@ -636,7 +653,7 @@ def _load_state(dest: Path, plan: dict) -> dict:
     return state
 
 
-def _plan_files(entries: list[dict], dest: Path, *, layout=None) -> tuple[list[dict], int]:
+def _plan_files(entries: list[dict], dest: Path, *, layout=None, limits=None) -> tuple[list[dict], int]:
     if layout is None:
         layout = _download_layout(entries)
     items = []
@@ -655,7 +672,7 @@ def _plan_files(entries: list[dict], dest: Path, *, layout=None) -> tuple[list[d
             targets.add(key)
             if item.get("mirror_size_mismatch"):
                 raise AssetError("asset_plan_conflict", "Mirrors disagree on the file length")
-            items.append({**item, "target": target.as_posix()})
+            items.append({**item, **(limits or {}).get(entry["id"], {}), "target": target.as_posix()})
     return items, link_files
 
 
@@ -675,7 +692,7 @@ def _intact(item: dict, record: dict) -> bool:
     try:
         if not target.is_file() or target.stat().st_size != record.get("bytes"):
             return False
-        if item.get("size") not in (None, record["bytes"]):
+        if not _size_matches(item, record["bytes"]):
             return False
         digest = record.get("sha256")
         return bool(digest and item.get("sha256") in (None, digest) and _file_sha256(target) == digest)
@@ -711,7 +728,8 @@ def _partial_bytes(item: dict) -> int:
             part = _stage(selected, count)
             if part.is_file():
                 progress = max(progress, ledger_covered(part, total))
-    return min(progress, total) if total else progress
+    limit = total if item.get("size") is not None else item.get("max_bytes", progress)
+    return min(progress, limit)
 
 
 def _chunked(item: dict, part: Path, count: int, workers: int, client: httpx.Client,
@@ -787,7 +805,14 @@ def _pooled_sources(group: list[dict]) -> dict:
         for index, url in enumerate((item["url"], *item.get("mirrors", ()))):
             origins.setdefault(url, {"entry": item["entry"], "platform": item["platform"],
                                      "version": item["version"], "path": item["path"], "source": index})
-    return {**group[0], "mirrors": list(origins)[1:], "origins": list(origins.values())}
+    pooled = {**group[0], "mirrors": list(origins)[1:], "origins": list(origins.values())}
+    # A single verified digest may satisfy only some of the selected file lengths.
+    pooled["min_bytes"] = min(member.get("min_bytes", 0) for member in group)
+    if all("max_bytes" in member for member in group):
+        pooled["max_bytes"] = max(member["max_bytes"] for member in group)
+    else:
+        pooled.pop("max_bytes", None)
+    return pooled
 
 
 def _discard_finished_parts(item: dict, count: int, on_progress) -> None:
@@ -804,7 +829,7 @@ def _discard_finished_parts(item: dict, count: int, on_progress) -> None:
                     on_progress({"event": "cleanup_failed", "entry": item["entry"], "path": item["path"]})
 
 
-def _transfer(item: dict, client: httpx.Client, *, sparse: bool, workers: int, resume: bool,
+def _transfer(item: dict, client: httpx.Client, *, members, sparse: bool, workers: int, resume: bool,
               live: dict, on_progress, skipped: list[str], attempts: list[dict]) -> dict:
     size = int(item.get("size") or 0)
     minimum = max(4, int(os.environ.get("OPERON_FETCH_CHUNK_MIN", CHUNK_MIN)))
@@ -826,11 +851,21 @@ def _transfer(item: dict, client: httpx.Client, *, sparse: bool, workers: int, r
                 part.unlink(missing_ok=True)
                 ledger.unlink(missing_ok=True)
             try:
+                resuming = resume and part.is_file() and part.stat().st_size > 0
                 if chunks > 1:
                     _chunked(selected, part, chunks, workers, client, live, on_progress)
                 else:
                     _download_one(selected, part, client=client, live=live, on_progress=on_progress)
-                result = _assemble(selected, part)
+                try:
+                    result = _assemble(selected, part, members)
+                except AssetError as exc:
+                    if not resuming or exc.code != "asset_signature_invalid":
+                        raise
+                    # A saved prefix can be corrupt even when the server resumes at the right offset.
+                    part.unlink(missing_ok=True)
+                    ledger.unlink(missing_ok=True)
+                    _download_one(selected, part, client=client, live=live, on_progress=on_progress)
+                    result = _assemble(selected, part, members)
                 row["status"] = "downloaded"
                 _discard_finished_parts(item, count, on_progress)
                 return result
@@ -851,10 +886,20 @@ def _transfer(item: dict, client: httpx.Client, *, sparse: bool, workers: int, r
 def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
                  resume: bool = True, dry_run: bool = False,
                  only: Iterable[str] | None = None, max_entries: int | None = None,
+                 installed_data: Path | None = None,
                  on_progress: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
     check_artifact_fields(plan)
-    if not dry_run and (plan.get("source") or {}).get("files") and plan["source"].get("library_version"):
-        raise AssetError("permission_denied", "Deploy selected files with administrator approval")
+    source = plan.get("source") or {}
+    if not dry_run and "files" in source and source.get("library_version"):
+        if installed_data is None:
+            raise AssetError("permission_denied", "Deploy selected files with administrator approval")
+        from .library_files import installed_selection
+
+        # Only the current installed library can supply a complete, unsaved download list.
+        current = installed_selection(installed_data, source["name"], source["library_version"], None, None)
+        if current != {**plan, "created_at": current["created_at"]}:
+            raise AssetError("asset_plan_changed", "The installed library changed before download")
+        plan = current
     dest = Path(dest).resolve()
     entries = list(plan.get("entries") or [])
     wanted = set(only or ())
@@ -866,7 +911,8 @@ def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
             raise AssetError("asset_plan_invalid", "Expected a positive entry count")
         selected = selected[:max_entries]
     layout = _download_layout(entries)
-    items, link_files = _plan_files(selected, dest, layout=layout)
+    limits = _file_limits(plan)
+    items, link_files = _plan_files(selected, dest, layout=layout, limits=limits)
     if not items:
         raise AssetError("asset_plan_empty", "No downloadable files selected")
     lock = dest / ".fetch-lock"
@@ -900,6 +946,7 @@ def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
                 if entry in selected:
                     continue
                 for other in _entry_files(entry, layout=layout):
+                    other.update(limits.get(entry["id"], {}))
                     key = _payload_key(other)
                     if key not in pending or key in available:
                         continue
@@ -921,11 +968,12 @@ def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
         if dry_run:
             return result
         _run_transfers(items, pending, available, queue, dest, state, result,
-                       max(1, concurrency), resume, notify)
+                       max(1, concurrency), resume, notify, follow_redirects=installed_data is None)
         return result
 
 
-def _run_transfers(items, pending, available, queue, dest, state, result, concurrency, resume, on_progress):
+def _run_transfers(items, pending, available, queue, dest, state, result, concurrency, resume, on_progress,
+                   *, follow_redirects):
     path = dest / ".fetch-state.json"
     records = state["files"]
     result["state_file"] = str(path)
@@ -983,7 +1031,7 @@ def _run_transfers(items, pending, available, queue, dest, state, result, concur
         live = {"bytes": partial}
         state_for_samples = {"_state_path": str(path), "transfer": state["transfer"], "files": dict(records)}
         sampler = threading.Thread(target=_sampler, args=(state_for_samples, stop, live), daemon=True)
-        with httpx.Client(verify=verify, timeout=timeout, trust_env=False, follow_redirects=True,
+        with httpx.Client(verify=verify, timeout=timeout, trust_env=False, follow_redirects=follow_redirects,
                           headers={"Accept-Encoding": "identity"}, event_hooks={"request": [guard]}) as client:
             _record_sample(state_for_samples, live)
             sampler.start()
@@ -992,7 +1040,8 @@ def _run_transfers(items, pending, available, queue, dest, state, result, concur
                     futures = {}
                     for item in sorted(queue, key=lambda row: row.get("size") or 0):
                         attempts = []
-                        task = pool.submit(_transfer, item, client, sparse=sparse,
+                        task = pool.submit(_transfer, item, client, members=pending[_payload_key(item)],
+                                           sparse=sparse,
                                            workers=max(1, concurrency // workers), resume=resume, live=live,
                                            on_progress=on_progress, skipped=skipped, attempts=attempts)
                         futures[task] = (item, attempts)
@@ -1006,9 +1055,10 @@ def _run_transfers(items, pending, available, queue, dest, state, result, concur
                                 failure(member, error, attempts if member is group[0] else [])
                         else:
                             record["attempts"] = attempts
-                            records[item["target"]] = record
+                            records[record["target"]] = record
                             result["fetched"] += 1
-                            publish_aliases(record, group[1:])
+                            publish_aliases(record, [m for m in group if m["target"] != record["target"]])
+                            records[item["target"]]["attempts"] = attempts
                             if on_progress:
                                 on_progress({"event": "done", **record, "fetched": result["fetched"],
                                              "total": len(queue)})

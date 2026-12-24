@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from operon.accounts import Accounts
+from operon.assets import blob_store
 from operon.libraries.installer import (
     deploy_assets,
     fetch_library_assets,
@@ -516,42 +518,80 @@ def test_show_operator_of_missing_library(tmp_path: Path) -> None:
     assert caught.value.field == "library"
 
 
-def test_deploy_assets_materialises_a_library_plan(tmp_path: Path) -> None:
-    source = _make_source(tmp_path / "src-with-assets")
-    weights = tmp_path / "weights.bin"
-    weights.write_bytes(b"abc")
-    plan = finalize_plan(
-        {
-            "schema": "asset-plan/1",
-            "source": {"type": "library", "name": NAME},
-            "platform": "any",
-            "operators": {f"{NAME}.count": []},
-            "entries": [
-                {
-                    "id": "weights",
-                    "version": "1",
-                    "kind": "resource",
-                    "platform": "any",
-                    "unpack": "none",
-                    "size": 3,
-                    "sources": [{"type": "local", "path": str(weights)}],
-                }
-            ],
-        },
-        created_at="2026-12-12T00:00:00Z",
-    )
-    (source / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+def _install_file_library(tmp_path: Path, files: dict[str, tuple[str, bytes]]) -> Path:
+    """Pair every location with the operator's declaration per docs/protocol/operator-library.md."""
+    manifest = _manifest()
+    operator = manifest["operators"][0]
+    entries = []
+    for name, (location, payload) in files.items():
+        digest = hashlib.sha256(payload).hexdigest()
+        selector = {"sha256": digest, "min_bytes": len(payload), "max_bytes": len(payload)}
+        operator["assets"].append({"id": name, "kind": "file", "required": True,
+                                   "mount": location.rsplit("/", 1)[-1], "selector": selector})
+        operator["environment"].append(name)
+        source = ({"kind": "https", "url": location} if location.startswith("https://")
+                  else {"kind": "local", "path": location, "mode": "link"})
+        entries.append({"id": name, "version": "1", "kind": "resource", "platform": "any",
+                        "unpack": "none", "size": len(payload), "sha256": digest, "sources": [source]})
+    folder = _write_source(tmp_path / "source", manifest)
+    plan = finalize_plan({
+        "schema": "asset-plan/1",
+        "source": {"type": "library", "name": NAME, "library_version": VERSION},
+        "operators": {operator["name"]: [name + "@any@1" for name in files]},
+        "entries": entries,
+    })
+    (folder / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
     root = tmp_path / "data"
-    install_library(root, Path(build_library_wheel(source)))
-    result = deploy_assets(root, library=NAME, version=VERSION, mode="copy")
-    assert result["plan_id"] == plan["plan_id"]
-    assert result["library"] == NAME
-    assert result["library_version"] == VERSION
-    installed = result["installed"]
-    assert installed and installed[0]["id"] == "weights"
-    assert Path(installed[0]["path"]).read_bytes() == b"abc"
-    assert installed[0]["size"] == 3
-    assert result["bytes_installed"] == 3
+    install_library(root, build_library_wheel(folder))
+    return root
+
+
+def test_deploy_assets_materialises_a_library_plan(tmp_path: Path) -> None:
+    root = _install_file_library(tmp_path, {"weights": ("inputs/weights.bin", b"abc")})
+    account = Accounts(root, tmp_path / "secrets").create("supplier", "admin")["account"]
+    weights = Accounts.workspace_directory(root, "supplier") / "inputs/weights.bin"
+    weights.parent.mkdir(parents=True)
+    weights.write_bytes(b"abc")
+    args = {"library": NAME, "version": VERSION}
+    status = fetch_status(root, **args)
+    assert status["link_files"] == 1 and status["files_expected"] == 0
+    for extra, code in [({}, "permission_denied"), ({"account": account, "mode": "copy"}, "invalid_argument")]:
+        with pytest.raises(LibraryError) as denied:
+            deploy_assets(root, **args, **extra)
+        assert denied.value.code == code
+        assert not (root / "assets").exists()
+
+    result = deploy_assets(root, **args, account=account, mode="link")
+    assert result["plan_id"] == status["plan_id"] and result["plan_path"] is None
+    assert result["library"] == NAME and result["library_version"] == VERSION
+    assert result["store_kind"] == "root_files" and result["network_downloads"] == 0
+    item, = result["installed"]
+    assert item["id"] == "weights" and item["mode"] == "hardlink"
+    assert item["size"] == result["bytes_installed"] == 3
+    digest = hashlib.sha256(b"abc").hexdigest()
+    assert item["sha256"] == digest and (root / "assets/blobs" / digest).samefile(weights)
+    assert blob_store.supply(root, {"sha256": digest}, None) == 3
+
+
+@pytest.mark.parametrize("referenced", [False, True])
+def test_packaged_location_cannot_add_an_undeclared_file(tmp_path: Path, referenced: bool) -> None:
+    folder = _make_source(tmp_path / "source")
+    plan = finalize_plan({
+        "schema": "asset-plan/1",
+        "source": {"type": "library", "name": NAME},
+        "operators": {f"{NAME}.count": ["extra@any@1"] if referenced else []},
+        "entries": [{"id": "extra", "version": "1", "kind": "resource", "platform": "any",
+                     "unpack": "none", "sources": [{"kind": "https", "url": "https://example.invalid/extra.bin"}]}],
+    })
+    (folder / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    root = tmp_path / "data"
+    install_library(root, build_library_wheel(folder))
+    account = Accounts(root, tmp_path / "secrets").create("supplier", "admin")["account"]
+    for operation, options in [(fetch_library_assets, {"dry_run": True}), (deploy_assets, {"account": account})]:
+        with pytest.raises(LibraryError) as denied:
+            operation(root, library=NAME, version=VERSION, **options)
+        assert denied.value.code == ("asset_plan_conflict" if referenced else "asset_plan_empty")
+    assert not (root / "assets").exists() and not (root / "asset-files").exists()
 
 
 def test_deploy_assets_budget_skips_entries(tmp_path: Path) -> None:
@@ -634,35 +674,10 @@ def test_deploy_assets_allows_unverified_downloads_only_on_request(tmp_path: Pat
 
 
 def test_fetch_assets_dry_run_lists_plan_files(tmp_path: Path) -> None:
-    from operon.assets.plan import finalize_plan
-
-    source = _make_source(tmp_path / "src-with-fetch-plan")
-    plan = finalize_plan(
-        {
-            "schema": "asset-plan/1",
-            "source": {"type": "library", "name": NAME},
-            "platform": "any",
-            "operators": {f"{NAME}.count": []},
-            "entries": [
-                {
-                    "id": "db",
-                    "version": "1",
-                    "kind": "resource",
-                    "platform": "any",
-                    "unpack": "none",
-                    "sources": [
-                        {"type": "http", "url": "https://example.invalid/a.fasta.gz", "size": 5},
-                        {"type": "http", "url": "https://example.invalid/b.fasta.gz", "size": 7},
-                    ],
-                }
-            ],
-        },
-        created_at="2026-12-12T00:00:00Z",
-    )
-    (source / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
-    root = tmp_path / "data"
-    install_library(root, Path(build_library_wheel(source)))
-
+    root = _install_file_library(tmp_path, {
+        "first": ("https://example.invalid/a.csv", b"abcde"),
+        "second": ("https://example.invalid/b.csv", b"1234567"),
+    })
     result = fetch_library_assets(root, library=NAME, version=VERSION, dry_run=True)
     assert result["library"] == NAME
     assert result["library_version"] == VERSION
@@ -671,35 +686,17 @@ def test_fetch_assets_dry_run_lists_plan_files(tmp_path: Path) -> None:
     assert result["bytes_pending"] == 12
     assert result["fetched"] == 0
     assert result["done"] is True
+    one = fetch_library_assets(root, library=NAME, version=VERSION, dry_run=True, only=["second"])
+    assert one["files_pending"] == 1 and one["bytes_pending"] == 7
+    assert one["plan_id"] == result["plan_id"] and not (root / "asset-files").exists()
 
 
 def test_verify_assets_reports_missing_and_size_mismatch(tmp_path: Path) -> None:
-    from operon.assets.plan import finalize_plan
-
-    source = _make_source(tmp_path / "src-verify-plan")
-    plan = finalize_plan(
-        {
-            "schema": "asset-plan/1",
-            "source": {"type": "library", "name": NAME},
-            "platform": "any",
-            "operators": {f"{NAME}.count": []},
-            "entries": [
-                {"id": "ok", "version": "1", "kind": "resource", "platform": "any",
-                 "unpack": "none",
-                 "sources": [{"type": "http", "url": "https://example.invalid/ok.bin", "size": 4}]},
-                {"id": "short", "version": "1", "kind": "resource", "platform": "any",
-                 "unpack": "none",
-                 "sources": [{"type": "http", "url": "https://example.invalid/short.bin", "size": 10}]},
-                {"id": "gone", "version": "1", "kind": "resource", "platform": "any",
-                 "unpack": "none",
-                 "sources": [{"type": "http", "url": "https://example.invalid/gone.bin", "size": 3}]},
-            ],
-        },
-        created_at="2026-12-13T00:00:00Z",
-    )
-    (source / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
-    root = tmp_path / "data"
-    install_library(root, Path(build_library_wheel(source)))
+    root = _install_file_library(tmp_path, {
+        "ok": ("https://example.invalid/ok.bin", b"data"),
+        "short": ("https://example.invalid/short.bin", b"1234567890"),
+        "gone": ("https://example.invalid/gone.bin", b"abc"),
+    })
     dest = tmp_path / "fetched"
     (dest / "ok").mkdir(parents=True)
     (dest / "short").mkdir(parents=True)
@@ -707,49 +704,42 @@ def test_verify_assets_reports_missing_and_size_mismatch(tmp_path: Path) -> None
     (dest / "short" / "short.bin").write_bytes(b"abc")
     result = verify_library_assets(root, library=NAME, version=VERSION, dest=dest, digest_limit=0)
     assert result["entries"] == 3
+    assert not result["verified"] and result["digest_unchecked"] == 3
     assert result["counts"] == {
         "ok": 1, "missing": 1, "size_mismatch": 1, "digest_mismatch": 0, "no_source": 0,
     }
     assert {row["id"] for row in result["failures"]} == {"short", "gone"}
 
 
-def test_verify_assets_checks_every_file_in_a_multi_source_entry(tmp_path: Path) -> None:
-    from operon.assets.plan import finalize_plan
+def _explicit_plan(tmp_path: Path, entries: list[dict]) -> Path:
+    document = finalize_plan({"schema": "asset-plan/1", "source": {"type": "library", "name": NAME},
+                              "entries": entries})
+    file = tmp_path / "explicit-plan.json"
+    file.write_text(json.dumps(document), encoding="utf-8")
+    return file
 
-    source = _make_source(tmp_path / "src-verify-all-sources")
+
+def test_verify_assets_checks_every_file_in_a_multi_source_entry(tmp_path: Path) -> None:
     good = b"data"
     good_digest = hashlib.sha256(good).hexdigest()
-    plan = finalize_plan(
-        {
-            "schema": "asset-plan/1",
-            "source": {"type": "library", "name": NAME},
-            "platform": "any",
-            "operators": {f"{NAME}.count": []},
-            "entries": [
-                {
-                    "id": "multi", "version": "1", "kind": "resource", "platform": "any",
-                    "unpack": "none",
-                    "sources": [
-                        {"type": "http", "url": "https://example.invalid/first.bin", "size": 4, "sha256": good_digest},
-                        {"type": "http", "url": "https://example.invalid/second.bin", "size": 4, "sha256": hashlib.sha256(b"other").hexdigest()},
-                        {"type": "http", "url": "https://example.invalid/short.bin", "size": 10},
-                        {"type": "http", "url": "https://example.invalid/gone.bin", "size": 3},
-                    ],
-                }
-            ],
-        },
-        created_at="2026-12-13T00:00:00Z",
-    )
-    (source / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    plan = _explicit_plan(tmp_path, [{
+        "id": "multi", "version": "1", "kind": "resource", "platform": "any", "unpack": "none",
+        "sources": [
+            {"type": "http", "url": "https://example.invalid/first.bin", "size": 4, "sha256": good_digest},
+            {"type": "http", "url": "https://example.invalid/second.bin", "size": 4,
+             "sha256": hashlib.sha256(b"other").hexdigest()},
+            {"type": "http", "url": "https://example.invalid/short.bin", "size": 10},
+            {"type": "http", "url": "https://example.invalid/gone.bin", "size": 3},
+        ],
+    }])
     root = tmp_path / "data"
-    install_library(root, Path(build_library_wheel(source)))
     dest = tmp_path / "fetched"
     (dest / "multi").mkdir(parents=True)
     (dest / "multi" / "first.bin").write_bytes(good)
     (dest / "multi" / "second.bin").write_bytes(good)
     (dest / "multi" / "short.bin").write_bytes(b"abc")
 
-    result = verify_library_assets(root, library=NAME, version=VERSION, dest=dest)
+    result = verify_library_assets(root, plan=str(plan), dest=dest)
     assert result["entries"] == 1
     assert result["files"] == result["files_total"] == 4
     assert result["counts"] == {
@@ -767,7 +757,7 @@ def test_verify_assets_checks_every_file_in_a_multi_source_entry(tmp_path: Path)
     assert result["digest_unchecked"] == 0
 
     skipped = verify_library_assets(
-        root, library=NAME, version=VERSION, dest=dest, digest_limit=0
+        root, plan=str(plan), dest=dest, digest_limit=0
     )
     assert skipped["digest_expected"] == 2
     assert skipped["digest_checked"] == 0
@@ -777,35 +767,29 @@ def test_verify_assets_checks_every_file_in_a_multi_source_entry(tmp_path: Path)
     }
 
 
-def test_fetch_status_reads_durable_state(tmp_path: Path) -> None:
-    from operon.assets.plan import finalize_plan
-
-    source = _make_source(tmp_path / "src-fetch-status")
-    plan = finalize_plan(
-        {
-            "schema": "asset-plan/1",
-            "source": {"type": "library", "name": NAME},
-            "platform": "any",
-            "operators": {f"{NAME}.count": []},
-            "entries": [
-                {"id": "one", "version": "1", "kind": "resource", "platform": "any",
-                 "unpack": "none", "sources": [{"type": "http", "url": "https://e.invalid/a.bin", "size": 4}]},
-                {"id": "two", "version": "1", "kind": "resource", "platform": "any",
-                 "unpack": "none", "sources": [{"type": "http", "url": "https://e.invalid/b.bin", "size": 10}]},
-            ],
-        },
-        created_at="2026-12-13T00:00:00Z",
-    )
-    (source / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
-    root = tmp_path / "data"
-    install_library(root, Path(build_library_wheel(source)))
+@pytest.mark.parametrize("declared", [False, True], ids=["explicit-plan", "installed-library"])
+def test_fetch_status_reads_durable_state(tmp_path: Path, declared: bool) -> None:
+    if declared:
+        root = _install_file_library(tmp_path, {
+            "one": ("https://e.invalid/a.bin", b"data"),
+            "two": ("https://e.invalid/b.bin", b"1234567890"),
+        })
+        args = {"library": NAME, "version": VERSION}
+    else:
+        root = tmp_path / "data"
+        plan = _explicit_plan(tmp_path, [
+            {"id": "one", "version": "1", "kind": "resource", "platform": "any",
+             "unpack": "none", "sources": [{"type": "http", "url": "https://e.invalid/a.bin", "size": 4}]},
+            {"id": "two", "version": "1", "kind": "resource", "platform": "any",
+             "unpack": "none", "sources": [{"type": "http", "url": "https://e.invalid/b.bin", "size": 10}]},
+        ])
+        args = {"plan": str(plan)}
     dest = tmp_path / "fetched"
     dest.mkdir()
-    import hashlib
     (dest / "one").mkdir()
     (dest / "one/a.bin").write_bytes(b"data")
     state = {
-        "plan_id": plan["plan_id"],
+        "plan_id": fetch_library_assets(root, dest=dest, dry_run=True, **args)["plan_id"],
         "files": {
             (dest / "one/a.bin").as_posix(): {"status": "done", "bytes": 4, "path": "a.bin",
                 "sha256": hashlib.sha256(b"data").hexdigest(), "url": "https://e.invalid/a.bin"},
@@ -815,7 +799,7 @@ def test_fetch_status_reads_durable_state(tmp_path: Path) -> None:
         "samples": [{"t": 1000, "bytes": 0}, {"t": 4600, "bytes": 4}],
     }
     (dest / ".fetch-state.json").write_text(json.dumps(state), encoding="utf-8")
-    result = fetch_status(root, library=NAME, version=VERSION, dest=dest)
+    result = fetch_status(root, dest=dest, **args)
     assert result["files_done"] == 1
     assert result["files_partial"] == 1
     assert result["bytes_done"] == 4
@@ -823,38 +807,24 @@ def test_fetch_status_reads_durable_state(tmp_path: Path) -> None:
     assert result["remaining_bytes"] == 10
     assert result["bytes_per_second"] is not None
     assert result["eta_seconds"] == 9000
-    assert result["files_verified"] == 0
+    assert result["files_verified"] == (1 if declared else 0)
     (dest / "one/a.bin").unlink()
-    assert fetch_status(root, library=NAME, version=VERSION, dest=dest)["files_done"] == 0
+    assert fetch_status(root, dest=dest, **args)["files_done"] == 0
 
 
 def test_deploy_assets_uses_fetched_files(tmp_path: Path) -> None:
-    from operon.assets.plan import finalize_plan
-
-    source = _make_source(tmp_path / "src-fetched-deploy")
-    (source / "numbers.txt").write_text("data", encoding="utf-8")
-    plan = finalize_plan(
-        {
-            "schema": "asset-plan/1",
-            "source": {"type": "library", "name": NAME},
-            "platform": "any",
-            "operators": {f"{NAME}.count": []},
-            "entries": [
-                {"id": "n1", "version": "1", "kind": "resource", "platform": "any",
-                 "unpack": "none", "sources": [{"type": "http", "url": "https://e.invalid/numbers.txt"}]},
-            ],
-        },
-        created_at="2026-12-13T00:00:00Z",
-    )
-    (source / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    plan = _explicit_plan(tmp_path, [
+        {"id": "n1", "version": "1", "kind": "resource", "platform": "any",
+         "unpack": "none", "sources": [{"type": "http", "url": "https://e.invalid/numbers.txt"}]},
+    ])
     root = tmp_path / "data"
-    install_library(root, Path(build_library_wheel(source)))
     fetched = tmp_path / "fetch"
     target = fetched / "n1" / "numbers.txt"
     target.parent.mkdir(parents=True)
     target.write_text("data", encoding="utf-8")
-    result = deploy_assets(root, library=NAME, version=VERSION, fetched_dir=fetched)
-    assert result["installed"], result
+    result = deploy_assets(root, plan=str(plan), fetched_dir=fetched)
+    assert result["plan_path"] == str(plan) and result["library"] is None
+    assert result["installed"] and result["network_downloads"] == 0
     assert result["installed"][0]["sha256"] == hashlib.sha256(b"data").hexdigest()
     index = json.loads((root / "assets" / "index.json").read_text(encoding="utf-8"))
     record = next(row for row in index["entries"].values() if row["id"] == "n1")

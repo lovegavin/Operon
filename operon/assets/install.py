@@ -29,7 +29,7 @@ from .errors import AssetError
 from .integrity import verify_entry
 from .materialize import _file_sha256, materialize, publish_staged, tree_sha256
 from .plan import STATUS_READY, source_kind, validate_plan
-from .sources import entry_sources, file_groups, supply_files
+from .sources import declared_size, entry_sources, file_groups, supply_files
 from .store import AssetStore
 
 TRANSPORT_TYPES = {"rsync", "scp", "git"}
@@ -117,10 +117,14 @@ def _same_tree(left: Path, right: Path) -> bool:
 
 def _pinned_entry(entry, source):
     result = dict(entry)
+    if declared_size(entry) is None:
+        result.pop("size", None)
+    if entry.get("sha256") is None:
+        result.pop("sha256", None)
     for field in ("sha256", "size"):
         value = source.get(field)
-        if value:
-            if entry.get(field) and entry[field] != value:
+        if value is not None:
+            if field in result and result[field] != value:
                 raise _fail(f"{entry['id']}: source {field} differs from plan", "asset_signature_invalid")
             result[field] = value
     return result
@@ -155,7 +159,7 @@ def _install_local(entry: Mapping[str, Any], store: AssetStore,
         actual = tree_sha256(staged) if staged.is_dir() else _file_sha256(staged)
         size = _local_source_size(staged)
         if ((pinned.get("sha256") and actual != pinned["sha256"])
-                or (pinned.get("size") and size != pinned["size"])):
+                or declared_size(pinned) not in (None, size)):
             raise _fail(f"{entry['id']}: local source differs from plan", "asset_signature_invalid")
         with publish_staged(store, staged, target, force):
             if actual_mode == "copy":
@@ -215,8 +219,8 @@ def _rank_sources(entry: Mapping[str, Any], sources: list[dict[str, Any]],
 def _file_set_declared_size(entry: Mapping[str, Any]) -> int | None:
     """Declared bytes for all required files of one library asset entry."""
 
-    if entry.get("size") is not None:
-        return int(entry["size"])
+    if (size := declared_size(entry)) is not None:
+        return size
     total = 0
     seen = False
     for group in file_groups(entry).values():
@@ -258,7 +262,7 @@ def _install_file_set(entry: Mapping[str, Any], store: AssetStore,
                 if digest is None and len(groups) == 1:
                     digest = entry.get("sha256")
                 if ((digest and _file_sha256(origin) != digest)
-                        or (source.get("size") and origin.stat().st_size != source["size"])):
+                        or source.get("size") not in (None, origin.stat().st_size)):
                     raise AssetError("asset_signature_invalid",
                                      f"{entry['id']}/{name}: local source digest does not match the plan")
                 chosen[name] = origin
@@ -283,13 +287,13 @@ def _install_file_set(entry: Mapping[str, Any], store: AssetStore,
         for name, alternatives in groups.items():
             member = staging / name
             digest, length = _file_sha256(member), member.stat().st_size
-            if not any(s.get("sha256") in (None, digest) and s.get("size") in (None, 0, length)
+            if not any(s.get("sha256") in (None, digest) and s.get("size") in (None, length)
                        for s in alternatives):
                 raise _fail(f"{name} changed during installation", "asset_signature_invalid")
         digest = tree_sha256(staging)
         size = _local_source_size(staging)
         if ((entry.get("sha256") and digest != entry["sha256"])
-                or (entry.get("size") and size != entry["size"])):
+                or declared_size(entry) not in (None, size)):
             raise _fail("file set differs from plan", "asset_signature_invalid")
         actual_mode = next(iter(used_modes)) if len(used_modes) == 1 else ",".join(sorted(used_modes))
         origin_summary = ",".join(str(path) for path in chosen.values())
@@ -585,7 +589,7 @@ def _plan_with_fetched_sources(document: dict, destination: Path, base: Path) ->
             paths = (base / Path(s["path"]).expanduser() for s in item["sources"])
             sources.append(_checked_file(item, paths))
         size = sum(source["size"] for source in sources)
-        if entry.get("size") and entry["size"] != size:
+        if declared_size(entry) not in (None, size):
             raise AssetError("asset_size_mismatch", f"{entry['id']}: total size differs from the plan")
         checked = {**entry, "size": size, "sources": sources}
         checked.pop("urls", None)
@@ -665,10 +669,9 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
         if file_set:
             declared = _file_set_declared_size(entry)
         else:
-            declared = entry.get("size")
+            declared = declared_size(entry)
             if declared is None:
-                declared = max((s.get("size") or 0 for s in entry.get("sources", [])
-                                if isinstance(s, dict)), default=0) or None
+                declared = max((s["size"] for s in entry_sources(entry) if "size" in s), default=None)
         if limit is not None and declared is not None and declared > limit:
             skipped.append({"id": entry["id"], "version": entry["version"],
                             "size": declared, "mode": "skipped",

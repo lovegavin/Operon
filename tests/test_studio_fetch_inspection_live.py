@@ -5,9 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from operon.assets.fetch import fetch_assets
 from operon.assets.plan import finalize_plan
-from operon.libraries import install_library, verify_library_assets
+from operon.libraries import fetch_library_assets, install_library, verify_library_assets
 from operon.libraries.package import build_library_wheel
 from test_asset_install_cli import local_mirror
 from test_libraries_v0 import _make_source, _manifest
@@ -44,8 +43,10 @@ def downloads(tmp_path, local_mirror):
     (source / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
     install_library(root, Path(build_library_wheel(source)))
     dest = root / "asset-files"
-    assert fetch_assets(plan, dest)["verified"] and sorted(calls) == sorted(data)
+    fetched = fetch_library_assets(root, library=name)
+    assert fetched["verified"] and sorted(calls) == sorted(data)
     report = verify_library_assets(root, library=name)
+    assert report["plan_id"] == fetched["plan_id"] and report["plan_path"] is None
     assert report["verified"] and report["files"] == report["digest_checked"] == 9
     calls.clear()
     return dest, report, calls
@@ -165,7 +166,7 @@ def test_real_download_verification_across_the_eighth_file(downloads, live_studi
     assert data[1]["sha256"] != data[0]["sha256"] and data[1]["bytes"] == data[0]["bytes"]
     assert data[2]["bytes"] is None and data[2]["sha256"] is None
     final = observations.get(timeout=30)
-    assert [q["command"] for q in final["queries"]] == ["library-installer.verify-assets"]*4 + [
+    assert [q["command"] for q in final.get("queries", [])] == ["library-installer.verify-assets"]*4 + [
         "library-installer.fetch-status"
     ], final
     assert all(q["args"] == {"library": "sample-prices", "version": "1.0.0"} for q in final["queries"])
@@ -339,17 +340,28 @@ def test_plan_actions_follow_the_signed_in_role_across_languages(saved_library, 
 def versions(tmp_path, downloads):
     folder, report, calls = downloads
     name = "sample-prices"
-    first = json.loads(Path(report["plan_path"]).read_bytes())["entries"][0]
-    del first["sources"][0]["sha256"]
-    second = _entry("price2", ("/prices-2.csv", b"wrong size"))
-    third = _entry("price3")
-    third.pop("sources")
-    for index, entries in enumerate(([first], [second], [third], None), start=2):
+    for index in range(2, 6):
         version = f"{index}.0.0"
-        source = _make_source(tmp_path / version, name, version)
-        if entries is not None:
+        operator, = _manifest(name, version)["operators"]
+        identifier = f"price{index}"
+        raw = (folder / identifier / f"prices-{index}.csv").read_bytes()
+        entry = _entry(identifier, (f"/prices-{index}.csv", raw))
+        if index in (2, 3):
+            # A mirror without a digest is still pinned by the operator declaration.
+            entry["sources"][0].pop("sha256")
+            entry["sources"][0].pop("size")
+            limits = ({"min_bytes": len(raw) - 1, "max_bytes": len(raw) + 1} if index == 2
+                      else {"max_bytes": len(raw) - 1})
+            operator["assets"].append({
+                "id": identifier, "kind": "file", "mount": f"prices-{index}.csv", "required": True,
+                "selector": {"sha256": report["results"][index - 1]["sha256"], **limits},
+            })
+            operator["environment"].append(identifier)
+        source = _make_source(tmp_path / version, name, version, operators=[operator])
+        if index != 5:
+            # Version 4 has a source for a file the operator never declared.
             plan = finalize_plan({"schema": "asset-plan/1", "source": {"type": "library", "name": name},
-                                  "entries": entries, "operators": {name + ".count": []}})
+                                  "entries": [entry], "operators": {operator["name"]: [identifier + "@any@1"]}})
             (source / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
         install_library(folder.parent, Path(build_library_wheel(source)))
     return calls
@@ -396,30 +408,41 @@ VERSIONS = OPEN + r"""
   check(!out.textContent && !note.textContent && !verify.disabled, 'late reply');
   const checked = [];
   for (const [n, state, en, zh] of [
-    [2,'ok','No declared digest','未声明摘要'],
+    [2,'ok','Verified digests for 1 / 1','摘要核验通过 1 / 1'],
     [3,'size_mismatch','Size mismatch','大小不符'],
-    [4,'no_source','No download source','缺少下载来源'],
-    [5,null,'no download plan','未附下载计划']]) {
+    [4,null,'conflict','来源与文件声明不符'],
+    [5,'empty','No downloaded files','没有可核验的下载文件']]) {
     selectVersion(n);
     verify.click();
     check(verify.disabled && note.getAttribute('aria-busy') === 'true', 'checking all');
-    await wait('unverified result', () => !verify.disabled && note.classList.contains('error'));
-    check(note.getAttribute('aria-busy') === 'false' && !note.classList.contains('success'), 'failed');
+    await wait('verified result', () => !verify.disabled && note.getAttribute('aria-busy') === 'false');
+    check(note.classList.contains('error') === (n !== 2) && note.classList.contains('success') === (n === 2), note.innerText);
     for (const [lang, expected] of [[true, en],[false, zh]]) {
       english(lang);
       check(note.innerText.includes(expected) && select.selectedIndex === n, note.innerText);
       check(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth+1, 'fit');
     }
-    if (state) {
-      check(!raw.hidden && !out.hidden, 'raw report');
-      raw.open = true;
-      const item = JSON.parse(out.textContent);
-      check(item.verified === false && item.results[0].status === state &&
-          item.library_version === n+'.0.0' && item.digest_checked === 0, 'actual row');
-      checked.push([item.library_version,item.results[0].status,item.verified]);
-    } else {
-      check(out.hidden && !out.textContent && raw.hidden, 'no plan');
+    if (!state) {
+      check(out.hidden && !out.textContent && raw.hidden, 'conflicting source');
+      continue;
     }
+    check(!raw.hidden && !out.hidden, 'raw report');
+    raw.open = true;
+    const item = JSON.parse(out.textContent);
+    check(item.verified === (n === 2) && item.library_version === n+'.0.0' &&
+          item.digest_checked === Number(n === 2), 'actual row');
+    if (state === 'empty') check(!item.results.length && !item.link_files, 'no assets');
+    else {
+      const row = item.results[0];
+      check(row.status === state && row.expected_bytes === null && row.max_bytes === row.bytes + (n === 2 ? 1 : -1),
+            'expected size bounds');
+      const details = q('#fetch-files');
+      details.open = true;
+      await wait('bounds visible', () => q('#fetch-rows li code'));
+      const label = q('#fetch-rows li code').innerText;
+      check(label.includes(n === 2 ? row.min_bytes+'–'+row.max_bytes+' B' : '≤ '+row.max_bytes+' B'), label);
+    }
+    checked.push([item.library_version,state,item.verified]);
   }
   await observe({requests, checked});
 """
@@ -432,7 +455,7 @@ def test_downloads_require_an_explicit_version_and_declared_digest(versions, liv
         {"library": "sample-prices", "version": f"{n}.0.0"} for n in range(1, 6)
     ], observed
     assert observed["checked"] == [
-        ["2.0.0", "ok", False], ["3.0.0", "size_mismatch", False], ["4.0.0", "no_source", False]
+        ["2.0.0", "ok", True], ["3.0.0", "size_mismatch", False], ["5.0.0", "empty", False]
     ]
     assert not versions
     record_property("versions", json.dumps(observed))
@@ -491,6 +514,15 @@ INCONSISTENT = OPEN + r"""
   await invalid('bad history link count', r => r.link_files = 0.5, status);
   await invalid('history link type', r => r.link_files = '0', status);
   await invalid('wrong file size', r => r.results[8].bytes += 1);
+  await invalid('negative upper bound', r => r.results[8].max_bytes = -1);
+  await invalid('string lower bound', r => r.results[8].min_bytes = '1');
+  await invalid('contradictory bounds', r => r.results[8].min_bytes = r.results[8].max_bytes + 1);
+  await invalid('incorrect range', r => {
+    const row = r.results[8];
+    row.expected_bytes = null;
+    row.min_bytes = 0;
+    row.max_bytes = row.bytes - 1;
+  });
   await invalid('wrong total', r => r.digest_checked = 8);
   await invalid('mismatch count', r => r.counts.digest_mismatch = 1);
   await invalid('unverified bundle', r => r.verified = false);
@@ -500,6 +532,36 @@ INCONSISTENT = OPEN + r"""
   await invalid('wrong coverage', r => r.files_verified++, status);
   await invalid('stale history', r => r.library_version = '2.0.0', status);
   await invalid('negative bytes', r => r.bytes_done = -1, status);
+  await invalid('length checks', r => r.length_checked--);
+  await invalid('expected total', r => r.bytes_expected++);
+  await invalid('length count', r => r.length_expected--);
+  // Exercise incomplete per-file responses without treating an invalid library as installed.
+  for (const issue of ['unpinned','no_source']) {
+    mutate = (r, reply) => {
+      reply.exit_code = 4;
+      reply.ok = r.verified = false;
+      r.digest_expected--;
+      r.digest_checked--;
+      const row = r.results[8];
+      if (issue === 'unpinned') {
+        row.observed_sha256 = row.sha256 = null;
+      } else {
+        r.files--; r.files_total--; r.counts.ok--; r.counts.no_source++;
+        r.bytes_seen -= row.bytes; r.bytes_expected -= row.expected_bytes;
+        r.length_checked--; r.length_expected--;
+        r.results[8] = {id:row.id,status:'no_source'};
+        r.failures = [r.results[8]];
+      }
+    };
+    verify.click();
+    await wait(issue, () => !verify.disabled && !out.hidden && note.classList.contains('error'));
+    for (const lang of ['zh','en']) {
+      q('#lang').value = lang;
+      q('#lang').dispatchEvent(new win.Event('change',{bubbles:true}));
+      const label = issue === 'unpinned' ? ['未声明摘要','No declared digest'] : ['缺少下载来源','No download source'];
+      check(note.innerText.includes(label[Number(lang === 'en')]) && !note.classList.contains('success'), issue);
+    }
+  }
   mutate = () => {};
   verify.click();
   await wait('successful retry', () => !out.hidden && note.classList.contains('success'));
@@ -510,6 +572,6 @@ INCONSISTENT = OPEN + r"""
 @pytest.mark.parametrize("live_studio", [INCONSISTENT], indirect=True, ids=["inconsistent-report"])
 def test_download_count_never_overrides_a_contradictory_file_report(downloads, live_studio, record_property):
     observed = live_studio[0].get(timeout=55)
-    assert len(set(observed.get("refused", []))) == 21 and observed["retry"] == 9, observed
+    assert len(set(observed.get("refused", []))) == 28 and observed["retry"] == 9, observed
     assert not downloads[-1]
     record_property("inconsistent_replies", json.dumps(observed))

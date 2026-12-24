@@ -174,10 +174,12 @@ def _selector(entry: Mapping[str, Any]) -> dict[str, Any]:
         "version": entry["version"],
         "kind": entry["kind"],
         "platform": entry["platform"],
-        "sha256": entry.get("sha256"),
-        "size": int(entry.get("size") or 0),
         "unpack": entry["unpack"],
     }
+    if "sha256" in entry:
+        selected["sha256"] = entry["sha256"]
+    if entry.get("size") is not None:
+        selected["size"] = entry["size"]
     if entry.get("sources") is not None:
         selected["sources"] = _validate_sources(entry["sources"])
     return selected
@@ -214,7 +216,7 @@ def _document(manifest: AssetManifest, entries: list[dict[str, Any]], platform: 
         "platform": platform,
         "manifest": {"key_id": _document_of(manifest)["key_id"], "seq": _seq_of(manifest)},
         "entries": entries,
-        "bytes_total": sum(item["size"] for item in entries),
+        "bytes_total": _entry_bytes(entries),
     }
 
 
@@ -337,10 +339,8 @@ def build_operator_plan(operator: str, entries: Iterable[Mapping[str, Any]],
                         created_at: str | None = None) -> dict[str, Any]:
     """Author a per-operator plan (addresses allowed) and finalize it.
 
-    An operator may not know an asset's digest or size before the first
-    download: ``sha256`` may be ``None`` and ``size`` may be ``0``.  Both are
-    records of an unresolved asset; the download receipt fills them in and
-    verification reports the entry as ``unverified`` until it does.  Capsule plans still require complete selectors.
+    Keep the historical null-digest/zero-size placeholder for unresolved
+    entries. A digest on its own does not declare a zero-byte file.
     """
 
     if not isinstance(operator, str) or not operator:
@@ -353,8 +353,8 @@ def build_operator_plan(operator: str, entries: Iterable[Mapping[str, Any]],
         if missing:
             raise _fail(f"plan entry is missing {sorted(missing)}")
         item = _selector(entry)
-        item.setdefault("sha256", None)
-        item.setdefault("size", 0)
+        if item.get("sha256") is None and "size" not in item:
+            item.update(sha256=None, size=0)
         if entry.get("urls") is not None:
             item["urls"] = _validate_urls(entry["urls"], item)
         prepared.append(item)
@@ -364,7 +364,7 @@ def build_operator_plan(operator: str, entries: Iterable[Mapping[str, Any]],
         "platform": prepared[0]["platform"] if prepared else "any",
         "manifest": None,
         "entries": prepared,
-        "bytes_total": sum(item["size"] for item in prepared),
+        "bytes_total": _entry_bytes(prepared),
     }
     return finalize_plan(document, created_at)
 
@@ -385,7 +385,7 @@ def _validate_urls(urls: Any, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
         if "sha256" in url:
             record["sha256"] = _hex(url["sha256"], "url sha256")
         if "size" in url:
-            if not isinstance(url["size"], int) or url["size"] < 0:
+            if type(url["size"]) is not int or url["size"] < 0:
                 raise _fail("url size must be a non-negative integer")
             record["size"] = url["size"]
         checked.append(record)
@@ -442,7 +442,7 @@ def _validate_source(item: Any) -> dict[str, Any]:
     if "sha256" in item:
         record["sha256"] = _hex(item["sha256"], "source sha256")
     if "size" in item:
-        if not isinstance(item["size"], int) or item["size"] < 0:
+        if type(item["size"]) is not int or item["size"] < 0:
             raise _fail("source size must be a non-negative integer")
         record["size"] = item["size"]
     if "unpack" in item:
@@ -498,7 +498,7 @@ def import_operator_plans(assets_root: str | os.PathLike[str],
         plan = load_plan(path)
         for entry in plan["entries"]:
             key = (entry["id"], entry["platform"], entry["version"])
-            digest = entry["sha256"]
+            digest = entry.get("sha256")
             if key in by_entry and by_entry[key] != digest:
                 raise _fail(f"operator plans disagree on {key}", "asset_plan_conflict")
             by_entry[key] = digest
@@ -538,8 +538,15 @@ def library_operator_plans(library_root):
 
 
 def _merge_entry(current, incoming):
+    from .sources import declared_size
+
+    if declared_size(current) is None:
+        current.pop("size", None)
+    if current.get("sha256") is None:
+        current.pop("sha256", None)
     for field in ("sha256", "size"):
-        known, declared = current.get(field), incoming.get(field)
+        known = current.get(field)
+        declared = declared_size(incoming) if field == "size" else incoming.get(field)
         if known is not None and declared is not None and known != declared:
             raise _fail(f"operator plans disagree on {current['id']}", "asset_plan_conflict")
         if known is None and declared is not None:

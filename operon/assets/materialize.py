@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .errors import AssetError
+from .sources import declared_size
 from .store import AssetStore
 
 MAX_DECODED = 8 * 1024**3
@@ -247,7 +248,7 @@ def materialize(
             shutil.copyfile(archive_path, snapshot)
             size = snapshot.stat().st_size
             raw_digest = _file_sha256(snapshot)
-            if ((entry.get("size") and entry["size"] != size)
+            if (declared_size(entry) not in (None, size)
                     or (entry.get("sha256") and entry["sha256"] != raw_digest)):
                 raise _fail("artifact size or digest differs from the plan", "asset_signature_invalid")
             if unpack != "none":

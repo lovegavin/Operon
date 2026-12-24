@@ -6966,7 +6966,10 @@ function renderFetchFiles() {
     title.classList.toggle("error", Boolean(reason));
     li.appendChild(title);
     if (row.status !== "no_source") {
-      const declared = row.expected_bytes == null ? "" : row.expected_bytes + " B · ";
+      const declared = row.expected_bytes != null ? row.expected_bytes + " B · "
+        : row.min_bytes != null && row.max_bytes != null ? row.min_bytes + "–" + row.max_bytes + " B · "
+        : row.min_bytes != null ? "≥ " + row.min_bytes + " B · "
+        : row.max_bytes != null ? "≤ " + row.max_bytes + " B · " : "";
       const actual = row.bytes == null ? "" : row.bytes + " B · ";
       const digest = document.createElement("code");
       digest.textContent = L("声明 ", "Expected ") + declared + (row.sha256 || L("未声明摘要", "No declared digest")) +
@@ -7074,6 +7077,7 @@ function downloadVerification(report) {
     unpinned: ["未声明摘要", "No declared digest"], unchecked: ["未核对摘要", "Digest not checked"]
   };
   let expected = 0, checked = 0, bytes = 0;
+  let sized = 0, sizesChecked = 0, expectedBytes = 0;
   const rows = [];
   const targets = new Set();
   for (const row of results) {
@@ -7085,6 +7089,16 @@ function downloadVerification(report) {
           targets.has(row.target) || (row.expected_bytes !== null && !fetchCount(row.expected_bytes)) ||
           (row.sha256 !== null && !assetDigest(row.sha256)) ||
           (row.observed_sha256 !== null && !assetDigest(row.observed_sha256))) return null;
+      const {expected_bytes: exact, min_bytes: low, max_bytes: high} = row;
+      const outside = size => (low !== undefined && size < low) || (high !== undefined && size > high);
+      if ((low !== undefined && !fetchCount(low)) || (high !== undefined && !fetchCount(high)) ||
+          (low !== undefined && high !== undefined && low > high) ||
+          (exact !== null && outside(exact))) return null;
+      if (exact !== null || low !== undefined || high !== undefined) {
+        sized++;
+        expectedBytes += exact ?? 0;
+        if (row.status !== "missing") sizesChecked++;
+      }
       targets.add(row.target);
       if (row.sha256) expected++;
       if (row.observed_sha256) checked++;
@@ -7093,7 +7107,7 @@ function downloadVerification(report) {
       } else {
         if (!fetchCount(row.bytes) || (!row.sha256 && row.observed_sha256)) return null;
         bytes += row.bytes;
-        const wrongSize = row.mirror_size_mismatch || (row.expected_bytes !== null && row.bytes !== row.expected_bytes);
+        const wrongSize = row.mirror_size_mismatch || outside(row.bytes) || (exact !== null && row.bytes !== exact);
         const wrongDigest = row.observed_sha256 && row.observed_sha256 !== row.sha256;
         if (row.status !== (wrongDigest ? "digest_mismatch" : wrongSize ? "size_mismatch" : "ok")) return null;
         if (row.status === "ok") reason = !row.sha256 ? "unpinned" : !row.observed_sha256 ? "unchecked" : "";
@@ -7105,7 +7119,8 @@ function downloadVerification(report) {
   const complete = files > 0 && !issues.length;
   if (Object.keys(tally).some(key => tally[key] !== counts[key]) || failures.length !== results.length - tally.ok ||
       expected !== digest_expected || checked !== digest_checked || report.digest_unchecked !== expected - checked ||
-      report.bytes_seen !== bytes || verified !== complete) return null;
+      report.length_expected !== sized || report.length_checked !== sizesChecked ||
+      report.bytes_expected !== expectedBytes || report.bytes_seen !== bytes || verified !== complete) return null;
   const matched = rows.filter(({row}) => row.sha256 && row.sha256 === row.observed_sha256).length;
   const words = complete
     ? [`摘要核验通过 ${checked} / ${files} 个文件。`, `Verified digests for ${checked} / ${files} files.`]
@@ -7125,6 +7140,8 @@ function downloadVerification(report) {
 }
 
 function fetchProblem(code) {
+  if (code === "asset_plan_conflict") return ["此版本的来源与文件声明不符。请检查算子库中的文件清单和下载来源。",
+    "The sources conflict with this version’s file declarations. Check the files and sources in the library."];
   if (code === "asset_plan_missing") return ["此版本未附下载计划。请选择其他版本或打开已保存的计划。",
     "This version has no download plan. Choose another version or open a saved plan."];
   if (code === "library_not_installed") return ["该版本已卸载。请刷新算子库列表。", "This version has been removed. Refresh the library list."];

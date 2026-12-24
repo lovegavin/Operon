@@ -11,7 +11,7 @@ from ..libraries.package import WHEEL_DIST
 from . import local_files, plan
 from .errors import AssetError
 from .media import guess_media_type
-from .sources import entry_sources
+from .sources import declared_size, entry_sources
 
 
 def _operator(library, name):
@@ -34,12 +34,15 @@ def _url(address):
     raise AssetError("asset_url_rejected", "Expected a declared HTTPS file source")
 
 
-def _source(item, raw):
+def _check_size(item, size):
     selector = item["selector"]
-    size = raw.get("size")
-    if (raw.get("sha256") not in (None, selector["sha256"]) or raw.get("unpack", "none") != "none"
-            or (size is not None and (type(size) is not int or size < selector.get("min_bytes", 0)
-                                      or size > selector.get("max_bytes", size)))):
+    if size is not None and (type(size) is not int or size < selector.get("min_bytes", 0)
+                             or size > selector.get("max_bytes", size)):
+        raise _conflict()
+
+
+def _source(item, raw):
+    if raw.get("sha256") not in (None, item["selector"]["sha256"]) or raw.get("unpack", "none") != "none":
         raise _conflict()
     kind = plan.source_kind(raw)
     if kind == "local" and raw.get("mode", "link") in ("hardlink", "link") and "url" not in raw:
@@ -69,17 +72,19 @@ def _project(declaration, entries):
             raise _conflict()
         sources = entry_sources(entry)
         sizes = {source["size"] for source in sources if "size" in source}
-        if entry.get("size"):
-            sizes.add(entry["size"])
+        size = declared_size(entry)
+        if size is not None:
+            sizes.add(size)
         if len(sizes) > 1:
             raise _conflict()
+        size = next(iter(sizes), None)
+        _check_size(item, size)
         normalized = []
         for source in sources:
-            checked = _source(item, {**source, "size": next(iter(sizes), None)})
+            checked = _source(item, source)
             if checked not in normalized:
                 normalized.append(checked)
-        if normalized:
-            result[name] = normalized
+        result[name] = size, normalized
     return result
 
 
@@ -113,9 +118,12 @@ def _packaged_sources(root, library, selected):
         else:
             raise _conflict()
         for full in sorted(metadata.keys() & mapping.keys()):
-            for identifier, alternatives in _project(metadata[full], mapping[full]).items():
-                choices = sources.setdefault(identifier, [])
+            for identifier, (size, alternatives) in _project(metadata[full], mapping[full]).items():
+                values = sources.setdefault(identifier, {})
+                if size is not None and values.setdefault("size", size) != size:
+                    raise _conflict()
                 for source in alternatives:
+                    choices = values.setdefault("sources", [])
                     if source not in choices:
                         choices.append(source)
     return sources
@@ -142,7 +150,10 @@ def installed_selection(data, name, version, names, creator):
     try:
         entry = resolve_library(data, name, version=version)
         folder = Path(entry["path"]) / WHEEL_DIST / name
-        document = selection(folder, _installed_manifest(entry), names, creator)
+        manifest = _installed_manifest(entry)
+        if names is None:
+            names = [operator["name"] for operator in manifest["operators"]]
+        document = selection(folder, manifest, names, creator)
         _installed_manifest(entry)  # Check the same payload after reading its source plans.
         return document
     except LibraryError as exc:
@@ -167,7 +178,11 @@ def validate_origin(source):
 
 def validate_sources(item, entry):
     sources = entry.get("sources")
-    if (not sources or entry != {**local_files._entry(item, item["mount"]), "sources": sources}
+    expected = local_files._entry(item, item["mount"])
+    if "size" in entry:
+        _check_size(item, entry["size"])
+        expected["size"] = entry["size"]
+    if (not sources or entry != {**expected, "sources": sources}
             or any(source != _source(item, source) for source in sources)):
         raise _conflict()
     local = [source for source in sources if source.get("kind") == "local"]
@@ -179,7 +194,8 @@ def validate_sources(item, entry):
 
 def source_choices(document):
     """Local filenames can be edited. Every download must remain explicitly declared."""
-    return {entry["id"]: [s.get("url") for s in entry["sources"]] for entry in document["entries"]}
+    return {entry["id"]: (entry.get("size"), [s.get("url") for s in entry["sources"]])
+            for entry in document["entries"]}
 
 
 def check_provenance(data, document):

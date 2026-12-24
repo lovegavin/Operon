@@ -1,4 +1,4 @@
-"""Full-library file sets, real transfers and links per docs/protocol/asset-plan.md."""
+"""Explicit asset plans, file sets and links per docs/protocol/asset-plan.md."""
 
 import hashlib
 import json
@@ -8,7 +8,7 @@ import pytest
 
 from operon.assets.install import load_cached_plan
 from operon.assets.plan import build_library_plan, finalize_plan, prepare_store_plan
-from operon.libraries import LibraryError, deploy_assets, verify_library_assets
+from operon.libraries import LibraryError, deploy_assets, fetch_library_assets, fetch_status, verify_library_assets
 
 
 def _sha(raw):
@@ -103,3 +103,46 @@ def test_file_level_verify_uses_pin_on_entry_and_reports_unchecked(tmp_path):
     target.write_bytes(b"sale")
     assert not verify_library_assets(root, plan=str(path), digest_limit=0)["verified"]
     assert verify_library_assets(root, plan=str(path))["verified"]
+
+
+def test_explicit_plan_preview_counts_distinct_payloads_for_one_entry(tmp_path):
+    path, original = _save(tmp_path, _entry("db", ("/first.bin", b"abcde"), ("/second.bin", b"1234567")))
+    root = tmp_path / "data"
+    preview = fetch_library_assets(root, plan=str(path), dry_run=True)
+    assert preview["plan_id"] == original["plan_id"] and preview["plan_path"] == str(path)
+    assert preview["files_total"] == preview["files_pending"] == 2
+    assert preview["bytes_pending"] == 12 and preview["fetched"] == 0
+    assert preview["done"] and not (root / "asset-files").exists()
+
+
+def test_explicit_local_plan_can_copy_without_an_installed_library(tmp_path):
+    root = tmp_path / "data"
+    weights = tmp_path / "weights.bin"
+    weights.write_bytes(b"abc")
+    entry = _entry("weights")
+    entry.update(size=3, sources=[{"kind": "local", "path": str(weights)}])
+    path, plan = _save(tmp_path, entry)
+    result = deploy_assets(root, plan=str(path), mode="copy")
+    assert result["plan_id"] == plan["plan_id"] and result["plan_path"] == str(path)
+    assert result["library"] is None and result["library_version"] is None
+    item, = result["installed"]
+    assert item["id"] == "weights" and item["mode"] == "copy"
+    assert item["size"] == result["bytes_installed"] == 3
+    target = Path(item["path"])
+    assert target.read_bytes() == b"abc" and not target.samefile(weights)
+    assert prepare_store_plan(plan, root / "assets")["status"] == "plan_ready"
+
+
+@pytest.mark.parametrize("operation", [fetch_library_assets, fetch_status, verify_library_assets, deploy_assets])
+@pytest.mark.parametrize("selector", [{"library": "summary"}, {"version": "1.0.0"}], ids=["library", "version"])
+def test_explicit_plan_and_installed_library_are_mutually_exclusive(tmp_path, operation, selector):
+    root = tmp_path / "data"
+    path, original, folder = _prepare(tmp_path)
+    options = {"fetched_dir": folder} if operation is deploy_assets else {"dest": folder}
+    if operation is fetch_library_assets:
+        options["dry_run"] = True
+    with pytest.raises(LibraryError) as denied:
+        operation(root, plan=str(path), **selector, **options)
+    assert denied.value.code == "invalid_argument"
+    assert not (root / "assets").exists() and not (folder / ".fetch-state.json").exists()
+    assert json.loads(path.read_bytes()) == original

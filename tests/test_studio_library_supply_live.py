@@ -1,13 +1,11 @@
 """Multi-version asset selection and approval from Studio. See docs/protocol/asset-plan.md."""
 
 import json
-from pathlib import Path
 
 import pytest
 
 from operon.accounts import Accounts
-from operon.assets.fetch import fetch_assets
-from operon.libraries import verify_library_assets
+from operon.libraries import fetch_library_assets, verify_library_assets
 from test_asset_install_cli import local_mirror
 from test_selected_library_assets import FILES, NAME, _install
 from test_studio_analysis_live import live_studio, studio_chrome
@@ -174,9 +172,9 @@ def staged(two_versions, tmp_path):
     _, calls = two_versions
     root = tmp_path / "data"
     args = {"library": NAME, "version": "1.9.0"}
-    report = verify_library_assets(root, **args)
-    document = json.loads(Path(report["plan_path"]).read_bytes())
-    assert fetch_assets(document, root / "asset-files")["verified"]
+    staged = fetch_library_assets(root, **args)
+    assert staged["verified"] and staged["files_total"] == 2 and staged["link_files"] == 1
+    assert sorted(calls) == ["/prices.csv", "/totals.csv"]
     assert verify_library_assets(root, **args)["verified"]
     calls.clear()
     return calls
