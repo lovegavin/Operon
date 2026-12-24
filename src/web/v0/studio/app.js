@@ -954,7 +954,7 @@ async function withTicket(command, args, run, selection) {
         L(`降低额度可能中止运行。请输入 ${who} 的密码。`, `Lower limits may stop active runs. Enter the password for ${who}.`);
     }
     if (command === "library-installer.deploy-assets" && selection) {
-      detail = deploymentReview(selection) + "\n" + detail;
+      detail = deploymentReview(selection, args["fetched-dir"]) + "\n" + detail;
     }
     const ticket = await requestTicket(purpose, detail, "local", state.account ? state.account.username : "", outcome.deployment_sha256);
     if (epoch !== state.sessionEpoch) throw new Error("Session changed");
@@ -7816,14 +7816,18 @@ function recordedDeploymentRef(plan) {
   return verificationRef(plan);
 }
 
-function deploymentReview(plan) {
+function deploymentReview(plan, fetchedDir) {
   const ref = verificationRef(plan);
   const lines = [
     L("部署到本根共享资产库", "Deploy to this root's shared asset library"),
     L("计划编号 ", "Plan ID ") + ref.plan_id,
     L("内容摘要 ", "Content SHA-256 ") + ref.content_sha256,
   ];
-  if (hasDeclaredFiles(plan)) {
+  if (fetchedDir) {
+    lines.push(L("离线部署 · 下载目录 ", "Offline deployment · Download folder ") + fetchedDir,
+      L("仅核验本计划所需文件，复用已核验的资产，其他文件通过硬链接安装。缺失或不匹配时停止，不会下载。修改源文件会影响共享副本。",
+        "Recheck only the selected files. Reuse verified assets and hardlink the rest. Missing or mismatched files stop deployment. No downloads. Editing a source changes its shared copy."));
+  } else if (hasDeclaredFiles(plan)) {
     if (hasDeclaredDownloads(plan)) {
       lines.push(L("从以下 HTTPS 来源下载文件，复用已核验的文件。未单独指定下载预算。",
                    "Download files from the HTTPS sources below and reuse verified files. No custom download budget was set."));
@@ -7843,7 +7847,9 @@ function deploymentReview(plan) {
     const sources = entry.sources?.length ? entry.sources : [
       ...(info.path ? [{kind: "local", path: info.path}] : []), ...info.urls.map(url => ({url})),
     ];
-    for (const source of sources) {
+    const staged = fetchedDir && sources.some(source => source.kind === "https");
+    if (staged) lines.push(L("下载目录中的子目录 ", "Subfolder in download folder ") + entry.id);
+    for (const source of staged ? [] : sources) {
       const kind = source.kind || source.type;
       if (kind === "local") {
         lines.push(L("本地文件 ", "Local file ") + source.path);
@@ -8093,7 +8099,7 @@ function bindDeployment() {
   });
 }
 
-async function submitAssetDeploy(planPath, feedback, selection) {
+async function submitAssetDeploy(planPath, feedback, selection, fetchedDir) {
   const epoch = state.sessionEpoch;
   if (!targetRootCanAdmin("local")) { feedback(targetAdminDenialText("local"), true); return null; }
   const ref = verificationRef(selection);
@@ -8121,7 +8127,9 @@ async function submitAssetDeploy(planPath, feedback, selection) {
   };
   try {
     feedback(["正在提交本根部署任务…", "Submitting the deployment on this root…"]);
-    await withTicket("library-installer.deploy-assets", {plan: planPath}, send, selection);
+    const args = {plan: planPath};
+    if (fetchedDir !== undefined) args["fetched-dir"] = fetchedDir;
+    await withTicket("library-installer.deploy-assets", args, send, selection);
   } catch (error) {
     if (epoch !== state.sessionEpoch) return;
     if (!view) {
@@ -8154,7 +8162,7 @@ function assetPlanOutboundPayload(plan) {
   return copy;
 }
 
-async function deployPlanDocument(plan, feedback) {
+async function deployPlanDocument(plan, feedback, fetchedDir) {
   const epoch = state.sessionEpoch;
   if (!targetRootCanAdmin("local")) { feedback(targetAdminDenialText("local"), true); return null; }
   feedback(["正在准备部署材料…", "Preparing the deployment file…"]);
@@ -8166,7 +8174,7 @@ async function deployPlanDocument(plan, feedback) {
       throw Object.assign(new Error(error.message || String(error)), { code: error.code || "plan_upload_failed" });
     }
     if (!material || !material.path) throw Object.assign(new Error("服务未返回部署材料路径"), { code: "plan_upload_failed" });
-    return await submitAssetDeploy(material.path, feedback, plan);
+    return await submitAssetDeploy(material.path, feedback, plan, fetchedDir);
   } catch (error) {
     if (epoch !== state.sessionEpoch) return;
     feedback(assetFailure(error, "未能准备部署文件", "Could not prepare the deployment file"), true);
@@ -8576,6 +8584,7 @@ function renderAssetPlanEditor() {
 }
 
 function closeAssetPlanEditor() {
+  resetOfflineChoice();
   resetAssetCheck();
   state.editingAssetPlan = null;
   state.editingAssetPlanCanManage = false;
@@ -8611,6 +8620,7 @@ async function openAssetPlanEditor(plan) {
     assetSavedStatus(["只有作者或本根管理员可以编辑此计划。", "Only the author or a root administrator can edit this plan."], true);
     return;
   }
+  resetOfflineChoice();
   resetAssetCheck();
   state.editingAssetPlan = JSON.parse(JSON.stringify(plan));
   state.editingAssetPlanCanManage = canManage && !historical;
@@ -8998,6 +9008,71 @@ async function checkInstalledAssets() {
 }
 
 
+function cancelFolderLookup() {
+  state.assetFolderRead = null;
+  $("#asset-offline-error").hidden = true;
+  assetMessage($("#asset-offline-error"), "");
+}
+
+function resetOfflineChoice() {
+  cancelFolderLookup();
+  $("#asset-offline-use").checked = false;
+  $("#asset-offline-path").value = "";
+}
+
+function supportsOfflineSelection(plan) {
+  return state.editingAssetPlanTarget === "local" && assetPlanIsLibrary(plan) &&
+    plan.source?.library_version && hasDeclaredDownloads(plan);
+}
+
+function syncOfflineChoice(available, busy) {
+  const use = $("#asset-offline-use");
+  const input = $("#asset-offline-path");
+  const button = $("#asset-offline-default");
+  const selected = available && use.checked;
+  $("#asset-offline").hidden = !available;
+  $("#asset-offline-fields").hidden = !selected;
+  use.disabled = busy || !available;
+  input.disabled = busy || !selected;
+  button.disabled = input.disabled || !!state.assetFolderRead;
+  $("#asset-offline-label").textContent = L("离线部署，不下载文件", "Deploy offline without downloading");
+  $("#asset-offline-path-label").textContent = L("下载目录的绝对路径", "Absolute path to download folder");
+  button.textContent = state.assetFolderRead ? L("正在查找…", "Checking…") :
+    L("填入此版本的默认目录", "Use this version’s default folder");
+  $("#asset-offline-hint").textContent = L(
+    "选择你在本根工作区内的目录。只核验本计划所需文件，缺失时停止。目录不会写入计划。修改硬链接的源文件会影响共享副本。",
+    "Use a folder in your workspace on this root. Only the selected files are checked. Missing files stop deployment. The folder stays out of the plan. Editing a hard-linked source changes its shared copy.");
+}
+
+async function fillDownloadFolder() {
+  const plan = state.editingAssetPlan;
+  if ($("#asset-offline-default").disabled || !supportsOfflineSelection(plan)) return;
+  const args = {library: plan.source.name, version: plan.source.library_version};
+  cancelFolderLookup();
+  $("#asset-offline-path").value = "";
+  const request = state.assetFolderRead = {plan};
+  syncAssetActions();
+  try {
+    const reply = await executeCommand("library-installer.fetch-status", args);
+    if (state.assetFolderRead !== request || plan !== state.editingAssetPlan) return;
+    const report = reply.result;
+    if (!reply.ok || reply.exit_code !== 0 || reply.error || report?.library !== args.library ||
+        report.library_version !== args.version || !assetDigest(report.plan_id) || !downloadHistory(report) ||
+        typeof report.dest !== "string" || !report.dest.trim()) throw new Error("Unknown download folder");
+    $("#asset-offline-path").value = report.dest;
+  } catch (_) {
+    if (state.assetFolderRead !== request || plan !== state.editingAssetPlan) return;
+    const note = $("#asset-offline-error");
+    assetMessage(note, ["无法读取此版本的默认目录，请输入绝对路径。", "Could not find this version’s default folder. Enter the absolute path."]);
+    note.hidden = false;
+  } finally {
+    if (state.assetFolderRead === request) {
+      state.assetFolderRead = null;
+      syncAssetActions();
+    }
+  }
+}
+
 function syncAssetActions() {
   renderDeployment();
   renderAssetCheck();
@@ -9014,7 +9089,8 @@ function syncAssetActions() {
   for (const button of document.querySelectorAll("#asset-saved-rows [data-asset-plan-action]")) {
     button.disabled = button.hasAttribute("data-restricted") || busy || sending ||
       (button.dataset.assetPlanAction === "run" && (preparing ||
-        (button.dataset.planId === state.editingAssetPlanPlanId && (assetEditorDirty() || state.assetPlanStale))));
+        (button.dataset.planId === state.editingAssetPlanPlanId &&
+          (assetEditorDirty() || state.assetPlanStale || $("#asset-offline-use").checked))));
   }
   const plan = state.editingAssetPlan;
   const fixed = hasDeclaredFiles(plan);
@@ -9023,14 +9099,20 @@ function syncAssetActions() {
   const run = $("#asset-plan-run");
   run.hidden = !plan || historicalAssetPlan(plan) || !targetRootCanAdmin(target);
   const deploy = editable && !run.hidden;
+  const available = deploy && supportsOfflineSelection(plan);
+  syncOfflineChoice(available, busy);
+  const offline = $("#asset-offline-use").checked;
+  const needFolder = offline && (!available || !$("#asset-offline-path").value.trim() || state.assetFolderRead);
+  run.textContent = offline ? L("保存并离线部署", "Save and deploy offline") : L("保存并部署", "Save and deploy");
   $("#asset-plan-save").disabled = busy || preparing || !editable;
   $("#asset-plan-add-entry").disabled = busy || !editable || fixed;
-  run.disabled = busy || preparing || !deploy || (fixed && !plan.entries.length);
+  run.disabled = busy || preparing || !deploy || needFolder || (fixed && !plan.entries.length);
   run.title = state.assetPlanStale ? assetCheckError("asset_plan_changed") :
     !deploy ? targetAdminDenialText(target) : preparing ?
     L("先保存文件或清除选择。", "Save the file or clear the selection first.") :
     fixed && !plan.entries.length ? L("无需部署外部文件。", "No external files to deploy.") :
-    L("保存并部署到本根", "Save and deploy on this root");
+    needFolder ? L("请确认下载目录。", "Confirm the download folder first.") :
+    offline ? L("仅使用本地文件", "Use local files only") : L("保存并部署到本根", "Save and deploy on this root");
 }
 
 function captureAssetResourceDraft(index) {
@@ -9238,7 +9320,14 @@ async function runSavedAssetPlan() {
   if (!state.editingAssetPlan || $("#asset-plan-run").disabled) return;
   if (!state.editingAssetPlanCanManage) { assetPlanStatus(["只读：当前账户不能修改或保存这份计划。", "Read only. You cannot edit or save this plan."], true); return; }
   if (!targetRootCanAdmin("local")) { assetPlanStatus(targetAdminDenialText("local"), true); return; }
+  // A directory belongs to this approval, never to the shared plan.
+  const folder = $("#asset-offline-use").checked ? $("#asset-offline-path").value : undefined;
+  if (folder !== undefined && (!folder.trim() || !supportsOfflineSelection(state.editingAssetPlan))) return;
   if (!(await saveAssetPlanEditor())) return;
+  if (folder !== undefined && !supportsOfflineSelection(state.editingAssetPlan)) {
+    assetPlanStatus(["计划已更改，请重新打开后确认。", "The plan changed. Reopen it before approving."], true);
+    return;
+  }
   if (state.assetPlanRunBusy) { assetPlanStatus(["已有部署任务正在提交，请稍候再试。", "A deployment is being submitted. Please wait."]); return; }
   const epoch = state.sessionEpoch;
   state.assetCheck = null;
@@ -9246,7 +9335,7 @@ async function runSavedAssetPlan() {
   syncAssetActions();
   const plan = state.editingAssetPlan;
   try {
-    await deployPlanDocument(plan, (text, error) => assetPlanStatus(text, Boolean(error)));
+    await deployPlanDocument(plan, (text, error) => assetPlanStatus(text, Boolean(error)), folder);
   } finally {
     if (epoch === state.sessionEpoch) {
       state.assetPlanRunBusy = false;
@@ -9272,6 +9361,12 @@ function bindAssetPage80Events() {
   });
   on("#asset-editor-close", "click", closeAssetPlanEditor);
   on("#asset-plan-verify", "click", checkInstalledAssets);
+  on("#asset-offline-use", "change", () => {
+    if (!$("#asset-offline-use").checked) resetOfflineChoice();
+    syncAssetActions();
+  });
+  on("#asset-offline-path", "input", () => { cancelFolderLookup(); syncAssetActions(); });
+  on("#asset-offline-default", "click", fillDownloadFolder);
   on("#asset-plan-add-entry", "click", addAssetPlanEntry);
   on("#asset-plan-save", "click", () => { saveAssetPlanEditor().catch(() => {}); });
   on("#asset-plan-run", "click", () => { runSavedAssetPlan().catch(() => {}); });

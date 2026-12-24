@@ -188,6 +188,11 @@ def _fingerprint(*values) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _material_hash(material, fetched_dir):
+    # Keep the original path digest for deployments without a download directory.
+    return _fingerprint(material) if fetched_dir is None else _fingerprint(material, fetched_dir)
+
+
 def valid_plan_ref(value, *, historical=False) -> bool:
     return (isinstance(value, dict) and set(value) == {"plan_id", "content_sha256"}
             and isinstance(value["plan_id"], str)
@@ -242,10 +247,10 @@ class DeploymentRequest:
             raise DeploymentConflict
         return record
 
-    def signature(self, material: str, plan_ref: dict) -> str:
-        return _fingerprint(self.task_id, self.request_id, plan_ref, _fingerprint(material))
+    def signature(self, material: str, plan_ref: dict, *, fetched_dir=None) -> str:
+        return _fingerprint(self.task_id, self.request_id, plan_ref, _material_hash(material, fetched_dir))
 
-    def submit(self, data, material: str, plan_ref: dict, worker) -> tuple[dict, bool]:
+    def submit(self, data, material: str, plan_ref: dict, worker, *, fetched_dir=None) -> tuple[dict, bool]:
         """Claim a request before dispatch. The same request never starts a second worker."""
         from .accounts import DEPLOY_ASSETS
         from .deployment_recovery import hold_worker
@@ -253,8 +258,8 @@ class DeploymentRequest:
 
         if not valid_plan_ref(plan_ref):
             raise ValueError("Invalid plan reference")
-        material_hash = _fingerprint(material)
-        signature = self.signature(material, plan_ref)
+        material_hash = _material_hash(material, fetched_dir)
+        signature = self.signature(material, plan_ref, fetched_dir=fetched_dir)
         with FileLock(_directory(data) / ".submit.lock", timeout=5), _LOCK:
             previous = self.lookup(data)
             if previous is not None:

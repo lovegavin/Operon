@@ -1070,8 +1070,8 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     library_installer_deploy.add_argument("--budget-bytes", dest="budget_bytes", type=int, default=None)
     library_installer_deploy.add_argument(
         "--fetched-dir", dest="fetched_dir", default=None,
-        help="recheck downloaded files alongside local sources. For --library, use a download directory "
-             "in your workspace. Saved file selections use their own sources",
+        help="recheck files in your workspace download directory and hardlink them without downloading. "
+             "Use --library for all operators or --plan for a saved selection from an installed library",
     )
     library_installer_deploy.add_argument("--force", action="store_true")
     library_installer_deploy.add_argument("--dry-run", dest="dry_run", action="store_true")
@@ -3230,6 +3230,8 @@ class RootApp:
         payload.update(result)
         if approval:
             payload["content_sha256"] = approval["content_sha256"]
+        if approval or (args.fetched_dir and args.plan and result.get("store_kind") == "root_files"):
+            self._deployed_selection = approval or {key: payload[key] for key in ("plan_id", "content_sha256")}
             self._deployment_artifacts = [
                 {"outcome": outcome, **{k: row[k] for k in
                  ("id", "version", "platform", "size", "mode", "code", "sha256") if k in row}}
@@ -4152,16 +4154,17 @@ class RootApp:
             if state == "succeeded":
                 remote = self._workspace_receipt
         extra = {"workspace": remote} if remote else {}
-        approval = None
+        plan_ref = None
         artifacts = []
         if command_id == DEPLOY_ASSETS:
             from .command_tasks import current_deployment
 
-            approval = current_deployment()
-            if approval:
-                extra.update(task_id=approval["task_id"], request_id=approval["request_id"])
-                if state == "succeeded":
-                    artifacts = self._deployment_artifacts
+            plan_ref = current_deployment()
+            if plan_ref:
+                extra.update(task_id=plan_ref["task_id"], request_id=plan_ref["request_id"])
+            if state == "succeeded" and self._deployed_selection:
+                plan_ref = self._deployed_selection
+                artifacts = self._deployment_artifacts
         if account == self._receipt_account.get("username") and self._receipt_account.get("created_at"):
             extra["account_created_at"] = self._receipt_account["created_at"]
         try:
@@ -4171,8 +4174,8 @@ class RootApp:
                 run_id=remote.get("run_id"),
                 extra=extra,
                 state=state,
-                plan_id=approval["plan_id"] if approval else "",
-                plan_sha256=approval["content_sha256"] if approval else "",
+                plan_id=plan_ref["plan_id"] if plan_ref else "",
+                plan_sha256=plan_ref["content_sha256"] if plan_ref else "",
                 steps=[],
                 artifacts=artifacts,
                 console={"path": "", "bytes": 0, "truncated": False, "tail_sha256": ""},
@@ -4203,6 +4206,7 @@ class RootApp:
             raise CLIError("usage_error", "unknown command", EXIT_USAGE)
         self._sync_remote_actor()
         self._receipt_account = {}
+        self._deployed_selection = None
         command_id = _command_identifier(args.command, subcommand)
         if args.command == "workspace":
             self._workspace_actor = self.remote_adapter.actor

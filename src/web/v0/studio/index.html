@@ -919,11 +919,26 @@ operon account bootstrap</pre>
             <p id="asset-res-empty" class="asset-empty small" hidden></p>
             <button id="asset-plan-verify" type="button" class="ghost" aria-controls="asset-verification" data-no-i18n hidden></button>
             <div id="asset-verification" class="asset-notice small" role="status" aria-live="polite" aria-atomic="true" data-no-i18n hidden></div>
+            <div id="asset-offline" data-no-i18n hidden>
+              <div class="asset-modebar">
+                <label class="asset-mode-option"><input type="checkbox" id="asset-offline-use" aria-controls="asset-offline-fields" autocomplete="off" disabled><span id="asset-offline-label"></span></label>
+              </div>
+              <div id="asset-offline-fields" hidden>
+                <div class="asset-step-controls">
+                  <label class="asset-control asset-grow"><span id="asset-offline-path-label"></span>
+                    <input id="asset-offline-path" size="20" spellcheck="false" autocomplete="off" aria-describedby="asset-offline-hint" disabled>
+                  </label>
+                  <button id="asset-offline-default" type="button" class="ghost" disabled></button>
+                </div>
+                <p id="asset-offline-hint" class="muted small"></p>
+                <p id="asset-offline-error" class="error small" role="status" hidden></p>
+              </div>
+            </div>
             <div class="asset-resource-footer">
               <button id="asset-plan-add-entry" class="ghost" type="button">＋ 添加资源条目</button>
               <span class="asset-footer-spacer"></span>
               <button id="asset-plan-save" type="button">保存计划</button>
-              <button id="asset-plan-run" class="primary" type="button" hidden disabled>保存并部署</button>
+              <button id="asset-plan-run" data-no-i18n class="primary" type="button" hidden disabled>保存并部署</button>
             </div>
             <p id="asset-plan-edit-status" class="asset-notice small" hidden></p>
             <button id="asset-request-jump" class="ghost" type="button" aria-controls="asset-deployment" data-no-i18n hidden></button>

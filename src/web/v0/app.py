@@ -593,7 +593,13 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         if "request_id" in payload or "plan_ref" in payload:
             submission = _deployment_request(principal, payload.get("request_id"))
             material = args.get("plan")
-            if (command_id != DEPLOY_ASSETS or set(args) != {"plan"} or stdin is not None
+            if "fetched-dir" in args:
+                folder = args["fetched-dir"]
+                if (not isinstance(folder, str) or not folder.strip() or "\x00" in folder
+                        or not Path(folder).is_absolute() or ".." in Path(folder).parts
+                        or not Path(folder).is_relative_to(_plan_directory(principal).parent)):
+                    raise ApiError("invalid_argument", "Choose a download directory in your workspace")
+            if (command_id != DEPLOY_ASSETS or set(args) - {"plan", "fetched-dir"} or stdin is not None
                     or not command_tasks.valid_plan_ref(payload.get("plan_ref"))
                     or not isinstance(material, str) or not _plan_filename(Path(material).name)
                     or Path(material).parent != _plan_directory(principal)):
@@ -603,7 +609,8 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         if str(getattr(spec, "ticket", "none") or "none").lower() in ("command", "plan") and not ticket_value:
             challenge = _task_ticket_required(spec)
             if submission is not None:
-                challenge["deployment_sha256"] = submission.signature(args["plan"], payload["plan_ref"])
+                challenge["deployment_sha256"] = submission.signature(
+                    args["plan"], payload["plan_ref"], fetched_dir=args.get("fetched-dir"))
             return challenge
         return await run_in_threadpool(
             _dispatch_task, submission, payload.get("plan_ref"), principal, spec, kind, args, ticket_value, stdin)
@@ -618,7 +625,8 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         deployment = None
         if submission is not None:
             try:
-                task, created = submission.submit(task_data, args["plan"], plan_ref, lease)
+                task, created = submission.submit(
+                    task_data, args["plan"], plan_ref, lease, fetched_dir=args.get("fetched-dir"))
             except OSError:
                 raise ApiError("task_unavailable", "Could not confirm submission", status=503) from None
             if not created:

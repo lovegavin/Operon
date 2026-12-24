@@ -338,6 +338,8 @@ def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_byte
                                  created_at=account["created_at"])
     local = {row["sha256"]: row for row in checked["entries"]}
     transfers = {entry["sha256"] for _, entry in remote} - local.keys()
+    if transfers and fetched_dir is not None:
+        raise AssetError("asset_source_missing", "Offline deployment requires every selected download")
     if transfers and not (approved or dry_run):
         raise AssetError("permission_denied", "Save the selected files with asset resolve --save and "
                          "approve that exact plan before downloading")

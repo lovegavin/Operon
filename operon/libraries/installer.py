@@ -973,19 +973,31 @@ def deploy_assets(
             raise LibraryError("asset_plan_changed", "Deployment plan changed after approval", "plan")
     store_root = Path(store) if store else Path(root) / "assets"
     selected_files = isinstance(document.get("source"), dict) and "files" in document["source"]
-    if selected_files:
-        if store is not None or mode not in ("link", "auto") or force:
-            raise LibraryError("invalid_argument", "Use the root's shared library and hardlinks", "plan")
-        if fetched_dir is not None and path is not None:
-            raise LibraryError("invalid_argument", "Use --fetched-dir with an installed library", "plan")
+    offline_selection = selected_files and path is not None and fetched_dir is not None
+    if selected_files and (store is not None or mode not in ("link", "auto") or force):
+        raise LibraryError("invalid_argument", "Use the root's shared library and hardlinks", "plan")
+    if fetched_dir is not None and path is not None:
+        if selected_files and not document["source"].get("library_version"):
+            raise LibraryError("invalid_argument", "Choose a saved selection from an installed library", "plan")
+        if not selected_files and expected_plan and expected_plan.get("request_sha256"):
+            raise LibraryError("invalid_argument", "Offline tasks need a saved library selection", "plan")
     try:
         if selected_files:
             from ..assets.local_files import deploy_selection
 
+            if offline_selection:
+                from ..assets.inspection import reference, saved_match
+
+                # A workspace copy may outlive edits to the published selection.
+                current = saved_match(root, document["plan_id"])
+                if not current or reference(current[1]) != reference(document):
+                    raise AssetError("asset_plan_changed", "Reload the saved selection before linking files")
             result = deploy_selection(Path(root), account, document, dry_run=dry_run,
                                       max_bytes=max_bytes, budget_bytes=budget_bytes,
                                       approved=expected_plan is not None, fetched_dir=fetched_dir)
             result.update(store=str(store_root), store_kind="root_files")
+            if offline_selection:
+                result.update(reference(document))
         else:
             result = install_plan(
                 document,

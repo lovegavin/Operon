@@ -2005,7 +2005,7 @@
           "flag": "--fetched-dir",
           "type": "string",
           "required": false,
-          "description": "Materialise files already fetched under this directory instead of re-reading their sources."
+          "description": "Recheck and hardlink files without downloading. Use your workspace download directory with library for all operators or plan for a saved selection from an installed library. Keep local link sources in your workspace."
         }
       ],
       "file_flag": null,
