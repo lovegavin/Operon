@@ -1704,6 +1704,7 @@ async function exercise() {
     check(preview && source && !source.open && source.contains(raw), 'chart with collapsed source');
     await preview.decode();
     const url = preview.src;
+    check(field('step-labels').textContent === 'A&B: 5 · East: -4', 'readable labels from recorded chart');
     check(url.startsWith('blob:') && url !== final && preview.naturalWidth > 0 && preview.getClientRects().length &&
           raw.textContent === view.chart && !raw.childElementCount && (await (await fetch(url)).text()) === view.chart,
           'static chart matches export');
@@ -1711,6 +1712,7 @@ async function exercise() {
     check(source.open && raw.getClientRects().length, 'show original SVG');
     field('load-steps').click();
     check(!source.open && source.hidden && !preview.hasAttribute('src') && !raw.textContent &&
+          !field('step-labels').textContent &&
           await fetch(url).then(() => false, () => true) && field('download-chart').href === final &&
           (await (await fetch(final)).text()) === view.chart, 'revoke only the step preview');
     await observe({...view, nodes, first, calls});

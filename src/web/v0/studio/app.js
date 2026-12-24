@@ -4723,7 +4723,7 @@ function staticChart(text) {
           (["fill", "stroke"].includes(a.name) && !/^(white|#[\da-f]{6})$/i.test(a.value))))) {
     throw invalid();
   }
-  return text;
+  return doc;
 }
 
 async function contentDigest(bytes) {
@@ -4773,14 +4773,14 @@ async function showGroupedFiles(record, field, current) {
       !Array.isArray(groups) || !groups.length) {
     throw new Error(L("未收到匹配的完整成功记录。", "No matching complete success record."));
   }
-  const svg = staticChart(chart);
+  staticChart(chart);
   for (const row of groups) {
     const tr = field("rows").insertRow();
     for (const key of ["group", "count", "sum", "mean"]) tr.insertCell().textContent = row[key];
   }
   field("report").textContent = report;
   for (const [name, content, type] of [["groups", table, "application/json"],
-    ["report", report, "text/plain"], ["chart", svg, "image/svg+xml"]]) {
+    ["report", report, "text/plain"], ["chart", chart, "image/svg+xml"]]) {
     field(`download-${name}`).href = URL.createObjectURL(new Blob([content], {type: `${type};charset=utf-8`}));
   }
   field("chart").src = field("download-chart").href;
@@ -5839,6 +5839,7 @@ const analysisPage = (() => {
     image.removeAttribute("src");
     image.hidden = source.hidden = true;
     source.open = false;
+    field("step-labels").textContent = "";
     if (source.contains(field("step-value"))) source.before(field("step-value"));
   }
 
@@ -5852,7 +5853,9 @@ const analysisPage = (() => {
     // Keep the recorded text and the final download independent of this optional preview.
     const image = field("step-chart"), source = field("step-source");
     try {
-      const url = URL.createObjectURL(new Blob([staticChart(data)], {type: "image/svg+xml;charset=utf-8"}));
+      const svg = staticChart(data);
+      field("step-labels").textContent = Array.from(svg.querySelectorAll("g > title"), item => item.textContent).join(" · ");
+      const url = URL.createObjectURL(new Blob([data], {type: "image/svg+xml;charset=utf-8"}));
       image.src = url;
       source.append(raw);
       image.hidden = source.hidden = false;
