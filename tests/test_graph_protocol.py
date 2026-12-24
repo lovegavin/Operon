@@ -103,3 +103,74 @@ def test_changed_parameters_get_their_own_revision_and_freeze_only_the_selected_
         assert path.read_bytes() == before
     assert len(capsules) == 2
     assert workspace.show(first["revision"]) == first
+
+
+@pytest.mark.parametrize(("node", "field", "selection"), [
+    ("regions", "column", ""), ("regions", "column", " \t　"),
+    ("grouped", "group", ""), ("grouped", "value", "\n "),
+    ("grouped", "value", " 地区 "),
+])
+def test_unusable_table_columns_do_not_save_or_replace_the_current_graph(workspace, node, field, selection):
+    document = analysis._region_graph("地区", "销售")
+    saved = save(workspace, document)
+    before = workspace.list()
+    next(item for item in document["nodes"] if item["id"] == node)["params"][field] = selection
+    with pytest.raises(analysis.AnalysisError, match=node) as error:
+        save(workspace, document, base_revision=saved["revision"])
+    assert error.value.code == "invalid_graph"
+    assert workspace.list() == before and workspace.show(saved["revision"]) == saved
+
+
+def test_existing_unusable_selection_remains_editable_and_keeps_the_actual_failure(workspace):
+    document = analysis._group_graph("门店", "")
+    revision = analysis._digest(document)
+    raw = {"csv": "门店,金额\n东,6\n"}
+    plan = frozen.freeze(document, raw, dict(analysis._catalog()))
+    capsule = plan["capsule_id"]
+    analysis._publish(workspace.graphs / (revision + ".json"), document)
+    analysis._publish(workspace.graphs / "current" / analysis._digest(document["graph_id"]),
+                      {"graph_id": document["graph_id"], "revision": revision})
+    path = workspace.capsules / capsule / "plan.json"
+    analysis._publish(path, plan)
+    with pytest.raises(analysis.AnalysisError) as old:
+        workspace.run(capsule)
+    assert old.value.code == "step_failed" and old.value.details["failed_step"] == "grouped"
+    run = old.value.details["run_id"]
+    outcome = path.parent / "runs" / (run + ".json")
+    before = path.read_bytes(), outcome.read_bytes()
+    with pytest.raises(analysis.AnalysisError) as blocked:
+        workspace.build(revision, json.dumps({"csv": "门店,金额\n西,7\n"}))
+    assert blocked.value.code == "build_failed" and list(workspace.capsules.iterdir()) == [path.parent]
+    edited = workspace.show(revision)["graph"]
+    edited["nodes"][0]["params"]["value"] = " 金额 "
+    corrected = save(workspace, edited, base_revision=revision)
+    assert corrected["graph"] == edited and workspace.show(revision)["graph"] == document
+    current = workspace.build(corrected["revision"], json.dumps(raw))
+    assert workspace.run(current["capsule_id"])["result"]["groups"][0]["sum"] == 6
+    with pytest.raises(analysis.AnalysisError) as history:
+        workspace.result(capsule, run)
+    assert history.value.code == "step_failed" and history.value.details == old.value.details
+    assert (path.read_bytes(), outcome.read_bytes()) == before
+
+
+def test_group_column_missing_only_in_the_input_is_still_a_step_failure(workspace):
+    saved = save(workspace, analysis._group_graph("门店", "金额"))
+    selected = workspace.build(saved["revision"], json.dumps({"csv": "门店,收入\n东,6\n"}))
+    with pytest.raises(analysis.AnalysisError) as error:
+        workspace.run(selected["capsule_id"])
+    assert error.value.code == "step_failed" and error.value.details["failed_step"] == "grouped"
+
+
+def test_unapproved_source_with_same_identity_does_not_inherit_column_rules(workspace, monkeypatch):
+    catalog = dict(analysis._catalog())
+    key = "table.group", "1.0.0"
+    meta, _ = catalog[key]
+    catalog[key] = (meta, "def run(inputs, params):\n    return {'groups': []}\n")
+    monkeypatch.setattr(analysis, "_graph_catalog", lambda *args, **kwargs: catalog)
+    saved = save(workspace, analysis._group_graph("", ""))
+    selected = workspace.build(saved["revision"], json.dumps({"csv": "item,price\nA,2\n"}))
+    assert workspace.preview(selected["capsule_id"])["unsupported_operators"] == [
+        {"name": key[0], "version": key[1]}]
+    with pytest.raises(analysis.AnalysisError) as error:
+        workspace.run(selected["capsule_id"])
+    assert error.value.code == "invalid_plan"

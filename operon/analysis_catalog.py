@@ -127,15 +127,19 @@ def _literal_imports(tree):
 def _needs_library(source, modules):
     """A frozen operator has one source file and no containing Python package."""
     tree = ast.parse(source)
-    local = {name for name in modules if name.partition(".")[0] not in sys.stdlib_module_names}
+    # A sibling may be missing, including in a package without __init__.py.
+    # Use only namespaces present in this wheel, never the host's import paths.
+    local = {name.partition(".")[0] for name in modules} - sys.stdlib_module_names
+
+    def in_library(name):
+        return name.partition(".")[0] in local
+
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            if node.level or node.module in local or any(
-                    node.module + "." + alias.name in local for alias in node.names):
-                return True
-        elif isinstance(node, ast.Import) and any(alias.name in local for alias in node.names):
+        if isinstance(node, ast.ImportFrom) and (node.level or in_library(node.module)):
             return True
-    return any(name.startswith(".") or name in local for name in _literal_imports(tree))
+        if isinstance(node, ast.Import) and any(in_library(alias.name) for alias in node.names):
+            return True
+    return any(name.startswith(".") or in_library(name) for name in _literal_imports(tree))
 
 
 def _children(data, parts, validate):

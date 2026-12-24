@@ -570,6 +570,23 @@ def _matches_columns(graph, group, value):
     return params['group'].strip() == group and params['value'].strip() == value
 
 
+def _check_table_columns(graph, catalog):
+    """Validate input-independent selectors for approved implementations (docs/protocol/graph.md)."""
+    for node in graph['nodes']:
+        ref = node['operator']
+        key = ref['name'], ref['version']
+        if key[0] not in ('table.group', _REGION) or not _supported(key, catalog[key]):
+            continue
+        params = node['params']
+        if key[0] == _REGION:
+            if not params['column'].strip():
+                raise ValueError(f"{node['id']}.params.column: expected an M49 region column")
+        else:
+            group, value = params['group'].strip(), params['value'].strip()
+            if not group or not value or group == value:
+                raise ValueError(f"{node['id']}.params: select distinct nonempty group and value columns")
+
+
 class Workspace:
     def __init__(self, data: Path, account: dict):
         # Bind the verified account incarnation, not a user-controlled path or a reusable name.
@@ -637,6 +654,7 @@ class Workspace:
             if isinstance(obj.get('nodes'), list) and len(obj['nodes']) > 16:
                 raise ValueError('At most 16 nodes per local analysis')
             obj = normalize(obj, {k: meta for k, (meta, _) in catalog.items()})
+            _check_table_columns(obj, catalog)
         except ValueError as exc:
             raise AnalysisError('invalid_graph', str(exc)) from exc
         revision = _digest(obj)
@@ -670,7 +688,9 @@ class Workspace:
         graph = self.show(revision)['graph']
         raw = _parse(inputs, _MAX_INPUT, 'invalid_inputs')
         try:
-            plan = frozen.freeze(graph, raw, _graph_catalog(graph, data=self.data, building=True))
+            catalog = _graph_catalog(graph, data=self.data, building=True)
+            plan = frozen.freeze(graph, raw, catalog)
+            _check_table_columns(graph, catalog)
         except ValueError as exc:
             raise AnalysisError('build_failed', str(exc)) from exc
         capsule = plan['capsule_id']

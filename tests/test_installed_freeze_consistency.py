@@ -162,3 +162,56 @@ def test_conflict_precedes_incomplete_source_and_does_not_cross_versions(ws, rec
         assert result["approved"] is False and len(result["sources"]) == 1
         assert ws.preview(result["capsule"])["unsupported_operators"]
     record_property("conflict", json.dumps({"rejections": actions, "other": unaffected, "restored": restored}))
+
+
+@pytest.mark.parametrize("statement", [
+    "from ledger_rows.helper import count",
+    "from ledger_rows import helper\ncount = helper.count",
+    "import ledger_rows.monthly.helper as periods\ncount = periods.count",
+    'from importlib import import_module\ncount = import_module("ledger_rows.helper").count',
+    'count = __import__("ledger_rows.helper", fromlist=["count"]).count',
+])
+def test_missing_module_in_installed_namespace_cannot_freeze(ws, statement, record_property):
+    folder, manifest = make_package(ws.data.parent)
+    package = folder / "ledger_rows"
+    package.mkdir()
+    entry = package / "count.py"
+    (folder / "operators/count.py").rename(entry)
+    entry.write_text(statement + '\ndef run(inputs, params):\n    return {"rows": count(inputs["csv"])}\n',
+                     encoding="utf-8")
+    manifest["operators"][0]["entry"] = "ledger_rows.count:run"
+    (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
+    install_library(ws.data, build_library_wheel(folder))
+
+    saved = ws.save(json.dumps(_graph()))
+    observed = _attempt(ws, saved)
+    record_property("missing_local_module", json.dumps({"statement": statement, "freeze": observed}))
+    assert observed == {"error": "build_failed"}
+    assert not ws.capsules.exists() and ws.show(saved["revision"]) == saved
+
+    # An unreferenced operator's incomplete source cannot block this independent choice.
+    other = _graph("2.3.2")
+    other["nodes"][0]["operator"]["name"] = "prices.length"
+    assert _attempt(ws, ws.save(json.dumps(other)))["operators"] == [("prices.length", "2.3.2")]
+
+
+def test_declared_external_namespace_and_stdlib_do_not_require_library_source(ws):
+    folder, manifest = make_package(ws.data.parent)
+    package = folder / "ledger"
+    package.mkdir()
+    (package / "columns.py").write_text("amount = 1\n", encoding="utf-8")
+    source = ('from csv import reader\nfrom ledger_rates.rows import count\n'
+              'def run(inputs, params):\n    return {"rows": count(reader(inputs["csv"].splitlines()))}\n')
+    (folder / "operators/count.py").write_text(source, encoding="utf-8", newline="\n")
+    manifest["operators"][0].update(
+        environment=["ledger_rates"],
+        assets=[{"id": "ledger_rates", "kind": "file", "mount": "ledger_rates.whl", "required": True,
+                 "selector": {"sha256": "a" * 64}}],
+    )
+    (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
+    install_library(ws.data, build_library_wheel(folder))
+    result = _attempt(ws, ws.save(json.dumps(_graph())))
+    assert result["approved"] is False and len(result["sources"]) == 1
+    plan = json.loads((ws.capsules / result["capsule"] / "plan.json").read_bytes())
+    assert plan["files"][result["sources"][0]] == source
+    assert list(frozen.asset_declarations(plan)) == [manifest["operators"][0]["assets"]]
