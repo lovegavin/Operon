@@ -1,7 +1,6 @@
 """Exercise docs/protocol/graph.md and capsule-run.md across live Studio and CLI."""
 
 import asyncio
-import base64
 import hashlib
 import json
 import os
@@ -9,7 +8,6 @@ import queue
 import shlex
 import shutil
 import socket
-import ssl
 import subprocess
 import sys
 import threading
@@ -22,7 +20,7 @@ from xml.etree import ElementTree
 import httpx
 import pytest
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -50,54 +48,10 @@ def _serve_studio(app, sock, **options):
 
 
 @pytest.fixture
-def workspace_destination(tmp_path):
-    from cryptography import x509
-    from cryptography.hazmat.primitives import serialization
-    from operon.root_maintenance import tls_rotate
-
-    peer = tmp_path / 'peer workspace'
-    accounts = Accounts(peer / 'data', peer / 'secrets')
-    accounts.create('supervisor', 'owner', password='Supervisor-Test-12345')
-    accounts.create('worker', 'agent', password='Worker-Test-12345')
-    tls_rotate(peer / 'data')
-    tls = peer / 'data' / 'tls'
-    cert = x509.load_pem_x509_certificate((tls / 'server.pem').read_bytes())
-    public = cert.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
-    pin = base64.b64encode(hashlib.sha256(public).digest()).decode('ascii')
-    observations = queue.Queue()
-    studio = create_app(peer)
-    app = FastAPI(lifespan=studio.router.lifespan_context)
-    logins = iter(('Supervisor', 'Worker'))
-    analyzed = threading.Event()
-
-    @app.get('/', response_class=HTMLResponse)
-    def landing(request: Request):
-        observations.put({'headers': {'authorization', 'cookie', 'referer'}.intersection(request.headers)})
-        # Drive the actual destination page in its own tab, without a wrapper or an opener.
-        index = Path(__file__).resolve().parents[1] / 'src/web/v0/studio/index.html'
-        script = DRIVER.replace('/* scenario */', f'await signInAtWorkspace({json.dumps(next(logins))})')
-        return index.read_text(encoding='utf-8').replace('</body>', script + '</body>')
-
-    @app.post('/_observe')
-    def observe(data: dict):
-        observations.put(data)
-        if data.get('account') == 'supervisor':
-            analyzed.wait(60)
-        if 'run' in data:
-            analyzed.set()
-
-    app.mount('/', studio)
+def offline_service():
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
-        origin = f'https://localhost:{sock.getsockname()[1]}'
-        with _serve_studio(app, sock, ssl_certfile=str(tls / 'server.pem'), ssl_keyfile=str(tls / 'server.key')):
-            # Verify the chain and hostname here. Only the temporary leaf key is allowed in Chrome.
-            verify = ssl.create_default_context(cafile=str(tls / 'ca.pem'))
-            httpx.get(origin + '/index.html', verify=verify, trust_env=False).raise_for_status()
-            try:
-                yield origin, pin, observations, accounts, verify
-            finally:
-                analyzed.set()
+        yield sock
 
 
 @pytest.fixture
@@ -226,14 +180,12 @@ def live_studio(tmp_path, monkeypatch, request, studio_chrome):
     }), encoding='utf-8')
 
     # The parent frame exchanges observations and test-only responses with pytest.
-    # The destination tab uses the same driver directly on its Studio page.
     assistant = request.param == 'await assistant()'
     observations = queue.Queue()
     resume = threading.Event()
 
-    scenario = request.param
+    scenario = request.param(request) if callable(request.param) else request.param
     user = 'Alice'
-    browser_args = []
 
     def driver():
         signin = f'await login("{user}", true);' if setup is None else ''
@@ -243,18 +195,17 @@ def live_studio(tmp_path, monkeypatch, request, studio_chrome):
         observations.put(data)
         if setup is not None and 'commands' in data:
             return {'password': setup.get(timeout=30)}
-        if {'revision', 'downloading', 'granted', 'probe', 'review', 'config', 'link', 'lease'} & data.keys():
+        if {'revision', 'downloading', 'granted', 'probe', 'review', 'config', 'lease'} & data.keys():
             resume.wait(60)
             resume.clear()
 
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         url = f'http://127.0.0.1:{sock.getsockname()[1]}/_driver'
-        if request.param == 'await addWorkspace()':
+        if request.param == 'await addService()':
             user = 'Owner'
-            origin, pin, *_ = request.getfixturevalue('workspace_destination')
-            browser_args = ['--disable-popup-blocking', f'--ignore-certificate-errors-spki-list={pin}']
-            scenario = f'await addWorkspace({json.dumps(origin.upper())})'
+            listener = request.getfixturevalue('offline_service')
+            scenario = f"await addService('HTTPS://127.0.0.1:{listener.getsockname()[1]}')"
         if assistant:
             endpoint = url.removesuffix('_driver') + 'mcp'
             monkeypatch.setenv('OPERON_MCP_URL', endpoint)
@@ -269,7 +220,7 @@ def live_studio(tmp_path, monkeypatch, request, studio_chrome):
                        if scenario.startswith(('await recoverReply(', '/* deploy with lost replies */')) else nullcontext(url))
         with _serve_studio(app, sock), browser_url as driver_url:
             with subprocess.Popen([studio_chrome, '--headless', '--no-first-run', '--disable-background-networking',
-                                   *browser_args, f'--user-data-dir={tmp_path / "chrome"}', driver_url],
+                                   f'--user-data-dir={tmp_path / "chrome"}', driver_url],
                                   env={**os.environ, 'HOME': str(tmp_path)}) as browser:
                 try:
                     yield observations, resume, accounts, url.removesuffix('/_driver')
@@ -813,39 +764,16 @@ def test_review_plan_across_studio_and_scoped_stdio(live_studio, tmp_path):
     assert not (peer / 'data' / 'incoming').exists()
 
 
-@pytest.mark.parametrize('live_studio', ['await addWorkspace()'], indirect=True, ids=['https'])
-def test_studio_workspace_link_is_shared_but_never_a_run_target(live_studio, workspace_destination, tmp_path):
+@pytest.mark.parametrize('live_studio', ['await addService()'], indirect=True, ids=['https'])
+def test_studio_https_failure_keeps_address_for_retry_without_credentials(live_studio, offline_service, tmp_path):
     from operon import mcp_server
-    from operon.root_state import root_fingerprint
 
-    observations, resume, accounts, url = live_studio
-    origin, _, peer, destination, verify = workspace_destination
-    endpoint = origin + '/'
-    root = tmp_path / 'peer workspace'
-    for user in ('supervisor', 'worker'):
-        assert (seen := observations.get(timeout=30)) == {'link': endpoint}, seen
-        assert peer.get(timeout=20) == {'headers': set()}
-        identity = peer.get(timeout=30)
-        assert identity == {'account': user, 'origin': origin, 'root': root_fingerprint(root)}, identity
-        if user == 'supervisor':
-            resume.set()  # Open the same destination again while the first tab remains signed in.
-    observed = peer.get(timeout=30)
-    assert observed.get('rows') == [['杭州', '2', '44', '22'], ['苏州', '1', '33', '33']], observed
-    assert peer.get(timeout=20) == {'stillSignedIn': 'supervisor'}
-    resume.set()
-    assert observations.get(timeout=20) == {'account': 'alice', 'origin': url}
-    files = wait_for_downloads(tmp_path)
-    assert json.loads((files / 'groups.json').read_bytes()) == [
-        {'group': '杭州', 'count': 2, 'sum': 44, 'mean': 22},
-        {'group': '苏州', 'count': 1, 'sum': 33, 'mean': 33},
-    ]
-    assert (files / 'chart.svg').read_bytes() == observed['chart'].encode()
-    assert {'杭州: 22', '苏州: 33'} <= set(ElementTree.fromstring(observed['chart']).itertext())
-    assert (files / 'report.txt').read_bytes() == observed['report'].encode()
-    assert '共 2 组，3 个有效值' in observed['report']
-    history = verify_exports(root, destination, origin, observed, files, account='worker', verify=verify)
-    capsule, = history['capsules']
-    assert capsule['capsule_id'] == observed['capsule'] and capsule['runs'] == [observed['run']]
+    observations, _, accounts, url = live_studio
+    endpoint = f'https://127.0.0.1:{offline_service.getsockname()[1]}/'
+    seen = observations.get(timeout=30)
+    assert seen == {'account': 'alice', 'origin': url, 'address': endpoint}, seen
+    assert not (tmp_path / 'data/incoming').exists()
+    assert not list((tmp_path / 'Downloads').iterdir())
     with httpx.Client(base_url=url, trust_env=False) as web:
         login = web.post('/api/auth/login', json={'account': 'alice', 'password': 'Alice-Test-12345'})
         web.headers['Authorization'] = 'Bearer ' + login.json()['token']
@@ -853,9 +781,11 @@ def test_studio_workspace_link_is_shared_but_never_a_run_target(live_studio, wor
         assert history.json()['result'] == {'graphs': [], 'capsules': []}
         rows = web.post('/api/execute', json={'command': 'root.targets', 'args': {}}).json()['result']['targets']
         row, = [r for r in rows if not r['local']]
-        assert row['workspace_url'] == endpoint and row['state'] == 'workspace_link'
-        assert not row['account'] and not row['accounts'] and row['next_action'] == 'open_in_browser'
-        assert not any(row[k] for k in ('selectable', 'logged_in', 'identity_verified', 'transport_supported'))
+        assert row['service_address'] == endpoint and row['state'] == 'unverified'
+        assert 'workspace_url' not in row and row['next_action'] is None
+        assert not row['account'] and not row['accounts'] and row['analysis_submission'] is False
+        assert row['transport_supported'] is True
+        assert not any(row[k] for k in ('selectable', 'logged_in', 'identity_verified'))
         key = accounts.issue_mcp_key('alice', scope='root.targets')['key']
         assert row in mcp_server.dispatch_tool(tmp_path, key, 'root.targets', {})['targets']
         denied = web.post('/api/execute', json={'command': 'remote.remove', 'args': {'name': 'lab'}})
@@ -884,6 +814,10 @@ async function exercise() {
   const check = (ok, step) => { if (!ok) throw Error(step + ': ' + field('status').textContent); };
   const options = name => Array.from(field(name).options, o => o.value).filter(Boolean);
   async function click(button) {
+    if (['preview', 'review'].includes(button) && !field('transfer').open) {
+      field('transfer').querySelector('summary').click();
+      check(field(button).getClientRects().length, 'expand remote compute');
+    }
     check(!field(button).matches(':disabled'), button + ' disabled');
     field(button).click();
     await wait(button, () => true);
@@ -941,64 +875,42 @@ async function exercise() {
     check(hint.hidden, 'hide first-time instructions after setup');
     await observe({owner, language:doc.querySelector('#lang').value});
   }
-  async function signInAtWorkspace(user) {
-    check(window.top === window && !window.opener && !document.referrer, 'isolated workspace');
-    await wait('destination login ready', () => doc.querySelector('#profile-menu-toggle').hidden);
-    check(!sessionStorage.getItem('operon.token') && !doc.querySelector('#login-view').hidden &&
-          doc.querySelector('#app-view').hidden, 'independent sign-in');
-    await login(user, true);
-    check(!doc.querySelector('#login-password').value, 'clear the password after sign-in');
-    const account = () => doc.querySelector('#whoami').textContent;
-    const [, root, name] = doc.querySelector('#workspace-identity').textContent.split(' · ');
-    check(name === account() && !options('capsules').length, 'destination workspace');
-    await observe({account:account(), origin:location.origin, root});
-    if (user === 'Supervisor') {
-      await click('refresh');
-      check(!doc.querySelector('#topbar-accounts').hidden && !options('capsules').length &&
-            !field('status').textContent, 'existing session and history');
-      await observe({stillSignedIn:account()});
-      return;
-    }
-    check(doc.querySelector('#topbar-accounts').hidden, 'no inherited administrator access');
-    input('csv', '门店,实收,应收\n杭州,19,20\n苏州,33,33\n杭州,25,30\n苏州,,16\n');
-    input('group', '门店'); input('value', '实收');
-    await click('quick');
-    const original = await result();
-    for (const kind of ['groups','chart','report']) field('download-' + kind).click();
-    await observe(original);
-  }
-  async function addWorkspace(origin) {
-    doc.querySelector('a[href="#/remotes"]').click();
+  async function addService(origin) {
     const remote = id => doc.getElementById('remote-' + id);
+    const address = () => remote('rows').querySelector('.remote-target');
+    const locations = () => doc.querySelector('a[href="#/remotes"]').click();
+    const checkOnly = () => {
+      check(!remote('rows').querySelector('a, [data-remote-login], [data-remote-check]') &&
+            !doc.querySelector('#credential-dialog').open,
+            'no navigation or remote login');
+      check(!doc.querySelector('#run-target option[value=lab]') && !options('target').includes('lab'), 'no submission or check');
+      check(address().innerText === new URL(origin).href && remote('rows').innerText.includes('尚未验证'),
+            'unverified address');
+    };
+    locations();
     await wait('owner management', () => !doc.querySelector('#page-remotes').hidden && !remote('management').hidden);
+    check(!remote('channel').checked && remote('ssh').hidden && remote('url').getClientRects().length &&
+          remote('management').innerText.includes('高级') && remote('management').innerText.includes('HTTPS 主机名') &&
+          doc.querySelector('#page-remotes').innerText.includes('暂不支持远程递交胶囊'), 'service address first');
     remote('name').value = 'lab';
-    remote('channel').value = 'https';
-    remote('channel').dispatchEvent(new Event('change', {bubbles:true}));
     remote('url').value = origin;
     remote('add').click();
-    await wait('workspace link', () => remote('rows').querySelector('a'));
-    const link = remote('rows').querySelector('a');
-    check(link.textContent.includes('打开工作空间') && link.target === '_blank' && link.rel === 'noopener noreferrer', 'isolated tab');
-    check(!doc.querySelector('#run-target option[value=lab]') && !doc.querySelector('[data-remote-login=lab]'), 'no RPC');
+    await wait('address saved', address);
+    checkOnly();
+    check(doc.querySelector('[data-remote-remove=lab]') && doc.querySelector('[data-remote-connect=lab]') &&
+          remote('status').innerText.includes('未发送密码'), 'owner can retry or remove the address');
+    remote('channel').click();
+    remote('ssh-host').value = 'draft';
     doc.querySelector('a[href="#/analysis"]').click();
     await wait('analysis', () => !doc.querySelector('#page-analysis').hidden && !field('save').disabled);
     await logout();
     await login('Alice');
-    doc.querySelector('a[href="#/remotes"]').click();
-    await wait('shared link', () => !doc.querySelector('#page-remotes').hidden && remote('rows').querySelector('a'));
-    const shared = remote('rows').querySelector('a');
-    check(remote('management').hidden && !doc.querySelector('[data-remote-remove=lab]'), 'agent controls');
-    check(shared.href === link.href && !doc.querySelector('#run-target option[value=lab]') &&
-          !options('target').includes('lab'), 'shared link only');
-    for (let i = 0; i < 2; ++i) {
-      shared.click();
-      await observe({link:shared.href});
-    }
-    check(!doc.querySelector('#app-view').hidden && remote('rows').querySelector('a')?.href === shared.href, 'source session');
-    doc.querySelector('a[href="#/analysis"]').click();
-    await wait('source history', () => !doc.querySelector('#page-analysis').hidden);
-    check(!options('saved').length && !options('capsules').length && !field('status').textContent, 'empty source history');
-    await observe({account:doc.querySelector('#whoami').textContent, origin:doc.location.origin});
+    locations();
+    await wait('shared address', () => !doc.querySelector('#page-remotes').hidden && address());
+    check(remote('management').hidden && !doc.querySelector('[data-remote-remove=lab], [data-remote-connect=lab]'), 'agent controls');
+    check(!remote('channel').checked && !remote('ssh-host').value && remote('ssh').hidden, 'reset on account change');
+    checkOnly();
+    await observe({account:doc.querySelector('#whoami').textContent, origin:doc.location.origin, address:address().innerText});
   }
   async function checkPeer() {
     const lang = doc.querySelector('#lang');
@@ -1030,7 +942,7 @@ async function exercise() {
     input('csv', 'group,value\nlocal-only,42\n');
     await save(); await click('build');
     const capsule = field('capsule').value, select = field('target');
-    check(capsule && !select.value && field('review').disabled, 'explicit selection');
+    check(capsule && !field('transfer').open && !select.value && field('review').disabled, 'explicit selection');
     select.value = 'lab'; select.dispatchEvent(new Event('change', {bubbles:true}));
     for (const granted of [false, true]) {
       await click('review');
@@ -1046,7 +958,7 @@ async function exercise() {
     check(!select.value && select.textContent.includes('other') && field('review').disabled, 'require new selection');
     check(!field('run-id').value && !options('runs').length && field('capsule').value === capsule, 'no local fallback');
     await logout();
-    check(!options('target').length, 'clear peer identity');
+    check(!field('transfer').open && !options('target').length && !field('scope').textContent, 'clear peer identity');
     await observe({changed:true});
   }
   async function assistant() {
@@ -1733,6 +1645,7 @@ async function exercise() {
     }
     await click('build');
     const bad = field('capsule').value;
+    check(!field('transfer').open, 'remote checks start collapsed');
     await click('preview');
     const scope = field('scope').textContent;
     check(!field('scope').hidden && scope.includes(edited) && scope.includes('table.group') &&

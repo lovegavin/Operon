@@ -945,7 +945,6 @@ details > summary { cursor: pointer; color: var(--muted); }
 .remote-root-name { font-weight: 700; }
 .remote-channel { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; font-size: 11px; color: var(--muted); }
 .remote-target { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
-.remote-target.text-link { white-space: normal; min-width: 0; }
 .remote-meta { color: var(--muted); font-size: 11px; }
 .remote-root-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .remote-accounts { list-style: none; margin: 0; padding: 4px 12px 8px 24px; border-top: 1px solid var(--line-soft); }
@@ -1808,7 +1807,7 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
 .reference-picker [role=status] { line-height: 1.6; }
 #analysis-recovery { grid-column: 1 / -1; min-width: 0; }
 #analysis-recovery p { margin: 6px 0; }
-#analysis-queue-panel { margin: 12px 0; }
+#analysis-queue-panel, #analysis-transfer { margin: 12px 0; }
 .table-library-info {
   border-left: 2px solid var(--accent);
   padding-left: 12px;
@@ -1821,7 +1820,7 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
 #analysis-comparison { max-height: 16rem; overflow: auto; }
 .analysis-run-heading { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 16px; }
 .analysis-scroll { overflow: auto; max-height: 26rem; }
-#analysis-chart, #workspace-chart { display: block; max-width: 100%; height: auto; }
+#analysis-chart { display: block; max-width: 100%; height: auto; }
 #analysis-step-status:empty { display: none; }
 #analysis-step-status { color: var(--bad); }
 #analysis-step-detail label, #analysis-step-detail select { min-width: 0; max-width: 100%; }
@@ -1844,19 +1843,5 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
   #analysis-result-identity, #analysis-step-digests dl { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   #analysis-result-identity dd, #analysis-step-digests dd { margin-bottom: 8px; }
 }
-:is(#analysis-result, #workspace-result) :is(td, th):not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+#analysis-result :is(td, th):not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 800px) { .analysis-grid { grid-template-columns: 1fr; } }
-
-#workspace-panel { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 20px; overflow-wrap: anywhere; }
-#workspace-panel h3 { margin: 0; }
-#workspace-panel .analysis-run-heading { margin: 20px 0 12px; }
-#workspace-panel select { min-width: 0; max-width: 100%; }
-#workspace-panel code, #workspace-job, #workspace-metadata, #workspace-capsule-info { white-space: pre-wrap; }
-#workspace-panel .row { gap: 8px; margin-top: 12px; }
-#workspace-status { padding: 10px 12px; background: var(--panel-2); border-radius: 8px; }
-#workspace-status:empty { display: none; }
-#workspace-status.error { color: var(--bad); }
-#workspace-recovery { border-left: 2px solid var(--accent); padding-left: 12px; margin-top: 12px; }
-#workspace-result { margin: 16px 0 0; }
-#workspace-graph { max-height: 16rem; overflow: auto; }
-@media (max-width: 480px) { #workspace-panel .analysis-columns { grid-template-columns: 1fr; } }

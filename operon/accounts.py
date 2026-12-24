@@ -1953,6 +1953,17 @@ class Accounts:
         record = self._verified_remote_session(token)
         return {key: value for key, value in record.items() if key != "peer_generation"}
 
+    def remote_compute_access(self, token, root_id):
+        """Check the current account and grant together without caching either decision."""
+        user = self.verify_remote_session(token)["sub"]
+        if not root_id:
+            raise AccountsError("root_identity_unavailable", "Cannot verify this root")
+        granted = self.compute_binding(user, root_id) is not None
+        if self.verify_remote_session(token)["sub"] != user:
+            raise AccountsError("remote_session_invalid", "Account changed")
+        return {"root_id": root_id, "account": user, "compute_granted": granted,
+                "analysis_submission": False}
+
     def verify_remote_binding(self, token):
         """Return the user and generation from the same verified session, for internal use."""
         record = self._verified_remote_session(token)

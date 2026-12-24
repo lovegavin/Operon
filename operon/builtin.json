@@ -2483,7 +2483,7 @@
     {
       "name": "remote.add",
       "kind": "invoke",
-      "description": "Save a shared location. HTTPS saves a browser link for separate sign-in. Never forward credentials or submit work through it. SSH checks the host and root without granting compute access. A VPN alone provides no RPC transport. Loopback is for tests.",
+      "description": "Save a shared compute location. For HTTPS, register the service address, then verify it with remote.connect before signing in. SSH checks the host and root without granting compute access. A VPN alone provides no RPC transport. Loopback is for tests.",
       "args": [
         {
           "name": "name",
@@ -2538,7 +2538,7 @@
           "flag": "--account",
           "type": "string",
           "required": false,
-          "description": "Default RPC account. Omit for HTTPS workspaces."
+          "description": "Default RPC account. Omit for HTTPS registration."
         },
         {
           "name": "remote_root",
@@ -2566,7 +2566,7 @@
     {
       "name": "remote.check",
       "kind": "query",
-      "description": "Contact a saved target to verify its identity, your current sign-in and your compute grant. No plan or inputs sent. A grant does not enable analysis submission. Unknown quota and cost are not zero. Never switch to a local run without permission.",
+      "description": "Contact a saved HTTPS, SSH or loopback target to verify its identity, your current sign-in and your compute grant. No plan or inputs sent. A grant does not enable analysis submission. Unknown quota and cost are not zero. Never switch to a local run without permission.",
       "args": [
         {
           "name": "name",
@@ -2588,7 +2588,7 @@
     {
       "name": "remote.connect",
       "kind": "invoke",
-      "description": "Verify a peer identity and self-test the connection.",
+      "description": "Verify the identity of a saved HTTPS, SSH or loopback peer before sign-in.",
       "args": [
         {
           "name": "name",
@@ -2609,7 +2609,7 @@
     {
       "name": "remote.list",
       "kind": "query",
-      "description": "List workspace links and compute targets without contacting them. HTTPS links require separate browser sign-in and cannot receive delegated runs.",
+      "description": "List saved compute locations without contacting them. A saved sign-in does not prove current compute access.",
       "args": [
         {
           "name": "json",
@@ -2631,7 +2631,7 @@
     {
       "name": "remote.login",
       "kind": "invoke",
-      "description": "Sign in to a verified RPC peer and store its session. For HTTPS links, open the workspace in a browser and sign in there. Never request its password here.",
+      "description": "Sign in to a verified compute root. For HTTPS, use the username and both displayed target fields. Check the returned compute grant. This does not send a capsule.",
       "args": [
         {
           "name": "name",
@@ -2645,7 +2645,21 @@
           "flag": "--username",
           "type": "string",
           "required": false,
-          "description": "Peer account to sign in; defaults to the profile's last account."
+          "description": "Remote account to sign in. Required for HTTPS."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": false,
+          "description": "The verified root_id shown for this HTTPS location. Supply with expected_service_address."
+        },
+        {
+          "name": "expected_service_address",
+          "flag": "--expected-service-address",
+          "type": "string",
+          "required": false,
+          "description": "The exact service_address shown for this HTTPS location. Supply with expected_root_id."
         },
         {
           "name": "password_stdin",
@@ -2767,7 +2781,7 @@
     {
       "name": "remote.show",
       "kind": "query",
-      "description": "Show a saved location and next action without connecting. A workspace_url is an unverified browser link for separate sign-in only.",
+      "description": "Show a saved compute location without connecting. Check the verified identity and sign-in state before use.",
       "args": [
         {
           "name": "name",
@@ -3454,7 +3468,7 @@
     {
       "name": "root.targets",
       "kind": "query",
-      "description": "Discover this workspace, HTTPS links and compute targets without querying remote inventory. Local analysis_history indicates stored work for analysis.list without checking results. The capsules array covers read-only historical capsules only. Offer workspace_url for separate browser sign-in only. Never forward credentials. For a signed-in SSH account, use workspace.files or workspace.list to work there. A saved sign-in does not prove connectivity or allow delegation.",
+      "description": "Discover this workspace and saved compute locations without querying remote inventory. Local analysis_history indicates stored work for analysis.list without checking results. The capsules array covers read-only historical capsules only. Check compute access with remote.check before use. A saved sign-in does not prove connectivity or allow delegation.",
       "args": [],
       "roles": [
         "owner",

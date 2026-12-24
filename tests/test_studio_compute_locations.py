@@ -36,9 +36,10 @@ const local = {local:true, target:"local", account:"Alice", admin:false,
 const peer = {local:false, target:"cluster", name:"cluster", channel:"ssh", display_target:"compute.test",
   root_id:"executor", account:"Bob", selectable:true, identity_verified:true, logged_in:true, state:"saved",
   session_expires_at:"2099-01-01T00:00:00Z", accounts:{Bob:{expires_at:"2099-01-01T00:00:00Z"}}};
-const workspace = {name:"studio", target:"studio", channel:"https", state:"workspace_link", next_action:"open_in_browser",
-  workspace_url:"https://lab.example:8443/", selectable:false, identity_verified:false};
-const targets = [local, peer, workspace, {...workspace, name:"invalid", workspace_url:"javascript:alert(1)"}, ...["expired", "unverified", "unsupported", "sign_in_required"].map(state =>
+const service = {name:"lab", target:"lab", channel:"https", state:"unverified", next_action:null,
+  service_address:"https://lab.example:8443/", selectable:false, identity_verified:false};
+const targets = [local, peer, service, {...service, name:"invalid", service_address:"javascript:alert(1)"},
+  {...service, name:"broken", state:"unsupported", service_address:null}, ...["expired", "unverified", "unsupported", "sign_in_required"].map(state =>
   ({target:state, name:state, state, local:false, selectable:false, identity_verified:["expired", "sign_in_required"].includes(state)}))];
 const tasks = [], queries = [], confirmations = [], capsule = "cap_" + "a".repeat(64);
 let allow = false;
@@ -70,6 +71,86 @@ function choose(selector, value) {
   field.value = value;
   field.dispatchEvent(new Event("change", {bubbles:true}));
 }
+async function verifyHttps() {
+  const target = {...service, name:"site", target:"site", display_target:"lab.example:8443",
+    transport_supported:true, next_action:"remote.connect", accounts:{}};
+  let attempts = 0, mode = "denied";
+  const transport = window.fetch;
+  const calls = [];
+  const reply = data => ({ok:true, json:async () => structuredClone(data)});
+  window.fetch = async (url, options) => {
+    const body = JSON.parse(options.body || "{}");
+    if (url !== "/api/execute" || body.args?.name !== target.name) return transport(url, options);
+    calls.push(body);
+    if (body.command === "remote.add") targets.push(target);
+    if (body.command === "remote.connect") {
+      if (++attempts === 1) return reply({ok:false, error:{code:"remote_unreachable"}});
+      Object.assign(target, {root_id:"peer-id", identity_verified:true, state:"sign_in_required", next_action:"remote.login"});
+    }
+    if (body.command === "remote.login") {
+      const expires = new Date(Date.now() + (mode === "brief" ? 300 : 60000)).toISOString();
+      Object.assign(target, {state:"saved", account:"worker", session_expires_at:expires,
+        logged_in:true, accounts:{worker:{expires_at:expires}}, next_action:"remote.check"});
+      return reply({ok:true, result:{name:"site", root_id:mode === "changed" ? "other" : target.root_id,
+        account:target.account, expires_at:expires, compute_granted:mode !== "denied", analysis_submission:false}});
+    }
+    if (body.command === "remote.check") return reply({ok:false, error:{code:"remote_session_revoked"}});
+    return reply({ok:true, result:target});
+  };
+  const status = () => $("[data-remote-status=site]")?.innerText || "";
+  const retry = () => $("[data-remote-connect=site]");
+  const signIn = () => $("[data-remote-login=site]:not([data-remote-account])");
+  const probe = () => $("[data-remote-check=site]");
+  const credentials = async () => {
+    for (const [type, value] of [["text", "worker"], ["password", "test-only"]]) {
+      await until(() => $("#credential-dialog").open && $("#credential-input").type === type, "HTTPS " + type);
+      check($("#credential-title").innerText.includes("peer-id") && $("#credential-title").innerText.includes("lab.example:8443"),
+        "verified destination visible");
+      $("#credential-input").value = value;
+      $("#credential-confirm").click();
+    }
+  };
+  $("#remote-url").value = "HTTPS://LAB.EXAMPLE:8443";
+  $("#remote-add").click();
+  $("#remote-add").click();
+  await until(() => !$("#remote-add").disabled && retry(), "failed verification keeps address");
+  check(!$("#remote-url").value && calls.length === 2 && calls[0].command === "remote.add" &&
+    JSON.stringify(calls[0].args) === JSON.stringify({name:"site", channel:"https", target:"HTTPS://LAB.EXAMPLE:8443"}) &&
+    calls[1].command === "remote.connect" && JSON.stringify(calls[1].args) === '{"name":"site"}' &&
+    !calls.some(q => q.stdin) && !$("#credential-dialog").open && !signIn() && !probe(), "no credentials before verification");
+  check($("#remote-status").innerText.includes("未发送密码") && $("#remote-add").innerText.includes("添加并连接"), "Chinese failure");
+  choose("#lang", "en");
+  check($("#remote-status").innerText.includes("No password was sent"), "localized connection failure");
+  retry().click();
+  retry().click();
+  await credentials();
+  await until(() => status().includes("No compute grant") && probe(), "login without compute rights");
+  check(calls.length === 4 && attempts === 2 && calls[3].command === "remote.login" &&
+    calls[3].args.expected_root_id === target.root_id && calls[3].args.expected_service_address === target.service_address &&
+    calls[3].args.username === "worker" && calls[3].args.password_stdin === true && calls[3].stdin === "test-only\n" &&
+    !JSON.stringify(calls[3].args).includes("test-only") && !$("#credential-input").value, "bound sign-in");
+  const login = async (result, message) => {
+    mode = result;
+    const previous = signIn();
+    previous.click();
+    await credentials();
+    await until(() => !previous.isConnected && status().includes(message), result);
+    check(!$("#run-target option[value=site]") && !$("#remote-rows a"), "cannot submit a capsule or open a workspace");
+  };
+  await login("changed", "Connectivity not checked");
+  await login("granted", "Compute access granted");
+  probe().click();
+  await until(() => status().includes("Sign-in no longer valid"), "revoked");
+  check(!status().includes("Compute access granted"), "stale grant");
+  await login("brief", "Compute access granted");
+  choose("#analysis-target", "site");
+  check($("#analysis-target").value === "site" && !$("#run-target option[value=site]"), "review only");
+  await until(() => !probe() && status().includes("Sign-in expired"), "expired grant");
+  check(!$("#analysis-target option[value=site]") && !$("#analysis-target").value &&
+    $("#analysis-review").disabled, "clear expired review");
+  check(!status().includes("Compute access granted") && signIn() && !tasks.length, "sign in again after expiry");
+  window.fetch = transport;
+}
 async function verify() {
   await until(() => !$("#page-remotes").hidden && $("#remote-workspace").innerText.includes("workspace"), "workspace");
   check($("#remote-management").hidden && !$("[data-remote-remove]"), "non-admin controls");
@@ -78,14 +159,16 @@ async function verify() {
   choose("#lang", "en");
   check($("#remote-rows").innerText.includes("Connectivity not checked"), "saved state");
   check($("#remote-rows").innerText.includes("Sign-in expired"), "expired state");
-  const links = document.querySelectorAll("#remote-rows a");
-  check(links.length === 1 && links[0].href === workspace.workspace_url && links[0].target === "_blank" &&
-    links[0].relList.contains("noopener") && links[0].relList.contains("noreferrer") &&
-    links[0].innerText.includes(workspace.workspace_url) && !links[0].closest(".remote-root-row").querySelector("button"), "browser only");
-  const branch = links[0].closest(".remote-branch");
+  const address = [...document.querySelectorAll("#remote-rows .remote-target")].find(el => el.innerText === service.service_address);
+  check(address && !address.closest(".remote-root-row").querySelector("button") &&
+    !$("#remote-rows a, [data-remote-workspace], #workspace-panel") &&
+    $("#remote-rows").innerText.includes("Access checks unavailable") &&
+    $("#remote-rows").innerText.match(/Invalid service address/g)?.length === 2 &&
+    !$("#remote-rows").innerText.includes("javascript:"), "registration only");
+  const branch = address.closest(".remote-branch");
   branch.style.width = "180px";
-  check(links[0].getBoundingClientRect().right <= branch.getBoundingClientRect().right &&
-    links[0].scrollWidth <= links[0].clientWidth, "full address visible");
+  check(address.getBoundingClientRect().right <= branch.getBoundingClientRect().right &&
+    address.scrollWidth <= address.clientWidth, "full address visible");
   branch.style.width = "";
   check(Array.from($("#analysis-target").options, o => o.value).join() === ",cluster", "review targets");
   const probe = $("[data-remote-check=cluster]");
@@ -112,6 +195,7 @@ async function verify() {
   await until(() => queries.some(q => q.command === "remote.login"), "login command");
   const login = queries.find(q => q.command === "remote.login");
   check(login?.args.username === "Bob" && login.stdin === "fixture-password\n" &&
+    !("expected_root_id" in login.args) && !("expected_service_address" in login.args) &&
     !JSON.stringify(login.args).includes("fixture-password") && !$("#credential-input").value, "stdin login");
   $("[data-remote-login=cluster]:not([data-remote-account])").click();
   check($("#credential-input").type === "text", "new executor account");
@@ -126,20 +210,32 @@ async function verify() {
   targets.find(row => row.name === "unverified").next_action = "remote.connect";
   $("#refresh-remotes").click();
   await until(() => !$("#remote-management").hidden, "admin controls");
-  check(!$("#remote-channel option[value=https]").disabled && $("[data-remote-remove=cluster]"), "admin profile");
+  const advanced = $("#remote-channel");
+  check($("[data-remote-remove=cluster]") && !advanced.checked && $("#remote-ssh").hidden &&
+    !$("#remote-service").hidden && $("#remote-management").innerText.includes("Service address") &&
+    $("#remote-management").innerText.includes("Advanced") && $("#page-remotes").innerText.includes("local capsules") &&
+    $("#remote-management").innerText.includes("HTTPS host") &&
+    $("#page-remotes").innerText.includes("cannot submit capsules remotely"), "default to the service address");
+  check($("[data-remote-remove=lab]") && !$("#remote-rows a, [data-remote-workspace], #workspace-panel"),
+    "only connection management for admins");
   $("[data-remote-use=cluster]").click();
   await until(() => queries.some(q => q.command === "remote.use" && q.args.account === "Charlie"), "account switch");
   $("[data-remote-connect=unverified]").click();
   await until(() => queries.some(q => q.command === "remote.connect" && q.args.name === "unverified"), "verify");
   $("#remote-name").value = "new-cluster";
+  $("#remote-url").value = "https://service.example";
+  advanced.click();
+  check(!$("#remote-ssh").hidden && $("#remote-service").hidden, "SSH fields");
   $("#remote-ssh-host").value = "new.test";
   $("#remote-add").click();
   await until(() => queries.some(q => q.command === "remote.add" && q.args.name === "new-cluster" &&
-    q.args.channel === "ssh" && q.args.ssh_host === "new.test"), "save SSH profile");
+    q.args.channel === "ssh" && q.args.ssh_host === "new.test" && !("target" in q.args)), "save SSH profile");
   await until(() => !$("#remote-name").value, "SSH saved");
+  check(!advanced.checked && !$("#remote-url").value && !$("#remote-service").hidden, "reset address form");
   $("#remote-name").value = "site";
+  advanced.click();
   $("#remote-identity").value = "ssh-only";
-  choose("#remote-channel", "https");
+  advanced.click();
   check($("#remote-ssh").hidden && !$("#remote-service").hidden, "HTTPS fields");
   for (const bad of ["http://lab", "https://user:secret@lab", "https://lab?secret", "https://lab/mcp", "https://lab/#secret",
     "https://127.1", "https://0x7f000001", "https://lab:080", "https://0.0.0.0", "https://[::]", "https://lab..example"]) {
@@ -149,16 +245,10 @@ async function verify() {
   }
   choose("#lang", "zh");
   check($("#remote-status").innerText.includes("HTTPS 服务地址") && $("#remote-service").innerText.includes("服务地址"), "address hint in Chinese");
-  $("#remote-url").value = workspace.workspace_url;
-  $("#remote-add").click();
-  await until(() => !$("#remote-url").value, "HTTPS saved");
-  const site = queries.filter(q => q.args?.name === "site");
-  check(site.length === 1 && site[0].command === "remote.add" && !site[0].stdin &&
-    JSON.stringify(site[0].args) === JSON.stringify({name:"site", channel:"https", target:workspace.workspace_url}), "no SSH fields");
-  choose("#lang", "en");
-  check($("#remote-status").innerText.includes("Updated location site"), "localized save");
-  choose("#remote-channel", "ssh");
+  await verifyHttps();
+  advanced.click();
   check(!$("#remote-ssh").hidden && $("#remote-service").hidden && $("#remote-status").hidden, "return to SSH");
+  check(!queries.some(q => q.command.startsWith("workspace.")), "no remote files");
   location.hash = "#/capsules";
   await until(() => !$("#page-capsules").hidden && $("#run-capsule option[value=" + capsule + "]"), "capsules page");
   const target = $("#run-target"), start = $("#run-capsule-start");

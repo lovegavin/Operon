@@ -201,6 +201,36 @@ def _run_local_queue(accounts, stopping):
         stopping.wait(1 if previous_error else 0.5)
 
 
+def _compute_access(root: Path, accounts: Accounts, body: dict) -> dict:
+    """Handle only peer sign-in and access checks. Never create a Studio session."""
+    from operon import __version__
+    from operon.root_remote import COMPUTE_ACCESS_FIELDS, RemoteAdapter
+
+    method, params = body.get("method"), body.get("params")
+    if (body.keys() != {"method", "params", "root_id"} or not isinstance(method, str)
+            or method not in COMPUTE_ACCESS_FIELDS or not isinstance(params, dict)
+            or params.keys() != COMPUTE_ACCESS_FIELDS[method]
+            or not all(isinstance(v, str) and v for v in params.values())):
+        return {"ok": False, "error": {"code": "invalid_request"}}
+    root_id = RemoteAdapter(root, accounts.data_root).local_root_id()
+    if body["root_id"] != ("" if method == "root.info" else root_id):
+        return {"ok": False, "error": {"code": "remote_target_changed"}}
+    if method == "root.info":
+        result = {"root_id": root_id, "version": str(__version__)}
+    elif method == "auth.login":
+        result = accounts.login_remote(params["account"], params["password"])
+        result.update(accounts.remote_compute_access(result["session_token"], root_id))
+    elif method == "compute.access":
+        result = accounts.remote_compute_access(params["remote_session"], root_id)
+    else:
+        if params["expected_root_id"] != root_id:
+            return {"ok": False, "error": {"code": "remote_target_changed"}}
+        accounts.revoke_remote_session(params["remote_session"], expected_account=params["expected_account"],
+                                       expected_expires_at=params["expected_expires_at"])
+        result = {"root_id": root_id, "account": params["expected_account"], "revoked": True}
+    return {"ok": True, "result": result}
+
+
 def create_app(root: Path | str | None = None, *, releases_dir: Path | str | None = None) -> FastAPI:
     """Build the v0 app for one root."""
     root_path = Path(root).expanduser().resolve() if root is not None else _default_root()
@@ -282,6 +312,34 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
             except ApiError:
                 authenticated = False
         return status_views.bootstrap_document(root_path, authenticated=authenticated)
+
+    @app.post("/api/compute/access")
+    async def compute_access(request: Request) -> JSONResponse:
+        from operon.accounts import _distinct_json_object
+
+        if request.scope["scheme"] != "https":
+            raise ApiError("forbidden", "Compute sign-in requires HTTPS")
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            raise ApiError("invalid_request", "Expected JSON")
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > 16384:
+                raise ApiError("invalid_request", "Access request too large")
+            raw.extend(chunk)
+        try:
+            body = json.loads(raw.decode("utf-8"), object_pairs_hook=_distinct_json_object)
+            if not isinstance(body, dict):
+                raise ValueError
+        except (ValueError, RecursionError):
+            raise ApiError("invalid_request", "Expected a JSON object") from None
+        try:
+            reply = await run_in_threadpool(_compute_access, root_path, accounts, body)
+        except AccountsError as error:
+            reply = {"ok": False, "error": {"code": error.code}}
+        except Exception:
+            # No storage details, peer data or credentials in error messages.
+            reply = {"ok": False, "error": {"code": "remote_internal_error"}}
+        return JSONResponse(reply, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/auth/login")
     async def login(request: Request) -> dict[str, Any]:

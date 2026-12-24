@@ -271,13 +271,15 @@ STUDIO_LOGIN = r"""
   locations();
   await wait('location management', () => !el('page-remotes').hidden && !el('remote-management').hidden);
   el('remote-name').value = 'lab';
-  el('remote-channel').value = 'ssh';
-  el('remote-channel').dispatchEvent(new Event('change', {bubbles:true}));
+  check(!el('remote-service').hidden && el('remote-ssh').hidden, 'address first');
+  el('remote-channel').click();
+  check(el('remote-service').hidden && !el('remote-ssh').hidden, 'advanced SSH settings');
   el('remote-ssh-host').value = '127.0.0.1';
   el('remote-ssh-user').value = 'tester';
   el('remote-add').click();
   await wait('verified identity', () => signIn());
   check(!probe() && el('remote-rows').textContent.includes('tester@127.0.0.1'), 'not auto signed in');
+  check(!el('remote-channel').checked && el('remote-ssh').hidden && !el('remote-service').hidden, 'next location');
   doc.querySelector('a[href="#/analysis"]').click();
   await wait('analysis page', () => !el('page-analysis').hidden);
   await logout();
@@ -297,6 +299,7 @@ STUDIO_LOGIN = r"""
   }
   await wait('signed in to test peer', () => probe());
   check(!el('credential-input').value, 'clear credential dialog');
+  check(!el('workspace-panel') && !doc.querySelector('[data-remote-workspace], #remote-rows a'), 'no workspace controls');
 """
 
 
@@ -412,10 +415,10 @@ STUDIO_SIGNOUT = STUDIO_LOGIN + r"""
   check(accountButton('logout') && accountButton('forget'), 'separate sign-out and local forget');
   accountButton('logout').click();
   check(messages.length === 1 && messages[0].includes('worker') && messages[0].includes('lab')
-        && accountButton('workspace') && probe(), 'cancel remote sign-out');
+        && accountButton('logout') && probe(), 'cancel remote sign-out');
   approve = true;
   accountButton('logout').click();
-  await wait('signed out at peer', () => !probe() && !accountButton('workspace') && current().includes('Signed out'));
+  await wait('signed out at peer', () => !probe() && !accountButton('forget') && current().includes('Signed out'));
   check(!accountButton('logout') && !accountButton('use') && signIn(), 'no saved accounts');
   check(workspace() === original && el('whoami').textContent === 'alice', 'still signed in here');
   await observe({lease:'revoked'});
@@ -432,11 +435,11 @@ STUDIO_SIGNOUT = STUDIO_LOGIN + r"""
   await observe({lease:'offline'});
   accountButton('logout').click();
   await wait('unconfirmed', () => current().includes('未能确认') && !accountButton('logout').disabled);
-  check(!!probe() && accountButton('workspace'), 'retry option kept');
+  check(!!probe() && accountButton('logout'), 'retry option kept');
   accountButton('forget').click();
   await wait('forgotten locally', () => !probe() && current().includes('仍可能有效'));
   check(messages.length === 4 && messages[3].includes('仍可能有效'), 'local warning');
-  check(!accountButton('forget') && !accountButton('workspace') && signIn(), 'local sign-in forgotten');
+  check(!accountButton('forget') && !accountButton('logout') && signIn(), 'local sign-in forgotten');
   el('lang').value = 'en';
   el('lang').dispatchEvent(new Event('change', {bubbles:true}));
   check(current().includes('may still be active'), 'translated offline status');

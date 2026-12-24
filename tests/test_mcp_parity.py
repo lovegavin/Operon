@@ -56,6 +56,7 @@ PARITY = {
     'GET /api/receipts/{receipt_id}': {'receipt.show'},
 }
 ALLOWLIST = {
+    'POST /api/compute/access': 'Peer identity, scoped sign-in, compute grant and sign-out over HTTPS.',
     'GET /health': 'Liveness probe used before a command session exists.',
     'GET /ready': 'Startup and binding information for the local launcher.',
     'GET /api/bootstrap': 'Anonymous browser bootstrap and installation state.',
@@ -119,7 +120,7 @@ def test_api_method_count_is_pinned(surfaces):
 def test_every_api_method_is_classified(tmp_path):
     routes = [f'{method} {route.path}' for route in create_app(tmp_path).routes
               if route.name != 'openapi' for method in getattr(route, 'methods', ())]
-    assert len(routes) == len(set(routes)) == 32
+    assert len(routes) == len(set(routes)) == 33
     assert set(routes) == PARITY.keys() | ALLOWLIST.keys()
     assert not PARITY.keys() & ALLOWLIST.keys()
     for route, command_ids in PARITY.items():

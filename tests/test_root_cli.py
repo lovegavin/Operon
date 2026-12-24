@@ -256,39 +256,50 @@ def test_remote_add_list_show_remove_and_connect(tmp_path, monkeypatch):
     assert profile["name"] == "prod"
     assert profile["channel"] == "https"
     assert profile["root_id"] == ""
-    assert profile["workspace_url"] == "https://lab.example:8443/"
-    assert profile["next_action"] == "open_in_browser"
+    assert profile["service_address"] == "https://lab.example:8443/"
+    assert profile["next_action"] is None and "workspace_url" not in profile
+    assert profile["transport_supported"] and not profile["analysis_submission"]
     assert not profile["identity_verified"] and not profile["logged_in"]
     assert profile["account"] == ""
     assert profile["accounts"] == {}
     assert "session_token" not in profile
-    assert profile["state"] == "workspace_link" and not profile["selectable"]
+    assert profile["state"] == "unverified" and not profile["selectable"]
 
     profiles_path = root / "data" / "root" / "remotes" / "prod.json"
     document = json.loads(profiles_path.read_text(encoding="utf-8"))
-    assert document["account"] == ""
+    assert document["account"] == "" and document["target"] == profile["service_address"]
     if os.name == "posix":
         assert stat.S_IMODE(os.stat(profiles_path).st_mode) == 0o600
 
     listed = invoke(root, ["--json", "remote", "list"])
     assert listed.code == 0, listed.err
-    assert [item["name"] for item in json.loads(listed.out)["profiles"]] == ["prod"]
+    assert json.loads(listed.out)["profiles"] == [profile]
 
     shown = invoke(root, ["--json", "remote", "show", "--name", "prod"])
     assert shown.code == 0, shown.err
     assert json.loads(shown.out) == profile
     for command in (["remote", "show", "prod"], ["remote", "list"]):
-        assert profile["workspace_url"] in invoke(root, command).out
+        text = invoke(root, command).out
+        assert "lab.example:8443" in text and "unverified" in text
+        assert "browser" not in text.lower() and "https://" not in text
 
+    def unavailable(*args, **kwargs):
+        raise root_cli.RemoteError("remote_unreachable", "offline")
+
+    monkeypatch.setattr(root_cli.RemoteAdapter, "probe", unavailable)
     connect = invoke(root, ["remote", "connect", "--name", "prod"])
     assert connect.code == 5
-    assert "remote_unsupported_channel" in connect.err
+    assert "remote_unreachable" in connect.err
 
     assert login(root, bootstrap(root)).code == 0
-    monkeypatch.setattr(root_cli.RootApp, "_read_password_line", lambda *a, **kw: pytest.fail("browser only"))
+    targets = invoke(root, ["root", "targets"]).out
+    assert "lab.example:8443" in targets and "submission unavailable" in targets
+    assert "browser" not in targets.lower() and "https://" not in targets
+    monkeypatch.setattr(root_cli.RootApp, "_read_password_line", lambda *a, **kw: pytest.fail("password prompt"))
     for action in (["login", "prod"], ["check", "prod"], ["use", "prod", "--account", "alice"]):
         refused = invoke(root, ["remote", *action])
-        assert refused.code == 5 and "browser only" in refused.err, refused.err
+        assert refused.code == 4 and "remote_unverified" in refused.err, refused.err
+        assert "remote.connect" in refused.err and "browser" not in refused.err.lower()
 
     removed = invoke(root, ["remote", "remove", "--name", "prod"])
     assert removed.code == 0, removed.err

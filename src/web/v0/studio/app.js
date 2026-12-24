@@ -45,6 +45,7 @@ const state = {
   computeUsage: null,
   usageSeq: 0,
   remoteNotice: null,
+  remoteExpiryTimer: null,
   accountDetail: null,
   accountListError: null,
   tokenDetail: null,
@@ -180,7 +181,6 @@ function resetSessionView() {
   resetFetchView();
   if ($("#credential-dialog").open) $("#credential-cancel").click();
   analysisPage.reset();
-  sshWorkspace.reset();
   resetAccountAuthorityView();
   state.tokenOpSeq += 1;
   state.tokenGeneration += 1;
@@ -204,6 +204,9 @@ function resetSessionView() {
   state.profileNotice = null;
   resetComputeUsage();
   state.remoteNotice = null;
+  clearTimeout(state.remoteExpiryTimer);
+  $("#remote-add").disabled = false;
+  setLocationChannel(false);
   state.accountDetail = null;
   state.accountListError = null;
   state.tokenDetail = null;
@@ -491,7 +494,7 @@ function renderCatalog() {
   // Mutations use the location and capsule forms, which check the current
   // permissions and ask for confirmation before data leaves this workspace.
   const entries = state.catalog
-    .filter(({ id }) => !id.startsWith("remote.") || id === "remote.list")
+    .filter(({ id }) => !id.startsWith("workspace.") && (!id.startsWith("remote.") || id === "remote.list"))
     .map((command) => ({
       command,
       label: currentLanguage() === "zh" ? commandSummaryZh(command) : command.summary,
@@ -830,8 +833,8 @@ function localRootRow() {
 }
 
 function canReviewAt(row) {
-  return !row.local && (row.channel === "ssh" || row.channel === "loopback") &&
-    row.identity_verified === true && row.state === "saved" && row.logged_in === true;
+  return !row.local && currentRemoteSession(row) && (row.channel === "ssh" || row.channel === "loopback" ||
+    (row.channel === "https" && row.transport_supported === true && !!serviceAddress(row.service_address)));
 }
 
 function canRunAt(row) {
@@ -889,7 +892,7 @@ function refreshRunComputeNodes() {
   note.hidden = false;
   note.textContent = selected?.run_supported === false ? executionUnavailable()
     : state.targetsError ? b80ErrorBrief(state.targetsError)
-    : !root ? L("请选择可用的计算位置。缺少位置？请检查配置和登录状态。", "Choose an available compute location. If it is missing, check its configuration and sign-in.")
+    : !root ? L("请选择本地工作空间。", "Choose the local workspace.")
     : L("在本根运行。结果和后台任务可在分析页查看。", "Run on this root. View results and background jobs in analysis.");
 }
 
@@ -982,8 +985,14 @@ async function taskWithTicket(command, args) {
   return withTicket(command, args, submitTask);
 }
 
+function currentRemoteSession(row) {
+  return row.identity_verified === true && row.state === "saved" && row.logged_in === true &&
+    row.root_id && row.account && Date.parse(row.session_expires_at) > Date.now();
+}
+
 function locationStateText(row) {
-  switch (row.state) {
+  const expired = row.state === "saved" && !currentRemoteSession(row);
+  switch (expired ? "expired" : row.state) {
     case "unsupported": return L("当前版本不支持此通道，不能委托。", "This transport is unsupported. Delegation is unavailable.");
     case "unverified": return row.next_action === "remote.connect"
       ? L("尚未验证执行方身份，请先验证。", "Verify the executor identity first.")
@@ -995,7 +1004,7 @@ function locationStateText(row) {
   }
 }
 
-function workspaceLink(value) {
+function serviceAddress(value) {
   if (typeof value !== "string") return null;
   const match = /^https:\/\/([a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[1-9][0-9]{0,4})?\/?$/i.exec(value);
   if (!match) return null;
@@ -1011,7 +1020,7 @@ function workspaceLink(value) {
 }
 
 function renderLocations() {
-  sshWorkspace.sync();
+  clearTimeout(state.remoteExpiryTimer);
   const local = localRootRow();
   const admin = local?.admin === true;
   $("#overview-analysis-hint").textContent = local?.analysis_history === "present"
@@ -1041,24 +1050,33 @@ function renderLocations() {
     return;
   }
   if (!peers.length) {
-    const hint = admin ? L("尚未添加位置。请选择 HTTPS 工作空间或 SSH 主机。", "No locations yet. Choose an HTTPS workspace or SSH host.")
+    const hint = admin ? L("尚未添加共享位置。", "No shared locations yet.")
       : L("尚无其他位置，请联系本地管理员添加。", "No other locations yet. Ask a local administrator to add one.");
     tree.insertAdjacentHTML("beforeend", `<p class="muted">${esc(hint)}</p>`);
     return;
   }
+  const now = Date.now();
+  const nextExpiry = peers.reduce((next, row) =>
+    currentRemoteSession(row) ? Math.min(next, Date.parse(row.session_expires_at)) : next, Infinity);
+  if (Number.isFinite(nextExpiry)) {
+    state.remoteExpiryTimer = setTimeout(() => {
+      renderLocations();
+      analysisPage.refreshTargets();
+    }, Math.min(nextExpiry - now, 2147483647));
+  }
   tree.insertAdjacentHTML("beforeend", peers.map((row) => {
     const name = esc(row.name);
     const remove = admin ? `<button class="ghost" type="button" data-remote-remove="${name}">${esc(L("移除配置", "Remove profile"))}</button>` : "";
-    if (row.channel === "https") {
-      const url = row.state === "workspace_link" && row.next_action === "open_in_browser" && workspaceLink(row.workspace_url);
+    const address = row.channel === "https" && serviceAddress(row.service_address);
+    if (row.channel === "https" && (!address || row.transport_supported !== true)) {
       return `<div class="remote-branch"><div class="remote-root-row">
         <span class="remote-root-name">${name}</span><span class="remote-channel">HTTPS</span>
-        ${url ? `<a class="text-link remote-target" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(L("打开工作空间", "Open workspace"))} · ${esc(url)}</a>
-          <span>${esc(L("地址未经核实，请确认后在新页面单独登录。不能委托计算。", "Address not verified. Check it before signing in separately. No delegation."))}</span>`
+        ${address ? `<span class="remote-target">${esc(address)}</span>
+          <span>${esc(L("地址已登记，暂不支持检查。", "Address saved. Access checks unavailable."))}</span>`
           : `<span>${esc(L("服务地址无效，请联系管理员重新添加。", "Invalid service address. Ask an administrator to add it again."))}</span>`}
         ${remove}</div></div>`;
     }
-    const verified = row.identity_verified === true;
+    const verified = row.identity_verified === true && !!row.root_id;
     const accounts = verified ? Object.entries(row.accounts || {}) : [];
     const accountRows = accounts.map(([user, session]) => {
       const active = user === row.account;
@@ -1070,7 +1088,6 @@ function renderLocations() {
         ${active ? `<span>${esc(L("当前账户", "Current account"))}</span>` : ""}
         <span class="remote-expiry">${esc(L("到期时间", "Expires"))} ${esc(expires || "—")}</span>
         <span class="remote-account-actions">
-          ${active && sshWorkspace.available(row) ? `<button type="button" data-remote-workspace="${name}" data-remote-account="${esc(user)}">${esc(L("打开 SSH 工作空间", "Open SSH workspace"))}</button>` : ""}
           ${canSwitch ? `<button class="ghost" type="button" data-remote-use="${name}" data-remote-account="${esc(user)}">${esc(L("切换到此账户", "Switch account"))}</button>` : ""}
           <button class="ghost" type="button" data-remote-login="${name}" data-remote-account="${esc(user)}">${esc(L("重新登录", "Sign in again"))}</button>
           <button class="ghost" type="button" data-remote-logout="${name}" ${signIn}>${esc(L("退出远端", "Sign out of remote"))}</button>
@@ -1082,12 +1099,12 @@ function renderLocations() {
       <div class="remote-root-row">
         <span class="remote-root-name">${name}</span>
         <span class="remote-channel">${esc(row.channel)}</span>
-        <span class="remote-target">${esc(row.display_target)}</span>
+        <span class="remote-target">${esc(address || row.display_target)}</span>
         <span class="remote-meta">${esc(L("执行方标识", "Executor ID"))} ${esc(row.root_id || "—")}</span>
-        <span role="status" data-remote-status>${esc(locationStateText(row))}</span>
+        <span role="status" data-remote-status="${name}">${esc(locationStateText(row))}</span>
         <span class="remote-root-actions">
           ${admin && row.next_action === "remote.connect" ? `<button type="button" data-remote-connect="${name}">${esc(L("验证身份", "Verify identity"))}</button>` : ""}
-          ${verified && row.state === "saved" && row.account ? `<button type="button" data-remote-check="${name}">${esc(L("检查连接", "Check connection"))}</button>` : ""}
+          ${currentRemoteSession(row) ? `<button type="button" data-remote-check="${name}">${esc(L("检查连接", "Check connection"))}</button>` : ""}
           ${verified ? `<button type="button" data-remote-login="${name}">${esc(accounts.length ? L("登录其他账户", "Sign in to another account") : L("登录", "Sign in"))}</button>` : ""}
           ${remove}
         </span>
@@ -1111,32 +1128,89 @@ async function loadRemotes() {
   await loadRootTargets();
 }
 
-async function changeLocation(command, args, stdin) {
-  sshWorkspace.reset(args.name);
+function showLoginAccess(row, selected, args, result) {
+  if (!row || !currentRemoteSession(row) || row.channel !== selected.channel ||
+      row.service_address !== selected.service_address || row.root_id !== selected.root_id ||
+      result?.name !== args.name || result.root_id !== row.root_id || result.account !== args.username ||
+      result.account !== row.account || result.expires_at !== row.session_expires_at ||
+      typeof result.compute_granted !== "boolean" || result.analysis_submission !== false) return;
+  const status = Array.from(document.querySelectorAll("#remote-rows [data-remote-status]"))
+    .find(item => item.dataset.remoteStatus === row.name);
+  if (status) status.textContent = accessSummary(row.account, result);
+}
+
+async function changeLocation(command, args, stdin, selected) {
   const epoch = state.sessionEpoch;
-  setRemoteNotice({key: "remote.updating"});
+  let verifying = command === "remote.connect" && selected?.channel === "https";
+  const address = serviceAddress(args.target || selected?.service_address);
+  setRemoteNotice({key: verifying ? "remote.verifying" : "remote.updating"});
   try {
-    const outcome = await executeCommand(command, args, undefined, stdin);
+    let outcome = await executeCommand(command, args, undefined, stdin);
     if (epoch !== state.sessionEpoch) return;
     if (!outcome.ok) throw outcome.error || new Error(command);
     if (command === "remote.add") {
-      for (const input of document.querySelectorAll("#remote-management input")) input.value = "";
+      for (const input of document.querySelectorAll("#remote-management input:not([type=checkbox])")) input.value = "";
+      setLocationChannel(false);
+      if (args.channel === "https" && outcome.result?.transport_supported === true) {
+        verifying = true;
+        const saved = outcome.result;
+        if (saved.channel !== "https" || saved.name !== args.name || saved.next_action !== "remote.connect" ||
+            !address || serviceAddress(saved.service_address) !== address) throw new Error("remote_target_changed");
+        setRemoteNotice({key:"remote.verifying"});
+        outcome = await executeCommand("remote.connect", {name: args.name});
+        if (epoch !== state.sessionEpoch) return;
+        if (!outcome.ok) throw outcome.error || new Error("remote.connect");
+      }
     }
     setRemoteNotice({key: "remote.updated", params: {name: args.name}});
     await loadRootTargets();
+    if (epoch !== state.sessionEpoch || $("#page-remotes").hidden) return;
+    const row = state.rootTargets.find(item => !item.local && item.name === args.name);
+    if (verifying) {
+      const verified = outcome.result;
+      if (!address || row?.channel !== "https" || serviceAddress(row.service_address) !== address ||
+          !row.root_id || row.identity_verified !== true || row.state !== "sign_in_required" ||
+          row.next_action !== "remote.login" || row.transport_supported !== true ||
+          verified?.name !== row.name || verified.root_id !== row.root_id || verified.identity_verified !== true ||
+          verified.channel !== "https" || serviceAddress(verified.service_address) !== address) {
+        setRemoteNotice({key:"remote.verifyFailed"});
+        return;
+      }
+      await remoteAction("login", row.name);
+    } else if (command === "remote.login") {
+      showLoginAccess(row, selected, args, outcome.result);
+    }
   } catch (error) {
     if (epoch !== state.sessionEpoch) return;
+    if (verifying || command === "remote.login") {
+      setRemoteNotice({key: verifying ? "remote.verifyFailed" : "remote.loginFailed"});
+      await loadRootTargets();
+      return;
+    }
     setRemoteNotice(args.channel === "https" && error.code === "invalid_target"
       ? {key: "remote.httpsRequired"} : errorNotice(error));
   }
 }
 
+function setLocationChannel(ssh) {
+  $("#remote-channel").checked = ssh;
+  $("#remote-service").hidden = ssh;
+  $("#remote-address-hint").hidden = ssh;
+  $("#remote-ssh").hidden = !ssh;
+}
+
 async function addRemote() {
-  if (!localRootRow()?.admin) return;
-  const args = { name: $("#remote-name").value.trim(), channel: $("#remote-channel").value };
+  if (!localRootRow()?.admin || $("#remote-add").disabled) return;
+  const args = { name: $("#remote-name").value.trim(), channel: $("#remote-channel").checked ? "ssh" : "https" };
   if (args.channel === "https") {
     args.target = $("#remote-url").value.trim();
-    if (args.name && workspaceLink(args.target)) return changeLocation("remote.add", args);
+    if (args.name && serviceAddress(args.target)) {
+      const epoch = state.sessionEpoch;
+      $("#remote-add").disabled = true;
+      try { await changeLocation("remote.add", args); }
+      finally { if (epoch === state.sessionEpoch) $("#remote-add").disabled = false; }
+      return;
+    }
     setRemoteNotice({key: "remote.httpsRequired"});
     return;
   }
@@ -1147,7 +1221,7 @@ async function addRemote() {
     const value = $(selector).value.trim();
     if (value) args[field] = value;
   }
-  if (!args.name || !args.ssh_host || args.channel !== "ssh") {
+  if (!args.name || !args.ssh_host) {
     setRemoteNotice({key: "remote.sshRequired"});
     return;
   }
@@ -1171,7 +1245,6 @@ async function checkLocation(row, button) {
     const result = await runQuery("remote.check", { name: row.name });
     if (!current()) return;
     if (result.name !== row.name || result.root_id !== row.root_id || result.account !== row.account) {
-      sshWorkspace.reset(row.name);
       status.textContent = L("位置或账户已变更，请刷新后重新检查。", "Location or account changed. Refresh and check again.");
       return;
     }
@@ -1180,7 +1253,6 @@ async function checkLocation(row, button) {
     status.textContent = accessSummary(row.account, result);
   } catch (error) {
     if (!current()) return;
-    sshWorkspace.reset(row.name);
     status.textContent = ["remote_session_invalid", "remote_session_expired", "remote_session_revoked", "remote_login_required"].includes(error.code)
       ? L("登录失效，请重新登录。", "Sign-in no longer valid. Sign in again.")
       : L("无法核实授权，请检查地址、对端身份和服务支持后重试。", "Access not verified. Check the address, peer identity and service support, then retry.");
@@ -1208,7 +1280,6 @@ async function signOutRemote(button, localOnly) {
   const controls = button.closest(".remote-account-actions");
   controls.inert = true;
   button.disabled = true;
-  if (row.account === account) sshWorkspace.reset(name);
   setRemoteNotice({key:"remote.updating"});
   try {
     const outcome = await executeCommand("remote.logout", args);
@@ -1234,24 +1305,30 @@ async function remoteAction(action, name, account) {
   if (!row || !["connect", "login", "use", "remove"].includes(action)) return;
   if (["remove", "connect"].includes(action) && !localRootRow()?.admin) return;
   if (action === "connect" && row.next_action !== "remote.connect") return;
-  if (["login", "use"].includes(action) && !row.identity_verified) return;
+  if (["login", "use"].includes(action) && (!row.identity_verified || !row.root_id)) return;
+  if (action !== "remove" && row.channel === "https" &&
+      (row.transport_supported !== true || !serviceAddress(row.service_address))) return;
   if (action === "remove" && !window.confirm(L(`确定移除共享位置 ${name} 的配置吗？`, `Remove the shared location profile ${name}?`))) return;
   let stdin;
   const args = { name };
   if (action === "login") {
     const title = `${name} · ${row.display_target} · ${row.root_id}`;
     const username = account || await askCredential(L("执行方的 Operon 账户名：", "Operon account on the executor:"), { secret: false, title });
-    if (!username?.trim() || !state.rootTargets.includes(row)) return;
+    if (!username?.trim() || !state.rootTargets.includes(row) || $("#page-remotes").hidden) return;
     const password = await askCredential(L(`执行方账户 ${username} 的密码：`, `Password for executor account ${username}:`), {
       title, label: L("执行方账户密码", "Executor account password"),
     });
-    if (!password || !state.rootTargets.includes(row)) return;
+    if (!password || !state.rootTargets.includes(row) || $("#page-remotes").hidden) return;
     stdin = password + "\n";
     args.username = username.trim();
     args.password_stdin = true;
+    if (row.channel === "https") {
+      args.expected_root_id = row.root_id;
+      args.expected_service_address = row.service_address;
+    }
   }
   if (action === "use") args.account = account;
-  await changeLocation(`remote.${action}`, args, stdin);
+  await changeLocation(`remote.${action}`, args, stdin, row);
 }
 
 async function deployAssets() {
@@ -1772,7 +1849,9 @@ function noticeText(spec) {
   switch (spec.key) {
     case "error": return `${b80ErrorBrief(spec.error || {})}`;
     case "remote.httpsRequired": return L("请填写名称和 HTTPS 服务地址，只含主机和可选端口，如 https://lab.example:8443。", "Enter a name and HTTPS host with optional port only, e.g. https://lab.example:8443.");
-    case "remote.reopen": return L("无法核验 SSH 位置或账户。请刷新位置，重新登录并打开工作空间。", "Cannot verify the SSH location or account. Refresh locations, sign in and reopen the workspace.");
+    case "remote.verifying": return L("正在验证目标根身份…", "Verifying the destination…");
+    case "remote.verifyFailed": return L("无法验证目标根。请核对服务地址后重新验证，未发送密码。", "Could not verify the destination. Check the address and try again. No password was sent.");
+    case "remote.loginFailed": return L("登录失败，请核对目标根和账户后重试。", "Sign-in failed. Check the destination and account, then retry.");
     case "remote.sshRequired": return L("请填写位置名称和 SSH 主机。", "Enter a location name and SSH host.");
     case "remote.signedOut": return L(`已退出 ${p.name} 的 ${p.account}，远端已撤销这次登录。`, `Signed out of ${p.account} on ${p.name}. The remote session was revoked.`);
     case "remote.forgot": return L(`已在本机移除 ${p.name} 的 ${p.account} 登录记录。远端会话仍可能有效。`, `Forgot ${p.account} on ${p.name} here only. The remote session may still be active.`);
@@ -4295,33 +4374,25 @@ Object.assign(I18N_ZH, {
   "Allows CSV grouping in this workspace and access to this account’s analysis history, results and exports. No remote or admin tools. Use a dedicated account for separate history.": "允许在当前工作空间按组统计 CSV，查看此账户的分析历史、读取和导出结果。不能使用远程或管理工具。若需隔离历史，请使用专用账户。",
   "Try in your assistant: Group the attached CSV by region and calculate the mean of sales. Return the chart, report and run ID.": "可以对助手说：请按地区对附件 CSV 分组，计算销售额均值，给出图表、报告和运行编号。",
   "Compute locations": "计算位置",
-  "This root is your local workspace. Create graphs and build capsules here. Choose a compute location when you run.": "当前根是你的本地工作空间。图和胶囊在这里创建，运行时再选择计算位置。",
+  "Create graphs, build capsules and view results in this workspace.": "在当前工作空间编图、构建胶囊和查看结果。",
   "Choose where to run and track progress": "选择计算位置并查看进度",
-  "Check access before delegating a run": "委托计算前检查权限与登录状态",
+  "Manage connections and check compute access": "管理连接并检查计算授权",
   "Choose compute location": "选择计算位置",
-  "The capsule comes from this workspace. Changing the compute location never changes your workspace.": "胶囊来自当前工作空间。选择计算位置不会切换工作空间。",
-  "Sign in to an SSH account and open its workspace to analyze CSV files on that server. Compute delegation is separate.": "登录 SSH 位置的 Operon 账户，打开工作空间，就能在该服务器上分析 CSV。计算委托需另行授权。",
-  "An HTTPS link opens a separate workspace in a new tab. It does not transfer your sign-in or data.": "HTTPS 链接会在新标签页打开独立工作空间。需要单独登录，不会传送你的数据。",
-  "SSH workspace": "SSH 工作空间", "Close workspace": "关闭工作空间",
-  "Files, graphs and runs stay on this server. Only the grouped results can be retrieved here.": "文件、图和运行记录都保留在这台服务器上。这里仅可取回分组结果。",
-  "1 · Choose a server CSV": "1 · 选择服务器上的 CSV", "Refresh files": "刷新文件", "Folder": "文件夹",
+  "Capsules currently run here only. You can check remote access under Compute locations.": "目前只能在本根运行胶囊。可在计算位置检查远端授权。",
+  "Connections are for running local capsules on other computers. This version can only check access. It cannot submit capsules remotely.": "连接用于把本地胶囊交给其他计算机运行。本版仅可检查授权，暂不支持远程递交胶囊。",
+  "Enter an HTTPS host and optional port. Studio verifies the destination before asking you to sign in.": "请填写 HTTPS 主机名和可选端口。验证目标根后，再登录该根的 Operon 账户。",
+  "Advanced · Use SSH": "高级选项 · 使用 SSH",
+  "Refresh files": "刷新文件", "Folder": "文件夹",
   "Folders and CSV files": "文件夹与 CSV 文件", "Up one folder": "上一级", "Check CSV": "核验 CSV",
-  "Enter two different column names exactly as they appear in the server file. Headers stay on the server.": "请按服务器文件中的原文输入两个不同的列名。表头不会传回本机。",
-  "3 · Run on this server": "3 · 在此服务器运行", "Queue on this server": "加入服务器队列",
-  "Submission unconfirmed. Check history or retry with the same ID.": "提交结果尚未确认。请查看历史，或用原请求号重试。",
-  "4 · Retrieve a run": "4 · 查回运行记录", "Run history": "运行历史", "Check run status": "查询运行状态",
-  "Retrieve the grouped table, chart and report only when you need them.": "需要查看时再取回分组表格、图表和报告。",
-  "Retrieve results": "取回分组结果",
   "Add a shared location": "添加共享位置",
   "To create the owner account for this root, run these commands on the machine hosting the workspace. The owner can also manage libraries and assets.": "请在运行此工作空间服务的机器上依次执行以下命令，创建本根的所有者账户。所有者也能管理算子库和资产。",
   "If the service uses a custom root, add --root and the same path after operon in both commands.": "如果服务使用自定义根目录，请在两条命令的 operon 后都加上 --root 和与服务相同的路径。",
   "Store the recovery secret securely. Sign in as admin with the one-time password. Here admin is the owner’s default username.": "请妥善保存恢复密钥，用一次性初始密码登录。admin 是所有者的默认账户名。",
   "If operon is not on PATH, run the commands from the extracted folder using .\\operon.cmd in PowerShell or ./operon on Linux.": "如果 operon 不在 PATH 中，请进入解压目录执行命令。在 PowerShell 中将 operon 换成 .\\operon.cmd，在 Linux 中换成 ./operon。",
-  "HTTPS workspace": "HTTPS 工作空间",
   "Service address": "服务地址",
   "SSH identity file path": "SSH 身份文件路径",
   "Operon root on SSH host": "SSH 主机上的 Operon 根目录",
-  "Save location": "保存位置",
+  "Add and connect": "添加并连接",
   "Run on": "计算位置",
   "Build a capsule from a saved graph in this workspace.": "从本工作空间已保存的图构建胶囊。"
 });
@@ -4416,6 +4487,7 @@ Object.assign(I18N_ZH, {
   "Click “Open graph” before building the selected revision. Your CSV will stay unchanged.": "请先点击“打开图”再打包所选修订。当前 CSV 会保留。",
   "Open graph": "打开图", "Current revision": "当前修订", "Build with this CSV": "用当前 CSV 打包",
   "3 · Run or look up results": "3 · 运行或查询结果", "Capsule ID": "胶囊号", "Run ID": "运行号",
+  "Remote compute · Preview and check access": "远端计算 · 预览与授权检查",
   "Remote access check": "远端授权核对", "Check plan and access": "核对计划和授权",
   "Contacts the selected location to check access. No plan is sent or run.": "仅联系所选位置核验权限，不发送计划，也不启动运行。",
   "Preview transfer": "预览外发内容", "Run locally": "在本根运行", "Look up result": "查询结果", "Group statistics": "分组统计",
@@ -4788,385 +4860,6 @@ async function showGroupedFiles(record, field, current) {
   return {groups, chart, report};
 }
 
-
-// This panel owns only the selected SSH account. Local analysis controls and
-// local CSV contents never participate in a workspace request.
-const sshWorkspace = (() => {
-  const field = name => $(`#workspace-${name}`);
-  const value = name => field(name).value.trim();
-  const digest = text => typeof text === "string" && /^[a-f0-9]{64}$/.test(text);
-  const capsuleId = text => typeof text === "string" && /^cap_[a-f0-9]{64}$/.test(text);
-  const runId = text => typeof text === "string" && /^run_[a-f0-9]{32}$/.test(text);
-  let active;
-
-  function available(row) {
-    return row?.channel === "ssh" && canReviewAt(row) && row.root_id && row.account &&
-      Date.parse(row.session_expires_at) > Date.now();
-  }
-
-  function identity(row) {
-    const local = localRootRow();
-    return available(row) && local && !local.profile_error && JSON.stringify([
-      state.sessionEpoch, local.root_id, local.account, row.name, row.channel,
-      row.root_id, row.display_target, row.account, row.session_expires_at,
-    ]);
-  }
-
-  function reset(name) {
-    if (!active || (name && active.target !== name)) return;
-    clearTimeout(active.expiry);
-    active = null;
-    field("panel").hidden = true;
-    field("controls").disabled = true;
-    field("recovery").hidden = true;
-    for (const key of ["file", "capsule", "run"]) field(key).replaceChildren();
-    for (const key of ["group", "value", "run-id"]) field(key).value = "";
-    for (const key of ["destination", "path", "status", "metadata", "revision", "graph",
-                       "capsule-info", "job", "pending-capsule", "request-id"]) field(key).textContent = "";
-    clearGroupedFiles(field);
-  }
-
-  function disallow() {
-    reset();
-    setRemoteNotice({key: "remote.reopen"});
-  }
-
-  function current(view) {
-    if (!view || active !== view) return false;
-    const row = state.rootTargets.find(item => !item.local && item.name === view.target);
-    if (!state.token || view.identity !== identity(row)) {
-      disallow();
-      return false;
-    }
-    return true;
-  }
-
-  function sync() {
-    if (current(active)) render(active);
-  }
-
-  function open(button) {
-    const row = state.rootTargets.find(item => !item.local && item.name === button.dataset.remoteWorkspace);
-    if (!identity(row) || row.account !== button.dataset.remoteAccount || $("#page-remotes").hidden) {
-      disallow();
-      return;
-    }
-    if (active?.identity === identity(row)) {
-      field("heading").focus();
-      return;
-    }
-    reset();
-    setRemoteNotice(null);
-    const view = active = {
-      identity: identity(row), target: row.name, expected_root_id: row.root_id, expected_account: row.account,
-      path: "", directories: [], files: [], capsules: [], jobs: [], records: [], base: "", revision: "", run: "", capsule: "",
-    };
-    function checkExpiry() {
-      if (current(view)) view.expiry = setTimeout(checkExpiry, Math.min(2147483647,
-        Math.max(1, Date.parse(row.session_expires_at) - Date.now())));
-    }
-    checkExpiry();
-    field("destination").textContent = [row.name, row.display_target, row.account, row.root_id].join(" · ");
-    field("panel").hidden = false;
-    field("heading").focus();
-    perform("open");
-  }
-
-  function graph() {
-    const group = value("group"), measure = value("value");
-    if (!group || !measure || group === measure) return null;
-    const node = (id, name, inputs, params = {}) => ({id, operator: {name, version: "1.0.0"}, params, inputs});
-    return {
-      graph_id: "grouped_csv", name: "Grouped CSV", inputs: {csv: {file: "data.csv", type: "text"}},
-      nodes: [
-        node("grouped", "table.group", {csv: "input.csv"}, {group, value: measure}),
-        node("chart", "chart.bar", {groups: "grouped.groups"}),
-        node("summary", "report.summary", {groups: "grouped.groups"}),
-      ],
-      outputs: {groups: "grouped.groups", chart: "chart.svg", report: "summary.report"},
-    };
-  }
-
-  function selectRun(view, run, capsule) {
-    clearGroupedFiles(field);
-    view.capsule = capsule;
-    view.run = field("run-id").value = run;
-  }
-
-  function clearDraft(view, clearFile) {
-    if (clearFile) view.checked = null;
-    view.revision = "";
-    view.saved = null;
-    selectRun(view, "", "");
-  }
-
-  function options(name, hint, items, selected) {
-    const control = field(name);
-    control.replaceChildren(new Option(hint, ""), ...items.map(([label, key]) => new Option(label, key)));
-    control.value = selected || "";
-    control.disabled = !items.length;
-  }
-
-  function render(view) {
-    field("controls").disabled = Boolean(view.busy);
-    field("status").classList.toggle("error", Boolean(view.error));
-    field("status").textContent = view.busy ? L("正在联系服务器…", "Contacting server…") :
-      view.message ? L(...view.message) : "";
-    field("path").textContent = "inputs/" + view.path;
-    const choices = [
-      ...view.directories.map(path => [path.split("/").pop() + "/", path]),
-      ...view.files.map(item => [item.path.split("/").pop() + " · " + item.bytes + " B", item.path]),
-    ];
-    options("file", choices.length ? L("选择文件夹或 CSV", "Choose a folder or CSV")
-      : L("此处没有文件夹或 CSV", "No folders or CSV files here"), choices, view.file);
-    field("up").disabled = !view.path;
-    field("inspect").disabled = !view.file;
-    field("inspect").textContent = view.directories.includes(view.file)
-      ? L("打开文件夹", "Open folder") : L("核验 CSV", "Check CSV");
-    const file = view.checked;
-    field("metadata").textContent = file ? [file.path + " · " + file.bytes + " B", "SHA-256 " + file.sha256].join("\n") : "";
-    const draft = graph();
-    field("graph").textContent = draft ? pretty(draft) : "";
-    field("revision").textContent = view.revision || view.base || "—";
-    field("save").disabled = !view.loaded || !file || !draft || view.conflict === true;
-    field("build").disabled = !view.revision || !file || view.saved !== JSON.stringify(draft);
-    options("capsule", L("选择胶囊", "Select a capsule"), view.capsules.map(c => [c.capsule_id, c.capsule_id]), view.capsule);
-    const selected = view.capsules.find(c => c.capsule_id === view.capsule);
-    field("capsule-info").textContent = !selected ? "" : selected.capsule_id + "\n" +
-      L("冻结修订 ", "Frozen revision ") + selected.revision;
-    field("submit").disabled = !selected || Boolean(view.pending);
-    field("submit").textContent = selected && view.jobs.some(job => job.capsule_id === view.capsule)
-      ? L("提交新运行", "Queue another run") : L("加入服务器队列", "Queue on this server");
-    field("recovery").hidden = !view.pending;
-    field("pending-capsule").textContent = view.pending?.capsule || "";
-    field("request-id").textContent = view.pending?.request_id || "";
-    field("retry").disabled = !view.pending || view.pending.capsule !== view.capsule;
-    const rows = [...view.jobs, ...view.records].filter(job => !view.capsule || job.capsule_id === view.capsule);
-    const label = item => (item.state ? L(...jobLabels[item.state]) : L("已存记录", "Saved record")) + " · " + item.run_id;
-    options("run", L("选择运行记录", "Choose a run"), rows.map(item => [label(item), item.run_id]), view.run);
-    const job = rows.find(item => item.run_id === view.run);
-    const status = job ? [label(job), job.capsule_id] : [];
-    const count = view.unavailable;
-    if (count) status.push(historyWarning(count));
-    field("job").textContent = status.join("\n");
-    field("check").disabled = !runId(value("run-id")) || Boolean(job && !job.state);
-    field("cancel").disabled = !["queued", "started"].includes(job?.state);
-    field("export").disabled = !job || Boolean(job.state && job.state !== "succeeded");
-    field("chart").alt = L("各组均值", "Group means");
-  }
-
-  function requireReply(valid) {
-    if (!valid) throw Object.assign(new Error(), {code: "integrity_error"});
-  }
-
-  function setHistory(view, data) {
-    requireReply(Array.isArray(data?.graphs) && Array.isArray(data?.capsules) &&
-      data.capsules.every(c => capsuleId(c?.capsule_id) && digest(c?.revision) && Array.isArray(c.runs) && c.runs.every(runId)) &&
-      Array.isArray(data.jobs) && data.jobs.every(validJob));
-    const unavailable = unavailableHistory(data);
-    const base = data.graphs.find(row => row.graph_id === "grouped_csv" && row.current);
-    requireReply(!base || digest(base.revision));
-    view.base = base?.revision || "";
-    if (view.revision !== view.base) view.revision = "";
-    view.conflict = false;
-    view.loaded = true;
-    view.capsules = data.capsules;
-    view.jobs = [...data.jobs].reverse();
-    // The peer may have run this capsule directly, without a queue ticket.
-    const queued = new Set(view.jobs.map(job => job.run_id));
-    view.records = data.capsules.flatMap(({capsule_id, runs}) =>
-      runs.filter(id => !queued.has(id)).map(run_id => ({run_id, capsule_id})));
-    view.unavailable = unavailable;
-    if (view.capsule && !view.capsules.some(row => row.capsule_id === view.capsule)) selectRun(view, "", "");
-    if (view.run && ![...view.jobs, ...view.records].some(job => job.run_id === view.run &&
-        job.capsule_id === view.capsule && (field("result").hidden || !job.state || job.state === "succeeded"))) selectRun(view, "", view.capsule);
-  }
-
-  async function request(view, action, args = {}) {
-    const {target, expected_root_id, expected_account} = view;
-    const outcome = await executeCommand(`workspace.${action}`, {target, expected_root_id, expected_account, ...args});
-    if (!current(view)) return;
-    if (outcome?.ok === false && outcome.error) throw outcome.error;
-    requireReply(outcome?.ok === true && outcome.result);
-    return outcome.result;
-  }
-
-  async function loadFolder(view, path) {
-    const listing = await request(view, "files", path ? {path} : {});
-    if (!current(view)) return;
-    requireReply(Array.isArray(listing.directories) && listing.directories.every(item => typeof item === "string") &&
-      Array.isArray(listing.files) && listing.files.every(item => typeof item?.path === "string" && Number.isSafeInteger(item.bytes)));
-    view.path = path;
-    view.directories = listing.directories;
-    view.files = listing.files;
-    view.file = "";
-    clearDraft(view, true);
-    if (!view.files.length && !view.directories.length) {
-      view.message = ["目录为空。请在服务器此账户的 inputs 目录准备 UTF-8 CSV，然后刷新。",
-        "Empty folder. Place a UTF-8 CSV in this account’s inputs folder on the server and refresh."];
-    }
-  }
-
-  async function run(view, action) {
-    if (action === "open" || action === "list") {
-      const data = await request(view, "list");
-      if (!current(view)) return;
-      setHistory(view, data);
-      if (action === "open") await loadFolder(view, "");
-      else view.message = ["已刷新此账户的历史。", "Account history refreshed."];
-    } else if (action === "refresh" || action === "up") {
-      await loadFolder(view, action === "up" ? view.path.split("/").slice(0, -1).join("/") : view.path);
-    } else if (action === "inspect") {
-      const path = view.file;
-      if (view.directories.includes(path)) return loadFolder(view, path);
-      view.checked = null;
-      const file = await request(view, "inspect", {path});
-      if (!current(view)) return;
-      requireReply(file.path === path && digest(file.sha256) && Number.isSafeInteger(file.bytes) && file.bytes > 0);
-      view.checked = {path, bytes: file.bytes, sha256: file.sha256};
-      view.message = ["已核验文件。请核对列名。", "File verified. Check both column names."];
-    } else if (action === "save") {
-      const text = JSON.stringify(graph());
-      const base = view.base ? {base_revision: view.base} : {create_only: true};
-      const saved = await request(view, "save", {graph: text, ...base});
-      if (!current(view)) return;
-      requireReply(saved.graph_id === "grouped_csv" && digest(saved.revision));
-      view.saved = text;
-      view.revision = view.base = saved.revision;
-      view.message = ["分组图已保存在服务器上。", "Grouping graph saved on the server."];
-    } else if (action === "build") {
-      const reply = await request(view, "build", {revision: view.revision, files: {csv: view.checked}});
-      if (!current(view)) return;
-      requireReply(capsuleId(reply.capsule_id) && reply.revision === view.revision);
-      view.capsules = [reply, ...view.capsules.filter(item => item.capsule_id !== reply.capsule_id)];
-      selectRun(view, "", reply.capsule_id);
-      view.message = ["已在服务器打包，尚未提交运行。", "Capsule built on the server. No run submitted."];
-    } else if (action === "export") {
-      clearGroupedFiles(field);
-      const {run, capsule} = view;
-      const result = await request(view, "export", {capsule, run});
-      if (!current(view)) return;
-      const selected = view.capsules.find(item => item.capsule_id === capsule);
-      requireReply(result.status === "succeeded" && result.capsule_id === capsule && result.run_id === run &&
-        digest(result.revision) && digest(result.result_sha256) && (!selected || selected.revision === result.revision));
-      await showGroupedFiles(result, field, () => current(view));
-      view.message = ["已核验分组结果。请在下方选择要下载的文件。", "Results verified. Choose files to download below."];
-    } else {
-      const submit = action === "submit" || action === "retry";
-      const run = value("run-id");
-      const prior = view.jobs.find(item => item.run_id === run);
-      clearGroupedFiles(field);
-      let job;
-      if (submit) {
-        if (action === "submit") view.pending = {capsule: view.capsule, request_id: newRequestId()};
-        job = await request(view, "submit", view.pending);
-      } else {
-        job = await request(view, action === "check" ? "status" : "cancel", {run});
-      }
-      if (!current(view)) return;
-      requireReply(validJob(job) && (submit ? job.capsule_id === view.pending.capsule :
-        job.run_id === run && (!prior || prior.capsule_id === job.capsule_id)));
-      if (submit) view.pending = null;
-      view.jobs = [job, ...view.jobs.filter(item => item.run_id !== job.run_id)];
-      selectRun(view, job.run_id, job.capsule_id);
-      if (job.state === "queued") view.message = ["已加入服务器队列。可稍后按运行号查询。", "Queued on the server. Check back with the run ID."];
-      if (job.state === "failed") view.message = ["运行失败，请检查服务器上的文件和列名。", "Run failed. Check the server file and column names."];
-    }
-  }
-
-  function failed(view, action, error) {
-    const code = error?.code;
-    if (error?.status === 401 || ["not_logged_in", "unauthorized", "invalid_token"].includes(code)) return signOutLocal();
-    if (["remote_target_changed", "remote_unverified", "root_identity_mismatch", "remote_login_required",
-         "remote_session_invalid", "remote_session_expired", "remote_session_revoked", "permission_denied",
-         "remote_unknown", "account_disabled", "remote_unsupported_channel"].includes(code)) return disallow();
-    view.error = true;
-    clearGroupedFiles(field);
-    if (["input_changed", "input_unavailable", "invalid_inputs"].includes(code) ||
-        (code === "not_found" && ["inspect", "build"].includes(action))) {
-      view.checked = null;
-      view.message = ["文件已改变或无法读取。请刷新文件并重新核验 UTF-8 CSV。", "File changed or unreadable. Refresh and check the UTF-8 CSV again."];
-    } else if (code === "revision_conflict") {
-      view.revision = "";
-      view.conflict = true;
-      view.message = ["分组图已更新。请刷新历史并核对修订号，再保存草稿。", "Graph changed. Refresh history and review the revision before saving your draft."];
-    } else if (["library_invalid", "invalid_graph", "build_failed"].includes(code)) {
-      view.message = ["请核对列名，并检查服务器上的表格算子库。", "Check the column names and the table operator library on the server."];
-    } else if (code === "not_found") {
-      view.message = ["在此账户下找不到记录，请刷新历史。", "No matching record in this account. Refresh history."];
-    } else if (["remote_unreachable", "remote_timeout"].includes(code)) {
-      view.message = ["无法连接服务器。请确认 SSH 连接后重试。", "Server unavailable. Check your SSH connection and retry."];
-    } else if (code === "worker_interrupted") {
-      view.message = ["服务器运行中断，未自动重跑。如需重新计算，请重新提交。",
-        "Run interrupted on the server. It was not retried automatically. Submit a new run to compute again."];
-    } else if (["step_failed", "environment_failed", "cancelled"].includes(code)) {
-      view.message = ["这次运行未成功，无法取回结果。", "No results are available for this unsuccessful run."];
-    } else if (code === "unsupported_export") {
-      view.message = ["只能取回分组表格、图表和报告。", "Only grouped tables, charts and reports can be retrieved."];
-    } else {
-      view.message = ["无法核验服务器应答。请检查连接并刷新历史。", "Could not verify the server reply. Check the connection and refresh history."];
-    }
-    if (["submit", "retry"].includes(action) &&
-        ["invalid_argument", "not_found", "invalid_plan", "request_conflict"].includes(code)) view.pending = null;
-  }
-
-  async function perform(action) {
-    const view = active;
-    if (!current(view) || view.busy || (action !== "open" && field(action).disabled)) return;
-    if (["submit", "retry", "build"].includes(action)) selectRun(view, "", action === "build" ? "" : view.capsule);
-    view.busy = true;
-    view.error = false;
-    view.message = null;
-    render(view);
-    try {
-      await run(view, action);
-    } catch (error) {
-      if (current(view)) failed(view, action, error);
-    } finally {
-      if (current(view)) {
-        view.busy = false;
-        render(view);
-      }
-    }
-  }
-
-  function bind() {
-    field("close").onclick = () => reset();
-    for (const key of ["refresh", "up", "inspect", "save", "build", "list", "submit", "retry", "check", "cancel", "export"]) {
-      field(key).onclick = () => perform(key);
-    }
-    for (const key of ["group", "value", "file", "capsule", "run", "run-id", "dismiss"]) {
-      const event = key === "dismiss" ? "click" : ["group", "value", "run-id"].includes(key) ? "input" : "change";
-      field(key).addEventListener(event, () => {
-        const view = active;
-        if (!current(view) || view.busy) return;
-        view.message = null;
-        view.error = false;
-        if (key === "dismiss") {
-          view.pending = null;
-        } else if (key === "file") {
-          view.file = field(key).value;
-          clearDraft(view, true);
-        } else if (key === "capsule") {
-          selectRun(view, "", value(key));
-        } else if (key === "run") {
-          const job = [...view.jobs, ...view.records].find(item => item.run_id === value(key));
-          selectRun(view, job?.run_id || "", job?.capsule_id || view.capsule);
-        } else if (key === "run-id") {
-          clearGroupedFiles(field);
-          const record = view.records.find(item => item.run_id === value("run-id"));
-          view.run = record?.run_id || "";
-          view.capsule = record?.capsule_id || "";
-        } else {
-          clearDraft(view, false);
-        }
-        render(view);
-      });
-    }
-  }
-
-  return {available, open, reset, sync, bind};
-})();
 // A plan may have been uploaded by another user. Only offer the published
 // M49 bytes, and check the file in this browser before sending a request.
 function addReferencePicker(host, file, {path, current, saved, sync, plan = false}) {
@@ -5569,7 +5262,7 @@ const analysisPage = (() => {
   function refreshTargets() {
     const select = field("target");
     const previous = select.selectedOptions[0]?.dataset.identity;
-    const rows = state.rootTargets.filter(row => row.root_id && row.account && canReviewAt(row));
+    const rows = state.rootTargets.filter(canReviewAt);
     const hint = state.targetsError ? L("位置加载失败，请刷新", "Locations unavailable. Refresh to retry.")
       : rows.length ? L("选择已登录的远端账户", "Choose a signed-in remote account")
       : L("请先到计算位置登录", "Sign in at Compute locations first");
@@ -5577,7 +5270,7 @@ const analysisPage = (() => {
     for (const row of rows) {
       const option = new Option(`${runTargetLabel(row)} · ${row.root_id}`, row.name);
       option.dataset.identity = JSON.stringify([row.name, row.root_id, row.account, row.channel,
-        row.display_target, row.session_expires_at]);
+        row.service_address || row.display_target, row.session_expires_at]);
       select.add(option);
       if (previous === option.dataset.identity) option.selected = true;
     }
@@ -5956,6 +5649,7 @@ const analysisPage = (() => {
     example = graph = notice = preview = conflict = pending = null;
     jobNotice = null;
     field("queue-panel").open = false;
+    field("transfer").open = false;
     unavailableSaves = 0;
     setJobs([], "");
     baseRevision = "";
@@ -6732,7 +6426,6 @@ function route(onAnalysis) {
   for (const link of document.querySelectorAll("#nav a")) {
     link.classList.toggle("active", link.getAttribute("href") === `#/${name}`);
   }
-  if (name !== "remotes") sshWorkspace.reset();
   if (name !== "receipts" && b80ReceiptId) b80ClearReceiptDetail();
   if (name === "overview") { refreshStatus(); loadRootTargets(); }
   if (name === "analysis" && state.token) {
@@ -6863,7 +6556,6 @@ function renderLocalizedSnapshots() {
 
 function bind() {
   analysisPage.bind();
-  sshWorkspace.bind();
   $("#login-form").addEventListener("submit", login);
   $("#login-lang").addEventListener("change", (event) => {
     try { localStorage.setItem(LANGUAGE_KEY, event.target.value); } catch (_) { /* ignore */ }
@@ -6941,9 +6633,7 @@ function bind() {
     }
   });
   $("#remote-channel").addEventListener("change", (event) => {
-    const https = event.target.value === "https";
-    $("#remote-service").hidden = !https;
-    $("#remote-ssh").hidden = https;
+    setLocationChannel(event.target.checked);
     setRemoteNotice(null);
   });
   $("#remote-add").addEventListener("click", () => addRemote());
@@ -6955,19 +6645,17 @@ function bind() {
       signOutRemote(target, !!target.dataset.remoteForget);
       return;
     }
-    if (target.dataset.remoteWorkspace) {
-      sshWorkspace.open(target);
-      return;
-    }
     if (target.dataset.remoteCheck) {
       const row = state.rootTargets.find(item => !item.local && item.name === target.dataset.remoteCheck);
-      if (row?.identity_verified && row.state === "saved" && row.account && !target.disabled) checkLocation(row, target);
+      if (row && currentRemoteSession(row) && !target.disabled) checkLocation(row, target);
       return;
     }
     for (const action of ["connect", "login", "use", "remove"]) {
       const name = target.getAttribute(`data-remote-${action}`);
       if (name) {
-        remoteAction(action, name, target.getAttribute("data-remote-account") || "");
+        if (action === "connect") target.disabled = true;
+        remoteAction(action, name, target.getAttribute("data-remote-account") || "")
+          .finally(() => { if (action === "connect") target.disabled = false; });
         return;
       }
     }

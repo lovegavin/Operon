@@ -2,12 +2,10 @@
 
 Profiles are stored in the local root and viewed in the current account.
 
-The transport is deliberately thin: every call sends one JSON request
+SSH and loopback send a JSON request
 ``{"method": ..., "params": ...}`` on stdin to B's hidden
 ``operon __remote-exec`` command and reads one JSON answer
 ``{"ok": true, "result": ...}`` or ``{"ok": false, "error": {...}}`` on stdout.
-No HTTP endpoint, no listening socket and no protocol version are introduced
-here.
 
 Channels:
 
@@ -15,26 +13,29 @@ Channels:
   no transfer of a locally built plan to another root.
 * ``loopback`` - test/embedded transport that runs ``exec`` as a local
   command; the command must run ``operon __remote-exec``.
-* ``https`` - a browser link to a separate workspace, not a transport for
-  remote RPC. VPN alone does not define a transport.
+* ``https`` - checks peer identity, sign-in and compute access at a fixed
+  service endpoint. Registration alone makes no connection.
 
 """
 
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
 import secrets
 import shlex
+import ssl
 import stat
 import subprocess
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import remote_credentials, root_state, tree_registry
 from .accounts import Accounts, AccountsError, USERNAME_PATTERN, _distinct_json_object
@@ -44,7 +45,15 @@ from .paths import data_dir, secrets_dir
 
 SCHEMA = "operon-root-remotes/1"
 CHANNELS = ("ssh", "loopback", "https", "vpn")
-TRANSPORTS = ("ssh", "loopback")
+TRANSPORTS = ("ssh", "loopback", "https")
+_ROOT_ID = re.compile(r"root:[0-9a-f]{32}")
+_HTTPS_REPLY_LIMIT = 16384
+COMPUTE_ACCESS_FIELDS = {
+    "root.info": set(),
+    "auth.login": {"account", "password"},
+    "compute.access": {"remote_session"},
+    "auth.logout": {"remote_session", "expected_account", "expected_root_id", "expected_expires_at"},
+}
 # Caller-supplied fields only. compute.access uses the actor's stored session.
 _SSH_PARAMS = {"root.info": set(), "auth.login": {"account", "password"}, "compute.access": set()}
 DEFAULT_TARGET = "127.0.0.1:8443"
@@ -176,8 +185,8 @@ def _session_current(expires_at):
         return False
 
 
-def _workspace_url(target):
-    """Studio and its root-relative API require an HTTPS origin."""
+def _service_address(target):
+    """Normalize the stored HTTPS origin without contacting the service."""
     if not isinstance(target, str) or not re.fullmatch(r"https://[^/]+/?", target, re.I):
         return None
     origin = target.removesuffix("/")
@@ -185,10 +194,69 @@ def _workspace_url(target):
         validate_endpoint(origin + "/mcp")
     except ValueError:
         return None
-    # Browsers interpret a final hexadecimal label as an IPv4 number.
+    # A final hexadecimal label can be interpreted as an IPv4 number.
     if re.search(r"(?:/|\.)0x[0-9a-f]*(?::[0-9]+)?$", origin, re.I):
         return None
     return origin.lower() + "/"
+
+
+def _https_verified(profile):
+    address = _service_address(profile.get("target"))
+    return bool(address and address == profile.get("verified_address") and profile.get("last_connected")
+                and _valid_string(profile.get("root_id"), _ROOT_ID))
+
+
+def _https_exchange(profile, method, params, wait):
+    """Use the saved HTTPS origin directly. No redirects or environment proxies."""
+    if method not in COMPUTE_ACCESS_FIELDS:
+        raise RemoteError("remote_method_forbidden", "This service only checks access", exit_code=EXIT_AUTH)
+    if params.keys() != COMPUTE_ACCESS_FIELDS[method] or not all(isinstance(v, str) and v for v in params.values()):
+        raise RemoteError("invalid_request", "Invalid compute service request", exit_code=EXIT_USAGE)
+    address = _service_address(profile.get("target"))
+    if not address:
+        raise RemoteError("invalid_target", "Invalid HTTPS service address", exit_code=EXIT_USAGE)
+    if method != "root.info" and not _https_verified(profile):
+        raise RemoteError("remote_unverified", "Check the compute service identity first", exit_code=EXIT_STATE)
+    pin = "" if method == "root.info" else profile["root_id"]
+    endpoint = urlsplit(address)
+    request = json.dumps({"method": method, "params": params, "root_id": pin}).encode("utf-8")
+    try:
+        with closing(http.client.HTTPSConnection(endpoint.hostname, endpoint.port,
+                                                 timeout=min(wait, CONNECT_TIMEOUT),
+                                                 context=ssl.create_default_context())) as connection:
+            connection.request("POST", "/api/compute/access", body=request,
+                               headers={"Content-Type": "application/json", "Accept": "application/json"})
+            response = connection.getresponse()
+            if response.status != 200:
+                raise RemoteError("remote_protocol_error", "Compute service did not accept the request")
+            raw = response.read(_HTTPS_REPLY_LIMIT + 1)
+            if len(raw) > _HTTPS_REPLY_LIMIT:
+                raise RemoteError("remote_protocol_error", "Compute service response too large")
+            reply = json.loads(raw.decode("utf-8"), object_pairs_hook=_distinct_json_object)
+    except TimeoutError:
+        raise RemoteError("remote_timeout", "Compute service did not respond in time") from None
+    except ssl.SSLCertVerificationError:
+        raise RemoteError("remote_unreachable", "Could not verify the compute service certificate") from None
+    except (OSError, http.client.HTTPException):
+        raise RemoteError("remote_unreachable", "Could not reach the HTTPS compute service") from None
+    except (ValueError, RecursionError):
+        raise RemoteError("remote_protocol_error", "Invalid compute service response") from None
+
+    if isinstance(reply, dict):
+        if reply.keys() == {"ok", "result"} and reply["ok"] is True and isinstance(reply["result"], dict):
+            return reply["result"]
+        if reply.keys() == {"ok", "error"} and reply["ok"] is False:
+            error = reply["error"]
+            if isinstance(error, dict) and error.keys() == {"code"} and isinstance(error["code"], str):
+                code = error["code"]
+                if code in {"account_disabled", "account_locked", "invalid_credentials", "account_unknown",
+                            "remote_login_required", "remote_session_invalid", "remote_session_expired",
+                            "remote_session_revoked", "permission_denied"}:
+                    raise RemoteError(code, "The compute service denied access", exit_code=EXIT_AUTH)
+                if code in {"remote_target_changed", "root_identity_mismatch", "root_identity_unavailable",
+                            "remote_method_forbidden", "invalid_request"}:
+                    raise RemoteError(code, "The compute service rejected the request")
+    raise RemoteError("remote_protocol_error", "Invalid compute service response")
 
 
 def _display_target(profile):
@@ -202,7 +270,6 @@ def _display_target(profile):
             return (user + "@" if user else "") + host
         return "-"
     # Never echo URL userinfo, paths, queries or fragments from a saved profile.
-    from urllib.parse import urlsplit
     target = profile.get("target") or ""
     try:
         parsed = urlsplit(target if "://" in target else "//" + target)
@@ -222,17 +289,18 @@ def public_profile(profile, *, can_connect):
         "created_by", "created_at", "session_expires_at",
     )}
     if row["channel"] == "https":
-        # Legacy profiles can contain unrelated RPC metadata. Only a validated
-        # browser origin may supply the displayed address or an action.
-        row.update(account="", accounts={}, root_id="", version="", last_connected="",
-                   session_expires_at="", transport_supported=False, identity_verified=False,
-                   logged_in=False, selectable=False, display_target="-", state="unsupported",
-                   next_action=None)
-        workspace = _workspace_url(profile.get("target"))
-        if workspace:
-            row.update(workspace_url=workspace, display_target=_display_target(profile),
-                       state="workspace_link", next_action="open_in_browser")
-        return row
+        address = _service_address(profile.get("target"))
+        row["analysis_submission"] = False
+        if address:
+            row["service_address"] = address
+        if not _https_verified(profile):
+            # A stored address, including one with legacy RPC metadata, has no verified identity.
+            row.update(account="", accounts={}, root_id="", version="", last_connected="", session_expires_at="",
+                       transport_supported=bool(address), identity_verified=False, logged_in=False, selectable=False,
+                       display_target=_display_target(profile) if address else "-",
+                       state="unverified" if address else "unsupported",
+                       next_action="remote.connect" if address and can_connect else None)
+            return row
 
     supported = row["channel"] in TRANSPORTS
     verified = bool(supported and row["root_id"].strip() and row["last_connected"])
@@ -286,9 +354,13 @@ class RemoteProfile:
     last_connected: str = ""
     profile_id: str = ""
     actor_sessions: dict = field(default_factory=dict)
+    verified_address: str = ""
 
     def to_dict(self):
-        return asdict(self)
+        row = asdict(self)
+        if not row["verified_address"]:
+            del row["verified_address"]
+        return row
 
     @classmethod
     def from_dict(cls, data):
@@ -304,6 +376,8 @@ def _destination(profile):
     # Include the concrete transport, not just the administrator's display alias.
     fields = ("profile_id", "name", "channel", "root_id", "ssh_host", "ssh_user", "identity",
               "remote_root", "target", "exec", "created_at")
+    if profile.get("channel") == "https":
+        fields += ("verified_address",)
     data = json.dumps([profile.get(key, "") for key in fields], separators=(",", ":")).encode()
     return hashlib.sha256(data).hexdigest()
 
@@ -398,6 +472,11 @@ class RemoteAdapter:
             raise RemoteError("state_unwritable", "Cannot update saved connections", exit_code=EXIT_STATE) from None
 
     def _view(self, profile):
+        if profile["channel"] == "https" and not _https_verified(profile):
+            view = {k: v for k, v in profile.items() if k != "actor_sessions"}
+            view.update(account="", root_id="", version="", last_connected="", accounts={},
+                        session_saved=False, session_expires_at="")
+            return view
         actor = self.actor
         bucket = self._actor_bucket(profile)
         accounts = {}
@@ -624,7 +703,7 @@ class RemoteAdapter:
         password=None,
         created_by="",
     ):
-        """Create a profile, probing only supported RPC transports before saving.
+        """Register HTTPS locally. SSH and loopback probe before saving.
 
         ``password`` is never stored. Failed probes leave no profile behind.
         """
@@ -646,13 +725,13 @@ class RemoteAdapter:
         ssh_user = (ssh_user or "").strip()
         identity = (identity or "").strip()
         if channel == "https":
-            target = _workspace_url(target)
+            target = _service_address(target)
             if not target:
                 raise RemoteError("invalid_target", "provide an HTTPS origin, e.g. https://lab.example:8443, "
                                   "without credentials, path, query or fragment", exit_code=EXIT_USAGE)
             if ssh_host or ssh_user or identity or remote_root or exec or account or password:
-                raise RemoteError("invalid_target", "sign in separately in the browser. Omit account, SSH "
-                                  "and command options", exit_code=EXIT_USAGE)
+                raise RemoteError("invalid_target", "HTTPS registration accepts only a compute service address. "
+                                  "Omit account, password, SSH and command options.", exit_code=EXIT_USAGE)
         else:
             target = (target or DEFAULT_TARGET).strip() or DEFAULT_TARGET
         account = (account or "").strip()
@@ -686,7 +765,7 @@ class RemoteAdapter:
             created_at=_now_iso(),
             created_by=(created_by or "").strip(),
         ).to_dict()
-        if channel in TRANSPORTS:
+        if channel in ("ssh", "loopback"):
             info = self.probe(profile)
             profile["root_id"] = info["root_id"]
             profile["version"] = info["version"]
@@ -697,24 +776,35 @@ class RemoteAdapter:
             self._write(profile)
         return self._view(profile)
 
-    def require_transport(self, profile):
+    def require_transport(self, profile, *, probe=False):
         """Resolve an RPC profile locally before requesting credentials or work."""
         profile = self._profile(profile)
+        if profile.get("channel") == "https":
+            if not _service_address(profile.get("target")):
+                raise RemoteError("invalid_target", "Invalid HTTPS service address", exit_code=EXIT_USAGE)
+            if not probe and not _https_verified(profile):
+                raise RemoteError("remote_unverified", "Ask an administrator to verify this service with remote.connect",
+                                  exit_code=EXIT_STATE)
         if profile.get("channel") in TRANSPORTS:
             return profile
-        if profile.get("channel") == "https":
-            raise RemoteError("remote_unsupported_channel",
-                              "HTTPS workspaces are browser only. Check remote.show and sign in separately. "
-                              "No delegation or credentials sent.")
         raise RemoteError("remote_unsupported_channel", "This channel has no RPC transport. Profile not contacted.")
 
-    def login(self, name, password, username=None):
+    def login(self, name, password, username=None, *, expected_root_id=None, expected_service_address=None):
         """Sign one peer account in and remember its session for later use."""
 
         profile = self.require_transport(self._require(name))
+        if expected_root_id is not None or expected_service_address is not None:
+            if (profile["channel"] != "https" or expected_root_id != profile["root_id"]
+                    or expected_service_address != profile["verified_address"]):
+                raise RemoteError("remote_target_changed", "Review the selected compute service again",
+                                  exit_code=EXIT_STATE)
         if not isinstance(password, str) or not password:
             raise RemoteError("password_required", "remote login needs a password", exit_code=EXIT_USAGE)
-        account = str(username or "").strip() or str(profile.get("account") or "")
+        account = str(username or "").strip()
+        if profile["channel"] != "https":
+            account = account or str(profile.get("account") or "")
+        elif account and not _valid_string(account, USERNAME_PATTERN):
+            raise RemoteError("invalid_request", "Invalid remote account name", exit_code=EXIT_USAGE)
         if not account:
             raise RemoteError(
                 "remote_account_missing",
@@ -726,6 +816,15 @@ class RemoteAdapter:
             first = self._actor_bucket(profile, for_login=True)
         self._verify_destination(profile)
         result = self.execute(profile, "auth.login", {"account": account, "password": password})
+        access = {}
+        if profile["channel"] == "https":
+            if (result.keys() != {"session_token", "account", "expires_at", "root_id",
+                                  "compute_granted", "analysis_submission"}
+                    or result.get("root_id") != profile["root_id"]
+                    or not isinstance(result.get("compute_granted"), bool)
+                    or result.get("analysis_submission") is not False):
+                raise RemoteError("remote_protocol_error", "Cannot verify sign-in and compute access")
+            access = {"compute_granted": result["compute_granted"], "analysis_submission": False}
         with self._locked():
             current = self._require(name)
             if self.actor != actor or _destination(profile) != _destination(current):
@@ -750,7 +849,7 @@ class RemoteAdapter:
             refs = {ref for _, ref in _entries(current)}
             self._credentials.discard((binding, ref) for binding, ref in old if ref not in refs)
             return {"name": name, "account": account, "expires_at": expires,
-                    "root_id": current["root_id"], "accounts": sorted(self._view(current)["accounts"])}
+                    "root_id": current["root_id"], "accounts": sorted(self._view(current)["accounts"]), **access}
 
     def logout(self, name, *, expected_root_id, expected_account, expected_expires_at, local_only=False):
         """End one actor's saved sign-in without changing any other selection."""
@@ -841,6 +940,8 @@ class RemoteAdapter:
             latest = self._require(name)
             if _destination(profile) != _destination(latest):
                 raise RemoteError("remote_target_changed", "Review the connection again", exit_code=EXIT_STATE)
+            if latest["channel"] == "https":
+                latest.update(verified_address=_service_address(latest["target"]), account="")
             latest.update(root_id=info["root_id"], version=info["version"], last_connected=_now_iso())
             self._write(latest)
             return self._view(latest)
@@ -902,7 +1003,7 @@ class RemoteAdapter:
     def execute(self, profile, method, params=None, *, timeout=None):
         """Call one method on the remote root and return its result object."""
 
-        profile = self.require_transport(profile)
+        profile = self.require_transport(profile, probe=method == "root.info")
         wait = EXEC_TIMEOUT if timeout is None else int(timeout)
         if not isinstance(method, str) or not method.strip():
             raise RemoteError(
@@ -953,6 +1054,8 @@ class RemoteAdapter:
         return reply["data"]
 
     def _exchange(self, profile, method, params, wait):
+        if profile["channel"] == "https":
+            return _https_exchange(profile, method, params, wait)
         request = json.dumps(
             {"method": method, "params": params},
             ensure_ascii=False,
@@ -1029,9 +1132,13 @@ class RemoteAdapter:
     def probe(self, profile):
         """Ask the remote for ``root.info`` and pin its identity."""
 
-        profile = self.require_transport(profile)
+        profile = self.require_transport(profile, probe=True)
         info = self.execute(profile, "root.info", {})
         root_id = info.get("root_id")
+        if profile.get("channel") == "https":
+            if (info.keys() != {"root_id", "version"} or not _valid_string(root_id, _ROOT_ID)
+                    or not _valid_string(info["version"], re.compile(r"[A-Za-z0-9._+-]{1,128}"))):
+                raise RemoteError("remote_protocol_error", "Invalid compute root identity")
         if not isinstance(root_id, str) or not root_id.strip():
             raise RemoteError(
                 "remote_protocol_error",
@@ -1098,7 +1205,7 @@ class RemoteAdapter:
                       expected_root_id=None, expected_account=None):
         """``execute`` a stored profile by name."""
 
-        profile = self.require_transport(self.get(name))
+        profile = self.require_transport(self.get(name), probe=method == "root.info")
         if not isinstance(method, str) or not method.strip():
             raise RemoteError("invalid_method", "method must be a non-empty string", exit_code=EXIT_USAGE)
         self._check_method(profile, method)

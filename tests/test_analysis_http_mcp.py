@@ -198,8 +198,52 @@ def test_tls_studio_api_and_scoped_mcp_share_one_origin(gateway, tmp_path):
     assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
 
 
+@pytest.mark.parametrize("gateway", [("remote.list,remote.show,remote.check,root.targets", False)], indirect=True)
+def test_https_address_registration_does_not_contact_the_service(gateway):
+    config, admin, cli, _ = gateway
+
+    def execute(command, **args):
+        return admin.post("/api/execute", json={"command": command, "args": args}).raise_for_status().json()["result"]
+
+    async def read_as_analyst():
+        async with connect(config) as (session, _):
+            tools = (await session.list_tools()).tools
+            assert {t.name for t in tools} == {"remote__list", "remote__show", "remote__check", "root__targets"}
+            assert all("browser" not in t.description.lower() for t in tools)
+            for verb, args in (("remote__list", {}), ("remote__show", {"name": "lab"}), ("root__targets", {})):
+                reply = await session.call_tool(verb, args)
+                assert not reply.isError, reply.content
+                payload = json.loads(reply.content[0].text)
+                if verb == "root__targets":
+                    assert next(r for r in payload["targets"] if not r["local"]) == dict(target, next_action=None)
+                elif verb == "remote__list":
+                    assert payload == {"profiles": [dict(added, next_action=None)]}
+                else:
+                    assert payload == dict(added, next_action=None)
+            denied = await session.call_tool("remote__check", {"name": "lab"})
+            assert denied.isError and "remote_unverified" in denied.content[0].text
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        origin = f"https://127.0.0.1:{listener.getsockname()[1]}"
+        added = execute("remote.add", name="lab", channel="https", target=origin)
+        assert added["service_address"] == origin + "/" and "workspace_url" not in added
+        assert added["state"] == "unverified" and added["next_action"] == "remote.connect"
+        assert added["selectable"] is added["logged_in"] is added["analysis_submission"] is False
+        assert execute("remote.list") == {"profiles": [added]}
+        assert execute("remote.show", name="lab") == cli("remote", "show", "lab") == added
+        target, = [r for r in execute("root.targets")["targets"] if not r["local"]]
+        assert target == dict(added, target="lab", label="lab", local=False, admin=False, ok=False)
+        asyncio.run(asyncio.wait_for(read_as_analyst(), timeout=30))
+        assert execute("analysis.list") == {"graphs": [], "capsules": []}
+        listener.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            listener.accept()
+
+
 @pytest.mark.parametrize("gateway", [("@analysis", True)], indirect=True)
-def test_workspace_link_requires_separate_login_and_keeps_runs_at_destination(gateway, tmp_path, tmp_path_factory):
+def test_direct_tls_login_keeps_runs_at_the_host(gateway, tmp_path, tmp_path_factory):
     from fastapi.testclient import TestClient
     from operon.accounts import Accounts
     from src.web.v0 import create_app
@@ -213,11 +257,8 @@ def test_workspace_link_requires_separate_login_and_keeps_runs_at_destination(ga
         login = local.post("/api/auth/login", json={"account": "alice", "password": "Local-Test-12345"})
         local.headers["Authorization"] = "Bearer " + login.json()["token"]
         origin = config["url"].removesuffix("/mcp")
-        added = local.post("/api/execute", json={"command": "remote.add", "args": {
-            "name": "lab", "channel": "https", "target": origin}}).json()["result"]
-        assert added["workspace_url"] == origin + "/" and not added["selectable"]
         verify = ssl.create_default_context(cafile=str(tmp_path / "data/tls/ca.pem"))
-        with httpx.Client(base_url=added["workspace_url"], verify=verify, trust_env=False) as peer:
+        with httpx.Client(base_url=origin, verify=verify, trust_env=False) as peer:
             page = peer.get("/")
             assert page.status_code == 200 and "login-form" in page.text
             assert not {"authorization", "cookie", "referer"}.intersection(page.request.headers)

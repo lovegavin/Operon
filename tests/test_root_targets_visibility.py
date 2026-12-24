@@ -195,7 +195,7 @@ def test_remote_management_methods_are_denied_at_the_transport(tmp_path):
     assert capsule_build.load_capsule(data, capsule_ids["owner"])["capsule_id"] == capsule_ids["owner"]
 
 
-def test_root_targets_saved_ssh_and_https_links_cannot_receive_runs(tmp_path):
+def test_root_targets_saved_ssh_and_https_addresses_cannot_receive_runs(tmp_path):
     root, accounts, capsule_ids = _seed(tmp_path)
     _login(root, "analyst80", "analyst-pass-1")
     app = root_cli.RootApp(
@@ -262,15 +262,17 @@ def test_root_targets_saved_ssh_and_https_links_cannot_receive_runs(tmp_path):
     assert unsigned["account"] == ""
     assert unsigned["admin"] is False
     assert unsigned["display_target"] == "-" and "legacy.invalid" not in app.stdout.getvalue()
-    assert "workspace_url" not in unsigned
+    assert "service_address" not in unsigned
     assert unsigned["state"] == "unsupported" and unsigned["next_action"] is None
 
-    link = rows["lima82"]
-    assert link["display_target"] == "example.invalid:2"
-    assert link["workspace_url"] == "https://example.invalid:2/"
-    assert link["state"] == "workspace_link" and link["next_action"] == "open_in_browser"
-    for row in (unsigned, link):
-        for key in ("ok", "selectable", "logged_in", "identity_verified", "transport_supported"):
+    service = rows["lima82"]
+    assert service["display_target"] == "example.invalid:2"
+    assert service["service_address"] == "https://example.invalid:2/"
+    assert service["state"] == "unverified" and service["next_action"] is None
+    assert service["transport_supported"] and not unsigned["transport_supported"]
+    for row in (unsigned, service):
+        assert "workspace_url" not in row and row["analysis_submission"] is False
+        for key in ("ok", "selectable", "logged_in", "identity_verified"):
             assert row[key] is False
 
 

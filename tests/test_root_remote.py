@@ -24,7 +24,7 @@ from legacy_graph_fixture import seed_graph
 from operon import root_cli
 from operon.mailbox import Mailbox
 from operon.root_loop import RootLoop
-from operon.root_remote import RemoteAdapter, RemoteError
+from operon.root_remote import RemoteAdapter, RemoteError, public_profile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -181,23 +181,27 @@ def test_failed_probe_does_not_persist_a_profile(tmp_path):
     assert not (client / "data" / "root" / "remotes" / "bad.json").exists()
 
 
-def test_workspace_links_and_vpn_have_no_rpc_transport(tmp_path):
+def test_https_registration_is_offline_and_vpn_has_no_rpc_transport(tmp_path, monkeypatch):
     client = make_client(tmp_path)
     adapter = adapter_for(client)
 
+    monkeypatch.setattr(adapter, "_exchange", lambda *a, **kw: pytest.fail("unexpected RPC"))
     https = adapter.add("h", "https", target="https://[::1]:8443/", created_by="test")
     assert https["channel"] == "https"
     assert https["root_id"] == ""
     vpn = adapter.add("v", "vpn", account="admin", created_by="test")
     assert vpn["channel"] == "vpn"
 
-    for call in (lambda: adapter.probe("h"), lambda: adapter.login("h", None),
-                 lambda: adapter.execute("h", "root.info"),
-                 lambda: adapter.execute_named("h", "run.start")):
+    view = public_profile(https, can_connect=True)
+    assert view["service_address"] == "https://[::1]:8443/" and view["transport_supported"]
+    assert view["state"] == "unverified" and view["next_action"] == "remote.connect"
+    assert public_profile(https, can_connect=False)["next_action"] is None
+    for call in (lambda: adapter.require_transport("h"), lambda: adapter.login("h", None),
+                 lambda: adapter.check("h"), lambda: adapter.execute_named("h", "run.start")):
         with pytest.raises(RemoteError) as caught:
             call()
-        assert caught.value.code == "remote_unsupported_channel"
-        assert caught.value.exit_code == 5
+        assert caught.value.code == "remote_unverified"
+        assert caught.value.exit_code == 4
 
     denied = invoke(client, ["mailbox", "put", "--module", "graph", "--version", "1",
                              "--file", str(write_plan(tmp_path)), "--remote", "h"])
@@ -974,6 +978,10 @@ def test_remote_catalog_excludes_retired_work():
     ):
         assert retired not in remote
     assert "remote.run" not in remote
+    for command in commands:
+        if command.id in remote | {"root.targets"}:
+            help_text = " ".join([command.description, *(arg.help for arg in command.args)]).lower()
+            assert not any(term in help_text for term in ("browser", "workspace_url", "workspace_link", "open_in_browser"))
 
 
 @pytest.mark.parametrize(
@@ -1006,8 +1014,6 @@ def test_retired_remote_cli_verb_fails_with_access_check_guidance(tmp_path, verb
 
 @pytest.mark.parametrize("expires", ["", "junk", "2024-01-01T00:00:00Z", "2099-01-01T00:00:00"])
 def test_unknown_or_stale_sign_in_does_not_send_a_capsule(tmp_path, monkeypatch, expires):
-    from operon.root_remote import public_profile
-
     adapter = adapter_for(tmp_path)
     profile = dict(name="b", channel="ssh", root_id="pinned", last_connected="2026-01-01T00:00:00Z",
                    account="a", session_saved=True, session_expires_at=expires)
@@ -1024,8 +1030,6 @@ def test_unknown_or_stale_sign_in_does_not_send_a_capsule(tmp_path, monkeypatch,
 
 
 def test_ssh_saved_sign_in_never_starts_a_job_or_transfers_work(tmp_path, monkeypatch):
-    from operon.root_remote import public_profile
-
     adapter = adapter_for(tmp_path)
     profile = dict(name="lab", channel="ssh", ssh_host="worker", root_id="pinned",
                    last_connected="2026-01-01T00:00:00Z", account="alice", session_saved=True,
@@ -1081,9 +1085,7 @@ def test_changed_peer_gets_no_credentials_or_capsule(tmp_path, monkeypatch):
     assert requests == [{"method": "root.info", "params": {}}] * 2
 
 
-def test_workspace_requires_an_explicit_https_origin_and_separate_sign_in(tmp_path):
-    from operon.root_remote import public_profile
-
+def test_https_registration_requires_a_valid_origin_and_no_credentials(tmp_path):
     adapter = adapter_for(tmp_path)
     for endpoint in (None, "", "127.0.0.1:8443", "http://localhost", "https://lab:0", "https://lab:99999",
                      "https://lab/dir", "https://lab//", "https://lab/?", "https://lab/#x", "https://lab\n",
@@ -1093,7 +1095,8 @@ def test_workspace_requires_an_explicit_https_origin_and_separate_sign_in(tmp_pa
             adapter.add("lab", "https", target=endpoint)
         assert caught.value.code == "invalid_target" and "private" not in str(caught.value)
         legacy = public_profile(dict(channel="https", target=endpoint), can_connect=True)
-        assert legacy["state"] == "unsupported" and "workspace_url" not in legacy
+        assert legacy["state"] == "unsupported" and legacy["next_action"] is None
+        assert "service_address" not in legacy and "workspace_url" not in legacy
     for field in ("account", "ssh_host", "ssh_user", "identity", "exec", "remote_root", "password"):
         with pytest.raises(RemoteError) as caught:
             adapter.add("lab", "https", target="https://lab", **{field: "private"})
@@ -1103,9 +1106,28 @@ def test_workspace_requires_an_explicit_https_origin_and_separate_sign_in(tmp_pa
                  accounts={"private": {}}, root_id="private", last_connected="private")
     view = public_profile(stale, can_connect=True)
     assert "private" not in str(view) and not view["selectable"] and not view["identity_verified"]
+    assert view["service_address"] == "https://lab/" and view["state"] == "unverified"
+    assert view["next_action"] == "remote.connect" and view["analysis_submission"] is False
     stale["target"] = "https://private/path"
     view = public_profile(stale, can_connect=True)
     assert "private" not in str(view) and view["state"] == "unsupported"
+
+
+def test_saved_https_profile_retains_address_without_adopting_old_sign_in(tmp_path):
+    adapter = adapter_for(tmp_path)
+    path = adapter.profile_path("existing")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    saved = {"name": "existing", "channel": "https", "target": "https://Lab.Example:8443",
+             "account": "stale", "root_id": "stale", "last_connected": "stale"}
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    result = invoke(tmp_path, ["--json", "remote", "show", "existing"])
+    assert result.code == 0 and "stale" not in result.out
+    row = result.json()
+    assert row["service_address"] == "https://lab.example:8443/"
+    assert row["state"] == "unverified" and row["next_action"] is None and row["transport_supported"]
+    assert row["logged_in"] is row["identity_verified"] is row["analysis_submission"] is False
+    assert "workspace_url" not in row and not row["accounts"]
+    assert json.loads(path.read_text(encoding="utf-8"))["target"] == saved["target"]
 
 
 def test_no_ambiguous_target_or_url_credentials(tmp_path):
@@ -1153,3 +1175,139 @@ def test_access_check_sends_only_sign_in_and_rejects_invalid_replies(tmp_path, m
     assert requests == [{"method": "root.info", "params": {}},
                         {"method": "compute.access", "params": {"remote_session": "private"}}]
     assert exc.value.code == code and "private" not in str(exc.value) + str(exc.value.details)
+
+
+@pytest.fixture
+def https_service(tmp_path, monkeypatch):
+    import ssl
+    from types import SimpleNamespace
+
+    client = make_client(tmp_path)
+    adapter = RemoteAdapter(client, client / "data", actor="admin")
+    peer = SimpleNamespace(address="https://compute.example:8443/", pin="root:" + "a" * 32,
+                           calls=[], replies=[], status=200)
+
+    class Connection:
+        def __init__(self, host, port, *, timeout, context):
+            assert (host, port) == ("compute.example", 8443)
+            assert 0 < timeout <= 15
+            assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
+
+        def request(self, method, path, *, body, headers):
+            assert method == "POST" and path == "/api/compute/access"
+            assert headers["Content-Type"] == "application/json"
+            request = json.loads(body)
+            assert request.keys() == {"method", "params", "root_id"}
+            action = request["method"]
+            assert request["root_id"] == ("" if action == "root.info" else peer.pin)
+            assert set(request["params"]) == {
+                "root.info": set(), "auth.login": {"account", "password"}, "compute.access": {"remote_session"},
+                "auth.logout": {"remote_session", "expected_root_id", "expected_account", "expected_expires_at"},
+            }[action]
+            peer.calls.append(action)
+
+        def getresponse(self):
+            self.status = peer.status
+            return self
+
+        def read(self, limit):
+            assert 0 < limit <= 65537
+            response = peer.replies.pop(0)
+            if isinstance(response, bytes):
+                return response[:limit]
+            return json.dumps({"ok": True, "result": response}).encode()[:limit]
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("operon.root_remote.http.client.HTTPSConnection", Connection)
+    peer.info = {"root_id": peer.pin, "version": "1.0.0"}
+    peer.access = {"root_id": peer.pin, "account": "worker", "compute_granted": False,
+                   "analysis_submission": False}
+    peer.login = dict(peer.access, session_token="rses1_" + "f" * 64, expires_at="2099-01-01T00:00:00Z")
+    adapter.add("lab", "https", target=peer.address)
+    assert not peer.calls
+    return adapter, peer
+
+
+def test_https_login_and_check_keep_permission_separate_from_the_session(https_service):
+    adapter, peer = https_service
+    peer.replies.extend([peer.info, peer.info, peer.login])
+    connected = public_profile(adapter.connect("lab"), can_connect=True)
+    assert connected["root_id"] == peer.pin and connected["identity_verified"]
+    assert connected["next_action"] == "remote.login" and not connected["selectable"]
+    result = adapter.login("lab", "disposable", username="worker", expected_root_id=peer.pin,
+                           expected_service_address=peer.address)
+    assert result == dict(peer.access, name="lab", accounts=["worker"], expires_at=peer.login["expires_at"])
+    assert peer.calls == ["root.info", "root.info", "auth.login"]
+    saved = adapter.profile_path("lab").read_text(encoding="utf-8")
+    assert not any(field in saved for field in ("disposable", "rses1_", "compute_granted", "analysis_submission"))
+    other = RemoteAdapter(adapter.root, adapter.data_root, actor="other")
+    assert not other.get("lab")["accounts"]
+    for granted in (True, False):
+        view = public_profile(adapter.get("lab"), can_connect=False)
+        assert view["state"] == "saved" and view["next_action"] == "remote.check"
+        assert "compute_granted" not in view and not view["selectable"]
+        peer.replies.extend([peer.info, dict(peer.access, compute_granted=granted)])
+        check = adapter.check("lab", expected_root_id=peer.pin, expected_account="worker")
+        assert check["signed_in"] and check["compute_granted"] is granted
+        assert check["analysis_submission"] is check["plan_sent"] is False
+        assert peer.calls[-2:] == ["root.info", "compute.access"]
+    peer.replies.extend([peer.info, b'{"ok":false,"error":{"code":"remote_session_revoked"}}'])
+    with pytest.raises(RemoteError) as revoked:
+        adapter.check("lab")
+    assert revoked.value.code == "remote_session_revoked"
+    peer.replies.extend([peer.info, {"root_id": peer.pin, "account": "worker", "revoked": True}])
+    signed_out = adapter.logout("lab", expected_root_id=peer.pin, expected_account="worker",
+                                expected_expires_at=result["expires_at"])
+    assert signed_out["remote_revoked"] and not adapter.get("lab")["accounts"]
+    assert peer.calls[-2:] == ["root.info", "auth.logout"]
+
+
+def test_https_requires_the_confirmed_address_and_identity_before_sign_in(https_service):
+    adapter, peer = https_service
+    peer.replies.append(peer.info)
+    adapter.connect("lab")
+    for pin, address in [(peer.pin, None), (None, peer.address), ("root:" + "b" * 32, peer.address),
+                         (peer.pin, "https://elsewhere.example/")]:
+        with pytest.raises(RemoteError) as changed:
+            adapter.login("lab", "disposable", username="worker", expected_root_id=pin,
+                          expected_service_address=address)
+        assert changed.value.code == "remote_target_changed"
+    for operation in ("workspace.files", "task.progress", "analysis.submit", "auth.logout"):
+        with pytest.raises(RemoteError) as forbidden:
+            adapter.execute_named("lab", operation)
+        assert forbidden.value.code == "remote_method_forbidden"
+    assert peer.calls == ["root.info"]
+    peer.replies.append(dict(peer.info, root_id="root:" + "c" * 32))
+    with pytest.raises(RemoteError) as changed:
+        adapter.login("lab", "disposable", username="worker")
+    assert changed.value.code == "root_identity_mismatch" and peer.calls == ["root.info"] * 2
+    assert not adapter.get("lab")["accounts"]
+
+
+def test_https_requires_a_bounded_successful_service_reply_and_exact_grant(https_service):
+    adapter, peer = https_service
+    peer.status = 307
+    with pytest.raises(RemoteError) as redirect:
+        adapter.connect("lab")
+    assert redirect.value.code == "remote_protocol_error" and peer.calls == ["root.info"]
+    peer.status = 200
+    for response in (b" " * 70000, b'{"ok":true,"ok":false}', b"invalid",
+                     dict(peer.info, root_id="not-a-root"), dict(peer.info, extra=True)):
+        peer.replies.append(response)
+        with pytest.raises(RemoteError) as invalid:
+            adapter.connect("lab")
+        assert invalid.value.code == "remote_protocol_error" and not adapter.get("lab")["root_id"]
+    peer.replies.append(peer.info)
+    adapter.connect("lab")
+    for change in ({"compute_granted": 1}, {"analysis_submission": True}, {"root_id": "root:" + "d" * 32},
+                   {"account": "unconfirmed"}, {"expires_at": "2001-01-01T00:00:00Z"}, {"extra": True}):
+        peer.replies.extend([peer.info, dict(peer.login, **change)])
+        with pytest.raises(RemoteError) as invalid:
+            adapter.login("lab", "disposable", username="worker")
+        assert invalid.value.code == "remote_protocol_error" and not adapter.get("lab")["accounts"]
+    peer.replies.extend([peer.info, b'{"ok":false,"error":{"code":"invalid_credentials"}}'])
+    with pytest.raises(RemoteError) as denied:
+        adapter.login("lab", "disposable", username="worker")
+    assert denied.value.code == "invalid_credentials" and not adapter.get("lab")["accounts"]

@@ -586,7 +586,7 @@ COMMAND_TREE = """Operon root commands:
   operator list [--library NAME [--library-version VERSION]] [--implementation-version VERSION]
   operator show (<library>.<operator> | --library NAME --operator NAME)
                 [--library-version VERSION] [--implementation-version VERSION]
-  remote add --name NAME --channel https --target HTTPS_ORIGIN  (browser only)
+  remote add --name NAME --channel https --target HTTPS_ORIGIN  (save compute service address only)
   remote add --name NAME --channel ssh|loopback|vpn ...
   remote list
   remote show [NAME]
@@ -927,7 +927,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     root_sub = root.add_subparsers(dest="root_command", metavar="<action>")
     root_sub.required = True
     root_sub.add_parser("status", help="show root status")
-    root_sub.add_parser("targets", help="list this workspace, HTTPS links and compute targets without connecting")
+    root_sub.add_parser("targets", help="list this workspace and saved compute locations without connecting")
     mode = root_sub.add_parser("mode", help="show or set the exposure mode")
     mode.add_argument("target", nargs="?", choices=("loopback", "public"), default=None)
     mode.add_argument(
@@ -1139,7 +1139,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     remote_add.add_argument("--ssh-host", dest="ssh_host", default=None)
     remote_add.add_argument("--ssh-user", dest="ssh_user", default=None)
     remote_add.add_argument("--identity", default=None)
-    remote_add.add_argument("--target", help="HTTPS workspace origin, e.g. https://lab.example:8443 (browser only)")
+    remote_add.add_argument("--target", help="HTTPS compute service origin, e.g. https://lab.example:8443 (save address only)")
     remote_add.add_argument("--account", default=None)
     remote_add.add_argument(
         "--remote-root",
@@ -1154,8 +1154,10 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
         help="test-only local command that runs 'operon __remote-exec' "
         "(loopback channel)",
     )
-    remote_login = remote_sub.add_parser("login", help="sign in to an RPC peer. Open HTTPS workspaces in a browser")
+    remote_login = remote_sub.add_parser("login", help="sign in to a verified compute root using HTTPS or SSH")
     remote_login.add_argument("name")
+    remote_login.add_argument("--expected-root-id", help="HTTPS root ID shown before sign-in")
+    remote_login.add_argument("--expected-service-address", help="HTTPS service address shown before sign-in")
     remote_login.add_argument("--username", default=None, help="peer account to sign in")
     remote_login.add_argument(
         "--password-stdin", action="store_true", help="read the password from stdin"
@@ -3341,9 +3343,8 @@ class RootApp:
                 profile["display_target"],
             )
         ]
-        if profile.get("workspace_url"):
-            lines.append("  Verify %s before opening it in your browser. Sign in there separately. "
-                         "No delegation." % profile["workspace_url"])
+        if profile.get("service_address"):
+            lines.append(f"  Verify the service with remote connect {profile['name']} before sign-in.")
         elif profile.get("root_id"):
             lines.append("  root_id: %s" % profile["root_id"])
         else:
@@ -3356,20 +3357,31 @@ class RootApp:
 
     def cmd_remote_login(self, args):
         try:
-            self.remote_adapter.require_transport(args.name)
+            profile = self.remote_adapter.require_transport(args.name)
+            expected = {}
+            root_id = getattr(args, "expected_root_id", None)
+            address = getattr(args, "expected_service_address", None)
+            if profile["channel"] == "https" or root_id is not None or address is not None:
+                if root_id is None and address is None:
+                    root_id, address = profile["root_id"], profile["verified_address"]
+                if (profile["channel"] != "https" or root_id != profile["root_id"]
+                        or address != profile["verified_address"]):
+                    raise CLIError("remote_target_changed", "Review the target before signing in", EXIT_TARGET)
+                expected = {"expected_root_id": root_id, "expected_service_address": address}
             password = self._read_password_line(
                 "Password: ", explicit_stdin=args.password_stdin
             )
             result = self.remote_adapter.login(
-                args.name, password, username=getattr(args, "username", None)
+                args.name, password, username=getattr(args, "username", None), **expected
             )
         except RemoteError as error:
             raise _map_remote_error(error)
-        self.emit(
-            result,
-            "Remote '%s' signed in as '%s'; session expires %s."
-            % (result["name"], result["account"], result["expires_at"] or "unknown"),
-        )
+        message = "Remote '%s' signed in as '%s'. Session expires %s." % (
+            result["name"], result["account"], result["expires_at"] or "unknown")
+        if "compute_granted" in result:
+            grant = "granted" if result["compute_granted"] else "not granted"
+            message += f" Compute access: {grant}. Capsule submission unavailable."
+        self.emit(result, message)
         return EXIT_OK
 
     def cmd_remote_logout(self, args):
@@ -3407,7 +3419,7 @@ class RootApp:
             [
                 profile["name"],
                 profile["channel"],
-                profile.get("workspace_url") or profile["display_target"],
+                profile["display_target"],
                 profile.get("account") or "",
                 profile.get("root_id") or "-",
                 profile.get("last_connected") or "-",
@@ -3433,7 +3445,7 @@ class RootApp:
         lines = [
             "name: %s" % profile["name"],
             "channel: %s" % profile["channel"],
-            "target: %s" % (profile.get("workspace_url") or profile["display_target"]),
+            "target: %s" % profile["display_target"],
             "account: %s" % (profile.get("account") or "-"),
             "state: %s" % profile["state"],
             "next: %s" % (profile["next_action"] or "-"),
@@ -3695,9 +3707,10 @@ class RootApp:
         payload = {"schema": "root-targets/1", "targets": rows}
         lines = []
         for row in rows:
-            if row.get("workspace_url"):
-                lines.append("%s: open %s in your browser (separate sign-in, no delegation)"
-                             % (row["target"], row["workspace_url"]))
+            if row.get("service_address"):
+                lines.append("%s (https): %s (%s, submission unavailable) account: %s, next: %s"
+                             % (row["target"], row["display_target"], row["state"],
+                                row["account"] or "-", row["next_action"] or "-"))
             elif not row.get("local"):
                 lines.append(
                     "%s (%s): %s; account: %s; next: %s"
@@ -3900,18 +3913,10 @@ class RootApp:
         if set(params) - {"remote_session"}:
             raise CLIError("invalid_request", "Only the current sign-in can be checked", EXIT_USAGE)
         try:
-            token = params.get("remote_session")
-            user = self.accounts.verify_remote_session(token)["sub"]
-            root_id = root_fingerprint(self.root)
-            if not root_id:
-                raise CLIError("root_identity_unavailable", "Cannot verify this root", EXIT_STATE)
-            granted = self.accounts.compute_binding(user, root_id) is not None
-            if self.accounts.verify_remote_session(token)["sub"] != user:
-                raise CLIError("remote_session_invalid", "Account changed", EXIT_AUTH)
+            return self.accounts.remote_compute_access(params.get("remote_session"), root_fingerprint(self.root))
         except AccountsError as error:
-            raise CLIError(error.code, "Cannot verify access", EXIT_AUTH) from None
-        return {"root_id": root_id, "account": user, "compute_granted": granted,
-                "analysis_submission": False}
+            status = EXIT_TARGET if error.code == "root_identity_unavailable" else EXIT_AUTH
+            raise CLIError(error.code, "Cannot verify access", status) from None
 
     def _remote_root_info(self, params):
         try:
