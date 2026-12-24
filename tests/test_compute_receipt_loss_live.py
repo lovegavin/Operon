@@ -205,7 +205,7 @@ def test_recover_first_delegation_receipt_after_source_restart(
             before_retry = len(wire)
             retry = resume("delegate", **args)
             retry_ops = [op for op, _ in wire[before_retry:] if op in ("submit", "status", "fetch")]
-            assert retry_ops == (["submit"] if phase == "before" else ["status"])
+            assert retry_ops == (["status", "submit"] if phase == "before" else ["status"])
             assert retry["run_id"] == run and retry["capsule_id"] == capsule
             states = ("queued",) if phase == "before" else ("started", "succeeded")
             assert retry["state"] in states

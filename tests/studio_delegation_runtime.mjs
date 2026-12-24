@@ -259,6 +259,23 @@ for (const invalid of [{...offer,compute_granted:false},{...offer,steps:6},diagn
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(destinations.options.map(o => o.value),["","local"]);
 }
+const full = {...offer,quota:{...quota,usage:{...quota.usage,stored_plan_bytes:offer.plan_bytes}}};
+for (const [answer,available] of [[full,false],[{...full,previously_collected:true},true],
+    [{...full,previously_collected:"true"},false]]) {
+  select();
+  reply = answer;
+  analysis.checkRunTargets();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(destinations.options.some(o => o.value === "lab"),available);
+  await action("review",answer);
+  assert.equal(!field("delegate").hidden,available);
+}
+select();
+await action("review",() => ({ok:false,error:{code:"root_identity_mismatch"}}));
+blocked();
+assert.deepEqual(field("target").options.map(o => o.value),[""]);
+assert.match(field("status").textContent,/Root identity changed/);
+assert.match(evaluate("locationStateText(state.rootTargets[1])"),/Root identity changed/);
 select();
 const late = action("review",delayed);
 select({...profile,account:"different",accounts:{different:{expires_at:expires}}});
@@ -279,5 +296,5 @@ for (const name of ["scope","remote-status"]) assert.equal(field(name).textConte
 assert.equal(field("run-id").value,"");
 assert.equal(calls.some(c => ["analysis.submit","analysis.run","analysis.group"].includes(c.command)),false);
 console.log(JSON.stringify({status:"passed",network:false,acceptance:false,invalid_offers:invalid.length,
-  confirmed_retry_same_id:true,pending_recovered:true,multiple_pending:true,mismatched_receipt_blocked:true,legacy_check:true,local_before_review:true,late_picker_reply_ignored:true,eligible_https_picker:true,pending_retry_confirmed:true,manual_cancel:true,
+  confirmed_retry_same_id:true,pending_recovered:true,multiple_pending:true,mismatched_receipt_blocked:true,legacy_check:true,local_before_review:true,late_picker_reply_ignored:true,changed_root_removed:true,storage_checked:true,eligible_https_picker:true,pending_retry_confirmed:true,manual_cancel:true,
   collected:["succeeded","failed","cancelled"],revocation:true,expiry:true,account_change:true,late_receipt_ignored:true}));

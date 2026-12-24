@@ -1278,6 +1278,8 @@ function accessSummary(account, result) {
 }
 
 function locationFailure(code) {
+  if (code === "root_identity_mismatch") return {invalid:true,
+    message:["根身份已变更，请联系本地管理员重新验证计算位置。", "Root identity changed. Ask a local administrator to verify the compute location again."]};
   if (code === "remote_target_changed") return {invalid:true,
     message:["位置或账户已变更，请刷新后重新检查。", "Location or account changed. Refresh and check again."]};
   if (["remote_session_invalid", "remote_session_expired", "remote_session_revoked", "remote_login_required"].includes(code)) {
@@ -5377,7 +5379,9 @@ const analysisPage = (() => {
         !Number.isSafeInteger(data.steps) || data.steps < 1 ||
         typeof data.confirmation !== "string" || !/^[0-9a-f]{64}$/.test(data.confirmation)) return false;
     const {limits, usage} = data.quota;
-    return data.plan_bytes <= limits.max_plan_bytes && usage.stored_plan_bytes <= limits.max_plan_bytes &&
+    const stored = usage.stored_plan_bytes;
+    const additional = data.previously_collected === true && stored >= data.plan_bytes ? 0 : data.plan_bytes;
+    return stored + additional <= limits.max_plan_bytes &&
       usage.accepted_runs < limits.max_runs && usage.running + usage.queued < limits.max_running &&
       usage.reserved_steps + usage.interrupted_steps + usage.recorded_steps + data.steps <= limits.step_budget;
   }
@@ -6516,11 +6520,11 @@ const analysisPage = (() => {
         field("conflict").scrollIntoView({block: "nearest"});
         return;
       }
-      if (action === "review" && error.code?.startsWith("remote_")) {
+      if (action === "review" && (error.code?.startsWith("remote_") || error.code === "root_identity_mismatch")) {
         const check = locationFailure(error.code);
         if (reviewing !== selectedLocation() || access !== reviewing[locationCheck]) return;
         setLocationCheck(reviewing, check);
-        notice = error.code === "remote_target_changed" ? ["位置或账户已变更，请刷新后重新选择。", "Location or account changed. Refresh and select again."]
+        notice = check.invalid ? check.message
           : ["无法核实授权，请到计算位置检查登录及连接。", "Access not verified. Check sign-in and connection at Compute locations."];
         return;
       }

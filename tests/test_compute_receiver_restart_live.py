@@ -8,7 +8,7 @@ import threading
 
 import pytest
 
-from operon import analysis
+from operon import analysis, root_remote
 from operon.accounts import Accounts
 from operon.capsules import interpreter
 from operon.root_maintenance import tls_rotate
@@ -16,7 +16,7 @@ from operon.root_remote import RemoteAdapter
 from operon.root_state import root_fingerprint
 from operon.serve import create_gateway
 from test_analysis_surfaces import analysts
-from test_compute_transfer_live import _limits, _sha
+from test_compute_transfer_live import _collect, _limits, _sha
 from test_studio_analysis_live import _serve_studio
 
 
@@ -24,7 +24,7 @@ def _serve(peer, port, control, pause):
     """Observe actual step calls in both processes, stopping only at the chosen boundary."""
     run, publish = interpreter._run, analysis._publish
 
-    def stop():
+    def stop(*args, **kwargs):
         control.send(pause)
         threading.Event().wait(60)
         raise AssertionError("Receiver was not stopped")
@@ -43,7 +43,10 @@ def _serve(peer, port, control, pause):
             stop()
 
     interpreter._run = tracked
-    if pause == "staged":
+    if pause == "queued":
+        from src.web.v0 import app as web
+        web._execute_received = stop
+    elif pause == "staged":
         analysis._publish = staged
     tls = peer / "data/tls"
     app = create_gateway(peer, accept_capsules=True)
@@ -79,7 +82,7 @@ def _receiver(peer, port=0, pause=None):
             assert process.exitcode is not None
 
 
-@pytest.mark.parametrize("pause", ["step", "staged"])
+@pytest.mark.parametrize("pause", ["step", "staged", "queued"])
 def test_collect_after_receiver_restart(analysts, tmp_path, tmp_path_factory, monkeypatch, record_property, pause):
     alice, _ = analysts
     peer = tmp_path_factory.mktemp("receiver")
@@ -93,6 +96,15 @@ def test_collect_after_receiver_restart(analysts, tmp_path, tmp_path_factory, mo
     capsule = alice.cli("build", revision=rev, inputs=json.dumps(example["inputs"]))["capsule_id"]
     plan, = (tmp_path / "data/analysis").glob(f"*/capsules/{capsule}/plan.json")
     frozen = plan.read_bytes()
+    wire, post = [], root_remote._https_post
+
+    def observe(address, path, request, *rest):
+        if path == "/api/compute/run":
+            body = json.loads(request)
+            wire.append((body["method"], body["request"]["run_id"], "plan" in body))
+        return post(address, path, request, *rest)
+
+    monkeypatch.setattr(root_remote, "_https_post", observe)
 
     with _receiver(peer, pause=pause) as (first, control, port):
         sender = RemoteAdapter(tmp_path, tmp_path / "data", actor="owner")
@@ -110,8 +122,10 @@ def test_collect_after_receiver_restart(analysts, tmp_path, tmp_path_factory, mo
         run = submitted["run_id"]
         assert submitted["state"] == "queued"
         assert control.poll(30) and control.recv() == pause
-        busy = alice.cli("collect", run=run, **dest)
-        assert busy["state"] == "started" and not busy["collected"]
+        busy = submitted
+        if pause != "queued":
+            busy = alice.cli("collect", run=run, **dest)
+            assert busy["state"] == "started" and not busy["collected"]
 
     assert first.exitcode != 0
     incoming = accounts.data_root / "incoming" / accounts.compute_binding("worker", pin)
@@ -120,16 +134,25 @@ def test_collect_after_receiver_restart(analysts, tmp_path, tmp_path_factory, mo
     assert pending.exists() == (pause == "staged")
     saved = json.loads(pending.read_bytes())["outcome"] if pending.exists() else None
     cache = incoming / "cache" / run
-    cache_before = any(cache.iterdir())
-    assert cache_before
+    cache_before = cache.exists()
+    assert cache_before == (pause != "queued") and (not cache_before or any(cache.iterdir()))
+    job = incoming / "jobs" / run
+    assert (job / "request.json").is_file() and (job / "claim.json").exists() == (pause != "queued")
     assert not list((replica / "runs").glob("*.json"))
     assert not list((plan.parent / "runs").glob("*.json"))
-    calls = (peer / "steps").read_text().splitlines()
-    assert calls == (["table.group"] if pause == "step" else ["table.group", "chart.bar", "report.summary"])
+    calls = (peer / "steps").read_text().splitlines() if (peer / "steps").exists() else []
+    expected = ["table.group", "chart.bar", "report.summary"]
+    assert calls == {"queued": [], "step": expected[:1], "staged": expected}[pause]
 
     with _receiver(peer, port) as (second, _, _):
         assert root_fingerprint(peer) == pin
-        fetched = alice.cli("collect", run=run, **dest)
+        if pause == "queued":
+            waiting = alice.cli("review", capsule=capsule, **dest)
+            assert waiting["pending_runs"] == [run] and not waiting["analysis_submission"]
+            assert "confirmation" not in waiting
+            fetched = _collect(alice.cli, dest, run)
+        else:
+            fetched = alice.cli("collect", run=run, **dest)
         assert fetched["collected"] and fetched["run_id"] == run and fetched["capsule_id"] == capsule
         retry = alice.cli("delegate", **args)
         assert retry["run_id"] == run and retry["state"] == fetched["state"]
@@ -137,7 +160,10 @@ def test_collect_after_receiver_restart(analysts, tmp_path, tmp_path_factory, mo
         assert "pending_runs" not in final and not final["analysis_submission"]
 
     after = (peer / "steps").read_text().splitlines()
-    assert after == calls
+    assert after == (expected if pause == "queued" else calls)
+    assert all(rid == run and sent == (method == "submit") for method, rid, sent in wire)
+    actions = [method for method, _, _ in wire]
+    assert actions[0] == "submit" and actions.count("submit") == actions.count("fetch") == 1
     assert [job.name for job in (incoming / "jobs").iterdir()] == [run]
     cache_after = cache.exists()
     assert not pending.exists() and not cache_after and not list((incoming / "cache").glob("*"))
@@ -154,14 +180,16 @@ def test_collect_after_receiver_restart(analysts, tmp_path, tmp_path_factory, mo
         assert record["error"]["code"] == "worker_interrupted"
         alice.cli("result", capsule=capsule, run=run, error="worker_interrupted")
     else:
-        assert record["status"] == "succeeded" and obj == saved
+        assert record["status"] == "succeeded"
+        if pause == "staged":
+            assert obj == saved
         assert alice.cli("result", capsule=capsule, run=run) == record
     usage = final["quota"]["usage"]
     assert usage == dict(accepted_runs=1, running=0, queued=0, stored_plan_bytes=len(frozen), reserved_steps=0,
-                         recorded_steps=3 if saved else 0, interrupted_steps=0 if saved else 3)
+                         recorded_steps=0 if pause == "step" else 3, interrupted_steps=3 if pause == "step" else 0)
     record_property("receiver_restart", json.dumps(dict(
         pause=pause, peer=pin, port=port, processes=[first.pid, second.pid], exitcodes=[first.exitcode, second.exitcode],
-        capsule=capsule, run=run, calls_before=calls, calls_after=after,
+        capsule=capsule, run=run, calls_before=calls, calls_after=after, actions=actions,
         cache_before=cache_before, cache_after=cache_after,
         before=busy["state"], collected=fetched["run_id"], pending_before=bool(saved), pending_after=pending.exists(),
         peer_plan_sha256=_sha((replica / "plan.json").read_bytes()), peer_run_sha256=_sha(remote.read_bytes()),

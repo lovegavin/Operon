@@ -229,3 +229,48 @@ def test_cancel_between_steps_over_https(analysts, service, tmp_path, monkeypatc
     assert usage["recorded_steps"] == 1 and not usage["reserved_steps"] and not usage["running"]
     record_property("https_cancel", _json(dict(capsule=cap, run=run, sha256=_sha(source.read_bytes()),
                                                methods=[m for m, _ in wire], usage=usage, state="cancelled")))
+
+
+def test_review_accumulates_storage_only_for_new_plans(analysts, service, tmp_path, record_property):
+    alice, _ = analysts
+    remote, pin, wire = service
+    remote.set_compute_grant("worker", pin, granted=True, actor="chief")
+    adapter = RemoteAdapter(tmp_path, tmp_path / "data", actor="alice")
+    dest = dict(target="lab", expected_root_id=pin, expected_account="worker")
+    example = alice.cli("discover")["example"]
+    rev = alice.http("save", graph=_json(example["graph"]))["revision"]
+    first, other = [alice.cli("build", revision=rev, inputs=_json({"csv": f"group,value\nA,{n}\n"}))["capsule_id"]
+                    for n in (1, 2)]
+    sizes = [alice.cli("preview", capsule=cap)["plan_bytes"] for cap in (first, other)]
+    assert first != other and sizes[0] == sizes[1]
+
+    def allocate(limit):
+        remote.set_compute_limits("worker", pin, actor="chief", binding=remote.compute_binding("worker", pin),
+                                  limits=dict(max_plan_bytes=limit, max_runs=3, max_running=1, step_budget=9))
+
+    def run(cap, key, offer):
+        job = alice.http("delegate", **dest, capsule=cap, confirmation=offer["confirmation"], request_id=key)
+        assert _collect(alice.cli, dest, job["run_id"])["state"] == "succeeded"
+        return job["run_id"]
+
+    allocate(sum(sizes) - 1)
+    adapter.login("lab", "Worker-Test-12345", "worker")
+    a = run(first, "first", alice.cli("review", capsule=first, **dest))
+    mark = len(wire)
+    same = alice.mcp("review", capsule=first, **dest)
+    short = alice.http("review", capsule=other, **dest)
+    assert same["analysis_submission"] and same["quota"]["usage"]["stored_plan_bytes"] == sizes[0]
+    assert not short["analysis_submission"] and "confirmation" not in short
+    assert all(op in ("root.info", "compute.access") for op, _ in wire[mark:])
+    b = run(first, "again", same)
+    allocate(sum(sizes))
+    exact = alice.cli("review", capsule=other, **dest)
+    assert exact["analysis_submission"] and exact["quota"]["usage"]["stored_plan_bytes"] == sizes[0]
+    c = run(other, "second", exact)
+    usage = adapter.check("lab")["quota"]["usage"]
+    assert usage["stored_plan_bytes"] == sum(sizes) and usage["accepted_runs"] == 3
+    sent = [digest for op, digest in wire if op == "submit"]
+    assert len({a, b, c}) == len(sent) == 3 and sent[0] == sent[1] != sent[2]
+    record_property("storage_review", _json(dict(plans=[first, other], sizes=sizes, runs=[a, b, c], submitted=sent,
+        one_byte_short=short["analysis_submission"], retained=same["analysis_submission"],
+        exact=exact["analysis_submission"], usage=usage)))

@@ -1270,7 +1270,7 @@ class RemoteAdapter:
         return {"name": name, "root_id": profile["root_id"], "account": profile["account"], "signed_in": True,
                 "cost": None, "quota": None, "next_action": None, "plan_sent": False, **access}
 
-    def compute(self, name, method, request, plan=None, *, expected_limits=None):
+    def compute(self, name, method, request, plan=None, *, expected_limits=None, previously_collected=False):
         """Send a bound Outbox request. Only submit may transfer a docs/protocol/capsule.md plan."""
         from .analysis import AnalysisError, Workspace, _encode
         from .analysis_delegation import can_submit
@@ -1317,17 +1317,15 @@ class RemoteAdapter:
                 return reply
             raise RemoteError("remote_protocol_error", "Unexpected compute receipt")
 
-        if method == "submit" and not can_submit(access["quota"], steps=steps, plan_bytes=plan_bytes):
+        if method == "submit" and not can_submit(access["quota"], steps=steps, plan_bytes=plan_bytes,
+                                                 previously_collected=previously_collected):
             # A previous submission may already have reserved the last quota unit.
             try:
-                receipt = send("status", _compute_body("status", token, request))
+                return send("status", _compute_body("status", token, request))
             except RemoteError as error:
                 if error.code != "not_found":
                     raise
                 raise RemoteError("quota_exceeded", "No quota for a new run", exit_code=EXIT_STATE) from None
-            quota = access["quota"]
-            if receipt["state"] != "queued" or quota["usage"]["running"] >= quota["limits"]["max_running"]:
-                return receipt
         return send(method, body)
 
     def execute_named(self, name, method, params=None, *, timeout=None,

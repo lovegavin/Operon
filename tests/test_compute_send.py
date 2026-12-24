@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from operon.accounts import Accounts
-from operon.analysis import Workspace
+from operon.analysis import AnalysisError, Workspace
 from operon.analysis_delegation import Outbox
 from operon.root_remote import RemoteAdapter, RemoteError
 from test_analysis_delegation import build
@@ -27,7 +27,8 @@ def transport(tmp_path, monkeypatch):
                            access=dict(target, compute_granted=True, analysis_submission=True, quota=quota, cost=0))
     token = "rses1_" + "c" * 64
     out = Outbox(Workspace(tmp_path / "data", actor.list()[0]))
-    run = out.prepare(build(out.workspace), target)
+    peer.out = out
+    run = out.prepare(build(out.workspace), target, request_id="pending")
     request, plan = out.submission(run, target)
 
     class Connection:
@@ -58,6 +59,7 @@ def transport(tmp_path, monkeypatch):
                 if action == "submit":
                     expected["plan"] = plan
                 assert obj == expected
+                assert peer.replies, peer.calls[-3:]
                 self.result = peer.replies.pop(0)
 
         def getresponse(self):
@@ -102,9 +104,9 @@ def test_compute_rechecks_the_actual_allocation_and_only_sends_the_selected_plan
     assert peer.calls == ["root.info", "compute.access", "root.info", "compute.access", "submit"]
     peer.access["quota"]["usage"].update(queued=1, accepted_runs=1, reserved_steps=3)
     peer.access["analysis_submission"] = False
-    peer.replies.extend([queued, queued])
+    peer.replies.append(queued)
     assert adapter.compute("lab", "submit", request, plan) == queued
-    assert peer.calls[-4:] == ["root.info", "compute.access", "status", "submit"]
+    assert peer.calls[-3:] == ["root.info", "compute.access", "status"]
     peer.access["quota"]["usage"].update(queued=0, running=1)
     for state in ("queued", "started", "succeeded", "failed", "cancel_requested", "cancelled"):
         peer.replies.append(dict(request, state=state))
@@ -117,6 +119,58 @@ def test_compute_rechecks_the_actual_allocation_and_only_sends_the_selected_plan
         assert adapter.compute("lab", method, request) == result
         assert peer.calls[-3:] == ["root.info", "compute.access", method]
     record_property("transport_calls", json.dumps(peer.calls))
+
+
+@pytest.mark.parametrize("by_run", [True, False], ids=["run", "request_id"])
+@pytest.mark.parametrize("state, capacity", [
+    (state, available) for state in ("queued", "started", "succeeded", "not_found", "unknown")
+    for available in (True, False)
+] + [("changed", True)])
+def test_pending_delegation_checks_status_before_resending(transport, by_run, capacity, state, record_property):
+    adapter, peer, request, _ = transport
+    run = request["run_id"]
+    destination = dict(capsule=request["capsule_id"], target="lab", expected_account="worker",
+                       expected_root_id=request["target"]["root_id"])
+    quota = peer.access["quota"]
+    if capacity:
+        quota["limits"].update(max_runs=2, max_running=2, step_budget=6)
+    review = peer.out.transfer(adapter, "review", **destination)
+    assert review["pending_runs"] == [run]
+    identity = dict(run=run) if by_run else dict(request_id="pending")
+
+    def retry():
+        return peer.out.transfer(adapter, "delegate", **destination, **identity, confirmation=review["confirmation"])
+
+    peer.access["analysis_submission"] = capacity
+    waiting = state in ("queued", "started")
+    quota["usage"].update(accepted_runs=1, queued=int(state == "queued"), running=int(state == "started"),
+                          reserved_steps=3 if waiting else 0, recorded_steps=0 if waiting else 3)
+    if state == "unknown":
+        peer.replies.append(b'{"ok":')
+        refused("remote_protocol_error", retry)
+    elif state in ("not_found", "changed"):
+        peer.replies.append(b'{"ok":false,"error":{"code":"not_found"}}')
+        if state == "changed":
+            def reallocate(method):
+                if method == "status":
+                    quota["limits"]["step_budget"] += 1
+
+            peer.callback = reallocate
+            refused("confirmation_required", retry)
+        elif capacity:
+            peer.replies.append(dict(request, state="queued"))
+            assert retry()["run_id"] == run
+        else:
+            with pytest.raises(AnalysisError) as error:
+                retry()
+            assert error.value.code == "quota_exceeded"
+    else:
+        peer.replies.append(dict(request, state=state))
+        receipt = retry()
+        assert receipt["run_id"] == run and receipt["state"] == state
+    actions = [op for op in peer.calls if op in ("status", "submit")]
+    record_property("pending_retry", json.dumps(actions))
+    assert actions == (["status", "submit"] if state == "not_found" and capacity else ["status"])
 
 
 def test_compute_exhausted_or_insufficient_allocation_never_sends_a_new_plan(transport):

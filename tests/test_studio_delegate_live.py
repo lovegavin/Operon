@@ -228,7 +228,7 @@ def test_studio_review_delegate_collect_and_revoke(live_studio, receiver, tmp_pa
     receipt = observations.get(timeout=35)
     assert receipt.get("probe") == "submitted", receipt
     run = receipt["run"]
-    assert peer.calls.count("submit") == 1 and peer.calls.count("status") == int(retry) and "fetch" not in peer.calls
+    assert peer.calls.count("submit") == 1 and peer.calls.count("status") == 2 * int(retry) and "fetch" not in peer.calls
     assert dropped == ([run] if retry else [])
     assert not list((tmp_path / "data/analysis").glob("*/capsules/*/runs/*.json"))
     resume.set()

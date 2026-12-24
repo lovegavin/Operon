@@ -14,7 +14,7 @@ from .analysis import (AnalysisError, Workspace, _CAPSULE, _RUN, _RunStorage, _c
                        _run_cache, _worker_lease)
 
 
-def can_submit(quota, *, steps=1, plan_bytes=0):
+def can_submit(quota, *, steps=1, plan_bytes=0, previously_collected=False):
     """Preflight a free compute allocation. The receiver reserves actual usage under lock."""
     if not isinstance(quota, dict) or quota.keys() != {'limits', 'usage'}:
         raise ValueError('Invalid compute allocation')
@@ -26,10 +26,12 @@ def can_submit(quota, *, steps=1, plan_bytes=0):
             or any(type(n) is not int or not 0 <= n < 2**53 for n in (*limits.values(), *usage.values()))):
         raise ValueError('Invalid compute counters')
     used = usage['reserved_steps'] + usage['recorded_steps'] + usage['interrupted_steps']
+    stored = usage['stored_plan_bytes']
+    additional = 0 if previously_collected and stored >= plan_bytes else plan_bytes
     return (all(limits.values()) and usage['accepted_runs'] < limits['max_runs']
             and usage['running'] + usage['queued'] < limits['max_running']
             and used + steps <= limits['step_budget']
-            and max(usage['stored_plan_bytes'], plan_bytes) <= limits['max_plan_bytes'])
+            and stored + additional <= limits['max_plan_bytes'])
 
 
 def _entries(directory):
@@ -90,6 +92,8 @@ class Outbox:
     def transfer(self, adapter, action, *, target, expected_root_id, expected_account,
                  capsule=None, run=None, request_id=None, confirmation=None):
         """Review locally first. Only an explicit, matching delegation can send a frozen plan."""
+        from .root_remote import RemoteError
+
         if action == 'delegate' and (request_id is None) == (run is None):
             raise AnalysisError('invalid_argument', 'Provide a request_id or a pending run, but not both')
         if action in ('review', 'delegate'):
@@ -112,13 +116,17 @@ class Outbox:
         peer = {k: access[k] for k in ('root_id', 'account', 'binding')}
         if action in ('review', 'delegate'):
             quota = access['quota']
-            steps = len(self.workspace._verified(capsule)[0]['nodes'])
-            available = access['analysis_submission'] and can_submit(quota, steps=steps, plan_bytes=review['plan_bytes'])
+            graph, _, operators = self.workspace._verified(capsule)
+            steps = len(graph['nodes'])
+            pending, collected = self._history(capsule, peer, graph, operators)
+            available = access['analysis_submission'] and can_submit(
+                quota, steps=steps, plan_bytes=review['plan_bytes'], previously_collected=collected)
             # Bind confirmation to the frozen inputs and destination. Live occupancy varies on retries.
             approval = _digest([self.workspace.base.name, capsule, target, peer, quota['limits'], access['cost']])
             if action == 'review':
                 review.update(steps=steps, analysis_submission=available)
-                pending = self._pending(capsule, peer)
+                if collected:
+                    review['previously_collected'] = True
                 if pending:
                     review['pending_runs'] = pending
                 if available:
@@ -126,16 +134,28 @@ class Outbox:
                 return review
             if confirmation != approval:
                 raise AnalysisError('confirmation_required', 'Review this capsule and compute account again')
+            retry = run is not None
             if run is None:
-                run = self.prepare(capsule, peer, request_id, allow_new=available)
-            elif _id(_RUN, run) not in self._pending(capsule, peer):
+                run, retry = self._prepare(capsule, peer, request_id, allow_new=available)
+            elif _id(_RUN, run) not in pending:
                 raise AnalysisError('not_found', 'No pending run for this capsule and compute account')
-            request, plan = self.submission(run, peer)
-            status = adapter.compute(target, 'submit', request, plan, expected_limits=quota['limits'])
+            request = self.request(run, peer)
+            if retry:
+                # A missing local receipt says nothing about whether the peer accepted the plan.
+                try:
+                    status = adapter.compute(target, 'status', request, expected_limits=quota['limits'])
+                except RemoteError as error:
+                    if error.code != 'not_found':
+                        raise
+                    if not available:
+                        raise AnalysisError('quota_exceeded', 'No capacity for a new run') from None
+                else:
+                    return {**status, 'target': selected}
+            plan, _ = self.workspace._plan(capsule)
+            status = adapter.compute(target, 'submit', request, plan, expected_limits=quota['limits'],
+                                     previously_collected=collected)
         else:
             _check_request(previous, peer)
-            from .root_remote import RemoteError
-
             try:
                 status = adapter.compute(target, 'cancel' if action == 'cancel-remote' else 'status', previous)
             except RemoteError as error:
@@ -152,12 +172,17 @@ class Outbox:
         return result
 
     def prepare(self, capsule, target, request_id=None, *, allow_new=True):
+        run, _ = self._prepare(capsule, target, request_id, allow_new=allow_new)
+        return run
+
+    def _prepare(self, capsule, target, request_id, *, allow_new):
         # The caller provides an explicitly approved destination, not a connection alias.
         if (not isinstance(target, dict) or target.keys() != {'root_id', 'account', 'binding'}
                 or not all(isinstance(v, str) and v.strip() for v in target.values())):
             raise AnalysisError('invalid_argument', 'A verified compute account is required')
         target = dict(target)
         self.workspace._verified(capsule)
+        claim = None
         if request_id is None:
             run = 'run_' + uuid.uuid4().hex
         else:
@@ -177,20 +202,27 @@ class Outbox:
         path = self.directory / (run + '.json')
         _local_paths(self.directory, path)
         _publish(path, _stored(request))
-        return run
+        return run, claim is not None
 
-    def _pending(self, capsule, target):
-        # A local request may precede its receipt. Do not imply that it was accepted.
+    def _history(self, capsule, target, graph, operators):
+        # No capsule identifiers go to the peer during review. Credit an existing plan
+        # only after verifying a result collected from this exact compute account.
         runs = self.workspace.capsules / capsule / 'runs'
         _local_paths(self.directory, runs)
-        pending = []
+        pending, collected = [], False
         for path in _entries(self.directory):
-            if path.suffix != '.json' or not _RUN.fullmatch(path.stem) or (runs / path.name).exists():
+            if path.suffix != '.json' or not _RUN.fullmatch(path.stem):
                 continue
             request = self._outgoing(path.stem)
-            if request['capsule_id'] == capsule and request['target'] == target:
+            if request['capsule_id'] != capsule or request['target'] != target:
+                continue
+            result = runs / path.name
+            if not result.exists():
                 pending.append(path.stem)
-        return sorted(pending)
+            elif not collected:
+                self.workspace._verify_record(capsule, path.stem, graph, operators, self.workspace._published(result))
+                collected = True
+        return sorted(pending), collected
 
     def _outgoing(self, run):
         path = self.directory / (_id(_RUN, run) + '.json')

@@ -279,10 +279,10 @@ def _compute_run(root: Path, accounts: Accounts, body: dict) -> JSONResponse:
     background = None
     if method == "submit":
         result = inbox.submit(request, body["plan"], immediate=True)
-        if result["state"] == "queued":
-            background = BackgroundTask(_execute_received, inbox, request)
     else:
         result = {"status": inbox.status, "fetch": inbox.fetch, "cancel": inbox.cancel}[method](request)
+    if method in ("submit", "status") and result["state"] == "queued":
+        background = BackgroundTask(_execute_received, inbox, request)
     response = JSONResponse({"ok": True, "result": result}, headers={"Cache-Control": "no-store"},
                             background=background)
     if len(response.body) > (_COMPUTE_FETCH if method == "fetch" else _COMPUTE_SMALL):
