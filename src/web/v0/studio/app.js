@@ -20,6 +20,7 @@ const state = {
   targetsLoadSeq: 0,
   targetsError: null,
   assetPlan: null,
+  assetMessages: new Map(),
   // Last raw server snapshots. Language switches re-render these in place
   // instead of waiting for a refetch (old translated rows must not linger).
   profile: null,
@@ -181,6 +182,7 @@ function resetSessionView() {
   state.tokenOpSeq += 1;
   state.tokenGeneration += 1;
   closeAssetPlanEditor();
+  state.assetMessages.clear();
   state.selected = null;
   state.catalog = [];
   $("#command-form").hidden = true;
@@ -229,10 +231,7 @@ function resetSessionView() {
   state.assetSavedPlansRequestSeq = (state.assetSavedPlansRequestSeq || 0) + 1;
   state.assetResolving = state.assetUploadBusy = state.assetSaveBusy = state.assetPlanRunBusy = false;
   syncAssetActions();
-  for (const button of [$("#asset-resolve-library"), $("#asset-resolve-capsule")]) {
-    button.disabled = false;
-    if (button.dataset.idleLabel) button.textContent = button.dataset.idleLabel;
-  }
+  setExtractLabels();
   $("#asset-upload-submit").disabled = false;
   $("#asset-upload-status").hidden = true;
   $("#asset-plan-capsule").replaceChildren();
@@ -849,10 +848,16 @@ function renderOperatorDetail() {
 }
 
 
+function assetMessage(el, text) {
+  if (Array.isArray(text)) state.assetMessages.set(el, text);
+  else state.assetMessages.delete(el);
+  el.textContent = Array.isArray(text) ? L(...text) : text || "";
+}
+
 function assetStatus(text, error) {
   const el = $("#asset-status");
-  el.hidden = false;
-  el.textContent = text;
+  el.hidden = !text;
+  assetMessage(el, text);
   el.classList.toggle("error", Boolean(error));
 }
 
@@ -5153,8 +5158,8 @@ function addReferencePicker(host, file, {path, current, saved, sync, plan = fals
       saved(result.path);
       selection = null;
       input.value = "";
-      const prefix = result.created ? ["已保存并核验。", "Saved and verified. "] :
-        ["已核验并复用已有文件。", "Existing file verified and reused. "];
+      const prefix = result.created ? ["已保存并核验工作区源文件。", "Workspace source saved and verified. "] :
+        ["已核验并复用工作区源文件。", "Workspace source verified and reused. "];
       message = plan ? [prefix[0] + "请另行确认部署。", prefix[1] + "Confirm deployment separately."] :
         [prefix[0] + "请另行确认硬链接。", prefix[1] + "Confirm the hard link separately."];
     } catch (failure) {
@@ -6391,9 +6396,9 @@ function route(onAnalysis) {
     loadRemotes().catch((error) => setRemoteNotice(errorNotice(error)));
   }
   if (name === "assets") {
+    const epoch = state.sessionEpoch;
     loadAssets().catch((error) => {
-      $("#asset-status").hidden = false;
-      $("#asset-status").textContent = `${b80ErrorBrief(error)}`;
+      if (epoch === state.sessionEpoch) assetStatus(assetFailure(error, "未能读取资产", "Could not load assets"), true);
     });
   }
 }
@@ -6422,8 +6427,9 @@ async function logout() {
 function renderLocalizedSnapshots() {
   analysisPage.renderStatus();
   // Keep the live file inputs and any unsaved path edits intact.
-  if (!$("#page-assets").hidden) {
-    renderAssetOperatorCount();
+  if (!$("#page-assets").hidden || state.editingAssetPlan || state.assetMessages.size) {
+    for (const [element, words] of state.assetMessages) element.textContent = L(...words);
+    localizeAssetChoices();
     renderSavedAssetPlanRows();
     renderAssetPlanLabels();
     renderAssetCheck();
@@ -7000,7 +7006,8 @@ function targetRootCanAdmin(target) {
 }
 function targetAdminDenialText(target) {
   const label = assetTargetLabel(target || "local");
-  return `只有${label}的所有者（owner）或管理员（admin）可以下令补全/部署资产；当前账户在${label}上没有管理员身份。本根的管理员身份不会延伸到其他根。`;
+  return L(`只有${label}的所有者或管理员可以部署资产。管理权限仅适用于授予该权限的根。`,
+    `Only an owner or administrator can deploy assets here (${label}). Each root grants its own permissions.`);
 }
 function assetPlanOwnerName(plan) {
   if (!plan || typeof plan !== "object") return "";
@@ -7036,29 +7043,35 @@ function assetPlanCompletenessBits(plan) {
     text: (plan.complete ? L("清单完整", "All entries listed") : L(`清单未完整 · 未解析 ${unresolved} 项`, `${unresolved} unresolved`)) + count,
   };
 }
-function assetErrorText(error) {
-  const code = String((error && error.code) || "");
+function assetFailure(error, zh, en) {
+  const code = String(error?.code || "");
   const known = {
-    cancelled: "已取消操作",
-    forbidden: "当前账户没有此操作的权限",
-    permission_denied: "当前账户没有此操作的权限",
-    unauthorized: "登录已失效，请重新登录",
-    unauthorised: "登录已失效，请重新登录",
-    ticket_required: "需要管理员确认",
-    plan_not_found: "未找到资产计划",
-    asset_plan_invalid: "资产计划校验未通过",
-    asset_plan_id_mismatch: "计划编号或内容摘要与文件不符",
-    asset_plan_changed: "计划已更改，请重新载入",
-    asset_plan_exists: "当前账户已有此计划，可从已保存的计划中打开",
-    asset_schema_invalid: "请检查资产条目，计划中不能指定解释器或运行环境",
-    invalid_plan: "资产计划校验未通过",
-    invalid_request: "请求参数不完整",
-    not_found: "未找到目标资源",
+    cancelled: ["已取消操作", "Operation cancelled"],
+    forbidden: ["当前账户没有此操作的权限", "This account does not have permission"],
+    unauthorized: ["登录已失效，请重新登录", "Sign in again"],
+    ticket_required: ["需要管理员确认", "Administrator confirmation required"],
+    ticket_consumed: ["此次批准已使用", "Approval already used"],
+    plan_not_found: ["未找到资产计划", "Plan not found"],
+    asset_plan_invalid: ["资产计划校验未通过", "Invalid asset plan"],
+    asset_plan_id_mismatch: ["计划编号或内容摘要与文件不符", "The plan ID or digest differs from the file"],
+    asset_plan_changed: ["计划已更改，请重新载入", "The plan changed. Reopen it to continue"],
+    asset_plan_exists: ["已有此计划，可从列表中打开", "This plan already exists. Open it from the saved list"],
+    asset_schema_invalid: ["请检查条目，计划中不能指定解释器或运行环境", "Remove interpreter or environment settings from the plan"],
+    invalid_request: ["请求参数不完整", "Check the request fields"],
+    invalid_json: ["请选择有效的 JSON 文件", "Choose a valid JSON file"],
+    invalid_plan_file: ["计划文件必须包含一个 JSON 对象", "Choose a file containing one JSON object"],
+    not_found: ["未找到目标资源", "Resource not found"],
   };
-  const prefix = known[code] || "操作未完成";
-  const message = (error && error.message) ? String(error.message) : "";
-  if (!message || message === prefix) return prefix;
-  return `${prefix}：${message}`;
+  const aliases = {permission_denied:"forbidden", unauthorised:"unauthorized", not_logged_in:"unauthorized",
+                   asset_plan_not_found:"plan_not_found", invalid_plan:"asset_plan_invalid"};
+  const name = Object.hasOwn(aliases, code) ? aliases[code] : code;
+  const reason = Object.hasOwn(known, name) ? known[name] : ["请核对输入、权限和连接", "Check the inputs, permissions and connection"];
+  const suffix = /^[a-z0-9_]{1,72}$/.test(code) ? " · " + code : "";
+  return [(zh ? zh + "。" : "") + reason[0] + suffix, (en ? en + ". " : "") + reason[1] + suffix];
+}
+
+function assetErrorText(error) {
+  return L(...assetFailure(error));
 }
 function assetBytes(value) {
   const n = Number(value);
@@ -7110,6 +7123,66 @@ function renderAssetOperatorCount() {
   if (host) host.hidden = Boolean(state.assetOperatorsCollapsed);
 }
 
+const assetLabels = {
+  "请先选择本根胶囊。": "Choose a capsule on this root.",
+  "无法读取本根胶囊": "Could not read local capsules",
+  "本根已安装": "Installed on this root",
+  "没有可用的本根胶囊": "No local capsules available",
+  "尚未安装算子库": "No operator library installed yet",
+  "无法读取本根已安装依赖": "Could not read libraries installed on this root",
+  "展开清单": "Expand list",
+  "正在读取该算子库的算子清单…": "Loading operators for this library…",
+  "该算子库没有可选算子。": "This operator library has no available operators.",
+  "没有可选的算子。": "No operators available.",
+  "本根还没有安装算子库。请先到“算子库”页安装，再回来提取。": "No operator library is installed on this root yet. Install one on the Libraries page, then come back to extract.",
+  "应用": "Apply",
+  "未设置来源": "No source",
+  "硬链接": "Hard link",
+  "部署已保存的计划": "Deploy saved plan"
+};
+Object.assign(I18N_EN, assetLabels);
+for (const [zh, en] of Object.entries(assetLabels)) I18N_ZH[en] = zh;
+
+function localizeAssetChoices() {
+  for (const [index, label] of [...document.querySelectorAll("#asset-operators label[data-operator-entry]")].entries()) {
+    const op = state.assetOperators[index], title = label.querySelector(".asset-operator-title");
+    if (!op?.descriptions || !title || op.id !== label.querySelector("input")?.value) continue;
+    const text = op.version + " · " + (op.descriptions[currentLanguage()] || op.id);
+    title.textContent = text;
+    label.dataset.operatorEntry = (op.id + " " + text).toLowerCase();
+  }
+  filterAssetOperators();
+  if (!state.assetResolving) setExtractLabels();
+  for (const option of document.querySelectorAll("#asset-plan-capsule option[data-steps]")) {
+    option.textContent = option.value + " · " + assetCount(Number(option.dataset.steps), "步", "step");
+  }
+  const field = $("#asset-rs-path");
+  if (field && hasDeclaredFiles(state.editingAssetPlan)) {
+    const editor = field.closest(".asset-resource-edit");
+    editor.querySelector("[data-link-label]").textContent = workspacePathLabel();
+    editor.querySelector(".asset-edit-hint").textContent = workspaceLinkHint();
+    editor.querySelector("[data-asset-resource-apply]").textContent = L("应用", "Apply");
+    editor.querySelector("[data-asset-resource-cancel]").textContent = L("取消", "Cancel");
+  }
+  for (const item of document.querySelectorAll("#asset-resources-list [data-asset-resource-edit]")) {
+    const entry = state.editingAssetPlan?.entries?.[Number(item.dataset.assetResourceEdit)];
+    item.setAttribute("aria-label", L("编辑资源 ", "Edit resource ") + (entry?.id || entry?.requirement_id || ""));
+  }
+}
+
+function setExtractLabels() {
+  $("#asset-resolve-library").textContent = L("从算子库提取资产计划", "Extract asset plan from library");
+  $("#asset-resolve-capsule").textContent = L("从胶囊提取资产计划", "Extract asset plan from capsule");
+}
+
+function workspacePathLabel() {
+  return L("管理员工作区内的相对路径", "Relative path in the administrator's workspace");
+}
+function workspaceLinkHint() {
+  return L("部署时核对 SHA-256，再将文件硬链接到本根资产库。",
+    "Deployment verifies SHA-256 before linking the file to the local asset library.");
+}
+
 function filterAssetOperators() {
   const input = $("#asset-operator-filter");
   const term = String((input && input.value) || "").trim().toLowerCase();
@@ -7141,7 +7214,7 @@ async function loadAssetPlanOperators() {
     if (library === "tables") {
       const catalog = await runQuery("analysis.discover");
       operators = catalog.operators.filter(validOperator).map(op => ({
-        id: op.name, version: op.version,
+        id: op.name, version: op.version, descriptions: catalog.descriptions?.[op.name],
         title: op.version + " · " + (catalog.descriptions?.[op.name]?.[currentLanguage()] || op.name),
       }));
     } else {
@@ -7175,8 +7248,7 @@ async function loadAssetPlanOperators() {
 
 async function loadAssets() {
   const epoch = state.sessionEpoch;
-  const status = $("#asset-status");
-  if (status) { status.hidden = true; status.textContent = ""; status.classList.remove("error"); }
+  assetStatus("");
   let libraries = [];
   let libraryError = null;
   try {
@@ -7232,12 +7304,13 @@ async function loadAssets() {
     else if (!capsules.length) capsuleSelect.innerHTML = `<option value="">${esc(L("没有可用的本根胶囊", "No local capsules available"))}</option>`;
     else capsuleSelect.innerHTML = capsules.map((row) => {
       const id = row.capsule_id || row.id || "";
-      const steps = Number.isInteger(row.step_count) ? " · " + row.step_count + " " + L("步", "steps") : "";
-      return `<option value="${esc(id)}">${esc(id + steps)}</option>`;
+      const counted = Number.isInteger(row.step_count);
+      const steps = counted ? " · " + assetCount(row.step_count, "步", "step") : "";
+      return `<option value="${esc(id)}"${counted ? ' data-steps="' + row.step_count + '"' : ""}>${esc(id + steps)}</option>`;
     }).join("");
   }
-  if (libraryError) assetStatus(`读取本根算子库失败：${assetErrorText(libraryError)}，请稍后刷新或检查权限。`, true);
-  else if (capsuleError) assetStatus(`读取本根胶囊失败：${assetErrorText(capsuleError)}，请稍后刷新。`, true);
+  if (libraryError) assetStatus(assetFailure(libraryError, "读取本根算子库失败", "Could not load installed libraries"), true);
+  else if (capsuleError) assetStatus(assetFailure(capsuleError, "读取胶囊失败", "Could not load capsules"), true);
   resetAssetPlan();
   if (names.length) {
     await loadAssetPlanOperators();
@@ -7251,106 +7324,66 @@ async function loadAssets() {
   await loadSavedAssetPlans();
 }
 
-function assetOutcomeError(outcome, fallbackCode, fallbackMessage) {
-  if (outcome && outcome.error) return outcome.error;
-  return { code: fallbackCode, message: fallbackMessage };
-}
-
 async function resolveLibraryAssetPlan() {
-  const epoch = state.sessionEpoch;
-  const button = $("#asset-resolve-library");
-  const output = $("#asset-result");
-  const librarySelect = $("#asset-plan-library");
-  const library = librarySelect ? librarySelect.value : "";
+  const library = $("#asset-plan-library").value;
   const selected = selectedAssetOperators();
-  if (!library) { assetStatus("请先选择要提取的已安装算子库。", true); return; }
-  if (!selected.length) { assetStatus("请至少勾选一个算子；可先筛选，再点击“筛选结果全选”。", true); return; }
-  resetAssetPlan();
-  if (output) output.hidden = true;
-  assetStatus(`正在从本根算子库 ${library} 提取 ${selected.length} 个算子的资产计划，请稍候…`);
-  const label = button ? button.textContent : "";
-  state.assetResolving = true;
-  syncAssetActions();
-  if (button) { button.dataset.idleLabel = label; button.textContent = L("正在提取…", "Extracting…"); }
-  try {
-    const args = { library, operators: selected.join(","), save: true };
-    if (library === "tables") {
-      const versions = new Set(state.assetOperators.filter(op => selected.includes(op.id)).map(op => op.version));
-      if (versions.size === 1) args.version = [...versions][0];
-    }
-    const outcome = await executeCommand("asset.resolve", args);
-    if (epoch !== state.sessionEpoch) return;
-    const result = (outcome && outcome.result) || {};
-    if (!outcome || !outcome.ok || !result.plan_path) {
-      const error = assetOutcomeError(outcome, "asset_resolve_failed", "提取未返回计划文件");
-      assetStatus(`提取失败：${assetErrorText(error)}`, true);
-      if (output) { output.hidden = false; output.textContent = pretty(outcome); }
-      return;
-    }
-    if (output) { output.hidden = false; output.textContent = pretty(outcome); }
-    const plan = result.plan || {};
-    state.assetPlan = { path: result.plan_path, plan };
-    const planId = plan.plan_id || result.plan_id || "";
-    await loadSavedAssetPlans().catch(() => {});
-    if (epoch !== state.sessionEpoch) return;
-    assetStatus(`已从本根算子库提取并保存资产计划 ${planId}（${(plan.entries || []).length} 条资源）。` + (targetRootCanAdmin("local")
-      ? "可在下方编辑器中检查资源并点击“保存并部署”，或在上方计划列表操作。"
-      : "当前账户在本根没有管理员身份，不能下令补全/部署；计划已保存，可由本根管理员在同一列表打开并部署。"));
-    await openAssetPlanEditor(plan).catch(() => {});
-  } catch (error) {
-    if (epoch !== state.sessionEpoch) return;
-    assetStatus(`提取失败：${assetErrorText(error)}`, true);
-  } finally {
-    if (epoch === state.sessionEpoch) {
-      state.assetResolving = false;
-      syncAssetActions();
-      if (button) button.textContent = label;
-    }
+  if (!library) { assetStatus(["请先选择已安装的算子库。", "Select an installed library."], true); return; }
+  if (!selected.length) { assetStatus(["请至少勾选一个算子。", "Select at least one operator."], true); return; }
+  const args = { library, operators: selected.join(","), save: true };
+  if (library === "tables") {
+    const versions = new Set(state.assetOperators.filter(op => selected.includes(op.id)).map(op => op.version));
+    if (versions.size === 1) args.version = [...versions][0];
   }
+  await extractAssetPlan($("#asset-resolve-library"), args,
+    [`正在从 ${library} 提取 ${selected.length} 个算子的资产计划…`,
+     `Extracting a plan for ${selected.length} ${selected.length === 1 ? "operator" : "operators"} from ${library}…`]);
 }
 
 async function resolveCapsuleAssetPlan() {
+  const capsule = $("#asset-plan-capsule").value;
+  if (!capsule) { assetStatus(["请先选择本根胶囊。", "Choose a capsule on this root."], true); return; }
+  await extractAssetPlan($("#asset-resolve-capsule"), { capsule, save: true },
+    [`正在从本根胶囊 ${capsule} 提取资产计划…`, `Extracting an asset plan from capsule ${capsule}…`]);
+}
+
+async function extractAssetPlan(button, args, progress) {
   const epoch = state.sessionEpoch;
-  const button = $("#asset-resolve-capsule");
   const output = $("#asset-result");
-  const capsuleSelect = $("#asset-plan-capsule");
-  const capsule = capsuleSelect ? capsuleSelect.value : "";
-  if (!capsule) { assetStatus("请先选择本根胶囊。", true); return; }
   resetAssetPlan();
   if (output) output.hidden = true;
-  assetStatus(`正在从本根胶囊 ${capsule} 提取资产计划…`);
-  const label = button ? button.textContent : "";
+  assetStatus(progress);
   state.assetResolving = true;
   syncAssetActions();
-  if (button) { button.dataset.idleLabel = label; button.textContent = L("正在提取…", "Extracting…"); }
+  assetMessage(button, ["正在提取…", "Extracting…"]);
   try {
-    const outcome = await executeCommand("asset.resolve", { capsule, save: true });
+    const outcome = await executeCommand("asset.resolve", args);
     if (epoch !== state.sessionEpoch) return;
-    const result = (outcome && outcome.result) || {};
-    if (!outcome || !outcome.ok || !result.plan_path) {
-      const error = assetOutcomeError(outcome, "asset_resolve_failed", "提取未返回计划文件");
-      assetStatus(`提取失败：${assetErrorText(error)}`, true);
-      if (output) { output.hidden = false; output.textContent = pretty(outcome); }
-      return;
-    }
+    const result = outcome?.result;
     if (output) { output.hidden = false; output.textContent = pretty(outcome); }
-    const plan = result.plan || {};
+    if (!outcome?.ok || !result?.plan_path || !result.plan?.plan_id) {
+      throw outcome?.error || {code: "asset_resolve_failed"};
+    }
+    const plan = result.plan;
     state.assetPlan = { path: result.plan_path, plan };
-    const planId = plan.plan_id || result.plan_id || "";
-    await loadSavedAssetPlans().catch(() => {});
+    await loadSavedAssetPlans();
     if (epoch !== state.sessionEpoch) return;
-    assetStatus(`已从本根胶囊提取并保存资产计划 ${planId}（${(plan.entries || []).length} 条资源）。` + (targetRootCanAdmin("local")
-      ? "可在下方编辑器中检查资源并点击“保存并部署”，或在上方计划列表操作。"
-      : "当前账户在本根没有管理员身份，不能下令补全/部署；计划已保存，可由本根管理员在同一列表打开并部署。"));
-    await openAssetPlanEditor(plan).catch(() => {});
+    const total = plan.entries?.length || 0;
+    const where = args.library ? ["算子库", "library"] : ["胶囊", "capsule"];
+    const next = !total ? ["", ""] : targetRootCanAdmin("local")
+      ? ["请核验已安装资产，需要部署时再确认。", "Check installed assets, then confirm deployment if needed."]
+      : ["可核验已安装资产。如有缺失，请本根管理员部署。", "Check installed assets. Ask an administrator to deploy missing items."];
+    assetStatus([`已从${where[0]}提取并保存计划 ${plan.plan_id}（${total} 项）。${next[0]}`,
+      `Saved ${where[1]} plan ${plan.plan_id} with ${total} ${total === 1 ? "item" : "items"}. ${next[1]}`]);
+    await openAssetPlanEditor(plan);
   } catch (error) {
     if (epoch !== state.sessionEpoch) return;
-    assetStatus(`提取失败：${assetErrorText(error)}`, true);
+    assetStatus(assetFailure(error, "提取失败", "Could not extract the plan"), true);
   } finally {
     if (epoch === state.sessionEpoch) {
       state.assetResolving = false;
+      state.assetMessages.delete(button);
+      setExtractLabels();
       syncAssetActions();
-      if (button) button.textContent = label;
     }
   }
 }
@@ -7359,23 +7392,24 @@ async function submitAssetDeploy(planPath, feedback, selection) {
   const epoch = state.sessionEpoch;
   if (!targetRootCanAdmin("local")) { feedback(targetAdminDenialText("local"), true); return null; }
   try {
-    feedback("正在提交本根部署任务…");
+    feedback(["正在提交本根部署任务…", "Submitting the deployment on this root…"]);
     const outcome = await withTicket("library-installer.deploy-assets", { plan: planPath }, submitTask, selection);
     if (epoch !== state.sessionEpoch) return;
     if (outcome && outcome.ok) {
       const task = outcome.task || {};
-      feedback(`已提交本根部署任务 ${task.task_id || ""}。请前往“回执”页查看实时进度。`);
+      feedback([`已提交本根部署任务 ${task.task_id || ""}。请在“回执”页查看进度。`,
+        `Submitted task ${task.task_id || ""} on this root. Follow its progress in Receipts.`]);
       await refreshReceipts().catch(() => {});
       if (epoch !== state.sessionEpoch) return;
       return outcome;
     }
     const error = (outcome && outcome.error) || { code: "deploy_failed", message: "服务未返回任务信息" };
-    feedback(`部署任务未提交：${assetErrorText(error)}`, true);
+    feedback(assetFailure(error, "未确认部署任务，请先查看回执", "Check Receipts to confirm whether the task was accepted"), true);
     return outcome;
   } catch (error) {
     if (epoch !== state.sessionEpoch) return;
-    if (error.code === "cancelled") feedback(L("已取消部署，未提交任务。", "Deployment cancelled. No task submitted."));
-    else feedback(`部署任务未提交：${assetErrorText(error)}`, true);
+    if (error.code === "cancelled") feedback(["已取消部署，未提交任务。", "Deployment cancelled. No task submitted."]);
+    else feedback(assetFailure(error, "未确认部署任务，请先查看回执", "Check Receipts to confirm whether the task was accepted"), true);
     return null;
   }
 }
@@ -7393,7 +7427,7 @@ function assetPlanOutboundPayload(plan) {
 async function deployPlanDocument(plan, feedback) {
   const epoch = state.sessionEpoch;
   if (!targetRootCanAdmin("local")) { feedback(targetAdminDenialText("local"), true); return null; }
-  feedback("正在准备部署材料…");
+  feedback(["正在准备部署材料…", "Preparing the deployment file…"]);
   try {
     const material = await api("/api/plans", { method: "POST", body: JSON.stringify({ document: assetPlanOutboundPayload(plan) }) });
     if (epoch !== state.sessionEpoch) return;
@@ -7405,7 +7439,7 @@ async function deployPlanDocument(plan, feedback) {
     return await submitAssetDeploy(material.path, feedback, plan);
   } catch (error) {
     if (epoch !== state.sessionEpoch) return;
-    feedback(`部署未提交：${assetErrorText(error)}`, true);
+    feedback(assetFailure(error, "未能准备部署文件", "Could not prepare the deployment file"), true);
     return null;
   }
 }
@@ -7416,17 +7450,16 @@ function assetSavedTarget() {
 function assetSavedStatus(text, error) {
   const el = $("#asset-saved-status");
   if (!el) return;
-  el.textContent = text || "";
+  assetMessage(el, text);
   el.classList.toggle("error", Boolean(error));
   el.classList.toggle("success", Boolean(text) && !error);
 }
 function assetPlanStatus(text, error) {
   const el = $("#asset-plan-edit-status");
   if (!el) return;
-  if (!text) { el.hidden = true; el.textContent = ""; el.classList.remove("error"); return; }
-  el.hidden = false;
+  el.hidden = !text;
   el.classList.toggle("error", Boolean(error));
-  el.textContent = text;
+  assetMessage(el, text);
 }
 function hasDeclaredFiles(plan) {
   return Array.isArray(plan?.source?.files);
@@ -7667,14 +7700,14 @@ function renderAssetResources() {
       "当前计划没有资源条目。点击下方“添加资源条目”创建，或从上方按算子库 / 胶囊重新提取。";
   }
   host.innerHTML = entries.map((entry, index) => {
-    const label = entry.id || entry.requirement_id || "未命名资源";
+    const label = entry.id || entry.requirement_id || L("未命名资源", "Unnamed resource");
     if (state.assetEditingResource === index && state.assetResourceDraft) {
       const draft = state.assetResourceDraft;
       if (hasDeclaredFiles(plan)) {
         return `<div class="asset-resource-row is-editing" data-resource-index="${index}"><div class="asset-resource-edit">
-          <label class="asset-control"><strong>${esc(label)}</strong> · ${esc(L("管理员工作区内的相对路径", "Relative path in the administrator's workspace"))}
+          <label class="asset-control"><strong>${esc(label)}</strong> · <span data-link-label>${esc(workspacePathLabel())}</span>
           <input id="asset-rs-path" value="${esc(draft.path)}" spellcheck="false"></label>
-          <p class="asset-edit-hint muted small">${esc(L("部署时核对 SHA-256，再将文件硬链接到本根资产库。", "Deployment verifies SHA-256 before linking the file to the local asset library."))}</p>
+          <p class="asset-edit-hint muted small">${esc(workspaceLinkHint())}</p>
           <div class="asset-inline-actions"><button type="button" data-asset-resource-apply="${index}">${esc(L("应用", "Apply"))}</button>
           <button type="button" class="ghost" data-asset-resource-cancel="${index}">${esc(L("取消", "Cancel"))}</button></div></div></div>`;
       }
@@ -7701,7 +7734,7 @@ function renderAssetResources() {
     if (entry.sha256) facts.push(`<span class="asset-chip" title="${esc(entry.sha256)}">SHA-256 ${esc(assetShortSha(entry.sha256))}</span>`);
     if (entry.media_type) facts.push(`<span class="asset-chip">${esc(entry.media_type)}</span>`);
     if (entry.security_state) facts.push(`<span class="asset-chip">${esc(entry.security_state)}</span>`);
-    return `<div class="asset-resource-row" data-resource-index="${index}"><div class="asset-resource-main"><div class="asset-resource-title"><span class="asset-kind-badge">${esc(assetKindLabel(entry.kind))}</span><code class="asset-resource-id">${esc(label)}</code>${facts.join("")}</div><div class="asset-resource-source">${sourceHtml}</div>${entry.path ? `<div class="asset-resource-path"><span class="asset-resource-path-label">本根路径</span><code>${esc(entry.path)}</code></div>` : ""}${entry.requirement_id && entry.requirement_id !== label ? `<div class="asset-resource-meta muted small">需求标识 ${esc(entry.requirement_id)}</div>` : ""}</div><div class="asset-resource-actions"><button class="ghost asset-edit-btn" type="button" data-asset-resource-edit="${index}" aria-label="编辑资源 ${esc(label)}">编辑</button></div></div>`;
+    return `<div class="asset-resource-row" data-resource-index="${index}"><div class="asset-resource-main"><div class="asset-resource-title"><span class="asset-kind-badge">${esc(assetKindLabel(entry.kind))}</span><code class="asset-resource-id">${esc(label)}</code>${facts.join("")}</div><div class="asset-resource-source">${sourceHtml}</div>${entry.path ? `<div class="asset-resource-path"><span class="asset-resource-path-label">本根路径</span><code>${esc(entry.path)}</code></div>` : ""}${entry.requirement_id && entry.requirement_id !== label ? `<div class="asset-resource-meta muted small">需求标识 ${esc(entry.requirement_id)}</div>` : ""}</div><div class="asset-resource-actions"><button class="ghost asset-edit-btn" type="button" data-asset-resource-edit="${index}" aria-label="${esc(L("编辑资源 ", "Edit resource ") + label)}">编辑</button></div></div>`;
   }).join("");
   syncAssetActions();
   if (!hasDeclaredFiles(plan) || !state.editingAssetPlanCanManage ||
@@ -7802,7 +7835,7 @@ function closeAssetPlanEditor() {
 }
 
 async function openAssetPlanEditor(plan) {
-  if (!plan || typeof plan !== "object") { assetSavedStatus("没有可编辑的资产计划。", true); return; }
+  if (!plan || typeof plan !== "object") { assetSavedStatus(["没有可编辑的资产计划。", "No asset plan to edit."], true); return; }
   const listed = (state.savedAssetPlans || []).find((row) => String(row.plan_id) === String(plan.plan_id || ""));
   const isRootAdmin = targetRootCanAdmin("local");
   const canManage = typeof plan.can_manage === "boolean"
@@ -7810,7 +7843,7 @@ async function openAssetPlanEditor(plan) {
     : (listed && typeof listed.can_manage === "boolean" ? listed.can_manage : (isRootAdmin || assetPlanRowCanManage(plan, "local")));
   const owner = assetPlanOwnerName(plan) || (listed ? assetPlanOwnerName(listed) : "");
   if (!canManage) {
-    assetSavedStatus(`当前账户不能编辑${owner ? ` ${owner} 的` : "这份"}资产计划：只有计划作者或本根所有者/管理员可以编辑。`, true);
+    assetSavedStatus(["只有作者或本根管理员可以编辑此计划。", "Only the author or a root administrator can edit this plan."], true);
     return;
   }
   resetAssetCheck();
@@ -7876,21 +7909,21 @@ function renderSavedAssetPlanRows() {
     if (plan.origin?.name) meta.push(L("来源 ", "From ") + [plan.origin.name, plan.origin.library_version].filter(Boolean).join(" "));
     const accessBadge = `<span class="asset-badge ${canManage ? "is-editable" : "is-readonly"}">${canManage ? L("可编辑", "Editable") : L("只读", "Read only")}</span>`;
     const completeBadge = completeness ? `<span class="asset-badge ${completeness.ok ? "is-complete" : "is-gap"}">${esc(completeness.text)}</span>` : "";
-    const editTitle = canManage ? "打开计划并编辑" : "只读：仅计划所有者本人或本根的管理员可以编辑";
+    const editTitle = canManage ? L("打开计划并编辑", "Open plan to edit or verify") :
+      L("只有计划作者或本根管理员可以编辑", "Only the author or a root administrator can edit this plan");
     const runTitle = !canManage ? editTitle : !rootIsAdmin ? targetAdminDenialText(target)
-      : canDeploy ? "保存并部署到本根" : L("无需部署外部文件。", "No external files to deploy.");
-    return `<div class="asset-plan-row" data-plan-id="${esc(id)}"><div class="asset-plan-main"><div class="asset-plan-title"><span class="asset-badge${isLibrary ? " is-library" : " is-capsule"}">${badge}</span><code class="asset-plan-id">${esc(id)}</code>${accessBadge}${completeBadge}</div><div class="asset-plan-meta muted small">${esc(meta.join(" · "))}</div></div><div class="asset-plan-actions"><button class="ghost" type="button" data-asset-plan-action="edit" data-plan-id="${esc(id)}"${canManage ? "" : " disabled data-restricted"} title="${esc(editTitle)}">编辑</button><button type="button" data-asset-plan-action="run" data-plan-id="${esc(id)}"${canDeploy ? "" : " disabled data-restricted"} title="${esc(runTitle)}">保存并部署</button><button class="ghost asset-danger" type="button" data-asset-plan-action="delete" data-plan-id="${esc(id)}"${canManage ? "" : " disabled data-restricted"} title="${esc(editTitle)}">删除</button></div></div>`;
+      : canDeploy ? L("部署已保存的计划", "Deploy the saved plan") : L("无需部署外部文件。", "No external files to deploy.");
+    return `<div class="asset-plan-row" data-plan-id="${esc(id)}"><div class="asset-plan-main"><div class="asset-plan-title"><span class="asset-badge${isLibrary ? " is-library" : " is-capsule"}">${badge}</span><code class="asset-plan-id">${esc(id)}</code>${accessBadge}${completeBadge}</div><div class="asset-plan-meta muted small">${esc(meta.join(" · "))}</div></div><div class="asset-plan-actions"><button class="ghost" type="button" data-asset-plan-action="edit" data-plan-id="${esc(id)}"${canManage ? "" : " disabled data-restricted"} title="${esc(editTitle)}">编辑</button><button type="button" data-asset-plan-action="run" data-plan-id="${esc(id)}"${canDeploy ? "" : " disabled data-restricted"} title="${esc(runTitle)}">${L("部署已保存的计划", "Deploy saved plan")}</button><button class="ghost asset-danger" type="button" data-asset-plan-action="delete" data-plan-id="${esc(id)}"${canManage ? "" : " disabled data-restricted"} title="${esc(editTitle)}">删除</button></div></div>`;
   }).join("");
   syncAssetActions();
 }
 
 async function loadSavedAssetPlans() {
   const target = assetSavedTarget();
-  const label = assetTargetLabel(target);
   state.savedAssetTarget = target;
   const requestSeq = (state.assetSavedPlansRequestSeq = (state.assetSavedPlansRequestSeq || 0) + 1);
   const count = $("#asset-saved-count");
-  assetSavedStatus(L("正在读取已保存的资产计划…", "Loading saved asset plans…"));
+  assetSavedStatus(["正在读取已保存的资产计划…", "Loading saved asset plans…"]);
   try {
     const document = await api("/api/asset-plans");
     if (requestSeq !== state.assetSavedPlansRequestSeq) return;
@@ -7900,16 +7933,18 @@ async function loadSavedAssetPlans() {
     }
     state.savedAssetPlans = document.plans || [];
     checkListedSelection();
-    if (count) count.textContent = `${label} · ${assetCount(state.savedAssetPlans.length, "条计划", "plan")}`;
+    const total = state.savedAssetPlans.length;
+    const plans = total + (total === 1 ? " plan" : " plans");
+    if (count) assetMessage(count, [`本根 · ${total} 条计划`, "This root · " + plans]);
     renderSavedAssetPlanRows();
-    assetSavedStatus(L(`已读取 ${state.savedAssetPlans.length} 条计划。`, `Loaded ${assetCount(state.savedAssetPlans.length, "条计划", "plan")}.`));
+    assetSavedStatus([`已读取 ${total} 条计划。`, `Loaded ${plans}.`]);
   } catch (error) {
     if (requestSeq !== state.assetSavedPlansRequestSeq) return;
     state.savedAssetPlans = [];
     state.assetCheck = null;
     renderSavedAssetPlanRows();
-    if (count) count.textContent = `${label} · ${L("读取失败", "load failed")}`;
-    assetSavedStatus(L(`读取计划失败：${assetErrorText(error)}`, `Could not load plans: ${assetErrorText(error)}`), true);
+    if (count) assetMessage(count, ["本根 · 读取失败", "This root · load failed"]);
+    assetSavedStatus(assetFailure(error, "读取计划失败", "Could not load plans"), true);
   }
 }
 
@@ -7917,17 +7952,17 @@ async function loadSavedAssetPlanById() {
   const epoch = state.sessionEpoch;
   const input = $("#asset-saved-id");
   const id = String((input && input.value) || "").trim();
-  if (!id) { assetSavedStatus("请输入要载入的计划编号。", true); return; }
+  if (!id) { assetSavedStatus(["请输入要载入的计划编号。", "Enter a plan ID."], true); return; }
   let plan = (state.savedAssetPlans || []).find((row) => String(row.plan_id) === id);
   if (!plan) {
     await loadSavedAssetPlans();
     if (epoch !== state.sessionEpoch) return;
     plan = (state.savedAssetPlans || []).find((row) => String(row.plan_id) === id);
   }
-  if (!plan) { assetSavedStatus(`未在当前根 ${assetTargetLabel(assetSavedTarget())} 的计划列表中找到编号 ${id}。`, true); return; }
+  if (!plan) { assetSavedStatus([`本根没有编号为 ${id} 的可见计划。`, `No plan with ID ${id} is visible on this root.`], true); return; }
   await openAssetPlanEditor(plan);
   if (epoch !== state.sessionEpoch) return;
-  assetSavedStatus(`已载入计划 ${id}。`);
+  assetSavedStatus([`已载入计划 ${id}。`, `Opened plan ${id}.`]);
 }
 
 function copyPlanForDeploy(plan) {
@@ -7936,10 +7971,10 @@ function copyPlanForDeploy(plan) {
 
 async function runSavedPlanRow(planId, target) {
   const plan = (state.savedAssetPlans || []).find((row) => String(row.plan_id) === String(planId));
-  if (!plan) { assetSavedStatus("未找到该计划，请刷新列表后重试。", true); return; }
-  if (!assetPlanRowCanManage(plan, target)) { assetSavedStatus("当前账户不能编辑或部署这份计划：只有计划所有者本人或本根的所有者/管理员可以操作。", true); return; }
+  if (!plan) { assetSavedStatus(["未找到该计划，请刷新列表后重试。", "Plan not found. Refresh the list and try again."], true); return; }
+  if (!assetPlanRowCanManage(plan, target)) { assetSavedStatus(["当前账户不能编辑或部署这份计划：只有计划所有者本人或本根的所有者/管理员可以操作。", "This account cannot edit or deploy this plan."], true); return; }
   if (!targetRootCanAdmin(target)) { assetSavedStatus(targetAdminDenialText(target), true); return; }
-  if (state.assetPlanRunBusy) { assetSavedStatus("已有部署任务正在提交，请稍候再试。"); return; }
+  if (state.assetPlanRunBusy) { assetSavedStatus(["已有部署任务正在提交，请稍候再试。", "A deployment is being submitted. Please wait."]); return; }
   const epoch = state.sessionEpoch;
   state.assetCheck = null;
   state.assetPlanRunBusy = true;
@@ -7955,9 +7990,9 @@ async function deleteSavedPlanRow(planId, target) {
   const epoch = state.sessionEpoch;
   const label = assetTargetLabel(target);
   const planRow = (state.savedAssetPlans || []).find((row) => String(row.plan_id) === String(planId));
-  if (planRow && !assetPlanRowCanManage(planRow, target)) { assetSavedStatus("当前账户没有删除这份计划的权限。", true); return; }
-  if (!window.confirm(`确定删除${label}的资产计划 ${planId} 吗？此操作不可恢复。`)) return;
-  assetSavedStatus(`正在删除资产计划 ${planId}…`);
+  if (planRow && !assetPlanRowCanManage(planRow, target)) { assetSavedStatus(["当前账户没有删除这份计划的权限。", "This account cannot delete this plan."], true); return; }
+  if (!window.confirm(L(`确定删除${label}的资产计划 ${planId} 吗？此操作不可恢复。`, `Delete plan ${planId} on ${label}? This cannot be undone.`))) return;
+  assetSavedStatus([`正在删除资产计划 ${planId}…`, `Deleting plan ${planId}…`]);
   try {
     const document = await api("/api/asset-plans/delete", { method: "POST", body: JSON.stringify({ plan_id: planId }) });
     if (epoch !== state.sessionEpoch) return;
@@ -7968,10 +8003,10 @@ async function deleteSavedPlanRow(planId, target) {
     if (state.editingAssetPlan && state.editingAssetPlanPlanId === planId && (state.editingAssetPlanTarget || "local") === target) closeAssetPlanEditor();
     await loadSavedAssetPlans();
     if (epoch !== state.sessionEpoch) return;
-    assetSavedStatus(`已删除资产计划 ${planId}。`);
+    assetSavedStatus([`已删除资产计划 ${planId}。`, `Deleted plan ${planId}.`]);
   } catch (error) {
     if (epoch !== state.sessionEpoch) return;
-    assetSavedStatus(`删除失败：${assetErrorText(error)}`, true);
+    assetSavedStatus(assetFailure(error, "删除失败", "Could not delete the plan"), true);
   }
 }
 
@@ -8240,21 +8275,21 @@ function applyAssetResourceEditor(index) {
     if (hasDeclaredFiles(plan)) {
       if (!path || path.includes(String.fromCharCode(92)) || path.includes(":") ||
           path.split("/").some(part => !part || part === "." || part === "..")) {
-        assetPlanStatus(L("请填写管理员工作区内的相对路径。", "Enter a relative workspace path."), true);
+        assetPlanStatus(["请填写管理员工作区内的相对路径。", "Enter a relative workspace path."], true);
         return;
       }
       state.assetPlanModified = true;
       entry.sources = [{kind: "local", path, mode: "hardlink"}];
       cancelAssetResourceEditor();
-      assetPlanStatus(L("已更新文件路径，请保存计划。", "File path updated. Save the plan to keep it."));
+      assetPlanStatus(["已更新文件路径，请保存计划。", "File path updated. Save the plan to keep it."]);
       return;
     }
     if (!path) {
-      assetPlanStatus("请填写已有资源的绝对路径。", true);
+      assetPlanStatus(["请填写已有资源的绝对路径。", "Enter the absolute path to an existing asset."], true);
       return;
     }
     if (!/^(\/|[A-Za-z]:[\\/])/.test(path)) {
-      assetPlanStatus("链接路径必须是本根上的绝对路径（以 / 开头）。", true);
+      assetPlanStatus(["链接路径必须是本根上的绝对路径（以 / 开头）。", "Enter an absolute path on this root."], true);
       return;
     }
     state.assetPlanModified = true;
@@ -8263,25 +8298,25 @@ function applyAssetResourceEditor(index) {
     state.assetEditingResource = -1;
     state.assetResourceDraft = null;
     renderAssetResources();
-    assetPlanStatus(`已更新资源“${label}”为链接到本根已有资源，尚未保存。点击“保存计划”写入本根。`);
+    assetPlanStatus([`已更新 ${label} 的链接，请保存计划。`, `Link for ${label} updated. Save the plan to keep it.`]);
     return;
   }
   const urls = String(draft.urlsText || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   if (!urls.length) {
-    assetPlanStatus("请至少填写一个下载地址，或改选“链接到本根已有资源”。", true);
+    assetPlanStatus(["请至少填写一个下载地址，或改选“链接到本根已有资源”。", "Enter a download address or link an existing asset."], true);
     return;
   }
   const chosenKind = draft.kind || "https";
   if (chosenKind === "http" || chosenKind === "https") {
     for (const url of urls) {
       if (!/^https?:\/\//i.test(url)) {
-        assetPlanStatus("HTTP(S) 下载源必须以 http:// 或 https:// 开头。", true);
+        assetPlanStatus(["HTTP(S) 下载源必须以 http:// 或 https:// 开头。", "Start the address with http:// or https://."], true);
         return;
       }
     }
   }
   if (!state.editingAssetPlanIsLibrary) {
-    assetPlanStatus("胶囊个人计划仅支持链接到本根工作区内的已有资源，请改选“链接到本根已有资源”。", true);
+    assetPlanStatus(["胶囊个人计划仅支持链接到本根工作区内的已有资源，请改选“链接到本根已有资源”。", "Link an existing workspace file for this capsule."], true);
     return;
   }
   const existing = Array.isArray(entry.sources) ? entry.sources : [];
@@ -8297,13 +8332,13 @@ function applyAssetResourceEditor(index) {
   state.assetEditingResource = -1;
   state.assetResourceDraft = null;
   renderAssetResources();
-  assetPlanStatus(`已更新资源“${label}”的下载源（${urls.length} 个地址），尚未保存。点击“保存计划”写入本根。`);
+  assetPlanStatus([`已更新 ${label} 的下载源，请保存计划。`, `Sources for ${label} updated. Save the plan to keep them.`]);
 }
 
 function addAssetPlanEntry() {
   const plan = state.editingAssetPlan;
   if (!plan) return;
-  if (!state.editingAssetPlanCanManage) { assetPlanStatus("只读：当前账户不能修改或保存这份计划。", true); return; }
+  if (!state.editingAssetPlanCanManage) { assetPlanStatus(["只读：当前账户不能修改或保存这份计划。", "Read only. You cannot edit or save this plan."], true); return; }
   if (!Array.isArray(plan.entries)) plan.entries = [];
   const stamp = Date.now().toString(36) + Math.floor(Math.random() * 1000).toString(36);
   let entry;
@@ -8322,7 +8357,7 @@ function addAssetPlanEntry() {
     if (count) count.textContent = `${plan.entries.length} 条`;
   }
   renderAssetResources();
-  assetPlanStatus("已添加一个资源条目，请填写来源后点击“应用”，再保存计划。");
+  assetPlanStatus(["已添加一个资源条目，请填写来源后点击“应用”，再保存计划。", "Enter a source for the added item, select Apply, then save the plan."]);
   const input = document.querySelector("#asset-rs-urls, #asset-rs-path");
   if (input && input.focus) { try { input.focus(); } catch (_) {} }
 }
@@ -8330,7 +8365,7 @@ function addAssetPlanEntry() {
 async function saveAssetPlanEditor() {
   const plan = state.editingAssetPlan;
   if (!plan) return false;
-  if (!state.editingAssetPlanCanManage) { assetPlanStatus("只读：当前账户不能修改或保存这份计划。", true); return false; }
+  if (!state.editingAssetPlanCanManage) { assetPlanStatus(["只读：当前账户不能修改或保存这份计划。", "Read only. You cannot edit or save this plan."], true); return false; }
   if (state.assetEditingResource >= 0) {
     applyAssetResourceEditor(state.assetEditingResource);
     if (state.assetEditingResource >= 0) return false;
@@ -8342,7 +8377,7 @@ async function saveAssetPlanEditor() {
   const target = state.editingAssetPlanTarget || "local";
   state.assetSaveBusy = true;
   syncAssetActions();
-  assetPlanStatus("正在校验并保存计划…");
+  assetPlanStatus(["正在校验并保存计划…", "Checking and saving the plan…"]);
   try {
     const document = await api("/api/asset-plans/save", { method: "POST", body: JSON.stringify({ plan: assetPlanOutboundPayload(plan), target }) });
     if (!current()) return false;
@@ -8364,12 +8399,14 @@ async function saveAssetPlanEditor() {
     await prepareAssetDepRows();
     if (!current()) return false;
     renderAssetPlanEditor();
-    assetPlanStatus(`计划已保存（${assetTargetLabel(target)}）：${saved.plan_id || ""} · ${(saved.entries || []).length} 条资源。`);
+    const count = saved.entries?.length || 0;
+    assetPlanStatus([`计划已保存 · ${saved.plan_id} · ${count} 项`,
+      `Plan saved · ${saved.plan_id} · ${count} ${count === 1 ? "item" : "items"}`]);
     await loadSavedAssetPlans().catch(() => {});
     return current();
   } catch (error) {
     if (!current()) return false;
-    assetPlanStatus(`保存失败：${assetErrorText(error)}`, true);
+    assetPlanStatus(assetFailure(error, "保存失败", "Could not save the plan"), true);
     return false;
   } finally {
     if (epoch === state.sessionEpoch) {
@@ -8381,10 +8418,10 @@ async function saveAssetPlanEditor() {
 
 async function runSavedAssetPlan() {
   if (!state.editingAssetPlan || $("#asset-plan-run").disabled) return;
-  if (!state.editingAssetPlanCanManage) { assetPlanStatus("只读：当前账户不能修改或保存这份计划。", true); return; }
+  if (!state.editingAssetPlanCanManage) { assetPlanStatus(["只读：当前账户不能修改或保存这份计划。", "Read only. You cannot edit or save this plan."], true); return; }
   if (!targetRootCanAdmin("local")) { assetPlanStatus(targetAdminDenialText("local"), true); return; }
   if (!(await saveAssetPlanEditor())) return;
-  if (state.assetPlanRunBusy) { assetPlanStatus("已有部署任务正在提交，请稍候再试。"); return; }
+  if (state.assetPlanRunBusy) { assetPlanStatus(["已有部署任务正在提交，请稍候再试。", "A deployment is being submitted. Please wait."]); return; }
   const epoch = state.sessionEpoch;
   state.assetCheck = null;
   state.assetPlanRunBusy = true;
@@ -8476,13 +8513,16 @@ function bindAssetPage80Events() {
     const action = button.dataset.assetPlanAction;
     const target = assetSavedTarget();
     const plan = (state.savedAssetPlans || []).find((row) => String(row.plan_id) === String(id));
-    if (!plan) { assetSavedStatus("未找到该计划，请刷新列表后重试。", true); return; }
+    if (!plan) { assetSavedStatus(["未找到该计划，请刷新列表后重试。", "Plan not found. Refresh the list and try again."], true); return; }
     if (action === "edit") openAssetPlanEditor(plan).catch(() => {});
     else if (action === "run") runSavedPlanRow(id, target).catch(() => {});
     else if (action === "delete") deleteSavedPlanRow(id, target).catch(() => {});
   });
   on("#asset-upload-submit", "click", () => { uploadAssetPlanFromFile().catch(() => {}); });
-  on("#asset-upload-file", "change", () => { const st = $("#asset-upload-status"); if (st) st.hidden = true; });
+  on("#asset-upload-file", "change", () => {
+    const status = $("#asset-upload-status");
+    if (status) { assetMessage(status, ""); status.hidden = true; }
+  });
 }
 bindAssetPage80Events();
 
@@ -8497,15 +8537,15 @@ async function uploadAssetPlanFromFile() {
     status.hidden = false;
     status.classList.toggle("error", Boolean(error));
     status.classList.toggle("success", !error);
-    status.textContent = text;
+    assetMessage(status, text);
   };
   if (!fileInput) return;
   const file = fileInput.files && fileInput.files[0];
-  if (!file) { show("请先选择一个 .json 资产计划文件。", true); return; }
-  if (state.assetUploadBusy) { show("已有上传操作正在进行，请稍候。", false); return; }
+  if (!file) { show(["请先选择一个 .json 资产计划文件。", "Choose a JSON asset plan."], true); return; }
+  if (state.assetUploadBusy) { show(["正在上传，请稍候。", "Upload in progress."], false); return; }
   state.assetUploadBusy = true;
   syncAssetActions();
-  show(`正在把 ${file.name} 上传到本根……`, false);
+  show([`正在上传 ${file.name}…`, `Uploading ${file.name} to this root…`], false);
   try {
     let parsed;
     try {
@@ -8525,15 +8565,15 @@ async function uploadAssetPlanFromFile() {
     const savedId = (saved && (saved.plan_id || saved.id)) || parsed.plan_id || "";
     await loadSavedAssetPlans().catch(() => {});
     if (epoch !== state.sessionEpoch) return;
-    show(`已将计划${savedId ? " " + savedId : ""} 上传到本根，原作者为${assetPlanOwnerName(saved) || "未记录"}。`, false);
+    const owner = assetPlanOwnerName(saved);
+    show([`已保存计划 ${savedId}，归属账户为 ${owner || "未记录"}。`,
+      `Saved plan ${savedId} for ${owner || "an unknown account"}.`], false);
     fileInput.value = "";
     const savedRow = (state.savedAssetPlans || []).find((row) => (row.plan_id || row.id) === savedId) || saved;
     if (savedRow && assetPlanRowCanManage(savedRow, "local")) await openAssetPlanEditor(savedRow);
   } catch (error) {
     if (epoch !== state.sessionEpoch) return;
-    const invalidFile = error.code === "invalid_json" || error.code === "invalid_plan_file";
-    const detail = invalidFile ? String(error.message || "") : assetErrorText(error);
-    show(`上传资产计划失败：${detail}${error.code && !invalidFile ? `（${error.code}）` : ""}`, true);
+    show(assetFailure(error, "上传资产计划失败", "Could not upload the asset plan"), true);
   } finally {
     if (epoch === state.sessionEpoch) {
       state.assetUploadBusy = false;
