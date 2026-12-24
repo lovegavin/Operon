@@ -377,7 +377,8 @@ def _dispatch(queue, action, args):
     if action == 'build':
         return analysis_files.build(workspace, **args)
     if action == 'list':
-        history, jobs = workspace.list(), queue.jobs()
+        # The peer history only admits runnable capsule records.
+        history, jobs = workspace.list(include_unsupported=False), queue.jobs()
         history['jobs'] = jobs['jobs']
         if 'unavailable_count' in jobs:
             history['unavailable_count'] = history.get('unavailable_count', 0) + jobs['unavailable_count']

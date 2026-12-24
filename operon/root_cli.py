@@ -3584,7 +3584,7 @@ class RootApp:
                                analysis_submission=access["analysis_submission"], quota=access["quota"],
                                cost=access["cost"], sent=access["plan_sent"])
             else:
-                payload = discover(**fields) if verb == "discover" else getattr(workspace, verb)(**fields)
+                payload = discover(data=self.data, **fields) if verb == "discover" else getattr(workspace, verb)(**fields)
         except RemoteError as error:
             raise _map_remote_error(error) from error
         except AnalysisError as error:

@@ -6,7 +6,7 @@
     {
       "name": "analysis.discover",
       "kind": "query",
-      "description": "Search installed operators or inspect an exact implementation, ports, parameters and requirements. table_library reports the whole installed CSV library even when filtering. If required operators are missing or invalid, ask the host administrator to install or repair them. Existing capsules can still run. Never substitute sample data for user data.",
+      "description": "Search installed operators or inspect an exact implementation, ports, parameters and requirements. Use the implementation version and its descriptions_by_version entry when present. Do not select ambiguous_operators. unsupported_operators may be saved and packaged but cannot run on this root. table_library reports the standalone CSV library even when filtering. Ask the host administrator to repair missing or conflicting definitions. Existing capsules do not need the installed operator library. Never substitute sample data for user data.",
       "args": [
         {
           "name": "query",
@@ -272,7 +272,7 @@
     {
       "name": "analysis.build-files",
       "kind": "invoke",
-      "description": "Freeze a local saved graph revision with files already in this account. Select one inspected file per input. If a file changed, confirm the new selection before retrying. Returns capsule_id without running it.",
+      "description": "Freeze a local saved graph revision with files already in this account. Select one inspected file per input. If a file changed, confirm the new selection before retrying. Returns capsule_id without running it. Check analysis.preview for unsupported_operators before running.",
       "args": [
         {
           "name": "revision",
@@ -359,7 +359,7 @@
     {
       "name": "analysis.build",
       "kind": "invoke",
-      "description": "Freeze a saved revision, actual input contents and referenced operators locally. Returns capsule_id; does not run.",
+      "description": "Freeze a saved revision, actual input contents and referenced operators locally. Returns capsule_id. Building does not authorize execution. Check analysis.preview for unsupported_operators before running.",
       "args": [
         {
           "name": "revision",
@@ -388,7 +388,7 @@
     {
       "name": "analysis.preview",
       "kind": "query",
-      "description": "Verify locally and preview what delegation would send, including all raw inputs. Returns logical input IDs, UTF-8 sizes, operator identities and canonical plan bytes, not contents. No peer contact, approval, transfer or run. Target and cost are unknown, not free.",
+      "description": "Verify locally and preview what delegation would send, including all raw inputs. Returns logical input IDs, UTF-8 sizes, operator identities and canonical plan bytes, not contents. If unsupported_operators is present, this root cannot run or submit the capsule. No peer contact, approval, transfer or run. Target and cost are unknown, not free.",
       "args": [
         {
           "name": "capsule",
@@ -634,7 +634,7 @@
     {
       "name": "analysis.list",
       "kind": "query",
-      "description": "Find previous grouped results by both columns. “按 X 分析 Y”已经给出了检索词，首次调用就传 group=X、value=Y，无需确认列名或先列出全部记录。若有 unavailable_count，请回答“有 N 项无法核验”，并逐个贴出成功候选的完整运行号 run_id，哪怕只剩一个也要写全。检索不完整或有多个成功候选时，等用户选择再打开，不猜先后。 For an incomplete search or multiple successes, include every successful candidate’s full run_id in your answer, even a sole candidate. Report unavailable_count and wait for a choice. A single successful match in a complete search gives capsule_id and run_id for analysis.result and analysis.export. Omit both filters only for a general inventory of graph revisions, capsules and run IDs. current=true marks the current graph revision. Never reruns.",
+      "description": "Find previous grouped results by both columns. “按 X 分析 Y”已经给出了检索词，首次调用就传 group=X、value=Y，无需确认列名或先列出全部记录。若有 unavailable_count，请回答“有 N 项无法核验”，并逐个贴出成功候选的完整运行号 run_id，哪怕只剩一个也要写全。检索不完整或有多个成功候选时，等用户选择再打开，不猜先后。 For an incomplete search or multiple successes, include every successful candidate’s full run_id in your answer, even a sole candidate. Report unavailable_count and wait for a choice. A single successful match in a complete search gives capsule_id and run_id for analysis.result and analysis.export. Omit both filters only for a general inventory of graph revisions, capsules and run IDs. current=true marks the current graph revision. run_supported=false marks a capsule unavailable for execution on this root. Never reruns.",
       "args": [
         {
           "name": "group",

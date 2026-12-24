@@ -1,16 +1,7 @@
 """Operator library contracts (binding, discovery helpers) and installed libraries."""
 
-from operon.libraries.binding import (
-    BindingError,
-    OperatorBinding,
-    backfill_graph,
-    ensure_bindings_present,
-    ensure_bindings_valid,
-    installed_versions,
-    load_bindings,
-    resolve_operator_binding,
-    validate_graph_bindings,
-)
+from importlib import import_module as _import_module
+
 from operon.libraries.installer import (
     deploy_assets,
     fetch_library_assets,
@@ -46,38 +37,56 @@ from operon.libraries.package import (
     wheel_filename,
 )
 
-__all__ = [
+# Only explicit access to these exports needs the historical graph models.
+_BINDING_EXPORTS = (
     "BindingError",
+    "OperatorBinding",
+    "backfill_graph",
+    "ensure_bindings_present",
+    "ensure_bindings_valid",
+    "installed_versions",
+    "load_bindings",
+    "resolve_operator_binding",
+    "validate_graph_bindings",
+)
+
+__all__ = sorted([
+    *_BINDING_EXPORTS,
     "LIBRARY_MANIFEST_FILE",
     "LibraryError",
-    "OperatorBinding",
     "SCHEMA_ID",
-    "backfill_graph",
     "build_library_wheel",
     "canonical_json_bytes",
     "canonical_library",
     "deploy_assets",
-    "ensure_bindings_present",
-    "ensure_bindings_valid",
     "install_library",
-    "installed_versions",
     "libraries_root",
     "library_path",
     "list_libraries",
     "list_operators",
-    "load_bindings",
     "load_manifest",
     "payload_digest",
     "payload_files",
     "read_library_wheel",
     "read_manifest_document",
     "resolve_library",
-    "resolve_operator_binding",
     "show_operator",
     "uninstall_library",
-    "validate_graph_bindings",
     "validate_library_name",
     "validate_library_version",
     "validate_manifest",
     "wheel_filename",
-]
+])
+
+
+def __getattr__(name: str):
+    if name != "binding" and name not in _BINDING_EXPORTS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    binding = _import_module(".binding", __name__)
+    value = binding if name == "binding" else getattr(binding, name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__, "binding"})

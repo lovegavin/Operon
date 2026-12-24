@@ -311,8 +311,9 @@ class _Catalog(dict):
                 self[key] = (metadata, source)
         self.state = 'invalid' if self.invalid else 'incomplete' if self.missing else 'ready'
 
-    def check(self, name):
-        if name in self.invalid:
+    def check(self, name, available=None):
+        if name in self.invalid and not any(key[0] == name and _supported(key, pair)
+                                            for key, pair in (available or {}).items()):
             raise AnalysisError('library_invalid', f'Cannot verify installed operator {name}')
 
     def public(self):
@@ -327,15 +328,6 @@ def _catalog():
 def table_library(tables: Path | None = None):
     """Inspect an installation without changing where graphs find operators."""
     return (_catalog() if tables is None else _Catalog(tables)).public()
-
-
-def _graph_catalog(graph):
-    catalog = _catalog()
-    if isinstance(graph.get('nodes'), list):
-        for node in graph['nodes']:
-            if isinstance(node, dict) and isinstance(node.get('operator'), dict):
-                catalog.check(node['operator'].get('name'))
-    return dict(catalog)
 
 
 def _group_graph(group, value):
@@ -362,24 +354,89 @@ def _region_graph(group, value):
     return graph
 
 
-def discover(query=None, name=None, version=None):
-    """Find approved, installed declarations without adding display text to frozen metadata."""
+def _available(data, standalone, **selection):
+    if data is None or not os.path.lexists(Path(data) / 'libraries'):
+        return dict(standalone), {}, set()
+    from .analysis_catalog import select
+    return select(Path(data), standalone, **selection)
+
+
+def _supported(key, pair):
+    try:
+        interpreter.check_trusted({key: pair})
+    except ValueError:
+        return False
+    return True
+
+
+def _ambiguous(name, version):
+    return AnalysisError('operator_ambiguous',
+                         f'Conflicting installed implementations for {name} {version}',
+                         {'name': name, 'version': version})
+
+
+def _graph_catalog(graph, *, data, building=False):
+    tables = _catalog()
+    requested = set()
+    if isinstance(graph.get('nodes'), list):
+        for node in graph['nodes']:
+            ref = node.get('operator') if isinstance(node, dict) else None
+            if isinstance(ref, dict) and all(isinstance(ref.get(k), str) for k in ('name', 'version')):
+                requested.add((ref['name'], ref['version']))
+    catalog, _, conflicts = _available(data, tables, requested=requested, building=building)
+    for key in sorted(requested):
+        if key in conflicts:
+            raise _ambiguous(*key)
+        tables.check(key[0], catalog)
+    return catalog
+
+
+def _table_assets(data, names=None, version=None):
+    tables = _catalog()
+    available, _, conflicts = _available(data, tables)
+    for name in tables.invalid if names is None else names:
+        tables.check(name, available)
+    for key in sorted(conflicts):
+        if key[0] in (names or _DESCRIPTIONS) and (version is None or key[1] == version):
+            raise _ambiguous(*key)
+    return {key: pair for key, pair in available.items()
+            if (names is None or key[0] in names) and (version is None or key[1] == version)
+            and _supported(key, pair)}
+
+
+def discover(query=None, name=None, version=None, *, data=None):
+    """Find installed declarations. Keep admission and display fields out of metadata."""
     for field, value in (('query', query), ('name', name), ('version', version)):
         if value is not None and (not isinstance(value, str) or not value.strip()):
             raise AnalysisError('invalid_argument', f'Expected a nonempty {field}')
     words = (query or '').casefold().split()
-    catalog = _catalog()
-    catalog.check(name)
-    operators, descriptions = [], {}
-    for (key, implementation), (meta, _) in catalog.items():
+    tables = _catalog()
+    catalog, titles, conflicts = _available(data, tables)
+    if (name, version) in conflicts:
+        raise _ambiguous(name, version)
+    tables.check(name, catalog)
+    operators, descriptions, unsupported = [], {}, []
+    versions = {}
+    supported = set()
+    for identity, pair in catalog.items():
+        key, implementation = identity
+        approved = _supported(identity, pair)
+        if approved:
+            supported.add(identity)
         if (name is not None and key != name) or (version is not None and implementation != version):
             continue
-        description = _DESCRIPTIONS[key]
+        meta, _ = pair
+        title = titles.get(identity, key)
+        description = _DESCRIPTIONS[key] if approved and key in _DESCRIPTIONS else {'en': title, 'zh': title}
         text = ' '.join([key, implementation, *description.values(), *meta['inputs'],
                          *meta['outputs'], *meta['parameters'], *meta['environment']]).casefold()
         if all(word in text for word in words):
             operators.append(meta)
-            descriptions[key] = description.copy()
+            versions.setdefault(key, {})[implementation] = description.copy()
+            if approved or key not in descriptions:
+                descriptions[key] = description.copy()
+            if not approved:
+                unsupported.append({'name': key, 'version': implementation})
 
     example = None
     if name == _REGION:
@@ -389,10 +446,21 @@ def discover(query=None, name=None, version=None):
         graph = _group_graph('group', 'value')
         sample = 'group,value\nA,1\nB,4\nA,3\n'
     required = {(node['operator']['name'], node['operator']['version']) for node in graph['nodes']}
-    if required <= catalog.keys() and any(key in descriptions for key, _ in required):
+    if required <= supported and any((op['name'], op['version']) in required for op in operators):
         example = {'graph': graph, 'inputs': {'csv': sample}}
-    return {'operators': operators, 'descriptions': descriptions, 'target': 'local',
-            'max_inputs_json_bytes': _MAX_INPUT, 'example': example, 'table_library': catalog.public()}
+    result = {'operators': operators, 'descriptions': descriptions, 'target': 'local',
+              'max_inputs_json_bytes': _MAX_INPUT, 'example': example, 'table_library': tables.public()}
+    multiple = {key: values for key, values in versions.items() if len(values) > 1}
+    if multiple:
+        result['descriptions_by_version'] = multiple
+    if unsupported:
+        result['unsupported_operators'] = unsupported
+    ambiguous = [{'name': key, 'version': impl} for key, impl in sorted(conflicts)
+                 if (name is None or key == name) and (version is None or impl == version)
+                 and all(word in f'{key} {impl}'.casefold() for word in words)]
+    if ambiguous:
+        result['ambiguous_operators'] = ambiguous
+    return result
 
 
 def _id(pattern, value):
@@ -556,7 +624,7 @@ class Workspace:
         if create_only and base_revision is not None:
             raise AnalysisError('invalid_argument', 'Choose either create_only or base_revision')
         obj = _parse(graph, _MAX_GRAPH, 'invalid_graph')
-        catalog = _graph_catalog(obj)
+        catalog = _graph_catalog(obj, data=self.data)
         try:
             if isinstance(obj.get('nodes'), list) and len(obj['nodes']) > 16:
                 raise ValueError('At most 16 nodes per local analysis')
@@ -594,7 +662,7 @@ class Workspace:
         graph = self.show(revision)['graph']
         raw = _parse(inputs, _MAX_INPUT, 'invalid_inputs')
         try:
-            plan = frozen.freeze(graph, raw, _graph_catalog(graph))
+            plan = frozen.freeze(graph, raw, _graph_catalog(graph, data=self.data, building=True))
         except ValueError as exc:
             raise AnalysisError('build_failed', str(exc)) from exc
         capsule = plan['capsule_id']
@@ -604,11 +672,11 @@ class Workspace:
             _publish(path, plan)
         return {'revision': revision, 'capsule_id': capsule}
 
-    def _plan(self, capsule):
+    def _plan(self, capsule, *, review=False):
         path = self.capsules / _id(_CAPSULE, capsule) / 'plan.json'
         _local_paths(self.base.parent, self.base, self.capsules, path.parent)
         plan = _read(path)
-        return plan, self._verify_plan(capsule, plan)
+        return plan, self._verify_plan(capsule, plan, review=review)
 
     def _verified(self, capsule):
         return self._plan(capsule)[1]
@@ -617,24 +685,18 @@ class Workspace:
         if capsule is not None:
             if names or version is not None:
                 raise AnalysisError('invalid_argument', 'Select a library or a frozen capsule')
-            operators = self._verified(capsule)[2]
+            _, (_, _, operators) = self._plan(capsule, review=True)
         else:
-            catalog = _catalog()
             if not names or len(names) != len(set(names)):
                 raise AnalysisError('invalid_argument', 'Select distinct installed operators')
-            for name in names:
-                catalog.check(name)
-            operators = {key: row for key, row in catalog.items()
-                         if key[0] in names and (version is None or key[1] == version)}
+            operators = _table_assets(self.data, names, version)
             if len(operators) != len(names) or {key[0] for key in operators} != set(names):
                 raise AnalysisError('operator_not_found', 'Selected operator or implementation is unavailable')
         return local_files.selection(operators, creator, capsule=capsule)
 
     def _requirements(self, capsule):
         if capsule is None:
-            operators = _catalog()
-            if operators.invalid:
-                operators.check(operators.invalid[0])
+            operators = _table_assets(self.data)
         else:
             operators = self._verified(capsule)[2]
         try:
@@ -672,11 +734,12 @@ class Workspace:
         return {'capsule_id': capsule, 'files': receipts}
 
     @staticmethod
-    def _verify_plan(capsule, plan):
+    def _verify_plan(capsule, plan, *, review=False):
         try:
             if not isinstance(plan, dict) or plan.get('capsule_id') != capsule:
                 raise ValueError('Unexpected capsule identity')
-            graph, raw, operators = frozen.verify(plan, check_operators=interpreter.check_trusted)
+            # Static inspection of local plans cannot confer run admission (docs/protocol/capsule-run.md).
+            graph, raw, operators = frozen.verify(plan, check_operators=None if review else interpreter.check_trusted)
             if (len(graph['nodes']) > 16 or len(_encode(graph)) > _MAX_GRAPH
                     or len(_encode(raw)) > _MAX_INPUT):
                 raise ValueError('Analysis exceeds input or graph limits')
@@ -687,14 +750,14 @@ class Workspace:
     def preview(self, capsule):
         """Describe the verified plan, not transport overhead or an authorization."""
         try:
-            plan, (graph, raw, operators) = self._plan(capsule)
+            plan, (graph, raw, operators) = self._plan(capsule, review=True)
         except AnalysisError as exc:
             if exc.code != 'invalid_plan':
                 raise
             # Validation errors can quote untrusted graph fields.
             raise AnalysisError('invalid_plan', 'Cannot verify the frozen plan') from exc
         inputs = [{'id': key, 'bytes': len(text.encode('utf-8'))} for key, text in sorted(raw.items())]
-        return {
+        result = {
             'capsule_id': capsule, 'revision': _digest(graph), 'plan_bytes': len(_encode(plan)),
             'inputs': inputs, 'input_bytes': sum(item['bytes'] for item in inputs),
             'operators': [{'name': name, 'version': version} for name, version in sorted(operators)],
@@ -702,6 +765,11 @@ class Workspace:
             'excludes': ['run_results', 'asset_contents', 'environments', 'interpreter'],
             'sent': False, 'target': None, 'cost': None,
         }
+        unsupported = [{'name': key[0], 'version': key[1]} for key, pair in operators.items()
+                       if not _supported(key, pair)]
+        if unsupported:
+            result['unsupported_operators'] = unsupported
+        return result
 
     def _request_directory(self, key):
         path = self.base / 'requests' / _id(_REVISION, key)
@@ -998,7 +1066,7 @@ class Workspace:
                 unavailable += 1
         return list(rows.values()), unavailable + len(missing)
 
-    def list(self, group=None, value=None):
+    def list(self, group=None, value=None, *, include_unsupported=True):
         filtered = group is not None or value is not None
         if filtered:
             group, value = (group or '').strip(), (value or '').strip()
@@ -1017,7 +1085,7 @@ class Workspace:
             if not _CAPSULE.fullmatch(capsule):
                 continue
             try:
-                graph, _, operators = self._verified(capsule)
+                graph, _, operators = self._plan(capsule, review=include_unsupported and not filtered)[1]
                 if filtered and not _matches_columns(graph, group, value):
                     continue
             except (AnalysisError, OSError):
@@ -1025,7 +1093,10 @@ class Workspace:
                 continue
             runs = []
             if not filtered:
-                result['capsules'].append({'capsule_id': capsule, 'revision': _digest(graph), 'runs': runs})
+                row = {'capsule_id': capsule, 'revision': _digest(graph), 'runs': runs}
+                if any(not _supported(key, pair) for key, pair in operators.items()):
+                    row['run_supported'] = False
+                result['capsules'].append(row)
             try:
                 files = _children(directory / 'runs')
             except (AnalysisError, OSError):
