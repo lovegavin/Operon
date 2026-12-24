@@ -302,8 +302,12 @@ def test_unpublished_claims_stay_untouched_and_damaged_limits_do_not_hide_accoun
     for action, run in pending.items():
         assert analysis._create(peer.directory / "jobs" / run / "claim.json", {"action": action})
     cache = peer.directory / "cache" / pending["execute"]
-    cache.mkdir(parents=True)
-    (cache / "keep").write_text("pending")
+    executing, _ = out.submission(pending["execute"], peer.target)
+    environment = cache / analysis._digest(executing)
+    environment.mkdir(parents=True)
+    (environment / "keep").write_text("pending")
+    unrelated = cache / "unrelated"
+    unrelated.write_bytes(b"preserve")
     steps = len(graph["nodes"])
     usage = dict(EMPTY, stored_plan_bytes=len(analysis._encode(plan)), accepted_runs=4, queued=1,
                  running=1, recorded_steps=steps, reserved_steps=2 * steps)
@@ -314,9 +318,10 @@ def test_unpublished_claims_stay_untouched_and_damaged_limits_do_not_hide_accoun
                       max_running=1 - delta, step_budget=3 * steps - delta)
         owner.cli(SET, name="worker", **limits, ticket=owner.ticket(purpose(limits)))
         _read_all(worker, compute_granted=True, usage=usage, limits=limits, exceeded=list(LIMITS) if delta else [])
-    assert (cache / "keep").exists()
+    assert (environment / "keep").read_text() == "pending"
     recovered = dict(usage, running=0, interrupted_steps=steps, reserved_steps=steps)
-    assert peer.usage()["usage"] == recovered and not cache.exists()
+    assert peer.usage()["usage"] == recovered and not environment.exists()
+    assert list(cache.iterdir()) == [unrelated] and unrelated.read_bytes() == b"preserve"
     _read_all(worker, compute_granted=True, usage=recovered, limits=limits,
               exceeded=["max_plan_bytes", "max_runs", "step_budget"])
     binding = peer.target["binding"]

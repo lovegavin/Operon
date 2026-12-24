@@ -152,6 +152,13 @@ def _connected(ports: dict, values: dict) -> dict:
     return {name: values[ref] for name, ref in ports.items()}
 
 
+def _failure_message(error: Exception) -> str:
+    # Run records can be returned to another workspace. Keep private cache paths local.
+    if isinstance(error, OSError) and error.filename is not None:
+        return error.strerror or "Cannot access run storage"
+    return str(error)
+
+
 def _cleanup(cache: tempfile.TemporaryDirectory) -> None:
     try:
         cache.cleanup()
@@ -204,7 +211,7 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
         else:
             error = {"code": code, "message": f"operation exceeded {exc.timeout} seconds"}
     except (ValueError, OSError, RecursionError, subprocess.SubprocessError) as exc:
-        error = {"code": code, "message": str(exc)}
+        error = {"code": code, "message": _failure_message(exc)}
     finally:
         if cache is not None:
             try:
@@ -212,11 +219,11 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
             except OSError as exc:
                 # Keep the original failure and its step prefix verifiable even if cleanup also fails.
                 if error is None:
-                    error = {"code": "cleanup_failed", "message": str(exc)}
+                    error = {"code": "cleanup_failed", "message": _failure_message(exc)}
                 else:
                     if error["code"] == "cancelled":
                         error["code"] = "cancellation_cleanup_failed"
-                    error["message"] += f". Cache cleanup failed: {exc}"
+                    error["message"] += f". Cache cleanup failed: {_failure_message(exc)}"
     if error is not None:
         return {"status": "failed", "steps": steps, "error": error}
     return {"status": "succeeded", "steps": steps, "result": result, "result_sha256": result_hash}

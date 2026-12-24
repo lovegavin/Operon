@@ -151,12 +151,46 @@ def _worker_lease(job, *, name='worker.lock', create=True):
         yield acquired
 
 
-def _clear_cache(path):
-    # Only the lease holder can remove this run's private cache.
+def _run_cache(cache, binding, *, fresh=False):
+    """Limit each lease to the environment tree bound to its own durable request."""
+    environment = cache / _id(_REVISION, binding)
+    _local_paths(cache.parent.parent.parent, cache.parent.parent, cache.parent, cache, environment)
+    if fresh and environment.exists():
+        raise AnalysisError('integrity_error', 'Run environment already exists')
+    return environment
+
+
+def _remove_readonly_mount(operation, filename, error):
+    # A stopped worker can leave a read-only copy made by interpreter._prepare.
+    # Never change permissions on the installed asset or a link to another file.
+    if os.name != 'nt' or operation is not os.unlink or not isinstance(error, PermissionError):
+        raise error
+    path = Path(filename)
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or not info.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY):
+        raise error
+    path.chmod(stat.S_IWRITE)
+    operation(path)
+
+
+def _retire_cache(cache, binding):
+    environment = _run_cache(cache, binding)
+    if not cache.parent.is_dir() or not cache.is_dir():
+        return
     try:
-        shutil.rmtree(path)
-    except FileNotFoundError:
-        pass
+        if environment.exists():
+            if sys.version_info >= (3, 12):
+                shutil.rmtree(environment, onexc=_remove_readonly_mount)
+            else:
+                shutil.rmtree(environment, onerror=lambda op, path, exc: _remove_readonly_mount(op, path, exc[1]))
+        try:
+            cache.rmdir()
+        except OSError as exc:
+            # The run directory may also contain unrelated files, which must survive.
+            if exc.errno not in (errno.ENOENT, errno.ENOTEMPTY, errno.EEXIST):
+                raise
     except OSError as exc:
         raise AnalysisError('cleanup_failed', 'Cannot remove the run environment cache') from exc
 
@@ -719,20 +753,6 @@ class Workspace:
                    'revision': revision, 'request': claim}
         return {**binding, 'sha256': _digest(binding)}
 
-    @staticmethod
-    def _retire_cache(cache, binding):
-        # Only this marker's own subtree can be removed. Leave foreign siblings untouched.
-        environment = cache / binding['sha256']
-        _local_paths(cache.parent, cache, environment)
-        if not cache.parent.is_dir() or not cache.is_dir():
-            return
-        _clear_cache(environment)
-        try:
-            cache.rmdir()
-        except OSError as exc:
-            if exc.errno not in (errno.ENOENT, errno.ENOTEMPTY, errno.EEXIST):
-                raise AnalysisError('cleanup_failed', 'Cannot remove the run environment cache') from exc
-
     def _recover_sync(self, marker, claim):
         """Called with the original lease. Never guess which steps returned before a crash."""
         binding = _read(marker)
@@ -743,7 +763,7 @@ class Workspace:
                 or (claim and (claim['capsule_id'] != capsule or claim['run_id'] != run))):
             raise AnalysisError('integrity_error', 'Invalid running analysis binding')
         if not result.exists():
-            self._retire_cache(cache, binding)
+            _retire_cache(cache, binding['sha256'])
             self._interrupted(result, capsule, run, revision)
         marker.unlink()
 
@@ -791,8 +811,9 @@ class Workspace:
         if claim:
             _publish(self._request_directory(claim['key']) / 'claim.json', claim)
         _publish(marker, binding)
-        obj = self._execute(capsule, run, *verified, cache / binding['sha256'], data=self.data)
-        self._retire_cache(cache, binding)
+        environment = _run_cache(cache, binding['sha256'], fresh=True)
+        obj = self._execute(capsule, run, *verified, environment, data=self.data)
+        _retire_cache(cache, binding['sha256'])
         _publish(result, obj)
         marker.unlink()
         return obj['record']

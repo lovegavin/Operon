@@ -7,8 +7,8 @@ import uuid
 
 from .accounts import AccountsError
 from .assets.plan import _exclusive as _asset_writer
-from .analysis import (AnalysisError, Workspace, _CAPSULE, _RUN, _clear_cache, _create, _digest, _encode,
-                       _id, _publish, _read, _worker_lease)
+from .analysis import (AnalysisError, Workspace, _CAPSULE, _RUN, _create, _digest, _encode, _id, _publish,
+                       _read, _retire_cache, _run_cache, _worker_lease)
 
 
 def _entries(directory):
@@ -28,6 +28,18 @@ def _check_request(request, target):
     if request['target'] != target:
         raise AnalysisError('target_changed', 'Compute root or authorized account changed')
     return _id(_CAPSULE, request['capsule_id']), _id(_RUN, request['run_id'])
+
+
+def _check_claim(base, request):
+    """Do not reclassify existing execution evidence as a fresh submission."""
+    run = request['run_id']
+    claim = base / 'jobs' / run / 'claim.json'
+    if claim.exists():
+        return
+    cache = _run_cache(base / 'cache' / run, _digest(request))
+    result = base / 'capsules' / request['capsule_id'] / 'runs' / (run + '.json')
+    if (cache.exists() or result.exists()) and not claim.exists():
+        raise AnalysisError('integrity_error', 'Missing worker claim for existing execution')
 
 
 def _stored(request):
@@ -147,6 +159,7 @@ class Inbox:
             graph, operators = plans[capsule]
             steps = len(graph['nodes'])
             if not claimed:
+                _check_claim(base, request)
                 usage['queued'] += 1
                 usage['reserved_steps'] += steps
                 continue
@@ -220,8 +233,10 @@ class Inbox:
         self._check_access()
         capsule, run = _check_request(request, self.target)
         job = self.directory / 'jobs' / run
-        if not new and _load(job / 'request.json') != request:
-            raise AnalysisError('request_conflict', 'Run already bound to another capsule')
+        if not new:
+            if _load(job / 'request.json') != request:
+                raise AnalysisError('request_conflict', 'Run already bound to another capsule')
+            _check_claim(self.directory, request)
         return job, self.directory / 'capsules' / capsule
 
     def submit(self, request, plan):
@@ -267,7 +282,7 @@ class Inbox:
                     if not path.exists():
                         if not acquired:
                             return None
-                        _clear_cache(self.directory / 'cache' / run)
+                        _retire_cache(self.directory / 'cache' / run, _digest(request))
                         error = {'code': 'worker_interrupted',
                                  'message': 'Worker exited without a published result; execution progress unknown'}
         else:
@@ -298,14 +313,16 @@ class Inbox:
         verified = Workspace._verify_plan(capsule, _read(directory / 'plan.json'))
         with _worker_lease(job) as acquired:
             if acquired and not (job / 'claim.json').exists():
+                cache = self.directory / 'cache' / run
+                binding = _digest(request)
+                environment = _run_cache(cache, binding, fresh=True)
                 with self._allocation() as limits:
                     self._reserve(limits, starting=True)
                     if not _create(job / 'claim.json', {'action': 'execute'}):
                         return self.status(request)
-                cache = self.directory / 'cache' / run
-                obj = Workspace._execute(capsule, run, *verified, cache, data=self.accounts.data_root,
+                obj = Workspace._execute(capsule, run, *verified, environment, data=self.accounts.data_root,
                                          cancelled=lambda: self._cancelled(job, limits))
-                _clear_cache(cache)
+                _retire_cache(cache, binding)
                 _publish(directory / 'runs' / (run + '.json'), obj)
         return self.status(request)
 

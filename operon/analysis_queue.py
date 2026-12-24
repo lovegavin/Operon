@@ -7,8 +7,8 @@ import time
 import uuid
 
 from .accounts import AccountsError, _peer_generation
-from .analysis import (AnalysisError, Workspace, _CAPSULE, _REQUEST, _REVISION, _RUN, _clear_cache,
-                       _create, _digest, _id, _publish, _read, _worker_lease)
+from .analysis import (AnalysisError, Workspace, _CAPSULE, _REQUEST, _REVISION, _RUN, _create, _digest,
+                       _id, _publish, _read, _retire_cache, _run_cache, _worker_lease)
 
 
 def _api(method):
@@ -167,6 +167,11 @@ class LocalQueue:
                 if exc.code != 'not_found' or not _present(result):
                     _damaged()
         if not _present(job / 'action.json') and not _present(result):
+            # A lost action must not turn an interrupted execution into a fresh job.
+            # Check the action again in case a worker just started during this read.
+            private = _run_cache(self.base / 'cache' / run, _digest(entry))
+            if private.exists() and not _present(job / 'action.json'):
+                _damaged()
             state = 'queued'
         else:
             action = _action(job, entry)
@@ -273,18 +278,19 @@ class LocalQueue:
         if self._lookup(entry['run_id']) != entry:
             _damaged()
         cache = self.base / 'cache' / entry['run_id']
-        if cache.parent.is_symlink() or cache.is_symlink():
-            _damaged()
-        if _create(job / 'action.json', {'action': 'execute', 'sha256': _digest(entry)}):
+        binding = _digest(entry)
+        _run_cache(cache, binding, fresh=not _present(job / 'action.json'))
+        if _create(job / 'action.json', {'action': 'execute', 'sha256': binding}):
             return 'start'
         return 'recover' if _action(job, entry) == 'execute' else 'cancel'
 
     def _work(self, entry, action):
         capsule, run = entry['capsule_id'], entry['run_id']
         cache = self.base / 'cache' / run
+        binding = _digest(entry)
         if action == 'recover':
             # Only the root lease holder can reach here. Never replay an interrupted step.
-            _clear_cache(cache)
+            _retire_cache(cache, binding)
             obj = _failure(entry, 'worker_interrupted',
                            'Worker exited without a published result; execution progress unknown')
         elif action == 'cancel' or self._stop(entry):
@@ -295,9 +301,10 @@ class LocalQueue:
             except AnalysisError:
                 obj = _invalid(entry)
             else:
-                obj = self.workspace._execute(capsule, run, *verified, cache, data=self.accounts.data_root,
-                                              cancelled=lambda: self._stop(entry))
-                _clear_cache(cache)
+                environment = _run_cache(cache, binding, fresh=True)
+                obj = self.workspace._execute(capsule, run, *verified, environment,
+                                              data=self.accounts.data_root, cancelled=lambda: self._stop(entry))
+                _retire_cache(cache, binding)
         self._finish(entry, obj)
 
 
