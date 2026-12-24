@@ -293,6 +293,34 @@ operon account bootstrap</pre>
         <label>Output name<select id="analysis-output-names" data-no-i18n></select></label>
         <pre id="analysis-output-value"></pre>
       </section>
+      <section id="analysis-steps" class="card" hidden>
+        <div class="section-heading">
+          <h2>Run steps</h2>
+          <button id="analysis-load-steps" type="button" class="ghost" data-no-i18n
+                  aria-controls="analysis-step-detail" aria-expanded="false">View steps</button>
+        </div>
+        <p class="small muted">View the operator versions and outputs recorded for this run. Intermediate outputs may include input data.</p>
+        <p id="analysis-step-status" role="status" data-no-i18n></p>
+        <div id="analysis-step-detail" hidden>
+          <div class="analysis-columns">
+            <label>Execution step<select id="analysis-step" data-no-i18n></select></label>
+            <label>Output port<select id="analysis-step-output" data-no-i18n></select></label>
+          </div>
+          <div class="step-identity">
+            <code id="analysis-step-operator"></code>
+            <span>Implementation version</span><code id="analysis-step-version"></code>
+          </div>
+          <pre id="analysis-step-value" tabindex="0"></pre>
+          <details id="analysis-step-digests">
+            <summary>Recorded SHA-256 digests</summary>
+            <dl>
+              <dt>All step outputs</dt><dd><code id="analysis-step-outputs-sha256"></code></dd>
+              <dt>Operator source</dt><dd><code id="analysis-step-source-sha256"></code></dd>
+              <dt>Operator metadata</dt><dd><code id="analysis-step-metadata-sha256"></code></dd>
+            </dl>
+          </details>
+        </div>
+      </section>
     </section>
 
     <section id="page-commands" class="card" hidden>

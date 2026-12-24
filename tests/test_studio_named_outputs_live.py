@@ -300,3 +300,99 @@ def test_named_outputs_reject_mismatched_files_and_failed_runs(named_run, tmp_pa
     actual, = [p for p in api('list')['capsules'] if p['capsule_id'] == bad['capsule_id']]
     assert actual['runs'] == [failed['failed']]
     assert not list((tmp_path / 'Downloads').iterdir())
+
+
+STEP_LOOKUP = DRIVER + r"""
+  const card = field('steps'), load = field('load-steps'), detail = field('step-detail');
+  check(card && !card.hidden && detail.hidden && !options('step').length, 'step viewer starts empty');
+  const prior = link.href, requests = [];
+  const real = win.fetch;
+  let mismatch = '', unblock;
+  win.fetch = async (url, init) => {
+    const body = JSON.parse(init?.body || '{}');
+    const reply = await real.call(win, url, init);
+    if (body.command !== 'analysis.result') return reply;
+    requests.push(body.args);
+    const data = await reply.clone().json();
+    check(data.ok, 'persisted run returned');
+    if (mismatch === 'pause') await new Promise(done => { unblock = done; });
+    else if (mismatch === 'forbidden') return win.Response.json({ok:false, error:{code:'permission_denied'}});
+    else if (mismatch === 'output') data.result.result.resolved = 'changed';
+    else if (mismatch === 'duplicate') data.result.steps[1].id = data.result.steps[0].id;
+    else if (mismatch === 'incomplete') delete data.result.steps[1].outputs_sha256;
+    else if (mismatch) data.result[mismatch] = 'invalid';
+    return win.Response.json(data);
+  };
+  const open = async () => {
+    load.click();
+    await wait('run steps', () => !load.disabled);
+  };
+  const pick = (fieldName, id) => {
+    field(fieldName).value = id;
+    field(fieldName).dispatchEvent(new Event('change', {bubbles:true}));
+  };
+  const emptySteps = () => detail.hidden && !options('step').length && !options('step-output').length &&
+    ['value','operator','version','outputs-sha256','source-sha256','metadata-sha256'].every(
+      key => !field('step-' + key).textContent);
+  await open();
+  check(!detail.hidden && options('step').length === 7 && requests.length === 1, 'one on-demand lookup');
+  const shown = [];
+  for (const id of options('step')) {
+    pick('step', id);
+    const outputs = {};
+    for (const port of options('step-output')) {
+      pick('step-output', port);
+      const text = field('step-value').textContent;
+      check(field('step-value').childElementCount === 0, 'outputs are inert text');
+      outputs[port] = port === 'groups' ? JSON.parse(text) : text;
+    }
+    const item = {id, outputs, operator:{name:field('step-operator').textContent,
+      version:field('step-version').textContent}};
+    for (const key of ['outputs', 'source', 'metadata']) item[key + '_sha256'] = field('step-' + key + '-sha256').textContent;
+    shown.push(item);
+  }
+  pick('step','regions');
+  for (const [locale,label] of [['en','Hide steps'],['zh','收起步骤']]) {
+    language(locale);
+    check(load.textContent === label && field('step-value').textContent.includes('Africa,3'), 'language change');
+  }
+  check(requests.length === 1 && link.href === prior, 'local selection only');
+  load.click();
+  check(emptySteps() && !card.hidden, 'collapse clears intermediate values');
+  for (mismatch of ['capsule_id','run_id','revision','status','result_sha256','output','duplicate','incomplete','forbidden']) {
+    await open();
+    check(emptySteps() && field('step-status').textContent && link.href === prior, 'reject ' + mismatch);
+  }
+  mismatch = '';
+  await open();
+  check(!detail.hidden && !field('step-status').textContent, 'retry after a failed read');
+  input('run-id','');
+  check(emptySteps() && card.hidden && empty(), 'switch clears step data');
+  input('run-id',first);
+  await named('lookup');
+  mismatch = 'pause';
+  load.click();
+  await wait('previous read', () => unblock);
+  await logout();
+  await login('Bob');
+  unblock();
+  await new Promise(done => setTimeout(done, 50));
+  check(card.hidden && emptySteps() && empty() && !options('capsules').length, 'no cross-account response');
+  check(requests.length === 12 && requests.every(args => args.capsule === capsule && args.run === first), 'exact run reads');
+  await observe({shown, reads:requests.length, run:first});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [STEP_LOOKUP], indirect=True, ids=['step-lookup'])
+def test_studio_reads_actual_steps_on_demand_and_discards_stale_replies(named_run, record_property):
+    observations, _, api, initial, _ = named_run
+    info = observations.get(timeout=40)
+    assert 'shown' in info, info
+    assert info['run'] == initial['run_id']
+    assert info['shown'] == [{k: v for k, v in step.items() if k != 'status'} for step in initial['steps']]
+    assert api('list')['capsules'][0]['runs'] == [info['run']]
+    record_property('studio_steps', json.dumps({
+        'capsule': initial['capsule_id'], 'run': info['run'], 'revision': initial['revision'],
+        'result_sha256': initial['result_sha256'], 'requests': info['reads'],
+        'steps': [{k: v for k, v in row.items() if k != 'outputs'} for row in info['shown']],
+    }))

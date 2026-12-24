@@ -303,7 +303,7 @@ def test_studio_first_owner_follows_setup_commands_and_signs_in(live_studio, fir
 
 
 @pytest.mark.parametrize('live_studio', ['await handoff()'], indirect=True, ids=['cli'])
-def test_studio_save_cli_run_studio_lookup(live_studio, tmp_path):
+def test_studio_save_cli_run_studio_lookup(live_studio, tmp_path, record_property):
     observations, resume, _, _ = live_studio
 
     def cli(*args, stdin=None):
@@ -326,7 +326,15 @@ def test_studio_save_cli_run_studio_lookup(live_studio, tmp_path):
         'capsule': run['capsule_id'], 'run': run['run_id'],
         'rows': [['A&B', '2', '10', '5'], ['East', '1', '-4', '-4']],
         'report': run['result']['report'], 'chart': run['result']['chart'],
+        'nodes': [step['id'] for step in run['steps']],
+        'first': run['steps'][0]['outputs']['groups'],
+        'calls': ['analysis.export', 'analysis.result'],
     }
+    assert cli('analysis', 'list')['capsules'][0]['runs'] == [run['run_id']]
+    record_property('studio_group_steps', json.dumps({
+        'capsule': run['capsule_id'], 'run': run['run_id'], 'revision': run['revision'],
+        'result_sha256': run['result_sha256'], 'steps': [s['outputs_sha256'] for s in run['steps']],
+    }))
 
 
 @pytest.mark.parametrize('live_studio', ['await concurrentEditor()'], indirect=True, ids=['conflict'])
@@ -1615,8 +1623,19 @@ async function exercise() {
     check(options('capsules').length === 1, 'history');
     input('capsule', options('capsules')[0]);
     input('run-id', options('runs')[0]);
+    const win = doc.defaultView, send = win.fetch, calls = [];
+    win.fetch = (url, init) => {
+      const body = JSON.parse(init?.body || '{}');
+      if (body.command?.startsWith('analysis.')) calls.push(body.command);
+      return send.call(win, url, init);
+    };
     await click('lookup');
-    await observe(await result());
+    const view = await result();
+    check(!field('steps').hidden && field('step-detail').hidden && calls.join() === 'analysis.export', 'on demand');
+    field('load-steps').click();
+    await wait('grouped steps', () => !field('load-steps').disabled);
+    check(!field('step-detail').hidden && field('step-operator').textContent === 'table.group', 'group step');
+    await observe({...view, nodes:options('step'), first:JSON.parse(field('step-value').textContent), calls});
   }
   async function roundTrip() {
     const csv = '地区,预算,实收\n华东,100,4\n华西,50,-3\n华东,200,错误\n华西,50,\n';

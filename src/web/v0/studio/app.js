@@ -4361,6 +4361,10 @@ Object.assign(I18N_ZH, {
   "Install a workspace library": "安装工作空间算子库",
   "Installed workspace libraries": "工作空间已安装的算子库",
   "Graph outputs": "图的最终输出", "Output name": "输出名称",
+  "Run steps": "运行步骤", "Execution step": "执行步骤", "Output port": "输出端口",
+  "View the operator versions and outputs recorded for this run. Intermediate outputs may include input data.": "可查看本次运行实际使用的算子版本和各步输出。中间输出可能包含输入数据。",
+  "Recorded SHA-256 digests": "记录中的 SHA-256 摘要", "All step outputs": "本步全部输出",
+  "Operator source": "算子源码", "Operator metadata": "算子元数据",
   "Build with these inputs": "用当前输入打包", "Open capsule in analysis": "在分析页打开胶囊",
   "My saved revisions": "我的图修订", "Graph name, ID or revision": "图名、图 ID 或修订",
   "Implementation version": "实现版本", "Name, description, port or parameter": "算子名称、说明、端口或参数",
@@ -4778,6 +4782,7 @@ async function showGroupedFiles(record, field, current) {
   }
   field("chart").src = field("download-chart").href;
   field("result").hidden = false;
+  return {groups, chart, report};
 }
 
 
@@ -5299,6 +5304,7 @@ const analysisPage = (() => {
   const regionNode = source => Array.isArray(source?.nodes) && source.nodes.find(n => n.operator?.name === regionOperator);
   const graphNames = new Map();
   let catalog, regionVersion, checkedFiles, libraryInfo, namedOutputs;
+  let stepTarget, stepRows, stepError, readingSteps;
   // Textareas normalize CRLF. Freeze the original text until the user edits it.
   let importedCSV, inputLimit, activeRead;
   const csvText = () => importedCSV ?? field("csv").value;
@@ -5683,6 +5689,7 @@ const analysisPage = (() => {
 
   function renderStatus() {
     renderInput();
+    renderStepStatus();
     renderRecovery();
     renderJobs();
     renderTableLibrary(field("install"), libraryInfo?.state === "ready" ? null : libraryInfo);
@@ -5745,7 +5752,111 @@ const analysisPage = (() => {
     renderStatus();
   }
 
+  function renderStepStatus() {
+    const button = field("load-steps");
+    button.disabled = !stepTarget || readingSteps || busy;
+    button.setAttribute("aria-expanded", String(Boolean(stepRows)));
+    button.textContent = readingSteps ? L("正在读取…", "Loading…") :
+      stepRows ? L("收起步骤", "Hide steps") : L("查看运行步骤", "View steps");
+    field("step-status").textContent = stepError ? L(...stepError) : "";
+  }
+
+  function resetSteps(target = null) {
+    stepTarget = target;
+    stepRows = stepError = null;
+    readingSteps = false;
+    field("steps").hidden = !target;
+    field("step-detail").hidden = true;
+    field("step-digests").open = false;
+    field("step").replaceChildren();
+    field("step-output").replaceChildren();
+    for (const name of ["value", "operator", "version", "source-sha256", "metadata-sha256", "outputs-sha256"]) {
+      field("step-" + name).textContent = "";
+    }
+    renderStepStatus();
+  }
+
+  function renderStepOutput() {
+    const step = stepRows[field("step").selectedIndex];
+    const data = step.outputs[field("step-output").value];
+    // Intermediate CSV, reports and SVG are all displayed as text.
+    field("step-value").textContent = typeof data === "string" ? data : pretty(data);
+  }
+
+  function renderStep() {
+    const step = stepRows[field("step").selectedIndex];
+    field("step-operator").textContent = step.operator.name;
+    field("step-version").textContent = step.operator.version;
+    for (const name of ["source", "metadata", "outputs"]) {
+      field("step-" + name + "-sha256").textContent = step[name + "_sha256"];
+    }
+    field("step-output").replaceChildren(...Object.keys(step.outputs).map(port => new Option(port, port)));
+    renderStepOutput();
+  }
+
+  // The root verifies the steps against the frozen plan. Bind the reply to the verified export.
+  function matchingSteps(record, selected) {
+    if (record?.status !== "succeeded" || record.capsule_id !== selected.capsule || record.run_id !== selected.run ||
+        record.revision !== selected.revision || record.result_sha256 !== selected.result_sha256 ||
+        !record.result || typeof record.result !== "object" || Array.isArray(record.result) ||
+        Object.keys(record.result).length !== Object.keys(selected.outputs).length ||
+        !Array.isArray(record.steps) || !record.steps.length) return false;
+    for (const [key, output] of Object.entries(selected.outputs)) {
+      if (!Object.hasOwn(record.result, key) || JSON.stringify(record.result[key]) !== JSON.stringify(output)) return false;
+    }
+    const ids = new Set();
+    const text = s => typeof s === "string" && s.length > 0;
+    const digest = s => text(s) && /^[0-9a-f]{64}$/.test(s);
+    for (const step of record.steps) {
+      if (!text(step?.id) || ids.has(step.id) || step.status !== "succeeded" ||
+          !text(step.operator?.name) || !text(step.operator.version) ||
+          ![step.outputs_sha256, step.source_sha256, step.metadata_sha256].every(digest) ||
+          !step.outputs || typeof step.outputs !== "object" || Array.isArray(step.outputs) ||
+          !Object.keys(step.outputs).length) return false;
+      ids.add(step.id);
+    }
+    return true;
+  }
+
+  async function toggleSteps() {
+    if (!stepTarget || busy || readingSteps || !state.token) return;
+    if (stepRows) return resetSteps(stepTarget);
+    const selected = stepTarget, epoch = state.sessionEpoch;
+    const {capsule, run} = selected;
+    const current = () => epoch === state.sessionEpoch && selected === stepTarget &&
+      capsule === value("capsule") && run === value("run-id");
+    stepError = null;
+    readingSteps = true;
+    renderStepStatus();
+    try {
+      const record = await request("result", {capsule, run});
+      if (!current()) return;
+      if (!matchingSteps(record, selected)) {
+        stepError = ["步骤记录与这次运行不匹配，请重新查询结果。",
+          "The steps do not match this run. Look up the result again."];
+        return;
+      }
+      stepRows = record.steps;
+      field("step").replaceChildren(...stepRows.map((step, index) =>
+        new Option(`${index + 1} · ${step.id}`, step.id)));
+      renderStep();
+      field("step-detail").hidden = false;
+    } catch (error) {
+      if (!current()) return;
+      if (error.status === 401 || ["not_logged_in", "unauthorized", "invalid_token"].includes(error.code)) return signOutLocal();
+      stepError = error.status === 403 || ["forbidden", "permission_denied"].includes(error.code) ?
+        ["当前账户无法查看运行步骤。", "This account cannot view run steps."] :
+        ["无法读取运行步骤，请重试。", "Could not load run steps. Try again."];
+    } finally {
+      if (current()) {
+        readingSteps = false;
+        renderStepStatus();
+      }
+    }
+  }
+
   function clearResult() {
+    resetSteps();
     clearGroupedFiles(field);
     namedOutputs = null;
     field("named").hidden = true;
@@ -5931,7 +6042,7 @@ const analysisPage = (() => {
       // Keep the ID available for lookup even if the export request fails.
       field("run-id").value = run;
     }
-    let record, named = false;
+    let record, outputs, named = false;
     try {
       record = await request("export", {capsule, run});
     } catch (error) {
@@ -5942,7 +6053,7 @@ const analysisPage = (() => {
     }
     if (epoch !== state.sessionEpoch) return;
     try {
-      await displayExport(capsule, run, epoch, executed, record, named);
+      outputs = await displayExport(capsule, run, epoch, executed, record, named);
     } catch {
       if (epoch !== state.sessionEpoch) return;
       clearResult();
@@ -5951,7 +6062,10 @@ const analysisPage = (() => {
         "Download verification failed. Use Look up result with the saved run ID."];
       return;
     }
-    if (epoch === state.sessionEpoch) syncResultStatus(capsule, run, "succeeded");
+    if (epoch === state.sessionEpoch && capsule === value("capsule") && run === value("run-id")) {
+      resetSteps({capsule, run, outputs, revision: record.revision, result_sha256: record.result_sha256});
+      syncResultStatus(capsule, run, "succeeded");
+    }
   }
 
   async function displayExport(capsule, run, epoch, executed, record, named) {
@@ -5981,12 +6095,13 @@ const analysisPage = (() => {
       field("download-outputs").href = URL.createObjectURL(new Blob([content], {type: "application/json;charset=utf-8"}));
       field("named").hidden = false;
       notice = ["已读取图的全部最终输出。", "Loaded all final graph outputs."];
-      return;
+      return outputs;
     }
-    await showGroupedFiles(record, field, () => epoch === state.sessionEpoch);
+    const outputs = await showGroupedFiles(record, field, () => epoch === state.sessionEpoch);
     if (epoch !== state.sessionEpoch) return;
     field("run-id").value = record.run_id;
     notice = ["已读取成功运行的结果。", "Loaded the successful run result."];
+    return outputs;
   }
 
   async function request(action, args = {}) {
@@ -6418,6 +6533,9 @@ const analysisPage = (() => {
     };
     field("mode").onchange = () => perform("mode");
     field("output-names").onchange = renderOutput;
+    field("load-steps").onclick = toggleSteps;
+    field("step").onchange = renderStep;
+    field("step-output").onchange = renderStepOutput;
     field("operator").onchange = renderOperator;
     for (const key of ["query", "name", "version"]) {
       field(key).onkeydown = event => {
