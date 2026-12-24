@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from operon import history_files
-from operon.receipts import ReceiptStore, owner_account
+from operon.accounts import DEPLOY_ASSETS
+from operon.receipts import ReceiptError, ReceiptStore, owner_account
 
 from src.web.v0.errors import ApiError
 
@@ -77,7 +78,23 @@ def list_documents(store: ReceiptStore, limit: int = DEFAULT_LIMIT, family: str 
         documents = store.list(family=family) if family else store.list()
     except Exception as error:  # pragma: no cover - defensive
         raise ApiError("internal_error", "receipts could not be read") from error
-    items = [store.view(item) for item in documents if visible is None or visible(item)]
+    items = []
+    deployment_index = None
+    for item in documents:
+        if visible is not None and not visible(item):
+            continue
+        if _deployment(item):
+            if deployment_index is None:
+                try:
+                    deployment_index = store._read_index()
+                except (OSError, ReceiptError):
+                    deployment_index = []
+            if not _confirmed_receipt(store, item, index=deployment_index):
+                items.append({"receipt_id": item.get("receipt_id"), "command": DEPLOY_ASSETS,
+                              "state": "unknown", "started_at": item.get("started_at"),
+                              "error": {"code": "receipt_unconfirmed", "message": "Cannot confirm this deployment"}})
+                continue
+        items.append(store.view(item))
     if account is not None:
         items = [item for item in items if owner_account(item) == account]
     items.sort(
@@ -193,6 +210,9 @@ def attach_task(document: dict[str, Any], task: dict[str, Any] | None) -> dict[s
     without rewriting the ledger or inventing steps.
     """
 
+    if task and task.get("request_sha256") and (
+            document.get("task_id") != task.get("task_id") or not _deployment(document)):
+        raise ApiError("receipt_unconfirmed", "Receipt does not match the deployment", status=409)
     view = copy.deepcopy(document)
     error = _document_error(document)
     if error and not view.get("error"):
@@ -225,14 +245,29 @@ def attach_task(document: dict[str, Any], task: dict[str, Any] | None) -> dict[s
     return view
 
 
-def get_document(store: ReceiptStore, receipt_id: str) -> dict[str, Any]:
+def _deployment(document):
+    return (document.get("command") == DEPLOY_ASSETS
+            and ("request_id" in document or ("task_id" in document and document.get("plan_sha256"))))
+
+
+def _confirmed_receipt(store, document, *, index=None):
+    from operon import command_tasks, deployment_recovery
+
+    task = command_tasks.read(store.data_root, document.get("task_id"))
+    return deployment_recovery.confirmed(store, document, task, index=index)
+
+
+def get_document(store: ReceiptStore, receipt_id: str, *, visible=None) -> dict[str, Any]:
     try:
         document = store.get(receipt_id)
     except Exception as error:
         code = str(getattr(error, "code", "")) or "receipt_unknown"
         raise ApiError(code if code != "internal" else "receipt_unknown", str(error), status=404) from error
-    if document is None:
+    if document is None or (visible is not None and not visible(document)):
         raise ApiError("receipt_unknown", "receipt not found", status=404)
+    if _deployment(document):
+        if document.get("receipt_id") != receipt_id or not _confirmed_receipt(store, document):
+            raise ApiError("receipt_unconfirmed", "Cannot confirm this deployment receipt", status=409)
     return store.view(document)
 
 

@@ -184,3 +184,48 @@ def test_localize_delayed_save_while_away_and_clear_at_logout(published, live_st
     seen = live_studio[0].get(timeout=45)
     assert seen.get("received") == 1 and len(seen["notices"]) == 9 and len(seen["saved"]) == 64, seen
     record_property("asset_language_delay", json.dumps(seen, ensure_ascii=False))
+
+
+LATE_LIST = CHECK_VIEW + r"""
+  const card = await openPlan();
+  const el = name => doc.getElementById('asset-' + name);
+  const id = q('.asset-plan-row').dataset.planId;
+  const send = win.fetch.bind(win);
+  q('#nav a[href="#/analysis"]').click();
+  await wait('other view', () => !q('#page-analysis').hidden);
+  let release, returned=0;
+  win.fetch = async (url, options) => {
+    const reply = await send(url, options);
+    if (url === '/api/execute' && JSON.parse(options.body).command === 'library-installer.list' && !release) {
+      await reply.clone().json();
+      await new Promise(done => {release = done;});
+    }
+    if (url === '/api/asset-plans') returned++;
+    return reply;
+  };
+  q('#nav a[href="#/assets"]').click();
+  await wait('deferred list', () => release);
+  el('saved-id').value = id;
+  el('saved-load').click();
+  await wait('opened by id', () => el('saved-status').innerText.includes(id));
+  language('en');
+  const opened = el('saved-status').innerText;
+  release();
+  await wait('delayed list returned', () => returned);
+  await new Promise(resolve => setTimeout(resolve,150));
+  const later = el('saved-status').innerText;
+  language('zh');
+  const translated = el('saved-status').innerText;
+  el('saved-refresh').click();
+  await wait('manual refresh', () => returned === 2 && el('saved-status').innerText.includes('已读取'));
+  await observe({opened, id, later, translated, returned});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [LATE_LIST], indirect=True, ids=["late-list"])
+def test_slow_page_entry_cannot_replace_manual_open_feedback(published, live_studio, record_property):
+    seen = live_studio[0].get(timeout=50)
+    assert "id" in seen and seen["returned"] == 2, seen
+    record_property("deferred_asset_list", json.dumps(seen, ensure_ascii=False))
+    assert seen["opened"] == seen["later"] and seen["id"] in seen["translated"]
+    assert "Opened plan" in seen["later"] and "已载入" in seen["translated"]

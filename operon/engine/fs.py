@@ -6,6 +6,8 @@ engine-owned directories only.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+import errno
 import json
 import os
 from pathlib import Path
@@ -16,6 +18,26 @@ from operon.bytecode import io_path
 
 _STATES: dict[str, dict] = {}
 _STATES_LOCK = threading.Lock()
+
+
+@contextmanager
+def try_file_lease(path, *, create=True):
+    """An independent, non-blocking OS lock that closes on process exit."""
+    with io_path(path).open('a+b' if create else 'r+b') as handle:
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                raise
+            yield False
+        else:
+            yield True
 
 
 class FileLock:

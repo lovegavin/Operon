@@ -144,21 +144,10 @@ def _worker_lease(job, *, name='worker.lock', create=True):
     """A separate non-reentrant handle per probe. Close releases the OS lock."""
     path = job / name
     _local_paths(job, path)
-    with path.open('a+b' if create else 'r+b') as handle:
-        try:
-            if os.name == 'nt':
-                import msvcrt
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            if exc.errno not in (errno.EACCES, errno.EAGAIN):
-                raise
-            yield False
-        else:
-            yield True
+    from .engine.fs import try_file_lease
+
+    with try_file_lease(path, create=create) as acquired:
+        yield acquired
 
 
 def _clear_cache(path):

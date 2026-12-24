@@ -21,6 +21,7 @@ const state = {
   targetsError: null,
   assetPlan: null,
   assetMessages: new Map(),
+  assetSavedNoticeSeq: 0,
   // Last raw server snapshots. Language switches re-render these in place
   // instead of waiting for a refetch (old translated rows must not linger).
   profile: null,
@@ -7141,6 +7142,8 @@ async function loadAssetPlanOperators() {
 
 async function loadAssets() {
   const epoch = state.sessionEpoch;
+  // Refresh the list even if the user opens a plan while this page loads.
+  const notice = ++state.assetSavedNoticeSeq;
   assetStatus("");
   let libraries = [];
   let libraryError = null;
@@ -7214,7 +7217,7 @@ async function loadAssets() {
     if (host) { host.hidden = false; host.innerHTML = `<p class="asset-empty small">${esc(L("本根还没有安装算子库。请先到“算子库”页安装，再回来提取。", "No operator library is installed on this root yet. Install one on the Libraries page, then come back to extract."))}</p>`; }
     renderAssetOperatorCount();
   }
-  await loadSavedAssetPlans();
+  await loadSavedAssetPlans(notice);
 }
 
 async function resolveLibraryAssetPlan() {
@@ -7340,7 +7343,8 @@ async function deployPlanDocument(plan, feedback) {
 function assetSavedTarget() {
   return "local";
 }
-function assetSavedStatus(text, error) {
+function assetSavedStatus(text, error, notice = ++state.assetSavedNoticeSeq) {
+  if (notice !== state.assetSavedNoticeSeq) return;
   const el = $("#asset-saved-status");
   if (!el) return;
   assetMessage(el, text);
@@ -7811,12 +7815,12 @@ function renderSavedAssetPlanRows() {
   syncAssetActions();
 }
 
-async function loadSavedAssetPlans() {
+async function loadSavedAssetPlans(notice = ++state.assetSavedNoticeSeq) {
   const target = assetSavedTarget();
   state.savedAssetTarget = target;
   const requestSeq = (state.assetSavedPlansRequestSeq = (state.assetSavedPlansRequestSeq || 0) + 1);
   const count = $("#asset-saved-count");
-  assetSavedStatus(["正在读取已保存的资产计划…", "Loading saved asset plans…"]);
+  assetSavedStatus(["正在读取已保存的资产计划…", "Loading saved asset plans…"], false, notice);
   try {
     const document = await api("/api/asset-plans");
     if (requestSeq !== state.assetSavedPlansRequestSeq) return;
@@ -7830,14 +7834,14 @@ async function loadSavedAssetPlans() {
     const plans = total + (total === 1 ? " plan" : " plans");
     if (count) assetMessage(count, [`本根 · ${total} 条计划`, "This root · " + plans]);
     renderSavedAssetPlanRows();
-    assetSavedStatus([`已读取 ${total} 条计划。`, `Loaded ${plans}.`]);
+    assetSavedStatus([`已读取 ${total} 条计划。`, `Loaded ${plans}.`], false, notice);
   } catch (error) {
     if (requestSeq !== state.assetSavedPlansRequestSeq) return;
     state.savedAssetPlans = [];
     state.assetCheck = null;
     renderSavedAssetPlanRows();
     if (count) assetMessage(count, ["本根 · 读取失败", "This root · load failed"]);
-    assetSavedStatus(assetFailure(error, "读取计划失败", "Could not load plans"), true);
+    assetSavedStatus(assetFailure(error, "读取计划失败", "Could not load plans"), true, notice);
   }
 }
 

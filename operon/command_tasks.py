@@ -200,6 +200,9 @@ class DeploymentRequest:
         try:
             info = path.lstat()
         except FileNotFoundError:
+            # A missing task after acceptance cannot release the original id.
+            if any(os.path.lexists(path.with_suffix(ext)) for ext in (".worker", ".claimed")):
+                raise DeploymentConflict
             return None
         if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
                 or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
@@ -219,9 +222,10 @@ class DeploymentRequest:
     def signature(self, material: str, plan_ref: dict) -> str:
         return _fingerprint(self.task_id, self.request_id, plan_ref, _fingerprint(material))
 
-    def submit(self, data, material: str, plan_ref: dict) -> tuple[dict, bool]:
+    def submit(self, data, material: str, plan_ref: dict, worker) -> tuple[dict, bool]:
         """Claim a request before dispatch. The same request never starts a second worker."""
         from .accounts import DEPLOY_ASSETS
+        from .deployment_recovery import hold_worker
         from .engine.fs import FileLock
 
         if not valid_plan_ref(plan_ref):
@@ -236,7 +240,11 @@ class DeploymentRequest:
                 return previous, False
             document = _new_task(self.task_id, DEPLOY_ASSETS, "asset-plan", "local", self.account,
                                  self.request_id, self.account_created_at)
-            document.update(plan_ref=dict(plan_ref), material_path_sha256=material_hash, request_sha256=signature)
+            identity = worker.enter_context(hold_worker(data, self.task_id, create=True))
+            if not identity:
+                raise DeploymentConflict
+            document.update(plan_ref=dict(plan_ref), material_path_sha256=material_hash,
+                            request_sha256=signature, worker_file=identity)
             _atomic_write(_file(data, self.task_id), document)
             return document, True
 

@@ -7,7 +7,7 @@ writes state, reads a password or re-implements a CLI behavior.
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import ExitStack, asynccontextmanager, nullcontext
 import hashlib
 import json
 import logging
@@ -17,6 +17,7 @@ import re
 import stat
 import tempfile
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -172,10 +173,15 @@ def _studio_root(root_path: Path) -> Path:
 def _run_local_queue(accounts, stopping):
     """Only the serving root dispatches background work, outside HTTP request handlers."""
     from operon.analysis_queue import work_once
+    from operon.deployment_recovery import recover_deployments
 
     previous_error = None
+    next_probe = time.monotonic() + 5
     while not stopping.is_set():
         try:
+            if time.monotonic() >= next_probe:
+                next_probe = time.monotonic() + 5
+                recover_deployments(accounts.data_root)
             if (accounts.data_root / "analysis").is_dir() and work_once(accounts):
                 previous_error = None
                 continue
@@ -195,6 +201,9 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
 
     @asynccontextmanager
     async def lifespan(_app):
+        from operon.deployment_recovery import recover_deployments
+
+        await run_in_threadpool(recover_deployments, accounts.data_root)
         stopping = threading.Event()
         worker = threading.Thread(target=_run_local_queue, args=(accounts, stopping), name="operon-analysis")
         worker.start()
@@ -591,12 +600,20 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
             if submission is not None:
                 challenge["deployment_sha256"] = submission.signature(args["plan"], payload["plan_ref"])
             return challenge
+        return await run_in_threadpool(
+            _dispatch_task, submission, payload.get("plan_ref"), principal, spec, kind, args, ticket_value, stdin)
+
+    def _dispatch_task(submission, plan_ref, principal, spec, kind, args, ticket_value, stdin):
+        # A disconnect cannot split durable acceptance from starting the worker.
+        with ExitStack() as lease:
+            return _start_task(submission, plan_ref, principal, spec, kind, args, ticket_value, stdin, lease)
+
+    def _start_task(submission, plan_ref, principal, spec, kind, args, ticket_value, stdin, lease):
         task_data = data_dir(root_path)
         deployment = None
         if submission is not None:
             try:
-                task, created = await run_in_threadpool(
-                    submission.submit, task_data, args["plan"], payload["plan_ref"])
+                task, created = submission.submit(task_data, args["plan"], plan_ref, lease)
             except OSError:
                 raise ApiError("task_unavailable", "Could not confirm submission", status=503) from None
             if not created:
@@ -606,7 +623,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         else:
             task = command_tasks.create(
                 task_data,
-                command=command_id,
+                command=spec.id,
                 kind=kind,
                 target="local",
                 account=principal.username,
@@ -621,13 +638,22 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
             detail="已进入后台执行队列",
         )
         task = command_tasks.read(task_data, task["task_id"]) or task
+
+        def execute():
+            with worker_lease:
+                _run_task(task["task_id"], spec, args, principal.token, ticket_value or "", stdin, deployment)
+
         worker = threading.Thread(
-            target=_run_task,
-            args=(task["task_id"], spec, args, principal.token, ticket_value or "", stdin, deployment),
+            target=execute,
             name="operon-task-" + task["task_id"],
             daemon=True,
         )
-        worker.start()
+        worker_lease = lease.pop_all()
+        try:
+            worker.start()
+        except BaseException:
+            worker_lease.close()
+            raise
         return {"schema": TASKS_SCHEMA, "ok": True, "task": task}
 
     def _remote_progress_pending(record: dict[str, Any]) -> bool:
@@ -1219,15 +1245,12 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
             # never stays frozen on the execution-time projection.
             sealed_id = str(task.get("receipt_id") or "")
             if sealed_id:
-                sealed = receipt_views.get_document(ReceiptStore(data_dir(root_path)), sealed_id)
-                if not access.receipt(sealed):
-                    raise ApiError("receipt_unknown", "receipt not found", status=404)
+                sealed = receipt_views.get_document(ReceiptStore(data_dir(root_path)), sealed_id,
+                                                    visible=access.receipt)
                 return receipt_views.attach_task(sealed, task)
             return receipt_views.live_document(task)
         store = ReceiptStore(data_dir(root_path))
-        document = receipt_views.get_document(store, receipt_id)
-        if not access.receipt(document):
-            raise ApiError("receipt_unknown", "receipt not found", status=404)
+        document = receipt_views.get_document(store, receipt_id, visible=access.receipt)
         task = _task_for_receipt(receipt_id)
         if task is not None and not access.task(task):
             task = None
@@ -1253,9 +1276,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
                 return {"schema": "console/1", "text": text, "truncated": False, "bytes": len(text.encode("utf-8"))}
             receipt_id = sealed_id
         store = ReceiptStore(data_dir(root_path))
-        document = receipt_views.get_document(store, receipt_id)
-        if not access.receipt(document):
-            raise ApiError("receipt_unknown", "receipt not found", status=404)
+        document = receipt_views.get_document(store, receipt_id, visible=access.receipt)
         try:
             return receipt_views.console_document(store, document, root_path)
         except ApiError as error:
