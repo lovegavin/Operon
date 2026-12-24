@@ -506,17 +506,26 @@ def test_unapproved_freeze_keeps_only_referenced_assets_and_cannot_enter_either_
 @pytest.mark.parametrize("dependency", [
     "from . import helper", "from operators.helper import value", "import operators.helper",
 ])
-def test_entry_with_library_imports_cannot_freeze_incomplete_source(ws, dependency):
+@pytest.mark.parametrize("present", [False, True])
+def test_entry_with_library_imports_requires_complete_source(ws, dependency, present):
     folder, _ = make_package(ws.data.parent)
-    (folder / "operators/helper.py").write_text("value = 1\n", encoding="utf-8")
+    if present:
+        (folder / "operators/helper.py").write_bytes(b"value = 1\r\n")
     source = folder / "operators/count.py"
     source.write_bytes((dependency + "\n").encode() + source.read_bytes())
     install_library(ws.data, build_library_wheel(folder))
     saved = ws.save(json.dumps(_graph()))
-    with pytest.raises(analysis.AnalysisError) as failure:
-        ws.build(saved["revision"], json.dumps(RAW))
-    assert failure.value.code == "build_failed"
-    assert not ws.capsules.exists()
+    if present:
+        capsule = _review_only(ws, saved)
+        plan = json.loads((ws.capsules / capsule / "plan.json").read_bytes())
+        assert sorted(v.encode() for n, v in plan["files"].items() if n.endswith(".py")) == sorted(
+            [source.read_bytes(), b"value = 1\r\n"])
+        assert frozen.freeze(*frozen.verify(plan)) == plan
+    else:
+        with pytest.raises(analysis.AnalysisError) as failure:
+            ws.build(saved["revision"], json.dumps(RAW))
+        assert failure.value.code == "build_failed"
+        assert not ws.capsules.exists()
     other = _graph("2.3.2")
     other["nodes"][0]["operator"]["name"] = "prices.length"
     assert ws.build(ws.save(json.dumps(other))["revision"], json.dumps(RAW))["capsule_id"]

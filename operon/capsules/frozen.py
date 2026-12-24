@@ -8,8 +8,10 @@ import json
 
 from operon.graphs.bindings import normalize
 
+from .sources import SourceTree, check_imports, collect, entry_text
 
-_Operators = dict[tuple[str, str], tuple[dict, str]]
+
+_Operators = dict[tuple[str, str], tuple[dict, str | SourceTree]]
 
 
 def _json(value) -> str:
@@ -46,7 +48,7 @@ def _references(graph: dict) -> list[tuple[str, str]]:
     return sorted({(node["operator"]["name"], node["operator"]["version"]) for node in graph["nodes"]})
 
 
-def _check_source(source: str) -> None:
+def _check_source(source: str) -> ast.Module:
     if type(source) is not str:
         raise ValueError("expected operator source text")
     try:
@@ -64,6 +66,36 @@ def _check_source(source: str) -> None:
     if (positional - len(args.defaults) > 2 or (positional < 2 and not args.vararg)
             or any(default is None for default in args.kw_defaults)):
         raise ValueError("operator run must accept inputs and parameters")
+    return tree
+
+
+def _source_files(source: str | SourceTree, assets: list) -> dict[str, str]:
+    if not isinstance(source, SourceTree):
+        check_imports(_check_source(source), assets)
+        return {"operator.py": source}
+    if collect(source.entry, source.files, assets=assets) != source:
+        raise ValueError("unexpected operator source files")
+    text = entry_text(source)
+    _check_source(text)
+    modules = sorted(n for n in source.files if n != source.entry)
+    return {
+        "operator.py": text,
+        "source.json": _json({"entry": source.entry, "modules": modules}),
+        **{"modules/" + n: source.files[n] for n in modules},
+    }
+
+
+def _read_source(directory: str, files: dict[str, str]) -> str | SourceTree:
+    text = files[f"{directory}/operator.py"]
+    index = f"{directory}/source.json"
+    if index not in files:
+        return text
+    document = _object(files[index])
+    entry, modules = document["entry"], document["modules"]
+    if (type(entry) is not str or type(modules) is not list or entry in modules
+            or not all(type(n) is str for n in modules)):
+        raise ValueError("invalid operator source paths")
+    return SourceTree(entry, {entry: text, **{n: files[f"{directory}/modules/{n}"] for n in modules}})
 
 
 def _build(graph: dict, inputs: dict[str, str], operators: _Operators) -> tuple[dict, dict[str, str]]:
@@ -79,10 +111,10 @@ def _build(graph: dict, inputs: dict[str, str], operators: _Operators) -> tuple[
         files[_input_path(key)] = inputs[key]
     for key in _references(graph):
         metadata, source = operators[key]
-        _check_source(source)
         directory = _operator_dir(key)
         files[f"{directory}/operator.json"] = _json(metadata)
-        files[f"{directory}/operator.py"] = source
+        for name, text in _source_files(source, metadata["assets"]).items():
+            files[f"{directory}/{name}"] = text
     return graph, files
 
 
@@ -139,7 +171,7 @@ def verify(plan: dict, *, check_operators=None) -> tuple[dict, dict[str, str], _
         for key in _references(graph):
             directory = _operator_dir(key)
             operators[key] = (_object(files[f"{directory}/operator.json"]),
-                              files[f"{directory}/operator.py"])
+                              _read_source(directory, files))
     except (KeyError, TypeError) as error:
         raise ValueError("missing plan file or malformed graph reference") from error
     # A receiving root can reject unknown sources before parsing them as Python.

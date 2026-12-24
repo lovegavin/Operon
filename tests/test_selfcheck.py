@@ -37,7 +37,7 @@ def _snapshot(root):
 
 def _copy_application(root):
     for name in ("operon/capsules/interpreter.py", "operon/capsules/frozen.py",
-                 "operon/graphs/bindings.py", "pyproject.toml"):
+                 "operon/capsules/sources.py", "operon/graphs/bindings.py", "pyproject.toml"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(selfcheck.DEFAULT_ROOT / name, root / name)
 

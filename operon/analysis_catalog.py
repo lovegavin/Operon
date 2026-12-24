@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import ast
 import os
 from pathlib import Path
 import re
 import stat
-import sys
 
 from . import analysis_files as files
 from .analysis import AnalysisError
 from .bytecode import io_path
+from .capsules.sources import SourceTree, collect, entry_text
 from .libraries.manifest import (
     LIBRARY_MANIFEST_FILE, LibraryError, operator_declaration, parse_manifest,
     validate_library_name, validate_library_version, validate_manifest,
@@ -73,73 +72,9 @@ def _snapshot(data, name, release):
     operators = []
     for item in manifest["operators"]:
         module = item["entry"].rsplit(".", 1)[0].replace(".", "/")
-        # validate_manifest established that exactly one of these variants exists.
-        source = payload.get(module + ".py")
-        if source is None:
-            source = payload[module + "/__init__.py"]
-        operators.append((operator_declaration(item), source.decode("utf-8"), item["title"]))
-    modules = {path.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
-               for path in payload if path.endswith(".py")}
-    return operators, modules
-
-
-def _literal_imports(tree):
-    """Match explicit standard loader names and literal targets without running source."""
-    loaders = {"importlib": "import_module", "builtins": "__import__"}
-    functions = {"__import__": "__import__"}
-    modules = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name in loaders:
-                    modules[alias.asname or alias.name] = loaders[alias.name]
-        elif isinstance(node, ast.ImportFrom) and not node.level and node.module in loaders:
-            for alias in node.names:
-                if alias.name == loaders[node.module]:
-                    functions[alias.asname or alias.name] = alias.name
-    for call in ast.walk(tree):
-        if not isinstance(call, ast.Call):
-            continue
-        func = call.func
-        if isinstance(func, ast.Name) and func.id in functions:
-            loader = functions[func.id]
-        elif (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
-              and modules.get(func.value.id) == func.attr):
-            loader = func.attr
-        else:
-            continue
-        keywords = {keyword.arg: keyword.value for keyword in call.keywords}
-        target = call.args[0] if call.args else keywords.get("name")
-        if not isinstance(target, ast.Constant) or not isinstance(target.value, str):
-            continue
-        yield target.value
-        if loader == "__import__":
-            level = call.args[4] if len(call.args) > 4 else keywords.get("level")
-            if isinstance(level, ast.Constant) and isinstance(level.value, int) and level.value > 0:
-                yield "." + target.value
-            members = call.args[3] if len(call.args) > 3 else keywords.get("fromlist")
-            if isinstance(members, (ast.List, ast.Tuple)):
-                for item in members.elts:
-                    if isinstance(item, ast.Constant) and isinstance(item.value, str):
-                        yield target.value + "." + item.value
-
-
-def _needs_library(source, modules):
-    """A frozen operator has one source file and no containing Python package."""
-    tree = ast.parse(source)
-    # A sibling may be missing, including in a package without __init__.py.
-    # Use only namespaces present in this wheel, never the host's import paths.
-    local = {name.partition(".")[0] for name in modules} - sys.stdlib_module_names
-
-    def in_library(name):
-        return name.partition(".")[0] in local
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and (node.level or in_library(node.module)):
-            return True
-        if isinstance(node, ast.Import) and any(in_library(alias.name) for alias in node.names):
-            return True
-    return any(name.startswith(".") or in_library(name) for name in _literal_imports(tree))
+        entry = module + ".py" if module + ".py" in payload else module + "/__init__.py"
+        operators.append((operator_declaration(item), entry, item["title"]))
+    return operators, payload
 
 
 def _children(data, parts, validate):
@@ -165,25 +100,31 @@ def select(data: Path, standalone: dict, *, requested=None, building=False):
             continue
         for release in _children(data, ("libraries", name), validate_library_version):
             try:
-                snapshot, modules = _snapshot(data, name, release)
+                snapshot, payload = _snapshot(data, name, release)
             except (AnalysisError, LibraryError, KeyError, OSError, ValueError, RecursionError):
                 continue
-            for metadata, source, title in snapshot:
+            entries = {entry for _, entry, _ in snapshot}
+            for metadata, entry, title in snapshot:
                 key = metadata["name"], metadata["version"]
                 if key in ambiguous or (requested is not None and key not in requested):
                     continue
-                if building and _needs_library(source, modules):
+                try:
+                    source = collect(entry, payload, assets=metadata["assets"], other_entries=entries)
+                except ValueError:
+                    # Allow editing its graph, but never approve or publish an incomplete source.
                     incomplete.add(key)
+                    source = SourceTree(entry, {entry: payload[entry].decode("utf-8")})
                 if key in selected:
                     previous, code = selected[key]
-                    if source != code or canonical_json_bytes(metadata) != canonical_json_bytes(previous):
+                    different = entry_text(source) != entry_text(code) if key in incomplete else source != code
+                    if different or canonical_json_bytes(metadata) != canonical_json_bytes(previous):
                         ambiguous.add(key)
                         del selected[key]
                     continue
                 selected[key] = metadata, source
                 titles[key] = title
-    if incomplete and not ambiguous:
+    if building and incomplete and not ambiguous:
         key = min(incomplete)
         raise AnalysisError("build_failed",
-                            f"{key[0]} {key[1]} requires library modules outside its source file")
+                            f"{key[0]} {key[1]} has incomplete or ambiguous library source")
     return selected, titles, ambiguous

@@ -71,6 +71,7 @@ def test_manifest_describes_the_payload(built):
     assert set(document) == {"product", "version", "schema", "build", "data_schema", "built_at", "entry", "files"}
     assert "operon/capsules/interpreter.py" in names
     assert "operon/capsules/frozen.py" in names
+    assert "operon/capsules/sources.py" in names
     assert "operon/protocols.py" not in names
     assert not any(name.startswith("operon/slots/") or name.endswith(".opslot") for name in names)
     assert [entry["path"] for entry in document["files"]] == sorted(
@@ -119,6 +120,7 @@ def test_check_release_accepts_fresh_archive_and_rejects_tampering(built, tmp_pa
 
 @pytest.mark.parametrize("change", ["protocols", "protocol_version", "slot", "interpreter", "absent",
                                     "scripts/portable_tables.py", "scripts/tables_entry.py", "operon/table_wheel.py",
+                                    "operon/capsules/sources.py", "operon/analysis_catalog.py",
                                     "duplicate", "undeclared", "member", "build"])
 def test_check_and_install_refuse_an_invalid_application_before_writing(built, tmp_path, change):
     with _read_zip(built[0]["path"]) as source:

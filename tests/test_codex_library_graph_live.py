@@ -224,6 +224,12 @@ def test_codex_can_freeze_unapproved_declarations_but_cannot_run_or_queue(tmp_pa
     app = _application(tmp_path, record_property)
     folder = tmp_path / "sample"
     _source(folder, "https://example.invalid")
+    modules = folder / "operators"
+    entry = modules / "count.py"
+    entry.write_bytes(b"from . import helper\r\n" + entry.read_bytes())
+    helper = modules / "helper.py"
+    helper.write_bytes(b'raise AssertionError("unapproved module executed")\r\n')
+    (modules / "unused.py").write_bytes(b"# not imported\n")
     installed = _change(app, "install", "--file", build_library_wheel(folder))
     identity = {"name": NAME + ".count", "version": "1.2.0"}
     verbs = "discover save build preview run list submit jobs".split()
@@ -246,7 +252,13 @@ def test_codex_can_freeze_unapproved_declarations_but_cannot_run_or_queue(tmp_pa
             before = path.read_bytes()
             _change(app, "uninstall", NAME, VERSION)
             assert _payload(call("discover"))["operators"] == []
-            _, _, selected = frozen.verify(json.loads(before))
+            plan = json.loads(before)
+            _, _, selected = frozen.verify(plan)
+            source_digests = {k: v for k, v in plan["manifest"].items() if k.endswith(".py")}
+            expected = [entry.read_bytes(), helper.read_bytes(), b""]
+            assert sorted(source_digests.values()) == sorted(hashlib.sha256(b).hexdigest() for b in expected)
+            assert sorted(plan["files"][k].encode() for k in source_digests) == sorted(expected)
+            assert frozen.freeze(*frozen.verify(plan)) == plan
             assert list(selected) == [(identity["name"], identity["version"])]
             with pytest.raises(ValueError, match="unapproved operator"):
                 interpreter.check_trusted(selected)
@@ -262,5 +274,5 @@ def test_codex_can_freeze_unapproved_declarations_but_cannot_run_or_queue(tmp_pa
     record_property("codex_review_only", json.dumps({
         **built, "package_sha256": installed["package_sha256"], "unsupported": preview["unsupported_operators"],
         "plan_sha256": hashlib.sha256(before).hexdigest(), "run": "invalid_plan", "submit": "invalid_plan",
-        "jobs": [], "runs": [],
+        "jobs": [], "runs": [], "source_digests": source_digests,
     }))

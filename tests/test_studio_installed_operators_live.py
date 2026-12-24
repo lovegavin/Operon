@@ -5,6 +5,7 @@ import json
 import pytest
 
 from operon import analysis
+from operon.capsules import frozen
 from operon.libraries import build_library_wheel, install_library, uninstall_library
 from test_fixed_library_package import make_package
 from test_library_graph_binding import ws, _install
@@ -16,6 +17,12 @@ def releases(ws):
     for release, impl, title in [("2.0.0", "1.2.0", "按商品计数"), ("3.0.0", "1.3.0", "按地区计数")]:
         folder, manifest = make_package(ws.data.parent, version=release)
         manifest["operators"][0].update(version=impl, title=title)
+        if impl == "1.3.0":
+            files = folder / "operators"
+            (files / "count.py").write_bytes(
+                b'from .helper import count\r\ndef run(inputs, params):\r\n    return {"rows": count(inputs["csv"])}\r\n')
+            (files / "helper.py").write_bytes(b"def count(text): return len(text.splitlines())\n")
+            (files / "unused.py").write_bytes(b"# not required by this revision\n")
         (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
         install_library(ws.data, build_library_wheel(folder))
     return ws
@@ -186,6 +193,13 @@ def test_exact_implementation_can_be_saved_and_frozen_without_authorizing_execut
     assert current.list()["capsules"] == [{"capsule_id": result["capsule"], "revision": result["revision"],
                                          "run_supported": False, "runs": []}]
     assert plan.read_bytes() == before and not (plan.parent / "runs").exists()
+    document = json.loads(before)
+    _, _, catalog = frozen.verify(document)
+    source = catalog["prices.count", "1.3.0"][1]
+    assert set(source.files) == {"operators/count.py", "operators/helper.py"}
+    assert source.files["operators/helper.py"] == "def count(text): return len(text.splitlines())\n"
+    result["source_digests"] = {p: h for p, h in document["manifest"].items() if p.endswith(".py")}
+    assert len(result["source_digests"]) == 2
     record_property("authored", json.dumps(result))
 
 

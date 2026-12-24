@@ -161,6 +161,7 @@ def verify_archive(archive: Path, manifest: dict) -> None:
             raise InstallerError("package_invalid", "duplicate release member")
         declared[name] = item["sha256"]
     required = {manifest["entry"], "operon/capsules/interpreter.py", "operon/capsules/frozen.py",
+                "operon/capsules/sources.py", "operon/analysis_catalog.py",
                 "operon/backup_files.py", "scripts/install_server.py", "operon/analysis.py",
                 "operon/__init__.py", "operon/__build__.py", "operon/_version.txt", "operon/graphs/bindings.py",
                 "operon/table_wheel.py", "operon/table_data.py", "operon/analysis_files.py",

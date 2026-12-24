@@ -78,6 +78,7 @@ def test_wheel_resources_are_complete_and_separate(wheels):
     with zipfile.ZipFile(app) as bundle:
         assert not any(name.startswith(("library/", "operon_builtin_library/")) for name in bundle.namelist())
         assert "operon/capsules/interpreter.py" in bundle.namelist()
+        assert "operon/capsules/sources.py" in bundle.namelist()
         retired = {"operon/protocols.py", "operon/capsule/session_run.py", "operon/capsule/provenance.py",
                    "operon/capsule/runner.py", "operon/dispatch.py", "operon/tree_capability.py"}
         assert retired.isdisjoint(bundle.namelist())

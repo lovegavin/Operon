@@ -190,6 +190,7 @@ def _interpreter_check(root: Path) -> dict:
     required = {
         "capsules/interpreter.py": {"check_trusted", "execute", "verify_record"},
         "capsules/frozen.py": {"freeze", "verify"},
+        "capsules/sources.py": {"collect", "check_imports"},
         "graphs/bindings.py": {"validate_declaration", "normalize"},
     }
     path = root / "operon/capsules/interpreter.py"

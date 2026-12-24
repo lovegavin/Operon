@@ -5,8 +5,9 @@ import shutil
 
 import pytest
 
-from operon import analysis, analysis_catalog
+from operon import analysis
 from operon.capsules import frozen, interpreter
+from operon.capsules.sources import collect
 from operon.libraries import build_library_wheel, install_library, uninstall_library
 from test_fixed_library_package import make_package
 from test_library_graph_binding import RAW, TABLES, _graph, _install, _install_table_packages, ws
@@ -42,11 +43,14 @@ def test_dependency_check_covers_both_copies_of_a_shared_entry(ws, helper_releas
         _install_entry(ws, release, "from operators.helper import count", include=release == helper_release)
     saved = ws.save(json.dumps(_graph()))
     both = _attempt(ws, saved)
+    assert not ws.capsules.exists()
     uninstall_library(ws.data, "prices", "3.0.0" if helper_release == "2.0.0" else "2.0.0")
     single = _attempt(ws, saved)
     record_property("shared_entry", json.dumps({"helper_release": helper_release, "both": both, "single": single}))
-    assert both == single == {"error": "build_failed"}
-    assert not ws.capsules.exists()
+    assert both == {"error": "build_failed"}
+    assert single["approved"] is False and len(single["sources"]) == 2
+    assert any(n.endswith("/operators/helper.py") for n in single["sources"])
+    assert ws.preview(single["capsule"])["unsupported_operators"]
 
 
 @pytest.mark.parametrize("statement", [
@@ -128,7 +132,10 @@ def test_damaged_standalone_installation_does_not_shadow_a_distinct_version(ws, 
     'count = read_column("operators.helper")',
 ])
 def test_unrelated_names_do_not_match_a_local_dependency(statement):
-    assert not analysis_catalog._needs_library(statement, {"json", "operators.helper"})
+    code = statement + "\ndef run(inputs, params): return {}\n"
+    assert collect("operators/count.py", {
+        "operators/count.py": code, "json.py": "dummy = None", "operators/helper.py": "value = 1",
+    }, assets=[{"id": "independent", "mount": "independent.whl"}]) == code
 
 
 def test_conflict_precedes_incomplete_source_and_does_not_cross_versions(ws, record_property):
