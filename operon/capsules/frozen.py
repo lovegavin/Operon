@@ -101,8 +101,7 @@ def freeze(graph: dict, inputs: dict[str, str], operators: _Operators) -> dict:
     return {"capsule_id": _identity(manifest), "manifest": manifest, "files": files}
 
 
-def verify(plan: dict, *, check_operators=None) -> tuple[dict, dict[str, str], _Operators]:
-    """Verify integrity, not authorization; return fresh data without executing source."""
+def _verified_files(plan: dict) -> dict[str, str]:
     if type(plan) is not dict or plan.keys() != {"capsule_id", "manifest", "files"}:
         raise ValueError("invalid plan fields")
     files, manifest = plan["files"], plan["manifest"]
@@ -115,6 +114,23 @@ def verify(plan: dict, *, check_operators=None) -> tuple[dict, dict[str, str], _
     if type(plan["capsule_id"]) is not str or plan["capsule_id"] != _identity(manifest):
         raise ValueError("capsule identity mismatch")
 
+    return files
+
+
+def asset_declarations(plan: dict):
+    """Read only the declared references covered by the manifest in docs/protocol/capsule.md."""
+    files = _verified_files(plan)
+    graph = _object(files["graph.json"])
+    for key in _references(graph):
+        metadata = _object(files[f"{_operator_dir(key)}/operator.json"])
+        if not isinstance(metadata.get("assets"), list):
+            raise ValueError("expected asset declarations")
+        yield metadata["assets"]
+
+
+def verify(plan: dict, *, check_operators=None) -> tuple[dict, dict[str, str], _Operators]:
+    """Verify integrity, not authorization; return fresh data without executing source."""
+    files = _verified_files(plan)
     # Look up only derived paths. Rebuild to reject extras, aliases and non-normal graph order.
     try:
         graph = _object(files["graph.json"])

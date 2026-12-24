@@ -127,63 +127,113 @@ def _load_store(data: str | Path) -> dict[str, Any]:
     return document
 
 
-def _contains_digest(value: Any, sha256: str) -> bool:
-    if isinstance(value, str):
-        return value == sha256
-    if isinstance(value, list):
-        return any(_contains_digest(item, sha256) for item in value)
+def _referenced(value, digests):
     if isinstance(value, dict):
-        return any(_contains_digest(k, sha256) or _contains_digest(v, sha256) for k, v in value.items())
-    return False
+        digest = value.get("sha256")
+        if isinstance(digest, str) and digest in digests:
+            yield digest
+        value = value.values()
+    elif not isinstance(value, list):
+        return
+    for item in value:
+        yield from _referenced(item, digests)
+
+
+def _reference_index(data, digests):
+    """Count each referencing document once, independent of the number of file selectors."""
+    from .. import analysis_files as files
+    from ..capsules import frozen
+    from ..bytecode import io_path
+    from . import inspection, plan
+
+    data = Path(data)
+    references = {digest: set() for digest in digests}
+    if not references:
+        return {}, False
+
+    def remember(path, value):
+        for digest in _referenced(value, references):
+            references[digest].add(str(path))
+
+    records, incomplete = inspection.saved_records(data)
+    for path, document in records.values():
+        remember(path, document["entries"])
+
+    def children(parts):
+        try:
+            with files._pinned_directory(data, parts) as (folder, fd, _):
+                return sorted(os.listdir(io_path(folder) if os.name == "nt" else fd))
+        except FileNotFoundError:
+            return []
+
+    def read(path):
+        with files._pinned_directory(data, path.parent.relative_to(data).parts) as (_, fd, _):
+            return strict_loads(inspection._read(path, fd))
+
+    def legacy(parts):
+        nonlocal incomplete
+        for name in children(parts):
+            path = data.joinpath(*parts, name)
+            try:
+                info = files._lstat(path, None)
+                if not files._plain(info):
+                    raise ValueError
+                if stat.S_ISDIR(info.st_mode):
+                    legacy((*parts, name))
+                elif name.endswith(".json"):
+                    if parts == (plan.PLAN_DIR,) and (plan._PLAN_NAME.fullmatch(name)
+                                                     or plan._RESOLVED_PLAN_NAME.fullmatch(name)):
+                        continue  # Already read and checked in the saved inventory.
+                    remember(path, read(path))
+            except inspection._READ_ERRORS:
+                incomplete = True
+
+    for directory in ((plan.PLAN_DIR,), ("assets", plan.ASSET_PLAN_DIR), ("capsules",)):
+        try:
+            legacy(directory)
+        except inspection._READ_ERRORS:
+            incomplete = True
+    for root in ("analysis", "incoming"):
+        try:
+            for account in children((root,)):
+                for name in children((root, account, "capsules")):
+                    if not name.startswith("cap_"):
+                        continue
+                    path = data / root / account / "capsules" / name / "plan.json"
+                    try:
+                        document = read(path)
+                        if document["capsule_id"] != name:
+                            raise ValueError
+                        # Only frozen operator requirements count, never raw inputs or run outputs.
+                        for declaration in frozen.asset_declarations(document):
+                            remember(path, declaration)
+                    except inspection._READ_ERRORS:
+                        incomplete = True
+        except inspection._READ_ERRORS:
+            incomplete = True
+    return {digest: sorted(paths) for digest, paths in references.items()}, incomplete
+
+
+def _unknown_references():
+    return BlobStoreError("asset_references_incomplete", "Cannot confirm all references. Check saved plans and capsules.")
 
 
 def referencing_files(data: str | Path, sha256: str) -> list[str]:
-    """Return plan/capsule documents that still mention ``sha256``.
-
-    Plans and capsules are JSON documents and small relative to asset bytes.
-    Checking their parsed values (not a raw text search) avoids counting the
-    store bookkeeping itself.  Missing directories simply have no references.
-    """
-
-    base = Path(data)
-    roots = (base / "plans", base / "assets" / "asset-plans", base / "capsules")
-    found: list[str] = []
-    for directory in roots:
-        if not directory.is_dir():
-            continue
-        for path in sorted(directory.rglob("*.json")):
-            if not path.is_file():
-                continue
-            try:
-                document = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeError, ValueError):
-                continue
-            if _contains_digest(document, sha256):
-                found.append(str(path))
-    for root in ("analysis", "incoming"):
-        for path in sorted((base / root).glob("*/capsules/cap_*/plan.json")):
-            try:
-                if path.is_symlink() or not path.is_file():
-                    continue
-                files = json.loads(path.read_bytes())["files"]
-                # Only frozen declarations refer to assets. Raw inputs may contain arbitrary text.
-                if isinstance(files, dict) and any(
-                    _contains_digest(json.loads(text).get("assets"), sha256)
-                    for name, text in files.items()
-                    if name.startswith("operators/") and name.endswith("/operator.json")
-                ):
-                    found.append(str(path))
-            except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
-                continue
-    return found
+    references, incomplete = _reference_index(data, [sha256])
+    if incomplete:
+        raise _unknown_references()
+    return references[sha256]
 
 
-def _public_record(data: str | Path, row: Mapping[str, Any]) -> dict[str, Any]:
-    record = dict(row)
-    sha256 = record.get("sha256")
-    if isinstance(sha256, str):
-        record["ref_count"] = len(referencing_files(data, sha256))
-        record["blob_present"] = _blob_path(data, sha256).is_file()
+def _public_record(data, row, references, incomplete):
+    # Reference counts are a live observation, never trusted registration fields.
+    record = {key: value for key, value in row.items() if key not in ("ref_count", "references_incomplete")}
+    digest = record["sha256"]
+    if references is not None:
+        record["ref_count"] = None if incomplete else len(references[digest])
+        if incomplete:
+            record["references_incomplete"] = True
+    record["blob_present"] = _blob_path(data, digest).is_file()
     return record
 
 
@@ -203,9 +253,12 @@ def summary(data: str | Path) -> dict[str, Any]:
     }
 
 
-def list_assets(data: str | Path) -> list[dict[str, Any]]:
-    document = _load_store(data)
-    return [_public_record(data, row) for row in document["assets"]]
+def list_assets(data: str | Path, *, include_references=True) -> list[dict[str, Any]]:
+    rows = _load_store(data)["assets"]
+    references, incomplete = None, False
+    if include_references:
+        references, incomplete = _reference_index(data, (row["sha256"] for row in rows))
+    return [_public_record(data, row, references, incomplete) for row in rows]
 
 
 def check_selector(selector: Mapping[str, Any], size: int, media_type: str) -> None:
@@ -310,7 +363,7 @@ def _register(data: str | Path, items: list[_Incoming]) -> tuple[dict, set[str]]
                 if item.temporary is None:
                     _check_link(item.source, target)
                 records[sha] = {"sha256": sha, "size": item.size, "media_type": item.media_type,
-                                "added_at": _now(), "origin_note": str(item.source), "ref_count": 0}
+                                "added_at": _now(), "origin_note": str(item.source)}
                 additions.add(sha)
             if additions:
                 document["assets"] = [records[key] for key in sorted(records)]
@@ -372,7 +425,7 @@ def add_asset(data: str | Path, file: Any, media_type: Any = None) -> dict[str, 
         media = media_type.strip() if media_type else mimetypes.guess_type(source.name)[0]
         item = _Incoming(source, media or "application/octet-stream", digest.hexdigest(), size, Path(temporary))
         records, _ = _register(data, [item])
-        return _public_record(data, records[item.sha])
+        return _public_record(data, records[item.sha], *_reference_index(data, [item.sha]))
     finally:
         Path(temporary).unlink(missing_ok=True)
 
@@ -382,7 +435,8 @@ def remove_asset(data: str | Path, sha256: Any, force: Any = False) -> dict[str,
     if not isinstance(force, bool):
         raise BlobStoreError("invalid_plan", "plan.force must be a boolean")
     _check_paths(data)
-    with _exclusive(_root(data)):
+    # Plan writers take the outer lock. Hold it until the removal is published.
+    with _exclusive(data), _exclusive(_root(data)):
         return _remove_asset(data, digest, force)
 
 
@@ -391,7 +445,10 @@ def _remove_asset(data: str | Path, digest: str, force: bool) -> dict[str, Any]:
     matches = [row for row in document["assets"] if row.get("sha256") == digest]
     if not matches:
         raise BlobStoreError("asset_not_found", "asset is not in the store: " + digest)
-    references = referencing_files(data, digest)
+    index, incomplete = _reference_index(data, [digest])
+    references = index[digest]
+    if incomplete and not force:
+        raise _unknown_references()
     if references and not force:
         raise BlobStoreError(
             "asset_in_use",
@@ -412,4 +469,5 @@ def _remove_asset(data: str | Path, digest: str, force: bool) -> dict[str, Any]:
         "removed_blob": removed_blob,
         "forced": bool(force),
         "references_at_removal": references,
+        **({"references_incomplete": True} if incomplete else {}),
     }

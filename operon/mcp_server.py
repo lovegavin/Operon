@@ -738,6 +738,26 @@ def _run_cli(
     }
 
 
+def _asset_receipt(result):
+    result.pop("mailbox", None)
+    detail = (result.get("receipt") or {}).get("detail")
+    if not isinstance(detail, dict):
+        return
+    for field in ("console_path", "plan_path", "plans_root", "assets_root"):
+        detail.pop(field, None)
+    # Keep machine paths out of MCP even if an administrator may see them locally.
+    if isinstance(detail.get("asset"), dict):
+        detail["asset"].pop("origin_note", None)
+    for item in detail.get("store", []):
+        item.pop("origin_note", None)
+    if "materialized" in detail and isinstance(detail["materialized"], list):
+        fields = ("key", "kind", "id", "version", "platform", "size", "sha256", "tree_sha256", "mode")
+        detail["materialized"] = [{k: row[k] for k in fields if k in row} for row in detail["materialized"]]
+    if "references_at_removal" in detail:
+        paths = detail.pop("references_at_removal")
+        detail["ref_count"] = None if detail.get("references_incomplete") else len(paths)
+
+
 def dispatch_tool(
     root: str | Path,
     token: str | None,
@@ -870,7 +890,7 @@ def dispatch_tool(
             accounts.logout(session["token"])
         except Exception:
             pass
-    if command.id in ("receipt.wait", "analysis.verify-assets"):
+    if command.id in ("receipt.wait", "analysis.verify-assets", "asset.list", "asset.status"):
         try:
             current = accounts.verify_mcp_key(str(token or ""))
         except AccountsError:
@@ -878,14 +898,10 @@ def dispatch_tool(
         if (current.get("role") != role or current.get("created_at") != account.get("created_at")
                 or not _scope_allows(str(current.get("scope") or "*"), command.id)):
             message = ("Receipt access changed while waiting" if command.id == "receipt.wait"
-                       else "Asset access changed during verification")
+                       else "Asset access changed during the request")
             return _error("permission_denied", message)
-    if command.id in {"asset.resolve", "asset.list", "asset.status"} and isinstance(result, dict):
-        result.pop("mailbox", None)
-        detail = (result.get("receipt") or {}).get("detail")
-        if isinstance(detail, dict):
-            for field in ("console_path", "plan_path", "plans_root", "assets_root"):
-                detail.pop(field, None)
+    if command.id in {"asset.resolve", "asset.list", "asset.status", "asset.add", "asset.remove"} and isinstance(result, dict):
+        _asset_receipt(result)
     if scrub_ticket:
         result = _redact_ticket(result, scrub_ticket)
     details: dict[str, Any] = {

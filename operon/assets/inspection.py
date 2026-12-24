@@ -102,13 +102,17 @@ def _scan(data, identifier=None, *, group_publications=False):
     return candidates, bool(uncertain)
 
 
+def saved_records(data, *, group_publications=False):
+    try:
+        return _scan(data, group_publications=group_publications)
+    except _READ_ERRORS:
+        return {}, True
+
+
 def saved_inventory(data, *, group_publications=False):
     """Return intact, unambiguous plans and a flag without revealing damaged records."""
-    try:
-        records, incomplete = _scan(data, group_publications=group_publications)
-        items = sorted((doc for _, doc in records.values()), key=lambda doc: (doc["created_at"], doc["plan_id"]))
-    except _READ_ERRORS:
-        return [], True
+    records, incomplete = saved_records(data, group_publications=group_publications)
+    items = sorted((doc for _, doc in records.values()), key=lambda doc: (doc["created_at"], doc["plan_id"]))
     return items, incomplete
 
 

@@ -19,6 +19,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from .assets import AssetError, blob_store, local_files
+from .assets.plan import _exclusive as _asset_writer
 from .authorization import is_admin
 from .capsules import frozen, interpreter
 from .graphs.bindings import _identifier, normalize
@@ -565,7 +566,8 @@ class Workspace:
         capsule = plan['capsule_id']
         path = self.capsules / capsule / 'plan.json'
         _local_paths(self.base.parent, self.base, self.capsules, path.parent, path)
-        _publish(path, plan)
+        with _asset_writer(self.data):
+            _publish(path, plan)
         return {'revision': revision, 'capsule_id': capsule}
 
     def _plan(self, capsule):

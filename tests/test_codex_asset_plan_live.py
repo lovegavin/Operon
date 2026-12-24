@@ -384,7 +384,7 @@ def test_codex_selects_current_plan_bytes_without_provisioning(gateway, tmp_path
         assert changed["plan_id"] == original["plan_id"]
         assert _reference(original)["content_sha256"] != changed["content_sha256"]
         assert cli("analysis", "stage-file", "--path", local, "--sha256", DIGEST, "--csv-stdin",
-                   stdin=RAW.decode())["created"]
+                   stdin=RAW)["created"]
         task = _approved_task(admin, path)
         source = data / "workspaces/owner" / local
         assert source.samefile(data / changed["entries"][0]["placement"])
@@ -445,3 +445,68 @@ def test_codex_defers_ambiguous_or_incomplete_plan_selection(gateway, tmp_path, 
     finally:
         cli("mcp-token", "revoke", key_id)
         assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
+
+
+def _check_saved_references(config, directory, root, digest, count):
+    with _codex(config, directory, family="asset") as (tools, call):
+        assert set(tools) == {"asset__list", "asset__remove"}
+
+        def current():
+            listed = _detail(call("list"), root)
+            record, = listed["store"]
+            assert "origin_note" not in record and "references_incomplete" not in record
+            assert record["sha256"] == digest and record["ref_count"] == count and record["blob_present"]
+            return record
+
+        initial = current()
+        refused = _detail(call("remove", sha256=digest, force=False), root, error="asset_in_use")
+        assert refused["status"] == "failed" and current() == initial
+        return {"sha256": digest, "ref_count": count, "code": refused["code"], "preserved": True}
+
+
+@native_client
+@pytest.mark.parametrize("gateway", [("asset.resolve,asset.list,analysis.verify-assets", False)], indirect=True)
+def test_codex_refuses_removal_while_only_a_saved_selection_uses_the_file(gateway, tmp_path, record_property):
+    from test_codex_queue_live import _select
+    from test_stage_table_file import RAW, DIGEST
+
+    reader, admin, cli, reader_key = gateway
+    with _codex(reader, tmp_path / "保存全库", family="asset") as (tools, call):
+        assert "asset__remove" not in tools
+        names = "chart.bar,report.summary,table.group,table.m49_region"
+        selected = _detail(call("resolve", library="tables", operators=names, save=True), tmp_path)["plan"]
+        assert len(selected["operators"]) == 4 and len(selected["entries"]) == 1
+        ref, = _detail(call("list"), tmp_path)["verification_refs"]
+    data = tmp_path / "data"
+    path = plan_path(data, selected["plan_id"])
+    source = data / "workspaces/owner/m49-regions.csv"
+    installed = data / selected["entries"][0]["placement"]
+    stage = cli("analysis", "stage-file", "--path", source.name, "--sha256", DIGEST, "--csv-stdin",
+                stdin=RAW)
+    assert stage["created"]
+    task = _approved_task(admin, path)
+    assert task["result"]["bytes_installed"] == len(RAW) and source.samefile(installed)
+    assert not list((data / "analysis").glob("*/capsules/cap_*"))
+    before = (data / "assets/store.json").read_bytes(), path.read_bytes()
+    config, key = _select(cli, admin, "asset.list,asset.remove", account="owner")
+    try:
+        hold = _check_saved_references(config, tmp_path / "移除前复查", tmp_path, DIGEST, 1)
+        assert cli("asset", "list")["receipt"]["detail"]["store"][0]["ref_count"] == 1
+        assert (data / "assets/store.json").read_bytes() == before[0] and path.read_bytes() == before[1]
+        assert source.samefile(installed) and source.read_bytes() == RAW
+    finally:
+        cli("mcp-token", "revoke", key)
+        assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
+    try:
+        admin.post("/api/mcp-service", json={"key_id": reader_key}).raise_for_status()
+        with _codex(reader, tmp_path / "仍然可用", family="asset") as (_, call):
+            row, = _detail(call("list"), tmp_path)["store"]
+            assert "ref_count" not in row and row["blob_present"] and row["sha256"] == DIGEST
+        with _codex(reader, tmp_path / "原号核对") as (_, call):
+            result = _payload(call("verify_assets", **ref))
+            assert result["verified_count"] == 1 and result["entries"][0]["sha256"] == DIGEST
+        record_property("held_by_plan", json.dumps({**hold, "id": ref["plan_id"],
+                                                    "verified": result["verified_count"]}))
+    finally:
+        cli("mcp-token", "revoke", reader_key)
+        assert admin.post("/mcp", headers=reader["headers"], json={}).status_code == 401

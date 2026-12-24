@@ -13,7 +13,7 @@ import time
 import httpx
 import pytest
 
-from test_codex_asset_plan_live import _approved_task, _detail, _supplier_deployments
+from test_codex_asset_plan_live import _approved_task, _check_saved_references, _detail, _supplier_deployments
 from test_codex_mcp_live import _codex, _payload, native_client
 
 
@@ -592,6 +592,26 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
                 assert checked["verified_count"] == 1 and checked["entries"][0]["bytes"] == 68
                 assert checked["entries"][0]["sha256"] == entry["sha256"]
                 admin.post("/api/auth/logout", json={}).raise_for_status()
+            from test_codex_queue_live import _select
+
+            review, access = _select(cli, web, "asset.list,asset.remove", account="supplier")
+            try:
+                held = _check_saved_references(review, tmp_path / "保留引用", root, entry["sha256"], 2)
+                assert peer.shell(f"test {source} -ef {target}; sha256sum {target}",
+                                  label="preserved referenced file").stdout == observed.stdout
+                record_property("held_by_plan_and_capsule", json.dumps(held))
+            finally:
+                cli("mcp-token", "revoke", access)
+                assert web.post("/mcp", headers=review["headers"], json={}).status_code == 401
+            selection = web.post("/api/mcp-service", json={"key_id": issued["key_id"]})
+            assert selection.raise_for_status().json()["capability"]["effective_key_id"] == issued["key_id"]
+            with _codex(config, tmp_path / "原用户查看", family="asset") as (tools, invoke):
+                assert "asset__remove" not in tools
+                reports = _detail(invoke("list"), root)
+                assert not reports.get("plans_incomplete") and reports["verification_refs"] == [keys]
+                stored, = reports["store"]
+                assert stored["sha256"] == entry["sha256"] and stored["blob_present"]
+                assert "ref_count" not in stored and "origin_note" not in stored
             peer.shell("Operon/tables remove", label="remove independent library")
             with _codex(config, tmp_path / "供给后复核") as (_, call):
                 assert not _payload(call("discover"))["operators"]
@@ -616,8 +636,6 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
                     file.write_bytes(item["content"].encode())
                     assert file.stat().st_size == item["bytes"]
                     assert hashlib.sha256(file.read_bytes()).hexdigest() == item["sha256"]
-            from test_codex_queue_live import _select
-
             scoped, key = _select(cli, web, "analysis.submit,analysis.jobs,analysis.export", account="analyst")
             try:
                 cli("logout")

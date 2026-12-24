@@ -95,8 +95,10 @@ def gateway(tmp_path, request):
 
                 def cli(*args, stdin=""):
                     command = [*base, "--json", *args]
-                    proc = subprocess.run(command, cwd=cwd, env=env, input=stdin,
-                                          encoding="utf-8", capture_output=True, timeout=15)
+                    # Text mode would rewrite LF on Windows before the CLI checks the file digest.
+                    raw = stdin.encode("utf-8") if isinstance(stdin, str) else stdin
+                    proc = subprocess.run(command, cwd=cwd, env=env, input=raw,
+                                          capture_output=True, timeout=15)
                     assert proc.returncode == 0, proc.stderr
                     return json.loads(proc.stdout)
 

@@ -527,7 +527,7 @@ def _asset_list(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         documents, incomplete = _visible_plans(ctx)
         plans = [doc["plan_id"] + ".json" for doc in documents]
         refs = [reference(doc) for doc in documents if not doc["plan_id"].startswith("asp1_")]
-        stored = blob_store.list_assets(data)
+        stored = blob_store.list_assets(data, include_references=_ctx_admin(ctx))
         materialized = _materialized_asset_rows(data)
         if not _ctx_admin(ctx):
             for row in stored:

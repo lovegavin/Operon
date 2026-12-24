@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import uuid
 
 from .accounts import AccountsError
+from .assets.plan import _exclusive as _asset_writer
 from .analysis import (AnalysisError, Workspace, _CAPSULE, _RUN, _clear_cache, _create, _digest, _encode,
                        _id, _publish, _read, _worker_lease)
 
@@ -231,7 +232,8 @@ class Inbox:
         with self._allocation() as limits:
             if not (job / 'request.json').exists():
                 self._reserve(limits, plan=plan, steps=len(graph['nodes']))
-                _publish(directory / 'plan.json', plan)
+                with _asset_writer(self.accounts.data_root):
+                    _publish(directory / 'plan.json', plan)
                 # Publish the queue entry last. Only an admitted plan can become runnable.
                 self._check_access()
                 _create(job / 'request.json', _stored(request))
