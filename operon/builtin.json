@@ -2483,7 +2483,7 @@
     {
       "name": "remote.add",
       "kind": "invoke",
-      "description": "Save a shared compute location. For HTTPS, register the service address, then verify it with remote.connect before signing in. SSH checks the host and root without granting compute access. A VPN alone provides no RPC transport. Loopback is for tests.",
+      "description": "Save a shared compute location. HTTPS is the default. Save the service address, then verify it with remote.connect before signing in. SSH checks the host and root without granting compute access.",
       "args": [
         {
           "name": "name",
@@ -2496,14 +2496,12 @@
           "name": "channel",
           "flag": "--channel",
           "type": "string",
-          "required": true,
+          "required": false,
           "enum": [
-            "ssh",
-            "loopback",
             "https",
-            "vpn"
+            "ssh"
           ],
-          "description": "Transport channel."
+          "description": "Transport (default: https). Provide target for HTTPS or ssh_host for SSH."
         },
         {
           "name": "ssh_host",
@@ -2545,14 +2543,7 @@
           "flag": "--remote-root",
           "type": "string",
           "required": false,
-          "description": "Root directory on the remote host."
-        },
-        {
-          "name": "exec",
-          "flag": "--exec",
-          "type": "string",
-          "required": false,
-          "description": "Local command used by the loopback channel."
+          "description": "Root directory on the SSH host."
         }
       ],
       "roles": [
@@ -2566,7 +2557,7 @@
     {
       "name": "remote.check",
       "kind": "query",
-      "description": "Contact a saved HTTPS, SSH or loopback target to verify its identity, your current sign-in and your compute grant. No plan or inputs sent. A grant does not enable analysis submission. Unknown quota and cost are not zero. Never switch to a local run without permission.",
+      "description": "Contact a saved HTTPS or SSH target to verify its identity, your current sign-in and your compute grant. No plan or inputs sent. A grant does not enable analysis submission. Unknown quota and cost are not zero. Never switch to a local run without permission.",
       "args": [
         {
           "name": "name",
@@ -2588,7 +2579,7 @@
     {
       "name": "remote.connect",
       "kind": "invoke",
-      "description": "Verify the identity of a saved HTTPS, SSH or loopback peer before sign-in.",
+      "description": "Verify the identity of a saved HTTPS or SSH peer before sign-in.",
       "args": [
         {
           "name": "name",

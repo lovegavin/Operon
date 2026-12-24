@@ -319,11 +319,11 @@ def test_user_is_denied_remote_commands(tmp_path):
     root, passwords = make_root(tmp_path, users=("bob",))
     assert login(root, "bob", passwords["bob"]).code == 0
 
-    remotes = root / "data" / "remotes"
+    remotes = root / "data" / "root" / "remotes"
     before = sorted(str(path) for path in remotes.rglob("*")) if remotes.exists() else []
 
     for argv in (
-        ["remote", "add", "--name", "r1", "--channel", "loopback"],
+        ["remote", "add", "--name", "r1", "--target", "https://127.0.0.1:8443"],
         ["remote", "remove", "r1"],
     ):
         result = invoke(root, argv)

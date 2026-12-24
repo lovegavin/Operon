@@ -10,6 +10,8 @@ import sys
 
 import pytest
 
+from operon.root_remote import RemoteAdapter
+
 
 REPO = Path(__file__).resolve().parents[1]
 CLI = [sys.executable, "-m", "operon.root_cli", "--root"]
@@ -115,9 +117,8 @@ def pair(tmp_path):
     (other,) = _targets(peer)
     assert local["root_id"] != other["root_id"]
     command = shlex.join([*CLI, str(peer), "__remote-exec"])
-    added = _cli(
-        client, "remote", "add", "--name", "lab", "--channel", "loopback",
-        "--exec", command, "--account", "supervisor",
+    added = RemoteAdapter(client, client / "data", actor="owner").add(
+        "lab", "loopback", exec=command, account="supervisor", created_by="owner",
     )
     connected = _cli(client, "remote", "connect", "lab")
     assert added["root_id"] == connected["root_id"] == other["root_id"]

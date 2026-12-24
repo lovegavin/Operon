@@ -121,7 +121,7 @@ FALLBACK_MODULES = (
     {
         "module": "remote",
         "version": "1.0",
-        "description": "Remote root profiles and their SSH/loopback transport",
+        "description": "Remote root profiles over HTTPS or SSH",
         "help": "Built-in commands: remote add|check|connect|list|login|logout|remove|show|use.",
     },
 )
@@ -586,8 +586,8 @@ COMMAND_TREE = """Operon root commands:
   operator list [--library NAME [--library-version VERSION]] [--implementation-version VERSION]
   operator show (<library>.<operator> | --library NAME --operator NAME)
                 [--library-version VERSION] [--implementation-version VERSION]
-  remote add --name NAME --channel https --target HTTPS_ORIGIN  (save compute service address only)
-  remote add --name NAME --channel ssh|loopback|vpn ...
+  remote add --name NAME [--channel https] --target HTTPS_ORIGIN  (save compute service address only)
+  remote add --name NAME --channel ssh --ssh-host HOST [--ssh-user USER] [--identity FILE] [--remote-root DIR] [--account USER]
   remote list
   remote show [NAME]
   remote remove NAME
@@ -1134,25 +1134,19 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     remote_add = remote_sub.add_parser("add", help="add a remote profile")
     remote_add.add_argument("--name", required=True)
     remote_add.add_argument(
-        "--channel", required=True, choices=("ssh", "loopback", "https", "vpn")
+        "--channel", choices=("https", "ssh"), default="https",
+        help="Transport (default: https). Use --target for HTTPS or --ssh-host for SSH.",
     )
     remote_add.add_argument("--ssh-host", dest="ssh_host", default=None)
     remote_add.add_argument("--ssh-user", dest="ssh_user", default=None)
     remote_add.add_argument("--identity", default=None)
     remote_add.add_argument("--target", help="HTTPS compute service origin, e.g. https://lab.example:8443 (save address only)")
-    remote_add.add_argument("--account", default=None)
+    remote_add.add_argument("--account", default=None, help="default RPC account for SSH")
     remote_add.add_argument(
         "--remote-root",
         dest="remote_root",
         default=None,
         help="root directory on the remote host (default: the remote ~/.operon)",
-    )
-    remote_add.add_argument(
-        "--exec",
-        dest="exec_command",
-        default=None,
-        help="test-only local command that runs 'operon __remote-exec' "
-        "(loopback channel)",
     )
     remote_login = remote_sub.add_parser("login", help="sign in to a verified compute root using HTTPS or SSH")
     remote_login.add_argument("name")
@@ -3318,7 +3312,7 @@ class RootApp:
         return public_profile(profile, can_connect=is_admin(self.load_session() or {}))
 
     def cmd_remote_add(self, args):
-        account = args.account or (self.session_username() if args.channel != "https" else "")
+        account = args.account or (self.session_username() if args.channel == "ssh" else "")
         try:
             profile = self.remote_adapter.add(
                 args.name,
@@ -3328,7 +3322,6 @@ class RootApp:
                 identity=args.identity,
                 target=args.target,
                 account=account,
-                exec=args.exec_command,
                 remote_root=args.remote_root,
                 created_by=self.session_username() or "cli",
             )

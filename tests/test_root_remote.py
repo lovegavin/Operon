@@ -214,12 +214,22 @@ def test_https_registration_is_offline_and_vpn_has_no_rpc_transport(tmp_path, mo
     listed = invoke(client, ["--json", "remote", "list"])
     assert listed.code == 0, listed.err
     assert [item["name"] for item in listed.json()["profiles"]] == ["h", "v"]
+    legacy = invoke(client, ["--json", "remote", "show", "v"]).json()
+    assert legacy["state"] == "unsupported" and legacy["next_action"] is None
+    assert not legacy["transport_supported"] and not legacy["selectable"] and not legacy["logged_in"]
+    assert invoke(client, ["remote", "remove", "v"]).code == 0
+    assert [item["name"] for item in adapter.list()] == ["h"]
 
 
 def test_remote_cli_add_show_list_remove(tmp_path, monkeypatch):
     client, server, _server_password = make_pair(tmp_path)
-    command = loopback_exec(server)
 
+    def probe(self, profile):
+        assert profile["channel"] == "ssh" and profile["ssh_host"] == "127.0.0.1"
+        assert profile["account"] == "admin" and not profile.get("exec")
+        return {"root_id": adapter_for(server).local_root_id(), "version": "1"}
+
+    monkeypatch.setattr(RemoteAdapter, "probe", probe)
     added = invoke(
         client,
         [
@@ -229,11 +239,9 @@ def test_remote_cli_add_show_list_remove(tmp_path, monkeypatch):
             "--name",
             "b",
             "--channel",
-            "loopback",
-            "--exec",
-            command,
-            "--account",
-            "admin",
+            "ssh",
+            "--ssh-host",
+            "127.0.0.1",
         ],
     )
     assert added.code == 0, added.err
@@ -247,7 +255,7 @@ def test_remote_cli_add_show_list_remove(tmp_path, monkeypatch):
     shown = invoke(client, ["--json", "remote", "show", "b"])
     assert shown.code == 0, shown.err
     view = shown.json()
-    assert view["channel"] == "loopback"
+    assert view["channel"] == "ssh"
     assert not ({"inventory", "slots", "libraries", "assets", "asset_plans", "capsules", "graphs"} & view.keys())
 
     listed = invoke(client, ["--json", "remote", "list"])
@@ -269,12 +277,9 @@ def test_remote_add_validation_and_duplicates(tmp_path):
     assert no_host.code == 2
     assert "invalid_host" in no_host.err
 
-    no_exec = invoke(
-        client,
-        ["remote", "add", "--name", "l", "--channel", "loopback", "--account", "admin"],
-    )
-    assert no_exec.code == 2
-    assert "invalid_exec" in no_exec.err
+    no_target = invoke(client, ["remote", "add", "--name", "l"])
+    assert no_target.code == 2
+    assert "invalid_target" in no_target.err
 
     bad_name = invoke(
         client,
@@ -303,12 +308,8 @@ def test_remote_add_validation_and_duplicates(tmp_path):
             "add",
             "--name",
             "loop",
-            "--channel",
-            "loopback",
-            "--exec",
-            loopback_exec(client),
-            "--account",
-            "admin",
+            "--target",
+            "https://127.0.0.1:8443",
         ],
     )
     assert duplicate.code == 4
@@ -666,7 +667,7 @@ def test_agent_can_sign_in_and_use_remote_without_admin_privileges(tmp_path):
     remotes_dir = profile_path.parent
     before_names = sorted(p.name for p in remotes_dir.glob("*.json"))
     for argv in (
-        ["remote", "add", "--name", "evil", "--channel", "loopback"],
+        ["remote", "add", "--name", "evil", "--target", "https://127.0.0.1:8443"],
         ["remote", "connect", "b"],
         ["remote", "remove", "b"],
     ):

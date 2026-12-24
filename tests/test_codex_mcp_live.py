@@ -435,6 +435,7 @@ def test_codex_signout_matches_the_selected_account_and_keeps_other_sessions(
         gateway, tmp_path, record_property):
     import shlex
     from operon.accounts import Accounts
+    from operon.root_remote import RemoteAdapter
 
     config, web, cli, key_id = gateway
     peer = tmp_path / "独立 工作根"
@@ -442,7 +443,9 @@ def test_codex_signout_matches_the_selected_account_and_keeps_other_sessions(
     remote.create("manager", "owner")
     remote.create("worker", "agent", password="Worker-Test-12345")
     entry = shlex.join([sys.executable, "-B", "-m", "operon.entry", "--root", str(peer), "__remote-exec"])
-    pin = cli("remote", "add", "--name", "lab", "--channel", "loopback", "--exec", entry)["root_id"]
+    pin = RemoteAdapter(tmp_path, tmp_path / "data", actor="owner").add(
+        "lab", "loopback", exec=entry, created_by="owner",
+    )["root_id"]
 
     def request(verb, **args):
         result = web.post("/api/execute", json={"command": "remote." + verb, "args": {"name": "lab", **args}})

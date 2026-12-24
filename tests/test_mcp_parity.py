@@ -265,6 +265,58 @@ def test_remote_tools_take_a_profile_id(surfaces):
         assert all(schema['properties'][field]['type'] == 'string' for field in fields)
 
 
+def test_remote_add_catalog_defaults_to_https_and_retains_ssh(surfaces):
+    for role, (http, mcp) in surfaces.items():
+        if role == 'agent':
+            assert 'remote.add' not in http and 'remote__add' not in mcp
+            continue
+        row, schema = http['remote.add'], mcp['remote__add'].inputSchema
+        assert set(row['roles']) == {'owner', 'admin'} and row['requires_receipt']
+        args = {arg['name']: arg for arg in row['args']}
+        assert schema['required'] == ['name'] and not args['channel']['required']
+        assert args['channel']['enum'] == schema['properties']['channel']['enum'] == ['https', 'ssh']
+        assert 'default: https' in schema['properties']['channel']['description'].lower()
+        assert 'exec' not in args and 'exec' not in schema['properties']
+        for name in ('remote.add', 'remote.check', 'remote.connect'):
+            assert not any(word in http[name]['summary'].lower() for word in ('loopback', 'vpn', '--exec'))
+
+
+def test_remote_add_rejects_private_transports_and_exec_before_invocation(tmp_path, monkeypatch, record_property):
+    accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
+    accounts.create('owner', 'owner')
+    key = accounts.issue_mcp_key('owner', scope='remote.add')['key']
+    token = accounts.issue_local_session('owner', source='local', channel='cli')['token']
+    origin = 'https://127.0.0.1:8443'
+    bad = [{'channel': 'vpn'}, {'channel': 'loopback'}, {'exec': 'unused', 'target': origin},
+           {'channel': 'loopback', 'exec': 'unused'},
+           {'channel': 'ssh', 'ssh_host': '127.0.0.1', 'exec': 'unused'}]
+    monkeypatch.setattr(root_cli.RemoteAdapter, 'probe', lambda *a, **kw: pytest.fail('unexpected probe'))
+
+    async def exercise():
+        async with create_connected_server_and_client_session(mcp_server.build_server(tmp_path, key)) as session:
+            for args in bad:
+                assert (await session.call_tool('remote__add', dict(args, name='rejected'))).isError
+            reply = await session.call_tool('remote__add', {'name': 'mcp', 'target': origin})
+            assert not reply.isError
+            return json.loads(reply.content[0].text)
+
+    mcp = asyncio.run(exercise())
+    with TestClient(create_app(tmp_path), headers={'Authorization': 'Bearer ' + token}) as client:
+        for args in bad:
+            reply = client.post('/api/execute', json={'command': 'remote.add', 'args': dict(args, name='rejected')})
+            assert reply.status_code == 400 and reply.json()['error']['code'] == 'invalid_argument'
+        response = client.post('/api/execute', json={'command': 'remote.add', 'args': {'name': 'web', 'target': origin}})
+        web = response.raise_for_status().json()['result']
+    for profile in (mcp, web):
+        assert profile['channel'] == 'https' and profile['service_address'] == origin + '/'
+        assert profile['state'] == 'unverified' and not profile['logged_in'] and not profile['account']
+        assert not profile['selectable'] and 'exec' not in profile
+    files = (tmp_path / 'data' / 'root' / 'remotes').glob('*.json')
+    assert {file.stem for file in files} == {'web', 'mcp'}
+    record_property('default_channels', json.dumps({'http': web['channel'], 'mcp': mcp['channel']}))
+    record_property('invalid_cases_per_surface', len(bad))
+
+
 def test_allowlisted_methods_bring_a_reason():
     assert all(len(reason.strip()) >= 20 for reason in ALLOWLIST.values())
     assert len(set(ALLOWLIST.values())) == len(ALLOWLIST)

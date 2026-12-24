@@ -227,7 +227,7 @@ def test_https_address_registration_does_not_contact_the_service(gateway):
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         origin = f"https://127.0.0.1:{listener.getsockname()[1]}"
-        added = execute("remote.add", name="lab", channel="https", target=origin)
+        added = execute("remote.add", name="lab", target=origin)
         assert added["service_address"] == origin + "/" and "workspace_url" not in added
         assert added["state"] == "unverified" and added["next_action"] == "remote.connect"
         assert added["selectable"] is added["logged_in"] is added["analysis_submission"] is False

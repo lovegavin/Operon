@@ -245,8 +245,6 @@ def test_remote_add_list_show_remove_and_connect(tmp_path, monkeypatch):
             "add",
             "--name",
             "prod",
-            "--channel",
-            "https",
             "--target",
             "https://Lab.Example:8443",
         ],
@@ -320,12 +318,13 @@ def test_remote_add_validates_channel_fields(tmp_path):
     assert ssh_without_host.code == 2
     assert "invalid_host" in ssh_without_host.err
 
-    loopback_without_exec = invoke(
-        root,
-        ["remote", "add", "--name", "b", "--channel", "loopback", "--account", "admin"],
-    )
-    assert loopback_without_exec.code == 2
-    assert "invalid_exec" in loopback_without_exec.err
+    help_text = invoke(root, ["remote", "add", "--help"]).out
+    assert "{https,ssh}" in help_text and "default: https" in help_text
+    assert not any(word in help_text.lower() for word in ("loopback", "vpn", "--exec"))
+    for options in (["--channel", "loopback"], ["--channel", "vpn"], ["--exec", "unused"]):
+        refused = invoke(root, ["remote", "add", "--name", "b", "--target", "https://127.0.0.1", *options])
+        assert refused.code == 2 and refused.err
+    assert not (root / "data" / "root" / "remotes" / "b.json").exists()
 
     bad_name = invoke(
         root,
