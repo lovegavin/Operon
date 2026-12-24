@@ -650,7 +650,7 @@ def test_studio_confirm_limits_then_view_real_reservations(live_studio, tmp_path
     result = observations.get(timeout=45)
     assert 'usage' in result, result
     assert all(value in result['usage'] for value in
-               ('1 / 7', '0 / 2', '3 / 13', 'Queued runs: 1', 'Cost unknown', 'Network submissions are disabled')), result
+               ('1 / 7', '0 / 2', '3 / 13', 'Queued runs: 1', 'Check availability and cost', 'Compute locations')), result
     assert worker.status(request)['state'] == 'queued'
     assert worker.cancel(request)['state'] == 'cancelled'
 
@@ -891,7 +891,7 @@ async function exercise() {
     await wait('owner management', () => !doc.querySelector('#page-remotes').hidden && !remote('management').hidden);
     check(!remote('channel').checked && remote('ssh').hidden && remote('url').getClientRects().length &&
           remote('management').innerText.includes('高级') && remote('management').innerText.includes('HTTPS 主机名') &&
-          doc.querySelector('#page-remotes').innerText.includes('暂不支持远程递交胶囊'), 'service address first');
+          doc.querySelector('#page-remotes').innerText.includes('请在 CSV 分组分析页核对目的地'), 'service address first');
     remote('name').value = 'lab';
     remote('url').value = origin;
     remote('add').click();
@@ -1085,7 +1085,7 @@ async function exercise() {
     el('profile-usage').click();
     const output = el('profile-usage-result');
     await wait('usage', () => !output.hidden);
-    check(output.textContent.includes('3 / 13') && output.textContent.includes('费用未知'), 'reserved steps: ' + output.textContent);
+    check(output.textContent.includes('3 / 13') && output.textContent.includes('核对接收状态和费用'), 'reserved steps: ' + output.textContent);
     el('lang').value = 'en'; el('lang').dispatchEvent(new Event('change', {bubbles:true}));
     const usage = output.textContent;
     await logout();

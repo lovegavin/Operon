@@ -79,7 +79,7 @@ class Peer:
         return json.loads(result.stdout)
 
     @contextmanager
-    def gateway(self, *, ca=None):
+    def gateway(self, *, ca=None, accept_free_capsules=False):
         import ssl
 
         with socket.socket() as sock:
@@ -89,6 +89,9 @@ class Peer:
         url = f"{'https' if ca else 'http'}://127.0.0.1:{port}"
         tls = (" --tls-cert Operon/workspace/data/tls/server.pem --tls-key Operon/workspace/data/tls/server.key"
                f" --public-url {url}") if ca else ""
+        if accept_free_capsules:
+            assert ca
+            tls += " --accept-free-capsules"
         command = (self.prefix + f"Operon/operon host serve --host 127.0.0.1 --port {port}{tls} </dev/null & "
                    "pid=$!; trap 'kill $pid 2>/dev/null || true; wait $pid || true' EXIT; "
                    "read -r -t 420 stop || true")
@@ -1230,9 +1233,8 @@ def test_studio_ssh_installed_workspace(tmp_path, record_property, request):
         "remote_signed_out": True, "local_draft_unchanged": True}))
 
 
-@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERON_TEST_INITIATOR_ARCHIVE")),
-                    reason="Dedicated peer and portable archives required")
-def test_https_compute_access_from_installed_root(tmp_path, record_property, request):
+@contextmanager
+def _installed_https(tmp_path, record_property, request, *, receive=False):
     from test_codex_sync_recovery_live import _tables
 
     source = Initiator(tmp_path, record_property)
@@ -1244,8 +1246,10 @@ def test_https_compute_access_from_installed_root(tmp_path, record_property, req
     ca.write_text(peer.shell("cat Operon/workspace/data/tls/ca.pem").stdout, encoding="ascii")
     expected, = [row for row in peer.cli("root", "targets")["targets"] if row["local"]]
     local = source.call
-    with peer.gateway(ca=ca) as (web, _):
+    with peer.gateway(ca=ca, accept_free_capsules=receive) as (web, _), ExitStack() as cleanup:
+        cleanup.callback(peer.cli, "logout")
         source.login("owner", source.owner)
+        cleanup.callback(local, "logout")
         origin = str(web.base_url).rstrip("/")
         profile = local("remote", "add", "--name", "lab", "--channel", "https", "--target", origin)
         assert not profile["identity_verified"] and profile["service_address"] == origin + "/"
@@ -1262,14 +1266,35 @@ def test_https_compute_access_from_installed_root(tmp_path, record_property, req
                        "--expected-service-address", profile["service_address"], "--password-stdin",
                        stdin=password + "\n")
         assert signed["account"] == "worker" and signed["compute_granted"] is signed["analysis_submission"] is False
-        example = local("analysis", "discover")["example"]["graph"]
-        rev = local("analysis", "save", "--graph-stdin", stdin=json.dumps(example))["revision"]
-        cap = local("analysis", "build", "--revision", rev, "--csv-stdin",
-                    stdin="group,value\nlocal-only,5\n")["capsule_id"]
-        plan, = (source.root / "data/analysis").glob(f"*/capsules/{cap}/plan.json")
+        identity = ("--expected-root-id", pin, "--expected-account", "worker")
+
+        def sign_out():
+            ended = local("remote", "logout", "lab", *identity, "--expected-expires-at", signed["expires_at"])
+            assert ended["remote_revoked"] and ended["local_removed"]
+            assert not local("remote", "show", "lab")["accounts"]
+
+        cleanup.callback(sign_out)
+        yield source, peer, ticket, pin, identity
+    assert web.is_closed and not (source.root / "data/root/session.json").exists()
+    _check_peer_signouts(peer, source.root, 1, record_property)
+
+
+def _freeze_example(source, csv):
+    example = source.call("analysis", "discover")["example"]["graph"]
+    rev = source.call("analysis", "save", "--graph-stdin", stdin=json.dumps(example))["revision"]
+    cap = source.call("analysis", "build", "--revision", rev, "--csv-stdin", stdin=csv)["capsule_id"]
+    plan, = (source.root / "data/analysis").glob(f"*/capsules/{cap}/plan.json")
+    return rev, cap, plan
+
+
+@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERON_TEST_INITIATOR_ARCHIVE")),
+                    reason="Dedicated peer and portable archives required")
+def test_https_compute_access_from_installed_root(tmp_path, record_property, request):
+    with _installed_https(tmp_path, record_property, request) as (source, peer, ticket, pin, identity):
+        local = source.call
+        rev, cap, plan = _freeze_example(source, "group,value\nlocal-only,5\n")
         digest = hashlib.sha256(plan.read_bytes()).hexdigest()
         grants = []
-        identity = ("--expected-root-id", pin, "--expected-account", "worker")
         for granted in (False, True, False):
             if grants:
                 command = "grant-compute" if granted else "revoke-compute"
@@ -1286,16 +1311,110 @@ def test_https_compute_access_from_installed_root(tmp_path, record_property, req
             grants.append(granted)
         assert local("analysis", "list")["capsules"][0]["runs"] == []
         assert hashlib.sha256(plan.read_bytes()).hexdigest() == digest
-        ended = local("remote", "logout", "lab", *identity, "--expected-expires-at", signed["expires_at"])
-        assert ended["remote_revoked"] and ended["local_removed"]
-        assert not local("remote", "show", "lab")["accounts"]
-        local("logout")
-        peer.cli("logout")
-    _check_peer_signouts(peer, source.root, 1, record_property)
     peer.shell("test ! -e Operon/workspace/data/incoming && test ! -e Operon/workspace/data/analysis",
                label="no remote capsule or project")
     record_property("https_installed", json.dumps({
         "transport": "HTTPS through dedicated loopback SSH port forward", "root": pin, "grants": grants,
         "capsule": cap, "revision": rev, "plan_sha256": digest, "plan_sent": False,
         "peer_analysis": False, "incoming": False, "local_runs": 0, "revoked": True,
+    }))
+
+
+def _incoming_proof(peer):
+    command = """import hashlib, json, pathlib
+data = pathlib.Path("Operon/workspace/data")
+assert not (data / "analysis").exists()
+assert not any(p.is_file() for p in (data / "workspaces").rglob("*"))
+base, = (data / "incoming").iterdir()
+job, = (base / "jobs").iterdir()
+capsule, = (base / "capsules").iterdir()
+record, = (capsule / "runs").glob("*.json")
+request = job / "request.json"
+row = json.loads(request.read_bytes())["request"]
+target = row["target"]
+grant = data / "accounts/compute-grants" / hashlib.sha256(target["account"].encode()).hexdigest()
+assert base.name == target["binding"] == grant.read_text().partition(":")[0]
+assert job.name == record.stem == row["run_id"] and capsule.name == row["capsule_id"]
+assert json.loads((job / "claim.json").read_bytes()) == {"action":"execute"}
+assert not list((base / "cache").iterdir())
+def digest(file):
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+print(json.dumps(dict(account=target["account"], root_id=target["root_id"], run_id=job.name,
+                      capsule_id=capsule.name, request_sha256=digest(request),
+                      plan_sha256=digest(capsule / "plan.json"), record_sha256=digest(record))))
+"""
+    return json.loads(peer.shell("Operon/python/bin/python3 -I -B -", stdin=command, label="incoming digests").stdout)
+
+
+@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERON_TEST_INITIATOR_ARCHIVE")),
+                    reason="Dedicated peer and portable archives required")
+def test_https_compute_delegation_from_installed_root(tmp_path, record_property, request):
+    with _installed_https(tmp_path, record_property, request, receive=True) as (source, peer, ticket, pin, identity):
+        local = source.call
+        listing = peer.cli("analysis", "discover")
+        assert not listing["operators"] and listing["table_library"]["state"] == "absent"
+        assert peer.cli("account", "grant-compute", "worker",
+                        ticket=ticket("account.grant-compute:worker"))["compute_granted"]
+        limits = peer.cli("account", "set-compute-limits", "worker", "--max-plan-bytes", "4194304",
+                          "--max-runs", "1", "--max-running", "1", "--step-budget", "3",
+                          ticket=ticket("account.set-compute-limits:worker:4194304:1:1:3"))["limits"]
+        rev, cap, plan = _freeze_example(source, "group,value\n北,3\n南,9\n北,5\n")
+        digest = hashlib.sha256(plan.read_bytes()).hexdigest()
+        target = ("--target", "lab", *identity)
+        review = local("analysis", "review", "--capsule", cap, *target)
+        selected = {"name": "lab", "root_id": pin, "account": "worker"}
+        assert review["target"] == selected and review["revision"] == rev and review["capsule_id"] == cap
+        assert review["analysis_submission"] and not review["sent"] and review["cost"] == 0
+        assert review["steps"] == 3 and review["quota"]["limits"] == limits
+        assert not any(review["quota"]["usage"].values()) and re.fullmatch("[a-f0-9]{64}", review["confirmation"])
+        peer.shell("test ! -e Operon/workspace/data/incoming", label="review sent no plan")
+        submit = ("analysis", "delegate", "--capsule", cap, *target, "--confirmation", review["confirmation"],
+                  "--request-id", "installed-https")
+        first = local(*submit)
+        run = first["run_id"]
+        assert first == dict(target=selected, capsule_id=cap, run_id=run, state="queued")
+        assert local("analysis", "list")["capsules"][0]["runs"] == []
+        collect = ("analysis", "collect", "--run", run, *target)
+        deadline = time.monotonic() + 90
+        while not (done := local(*collect))["collected"]:
+            assert done["state"] in ("queued", "started") and time.monotonic() < deadline
+            time.sleep(.3)
+        assert done == dict(first, state="succeeded", collected=True)
+        assert local(*submit) == dict(first, state="succeeded") and local(*collect) == done
+        check = local("remote", "check", "lab")
+        usage = check["quota"]["usage"]
+        assert not check["analysis_submission"] and check["quota"]["limits"] == limits and check["cost"] == 0
+        assert usage["accepted_runs"] == 1 and usage["recorded_steps"] == 3
+        assert usage["stored_plan_bytes"] == review["plan_bytes"] == plan.stat().st_size
+        assert local("analysis", "list")["capsules"][0]["runs"] == [run]
+        ids = ("--capsule", cap, "--run", run)
+        result = local("analysis", "result", *ids)
+        record = plan.parent / "runs" / (run + ".json")
+        assert json.loads(record.read_bytes())["record"] == result
+        assert result["status"] == "succeeded" and result["revision"] == rev
+        assert sorted(s["operator"]["name"] for s in result["steps"]) == ["chart.bar", "report.summary", "table.group"]
+        assert [(r["group"], r["mean"]) for r in result["result"]["groups"]] == [("北", 4), ("南", 9)]
+        folder = tmp_path / "导出"
+        bundle = local("analysis", "export", *ids, "--output-dir", str(folder))
+        assert bundle["result_sha256"] == result["result_sha256"]
+        assert set(bundle["files"]) == {"groups.json", "report.txt", "chart.svg"}
+        for name, item in bundle["files"].items():
+            raw = (folder / name).read_bytes()
+            assert len(raw) == item["bytes"] and hashlib.sha256(raw).hexdigest() == item["sha256"]
+        assert json.loads((folder / "groups.json").read_bytes()) == result["result"]["groups"]
+        assert (folder / "report.txt").read_bytes() == result["result"]["report"].encode()
+        assert (folder / "chart.svg").read_bytes() == result["result"]["chart"].encode()
+        assert hashlib.sha256(plan.read_bytes()).hexdigest() == digest
+        outgoing = plan.parents[2] / "outgoing" / (run + ".json")
+        proof = _incoming_proof(peer)
+        assert proof == dict(root_id=pin, account="worker", capsule_id=cap, run_id=run, plan_sha256=digest,
+                             request_sha256=hashlib.sha256(outgoing.read_bytes()).hexdigest(),
+                             record_sha256=hashlib.sha256(record.read_bytes()).hexdigest())
+        assert peer.cli("analysis", "discover") == listing
+    record_property("https_installed_delegation", json.dumps({
+        **proof, "revision": rev, "platform": source.proof["platform"], "transport": "HTTPS via SSH loopback",
+        "quota": check["quota"], "cost": check["cost"], "result_sha256": result["result_sha256"],
+        "exports": bundle["files"], "peer_operators": 0, "peer_authoring": False, "peer_workspace_files": 0,
+        "initial": first["state"], "collected": done["state"], "same_run_retry": True, "signed_out": True,
+        "review_sent": review["sent"], "binding_matches_grant": True, "connection_closed": True,
     }))

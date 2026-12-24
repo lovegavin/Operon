@@ -14,7 +14,8 @@ Channels:
 * ``loopback`` - test/embedded transport that runs ``exec`` as a local
   command; the command must run ``operon __remote-exec``.
 * ``https`` - checks peer identity, sign-in and compute access at a fixed
-  service endpoint. Registration alone makes no connection.
+  endpoint. An explicitly granted capsule run uses a separate endpoint.
+  Registration alone makes no connection.
 
 """
 
@@ -48,6 +49,14 @@ CHANNELS = ("ssh", "loopback", "https", "vpn")
 TRANSPORTS = ("ssh", "loopback", "https")
 _ROOT_ID = re.compile(r"root:[0-9a-f]{32}")
 _HTTPS_REPLY_LIMIT = 16384
+_COMPUTE_BINDING = re.compile(r"[0-9a-f]{64}")
+_RUN_ENDPOINT = "/api/compute/run"
+_RUN_STATES = ("queued", "started", "cancel_requested", "succeeded", "failed", "cancelled")
+_RUN_ERRORS = {
+    "invalid_argument", "invalid_plan", "quota_unavailable", "quota_exceeded", "budget_exhausted",
+    "request_conflict", "target_changed", "not_found", "integrity_error", "remote_internal_error",
+    "response_too_large", "request_too_large", "forbidden",
+}
 COMPUTE_ACCESS_FIELDS = {
     "root.info": set(),
     "auth.login": {"account", "password"},
@@ -218,19 +227,23 @@ def _https_exchange(profile, method, params, wait):
     if method != "root.info" and not _https_verified(profile):
         raise RemoteError("remote_unverified", "Check the compute service identity first", exit_code=EXIT_STATE)
     pin = "" if method == "root.info" else profile["root_id"]
-    endpoint = urlsplit(address)
     request = json.dumps({"method": method, "params": params, "root_id": pin}).encode("utf-8")
+    return _https_post(address, "/api/compute/access", request, wait, _HTTPS_REPLY_LIMIT)
+
+
+def _https_post(address, path, request, wait, reply_limit):
+    endpoint = urlsplit(address)
     try:
         with closing(http.client.HTTPSConnection(endpoint.hostname, endpoint.port,
                                                  timeout=min(wait, CONNECT_TIMEOUT),
                                                  context=ssl.create_default_context())) as connection:
-            connection.request("POST", "/api/compute/access", body=request,
+            connection.request("POST", path, body=request,
                                headers={"Content-Type": "application/json", "Accept": "application/json"})
             response = connection.getresponse()
             if response.status != 200:
                 raise RemoteError("remote_protocol_error", "Compute service did not accept the request")
-            raw = response.read(_HTTPS_REPLY_LIMIT + 1)
-            if len(raw) > _HTTPS_REPLY_LIMIT:
+            raw = response.read(reply_limit + 1)
+            if len(raw) > reply_limit:
                 raise RemoteError("remote_protocol_error", "Compute service response too large")
             reply = json.loads(raw.decode("utf-8"), object_pairs_hook=_distinct_json_object)
     except TimeoutError:
@@ -253,10 +266,73 @@ def _https_exchange(profile, method, params, wait):
                             "remote_login_required", "remote_session_invalid", "remote_session_expired",
                             "remote_session_revoked", "permission_denied"}:
                     raise RemoteError(code, "The compute service denied access", exit_code=EXIT_AUTH)
-                if code in {"remote_target_changed", "root_identity_mismatch", "root_identity_unavailable",
-                            "remote_method_forbidden", "invalid_request"}:
+                if (code in {"remote_target_changed", "root_identity_mismatch", "root_identity_unavailable",
+                             "remote_method_forbidden", "invalid_request"}
+                        or (path == _RUN_ENDPOINT and code in _RUN_ERRORS)):
                     raise RemoteError(code, "The compute service rejected the request")
     raise RemoteError("remote_protocol_error", "Invalid compute service response")
+
+
+def _compute_access(profile, reply, *, login=False):
+    fields = {"root_id", "account", "compute_granted", "analysis_submission"}
+    if login:
+        fields.update(("session_token", "expires_at"))
+    granted = reply.get("compute_granted")
+    allowed = reply.get("analysis_submission")
+    if (reply.get("root_id") != profile["root_id"] or type(granted) is not bool
+            or type(allowed) is not bool):
+        raise RemoteError("remote_protocol_error", "Cannot verify compute access")
+    access = {"compute_granted": granted, "analysis_submission": allowed}
+    if reply.keys() == fields and not allowed:
+        return access
+    if (profile["channel"] != "https" or reply.keys() != fields | {"binding", "quota", "cost"}
+            or not granted or not _valid_string(reply["binding"], _COMPUTE_BINDING)
+            or type(reply["cost"]) is not int or reply["cost"] != 0):
+        raise RemoteError("remote_protocol_error", "Unexpected peer capabilities")
+    from .analysis_delegation import can_submit
+
+    try:
+        available = can_submit(reply["quota"])
+    except ValueError:
+        raise RemoteError("remote_protocol_error", "Invalid compute allocation") from None
+    if allowed is not available:
+        raise RemoteError("remote_protocol_error", "Inconsistent compute allocation")
+    if not login:
+        access["binding"] = reply["binding"]
+    return dict(access, quota=reply["quota"], cost=0)
+
+
+def _compute_request(method, request, plan):
+    from .analysis import _CAPSULE, _RUN
+
+    if method not in ("submit", "status", "fetch", "cancel"):
+        raise RemoteError("remote_method_forbidden", "Unknown compute operation", exit_code=EXIT_AUTH)
+    target = request.get("target") if isinstance(request, dict) else None
+    if (not isinstance(target, dict) or target.keys() != {"root_id", "account", "binding"}
+            or not _valid_string(target["root_id"], _ROOT_ID)
+            or not _valid_string(target["account"], USERNAME_PATTERN)
+            or not _valid_string(target["binding"], _COMPUTE_BINDING)
+            or request.keys() != {"target", "capsule_id", "run_id"}
+            or not _valid_string(request["capsule_id"], _CAPSULE) or not _valid_string(request["run_id"], _RUN)):
+        raise RemoteError("invalid_request", "Expected one approved capsule run", exit_code=EXIT_USAGE)
+    if method != "submit" and plan is not None:
+        raise RemoteError("invalid_request", "Only submit accepts a plan", exit_code=EXIT_USAGE)
+    return dict(request, target=dict(target))
+
+
+def _compute_body(method, token, request, plan=None):
+    from .analysis import _encode
+
+    body = {"method": method, "remote_session": token, "request": request}
+    if method == "submit":
+        body["plan"] = plan
+    try:
+        encoded = _encode(body)
+    except (ValueError, TypeError, RecursionError):
+        raise RemoteError("invalid_request", "Cannot encode the compute request", exit_code=EXIT_USAGE) from None
+    if len(encoded) > (4 * 1024 * 1024 if method == "submit" else _HTTPS_REPLY_LIMIT):
+        raise RemoteError("request_too_large", "Compute request exceeds the size limit", exit_code=EXIT_USAGE)
+    return encoded
 
 
 def _display_target(profile):
@@ -818,13 +894,7 @@ class RemoteAdapter:
         result = self.execute(profile, "auth.login", {"account": account, "password": password})
         access = {}
         if profile["channel"] == "https":
-            if (result.keys() != {"session_token", "account", "expires_at", "root_id",
-                                  "compute_granted", "analysis_submission"}
-                    or result.get("root_id") != profile["root_id"]
-                    or not isinstance(result.get("compute_granted"), bool)
-                    or result.get("analysis_submission") is not False):
-                raise RemoteError("remote_protocol_error", "Cannot verify sign-in and compute access")
-            access = {"compute_granted": result["compute_granted"], "analysis_submission": False}
+            access = _compute_access(profile, result, login=True)
         with self._locked():
             current = self._require(name)
             if self.actor != actor or _destination(profile) != _destination(current):
@@ -1196,11 +1266,69 @@ class RemoteAdapter:
             raise RemoteError("remote_protocol_error", "Cannot verify peer access") from None
         if (reply.get("root_id"), reply.get("account")) != (profile["root_id"], profile["account"]):
             raise RemoteError("remote_target_changed", "Check the target identity and account again")
-        if (set(reply) != {"root_id", "account", "compute_granted", "analysis_submission"}
-                or not isinstance(reply["compute_granted"], bool) or reply["analysis_submission"] is not False):
-            raise RemoteError("remote_protocol_error", "Unexpected peer capabilities")
-        return {"name": name, **reply, "signed_in": True, "cost": None, "quota": None,
-                "next_action": None, "plan_sent": False}
+        access = _compute_access(profile, reply)
+        return {"name": name, "root_id": profile["root_id"], "account": profile["account"], "signed_in": True,
+                "cost": None, "quota": None, "next_action": None, "plan_sent": False, **access}
+
+    def compute(self, name, method, request, plan=None, *, expected_limits=None):
+        """Send a bound Outbox request. Only submit may transfer a docs/protocol/capsule.md plan."""
+        from .analysis import AnalysisError, Workspace, _encode
+        from .analysis_delegation import can_submit
+
+        request = _compute_request(method, request, plan)
+        target = request["target"]
+        profile = self.require_transport(self.get(name))
+        if profile["channel"] != "https":
+            raise RemoteError("remote_unsupported_channel", "Choose a verified HTTPS service", exit_code=EXIT_USAGE)
+        self._confirm_destination(profile, target["root_id"], target["account"])
+        actor, token = self.actor, self._session_for(profile)
+        body = _compute_body(method, token, request, plan)
+        if method == "submit":
+            try:
+                graph, _, _ = Workspace._verify_plan(request["capsule_id"], plan)
+            except AnalysisError:
+                raise RemoteError("invalid_plan", "Cannot verify the selected plan", exit_code=EXIT_USAGE) from None
+            steps, plan_bytes = len(graph["nodes"]), len(_encode(plan))
+        access = self.check(name, expected_root_id=target["root_id"], expected_account=target["account"])
+        if not access["compute_granted"] or not access.get("binding"):
+            raise RemoteError("permission_denied", "Compute submission unavailable", exit_code=EXIT_AUTH)
+        if access["binding"] != target["binding"]:
+            raise RemoteError("remote_target_changed", "Review the compute account again", exit_code=EXIT_STATE)
+        if expected_limits is not None and access["quota"]["limits"] != expected_limits:
+            raise RemoteError("confirmation_required", "Review the changed allocation again", exit_code=EXIT_STATE)
+
+        def verify_session():
+            if self.actor != actor or self._session_for(profile) != token:
+                raise RemoteError("remote_target_changed", "Sign-in changed during request", exit_code=EXIT_AUTH)
+
+        def send(operation, encoded):
+            limit = 32 * 1024 * 1024 if operation == "fetch" else _HTTPS_REPLY_LIMIT
+            verify_session()
+            try:
+                reply = _https_post(profile["verified_address"], _RUN_ENDPOINT, encoded, EXEC_TIMEOUT, limit)
+            finally:
+                verify_session()
+            if operation == "fetch":
+                # Outbox.collect verifies the complete record before publication.
+                if (reply.keys() == {"request", "envelope"} and reply["request"] == request
+                        and isinstance(reply["envelope"], dict)):
+                    return reply
+            elif reply.get("state") in _RUN_STATES and reply == {**request, "state": reply["state"]}:
+                return reply
+            raise RemoteError("remote_protocol_error", "Unexpected compute receipt")
+
+        if method == "submit" and not can_submit(access["quota"], steps=steps, plan_bytes=plan_bytes):
+            # A previous submission may already have reserved the last quota unit.
+            try:
+                receipt = send("status", _compute_body("status", token, request))
+            except RemoteError as error:
+                if error.code != "not_found":
+                    raise
+                raise RemoteError("quota_exceeded", "No quota for a new run", exit_code=EXIT_STATE) from None
+            quota = access["quota"]
+            if receipt["state"] != "queued" or quota["usage"]["running"] >= quota["limits"]["max_running"]:
+                return receipt
+        return send(method, body)
 
     def execute_named(self, name, method, params=None, *, timeout=None,
                       expected_root_id=None, expected_account=None):

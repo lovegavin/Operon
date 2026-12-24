@@ -410,7 +410,7 @@
     {
       "name": "analysis.review",
       "kind": "query",
-      "description": "Only for a user-selected remote destination: verify the frozen plan locally, then contact the pinned peer to check sign-in and compute access. Requires both analysis.review and remote.check scopes. No plan, inputs or plan identifiers sent to the peer. Submission unavailable; unknown quota and price are not zero. Never substitute a local run. Use analysis.preview for offline review.",
+      "description": "Only for a user-selected remote destination: verify the frozen plan locally, then contact the pinned peer to check sign-in and compute access. Requires both analysis.review and remote.check scopes. No plan, inputs or plan identifiers sent to the peer. Only a free HTTPS receiver with sufficient quota returns confirmation. The pending_runs field identifies local requests for this capsule and compute account awaiting collection. Check their status before creating another run. Ask for approval before delegating. Never substitute a local run. Use analysis.preview for offline review.",
       "args": [
         {
           "name": "capsule",
@@ -448,6 +448,149 @@
       ],
       "mutates": false,
       "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.delegate",
+      "kind": "invoke",
+      "description": "Only after the user explicitly approves the reviewed destination, all frozen inputs, operator source and quota. Send this single plan over HTTPS to the verified free compute root. Requires explicit analysis.delegate and remote.check scopes. Retry with the same request_id after a lost reply. Never substitute local execution.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from analysis.build or analysis.list."
+        },
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved remote name selected from root.targets, not a URL."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Exact root_id of the selected remote in root.targets."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Exact remote account from that same root.targets entry."
+        },
+        {
+          "name": "confirmation",
+          "flag": "--confirmation",
+          "type": "string",
+          "required": true,
+          "description": "Exact confirmation returned by analysis.review for this capsule and compute account."
+        },
+        {
+          "name": "request_id",
+          "flag": "--request-id",
+          "type": "string",
+          "required": true,
+          "description": "Stable request ID for retries. Use a new ID only for an explicitly requested rerun."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.collect",
+      "kind": "invoke",
+      "description": "Check one previously delegated run. If finished, verify and store its step records and outcome in this local capsule. Use analysis.result for successful outputs. Requires explicit analysis.collect and remote.check scopes.",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id from analysis.delegate."
+        },
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved remote name selected from root.targets, not a URL."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Exact root_id of the selected remote in root.targets."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Exact remote account from that same root.targets entry."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.cancel-remote",
+      "kind": "invoke",
+      "description": "Ask the selected root to cancel one previously delegated run. Check the outcome with analysis.collect. Requires explicit analysis.cancel-remote and remote.check scopes.",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id from analysis.delegate."
+        },
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved remote name selected from root.targets, not a URL."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Exact root_id of the selected remote in root.targets."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Exact remote account from that same root.targets entry."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
       "ticket": "none"
     },
     {
@@ -1340,7 +1483,7 @@
     {
       "name": "account.compute-usage",
       "kind": "query",
-      "description": "Show only the signed-in account's compute limits, usage and exceeded limits on this root. Cost is unknown. Network submission is unavailable.",
+      "description": "Show only the signed-in account's compute limits, usage and exceeded limits on this root. Use remote.check on the originating root to verify live availability and cost.",
       "args": [],
       "roles": [
         "owner",
@@ -1354,7 +1497,7 @@
     {
       "name": "account.set-compute-limits",
       "kind": "invoke",
-      "description": "Set all four nonnegative limits for a granted account. Requires owner approval for account.set-compute-limits:NAME:MAX_PLAN_BYTES:MAX_RUNS:MAX_RUNNING:STEP_BUDGET. Cost is unknown. Network submission remains unavailable.",
+      "description": "Set all four nonnegative limits for a granted account. Requires owner approval for account.set-compute-limits:NAME:MAX_PLAN_BYTES:MAX_RUNS:MAX_RUNNING:STEP_BUDGET. HTTPS reception is enabled separately on the serving root.",
       "args": [
         {
           "name": "name",
@@ -2557,7 +2700,7 @@
     {
       "name": "remote.check",
       "kind": "query",
-      "description": "Contact a saved HTTPS or SSH target to verify its identity, your current sign-in and your compute grant. No plan or inputs sent. A grant does not enable analysis submission. Unknown quota and cost are not zero. Never switch to a local run without permission.",
+      "description": "Contact a saved HTTPS or SSH target to verify its identity, your current sign-in and your compute grant. No plan or inputs sent. Check analysis_submission, quota and cost. Unknown cost is not zero. Never switch to a local run without permission.",
       "args": [
         {
           "name": "name",

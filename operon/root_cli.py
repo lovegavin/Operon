@@ -518,6 +518,9 @@ COMMAND_TREE = """Operon root commands:
   analysis build --revision REVISION (--inputs JSON | --inputs-stdin | --csv-stdin)
   analysis preview --capsule ID
   analysis review --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT
+  analysis delegate --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT --confirmation DIGEST --request-id ID
+  analysis collect --run ID --target NAME --expected-root-id ID --expected-account ACCOUNT
+  analysis cancel-remote --run ID --target NAME --expected-root-id ID --expected-account ACCOUNT
   analysis run --capsule ID [--request-id ID]
   analysis submit --capsule ID --request-id ID  (local queue, processed by host serve)
   analysis jobs
@@ -571,7 +574,7 @@ COMMAND_TREE = """Operon root commands:
   root audit
   host status [--json]
   host run [--interval SECONDS] [--once]
-  host serve [--host HOST] [--port PORT] [--tls-cert FILE --tls-key FILE] [--public-url HTTPS_ORIGIN]
+  host serve [--host HOST] [--port PORT] [--tls-cert FILE --tls-key FILE] [--public-url HTTPS_ORIGIN] [--accept-free-capsules]
              [--mcp-token TOKEN] [--releases DIR] [--open]
   host service install|uninstall|start|stop
   library-build build --source DIR [--out FILE]
@@ -650,6 +653,8 @@ def _serve_arguments(parser):
     parser.add_argument("--open", action="store_true")
     parser.add_argument("--tls-cert", help="PEM server certificate chain; required outside loopback")
     parser.add_argument("--tls-key", help="PEM private key matching --tls-cert")
+    parser.add_argument("--accept-free-capsules", action="store_true",
+                        help="accept HTTPS capsule runs at no charge for granted accounts with owner-assigned quotas")
     parser.add_argument("--public-url", help="HTTPS origin for clients, e.g. https://lab.example.org:8765")
 
 
@@ -714,7 +719,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
             elif field == "format":
                 action.add_argument("--format", help="use json for all named outputs in outputs.json")
             elif field == "request_id":
-                action.add_argument("--request-id", required=verb == "submit",
+                action.add_argument("--request-id", required=verb in ("submit", "delegate"),
                                     help="reuse on retry only, choose a new ID to rerun")
             else:
                 required = (verb not in ("list", "discover", "assets", "files")
@@ -1204,6 +1209,9 @@ _ANALYSIS_ARGS = {
     "build": ("revision", "inputs"),
     "preview": ("capsule",),
     "review": ("capsule", "target", "expected_root_id", "expected_account"),
+    "delegate": ("capsule", "target", "expected_root_id", "expected_account", "confirmation", "request_id"),
+    "collect": ("run", "target", "expected_root_id", "expected_account"),
+    "cancel-remote": ("run", "target", "expected_root_id", "expected_account"),
     "run": ("capsule", "request_id"),
     "submit": ("capsule", "request_id"),
     "jobs": (),
@@ -2117,7 +2125,7 @@ class RootApp:
         for key in ("limits", "usage"):
             for name, value in (result[key] or {}).items():
                 text += f"\n{name}: {value}"
-        self.emit(result, text + "\nCost unknown. Network submission unavailable.")
+        self.emit(result, text + "\nCheck the HTTPS connection for current availability and cost.")
         return EXIT_OK
 
     def cmd_set_compute_limits(self, args):
@@ -2130,7 +2138,7 @@ class RootApp:
             binding=grant.partition(":")[0], limits=args.limits, approved_grant=grant,
         )
         result.update(cost=None, analysis_submission=False)
-        self.emit(result, f"Set limits for '{args.username}'. Cost unknown. Network submission unavailable.")
+        self.emit(result, f"Set limits for '{args.username}'. HTTPS reception is configured separately.")
         return EXIT_OK
 
     def cmd_account_list(self, args):
@@ -3373,7 +3381,7 @@ class RootApp:
             result["name"], result["account"], result["expires_at"] or "unknown")
         if "compute_granted" in result:
             grant = "granted" if result["compute_granted"] else "not granted"
-            message += f" Compute access: {grant}. Capsule submission unavailable."
+            message += f" Compute access: {grant}. " + self._compute_availability(result)
         self.emit(result, message)
         return EXIT_OK
 
@@ -3464,6 +3472,13 @@ class RootApp:
         )
         return EXIT_OK
 
+    @staticmethod
+    def _compute_availability(result):
+        if result.get("quota") is None:
+            return "Remote analysis submission unavailable. Quota and cost unknown."
+        state = "available" if result["analysis_submission"] else "unavailable"
+        return f"Remote analysis submission {state}. No charge. Quota: {_json_text(result['quota'])}"
+
     def cmd_remote_check(self, args):
         self.require_session()
         try:
@@ -3471,9 +3486,9 @@ class RootApp:
         except RemoteError as error:
             raise _map_remote_error(error) from error
         grant = "granted" if result["compute_granted"] else "not granted"
+        result.pop("binding", None)
         self.emit(result, f"Signed in to {result['name']} ({result['root_id']}) as {result['account']}. "
-                  f"Compute access: {grant}. Remote analysis submission unavailable. "
-                  "Quota and cost unknown. No plan sent.")
+                  f"Compute access: {grant}. {self._compute_availability(result)} No plan sent.")
         return EXIT_OK
 
     def cmd_remote_connect(self, args):
@@ -3581,15 +3596,12 @@ class RootApp:
                 from .analysis_queue import LocalQueue
 
                 payload = getattr(LocalQueue(self.accounts, account), verb)(**fields)
-            elif verb == "review":
-                # Verify ownership and frozen bytes locally before contacting the selected peer.
-                payload = workspace.preview(args.capsule, require_approved=True)
-                access = self.remote_adapter.check(args.target, expected_root_id=args.expected_root_id,
-                                                   expected_account=args.expected_account)
-                payload.update(target={key: access[key] for key in ("name", "root_id", "account")},
-                               signed_in=access["signed_in"], compute_granted=access["compute_granted"],
-                               analysis_submission=access["analysis_submission"], quota=access["quota"],
-                               cost=access["cost"], sent=access["plan_sent"])
+            elif verb in ("review", "delegate", "collect", "cancel-remote"):
+                from .analysis_delegation import Outbox
+
+                if self.remote_adapter.actor != account["username"]:
+                    raise CLIError("not_logged_in", "Local account changed. Sign in again.", EXIT_AUTH)
+                payload = Outbox(workspace).transfer(self.remote_adapter, verb, **fields)
             else:
                 payload = discover(data=self.data, **fields) if verb == "discover" else getattr(workspace, verb)(**fields)
         except RemoteError as error:
@@ -3701,8 +3713,9 @@ class RootApp:
         lines = []
         for row in rows:
             if row.get("service_address"):
-                lines.append("%s (https): %s (%s, submission unavailable) account: %s, next: %s"
-                             % (row["target"], row["display_target"], row["state"],
+                availability = "check before submission" if row["logged_in"] else "submission unavailable"
+                lines.append("%s (https): %s (%s, %s) account: %s, next: %s"
+                             % (row["target"], row["display_target"], row["state"], availability,
                                 row["account"] or "-", row["next_action"] or "-"))
             elif not row.get("local"):
                 lines.append(

@@ -494,6 +494,7 @@ function renderCatalog() {
   // Mutations use the location and capsule forms, which check the current
   // permissions and ask for confirmation before data leaves this workspace.
   const entries = state.catalog
+    .filter(({ id }) => !["analysis.delegate", "analysis.collect", "analysis.cancel-remote"].includes(id))
     .filter(({ id }) => !id.startsWith("workspace.") && (!id.startsWith("remote.") || id === "remote.list"))
     .map((command) => ({
       command,
@@ -1151,12 +1152,11 @@ function showLoginAccess(row, selected, args, result) {
       row.service_address !== selected.service_address || row.root_id !== selected.root_id ||
       result?.name !== args.name || result.root_id !== row.root_id || result.account !== args.username ||
       result.account !== row.account || result.expires_at !== row.session_expires_at ||
-      typeof result.compute_granted !== "boolean" || result.analysis_submission !== false) return;
-  setLocationCheck(row, {compute_granted:result.compute_granted});
+      !validAccess(row, result)) return;
+  setLocationCheck(row, accessSnapshot(result));
 }
 
 function setLocationCheck(row, check) {
-  const previous = row[locationCheck];
   row[locationCheck] = check;
   const status = Array.from(document.querySelectorAll("#remote-rows [data-remote-status]"))
     .find(item => item.dataset.remoteStatus === row.name);
@@ -1165,7 +1165,7 @@ function setLocationCheck(row, check) {
     const button = status.parentElement.querySelector("[data-remote-check]");
     if (button) button.disabled = !!check.busy;
   }
-  if (check.invalid || previous?.invalid) analysisPage.refreshTargets();
+  analysisPage.refreshTargets();
 }
 
 async function changeLocation(command, args, stdin, selected) {
@@ -1257,10 +1257,38 @@ async function addRemote() {
   await changeLocation("remote.add", args);
 }
 
+function accessSnapshot({compute_granted, analysis_submission, quota, cost}) {
+  return {compute_granted, analysis_submission, quota, cost};
+}
+
+function freeCompute(result) {
+  const {limits, usage} = result?.quota || {};
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  return result?.compute_granted === true && result.cost === 0 &&
+    ["max_plan_bytes", "max_runs", "max_running", "step_budget"].every(k => count(limits?.[k])) &&
+    ["stored_plan_bytes", "accepted_runs", "running", "queued", "reserved_steps", "recorded_steps",
+      "interrupted_steps"].every(k => count(usage?.[k]));
+}
+
+function validAccess(row, result) {
+  if (typeof result?.compute_granted !== "boolean" || typeof result.analysis_submission !== "boolean") return false;
+  if (result.quota == null && result.cost == null) return !result.analysis_submission;
+  return row.channel === "https" && freeCompute(result);
+}
+
 function accessSummary(account, result) {
   const grant = result.compute_granted ? L("已获计算授权。", "Compute access granted.")
     : L("尚无计算授权，请联系对端所有者。", "No compute grant. Contact the remote owner.");
-  return [L(`${account} 登录有效。`, `Signed in as ${account}.`), grant,
+  const identity = L(`${account} 登录有效。`, `Signed in as ${account}.`);
+  if (freeCompute(result)) {
+    const {limits: l, usage: u} = result.quota;
+    const steps = u.recorded_steps + u.interrupted_steps + u.reserved_steps;
+    return [identity, grant, result.analysis_submission ? L("免费。本次核对未发送计划。", "Free. No plan sent by this check.") :
+      L("免费，当前无法接收新任务。本次核对未发送计划。", "Free. New submissions unavailable. No plan sent by this check."),
+      L(`已用额度 · 计划 ${u.stored_plan_bytes}/${l.max_plan_bytes} B · 运行 ${u.accepted_runs}/${l.max_runs} · 并发 ${u.running}/${l.max_running} · 排队 ${u.queued} · 步数（含预留）${steps}/${l.step_budget}`,
+        `Quota used · Plans ${u.stored_plan_bytes}/${l.max_plan_bytes} B · Runs ${u.accepted_runs}/${l.max_runs} · Running ${u.running}/${l.max_running} · Queued ${u.queued} · Steps including reservations ${steps}/${l.step_budget}`)].join(" ");
+  }
+  return [identity, grant,
     L("暂不支持委托本地分析。额度和费用未知，未发送计划。", "Delegated analysis submission unavailable. Quota and cost unknown. No plan sent.")].join(" ");
 }
 
@@ -1286,9 +1314,8 @@ async function checkLocation(row) {
       setLocationCheck(row, locationFailure("remote_target_changed"));
       return;
     }
-    if (result.signed_in !== true || typeof result.compute_granted !== "boolean" ||
-        result.analysis_submission !== false || result.plan_sent !== false) throw new Error("remote_protocol_error");
-    setLocationCheck(row, {compute_granted:result.compute_granted});
+    if (result.signed_in !== true || !validAccess(row, result) || result.plan_sent !== false) throw new Error("remote_protocol_error");
+    setLocationCheck(row, accessSnapshot(result));
   } catch (error) {
     if (current()) setLocationCheck(row, {invalid:pending.invalid, ...locationFailure(error.code)});
   }
@@ -2029,7 +2056,7 @@ function renderComputeUsage() {
       L(`排队 ${info.usage.queued} 次。步数包含预留和中断的任务。`,
         `Queued runs: ${info.usage.queued}. Steps include reserved and interrupted work.`),
       info.exceeded?.length ? L("已超出额度。", "Limits exceeded.") : ""].filter(Boolean).join("\n");
-  output.textContent = summary + "\n" + L("费用未知。未开放网络委托。", "Cost unknown. Network submissions are disabled.");
+  output.textContent = summary + "\n" + L("请在发起根的计算位置核对接收状态和费用。", "Check availability and cost under Compute locations on the originating root.");
 }
 
 function resetComputeUsage() {
@@ -4420,8 +4447,8 @@ Object.assign(I18N_ZH, {
   "Choose where to run and track progress": "选择计算位置并查看进度",
   "Manage connections and check compute access": "管理连接并检查计算授权",
   "Choose compute location": "选择计算位置",
-  "Capsules currently run here only. You can check remote access under Compute locations.": "目前只能在本根运行胶囊。可在计算位置检查远端授权。",
-  "Connections are for running local capsules on other computers. This version can only check access. It cannot submit capsules remotely.": "连接用于把本地胶囊交给其他计算机运行。本版仅可检查授权，暂不支持远程递交胶囊。",
+  "This page runs capsules locally. To review a remote run, open CSV analysis.": "此页仅在本根运行胶囊。如需核对远端运行，请打开 CSV 分组分析。",
+  "Check access here. This page cannot submit capsules remotely. To send local capsules, review the destination in CSV analysis.": "在此检查连接和授权。发送本地胶囊前，请在 CSV 分组分析页核对目的地。",
   "Enter an HTTPS host and optional port. Studio verifies the destination before asking you to sign in.": "请填写 HTTPS 主机名和可选端口。验证目标根后，再登录该根的 Operon 账户。",
   "Advanced · Use SSH": "高级选项 · 使用 SSH",
   "Refresh files": "刷新文件", "Folder": "文件夹",
@@ -4529,9 +4556,10 @@ Object.assign(I18N_ZH, {
   "Click “Open graph” before building the selected revision. Your CSV will stay unchanged.": "请先点击“打开图”再打包所选修订。当前 CSV 会保留。",
   "Open graph": "打开图", "Current revision": "当前修订", "Build with this CSV": "用当前 CSV 打包",
   "3 · Run or look up results": "3 · 运行或查询结果", "Capsule ID": "胶囊号", "Run ID": "运行号",
-  "Remote compute · Preview and check access": "远端计算 · 预览与授权检查",
-  "Remote access check": "远端授权核对", "Check plan and access": "核对计划和授权",
-  "Contacts the selected location to check access. No plan is sent or run.": "仅联系所选位置核验权限，不发送计划，也不启动运行。",
+  "Remote compute · Review and run": "远端计算 · 核对与运行",
+  "Location and account to check": "待核对的位置与账户", "Check plan and access": "核对计划和授权",
+  "Check access without sending the plan. Only send a capsule after reviewing the inputs and destination.": "核对授权不会发送计划。请先核对输入与目的地，再确认是否发送胶囊。",
+  "Collect remote run": "查收远端运行", "Cancel remote run": "取消远端运行",
   "Preview transfer": "预览外发内容", "Run locally": "在本根运行", "Look up result": "查询结果", "Group statistics": "分组统计",
   "Download table (JSON)": "下载表格（JSON）", "Group label": "组名", "Count": "有效值个数", "Sum": "合计",
   "Mean": "均值", "Group means": "各组均值", "Download SVG": "下载 SVG",
@@ -5038,6 +5066,7 @@ const analysisPage = (() => {
   const value = name => field(name).value.trim();
   let example, graph, revision, capsules, notice, busy, preview;
   let baseRevision, conflict;
+  let reviewed, retryRemote, receipt;
   const regionOperator = "table.m49_region";
   const regionNode = source => Array.isArray(source?.nodes) && source.nodes.find(n => n.operator?.name === regionOperator);
   const graphNames = new Map();
@@ -5311,8 +5340,7 @@ const analysisPage = (() => {
     select.replaceChildren(new Option(hint, ""));
     for (const row of rows) {
       const option = new Option(`${runTargetLabel(row)} · ${row.root_id}`, row.name);
-      option.dataset.identity = JSON.stringify([row.name, row.root_id, row.account, row.channel,
-        row.service_address || row.display_target, row.session_expires_at]);
+      option.dataset.identity = locationIdentity(row);
       select.add(option);
       if (previous === option.dataset.identity) option.selected = true;
     }
@@ -5321,7 +5349,149 @@ const analysisPage = (() => {
     update();
   }
 
+  function validPreview(data) {
+    const count = n => Number.isSafeInteger(n) && n >= 0;
+    if (data.pending_runs !== undefined && (!data.target || !freeCompute(data) ||
+        !Array.isArray(data.pending_runs) || !data.pending_runs.every(run => typeof run === "string" && /^run_[0-9a-f]{32}$/.test(run)) ||
+        new Set(data.pending_runs).size !== data.pending_runs.length)) return false;
+    return /^cap_[0-9a-f]{64}$/.test(data.capsule_id) && /^[0-9a-f]{64}$/.test(data.revision) &&
+      count(data.plan_bytes) && data.plan_bytes > 0 && count(data.input_bytes) &&
+      data.inputs.every(item => typeof item?.id === "string" && count(item.bytes)) &&
+      data.inputs.reduce((sum, item) => sum + item.bytes, 0) === data.input_bytes &&
+      data.operators.length > 0 && data.operators.every(item => typeof item?.name === "string" && typeof item.version === "string");
+  }
+
+  function locationIdentity(row) {
+    return JSON.stringify([row.name, row.root_id, row.account, row.channel,
+      row.service_address || row.display_target, row.session_expires_at, state.sessionEpoch,
+      state.account?.username, localRootRow()?.root_id, localRootRow()?.account]);
+  }
+
+  function selectedLocation() {
+    if (!state.token || !localRootRow()) return null;
+    const identity = field("target").selectedOptions[0]?.dataset.identity;
+    return state.rootTargets.find(row => row.name === value("target") && canReviewAt(row) &&
+      !row[locationCheck]?.busy && identity === locationIdentity(row));
+  }
+
+  function currentReview(row) {
+    return row && preview?.target && row === reviewed?.row && row[locationCheck] === reviewed.check &&
+      preview?.capsule_id === value("capsule") && reviewed.identity === locationIdentity(row);
+  }
+
+  function canDelegate(row) {
+    if (!currentReview(row) || row.channel !== "https" || preview.analysis_submission !== true ||
+        !freeCompute(preview) || cannotRun(value("capsule")) ||
+        !Number.isSafeInteger(preview.steps) || preview.steps < 1 ||
+        typeof preview.confirmation !== "string" || !/^[0-9a-f]{64}$/.test(preview.confirmation)) return false;
+    const {limits, usage} = preview.quota;
+    return preview.plan_bytes <= limits.max_plan_bytes && usage.stored_plan_bytes <= limits.max_plan_bytes &&
+      usage.accepted_runs < limits.max_runs && usage.running + usage.queued < limits.max_running &&
+      usage.reserved_steps + usage.interrupted_steps + usage.recorded_steps + preview.steps <= limits.step_budget;
+  }
+
+  function canCollect(row) {
+    if (row?.channel !== "https" || !/^run_[0-9a-f]{32}$/.test(value("run-id"))) return false;
+    if (receipt) return receipt.row === row && receipt.check === row[locationCheck] &&
+      receipt.capsule_id === value("capsule") && receipt.run_id === value("run-id") && !receipt.collected;
+    // A saved run can still be collected when the last submission used up the allocation.
+    return currentReview(row) && preview.pending_runs?.includes(value("run-id")) === true;
+  }
+
+  function renderDelegation() {
+    const row = selectedLocation();
+    if (preview?.target && !currentReview(row)) preview = null;
+    if (!row || (receipt && (receipt.row !== row || receipt.check !== row[locationCheck] ||
+        receipt.capsule_id !== value("capsule") || receipt.run_id !== value("run-id")))) receipt = null;
+    if (retryRemote && (retryRemote.identity !== field("target").selectedOptions[0]?.dataset.identity ||
+        retryRemote.capsule !== value("capsule"))) retryRemote = null;
+    const waiting = preview?.pending_runs;
+    updateRuns();
+    const send = field("delegate"), collect = field("collect"), cancel = field("cancel-remote");
+    send.hidden = send.disabled = !canDelegate(row) || Boolean(pending);
+    send.textContent = retryRemote ? L("用原请求号重试", "Retry with the same ID") :
+      waiting?.length ? L("确认并另发一次", "Confirm a new run") : L("确认并发送到远端", "Confirm and send to remote");
+    collect.hidden = collect.disabled = !canCollect(row);
+    cancel.hidden = cancel.disabled = collect.hidden || Boolean(receipt && !["queued", "started"].includes(receipt.state));
+    const lines = [];
+    if (receipt) {
+      lines.push(`${receipt.target.name} · ${receipt.target.account} · ${L(...jobLabels[receipt.state])} · ${receipt.run_id}`);
+      if (receipt.collected) lines.push(receipt.state === "succeeded"
+        ? L("已查收，可点击“查询结果”。", "Collected. Select Look up result.")
+        : L("已收回运行记录，没有成功结果。", "Run record collected. No successful result."));
+    }
+    if (waiting?.length) {
+      lines.push(waiting.length === 1 ? L("已填入待查收运行号。", "Pending run selected.") :
+        L("有多条待查收记录，请在运行号中选择。", "Choose a pending run under Run ID."));
+      lines.push(L("请手动查收以核实是否送达。", "Collect manually to check delivery."));
+    }
+    if (retryRemote && !busy && !send.hidden) lines.push(L("尚未确认递交。请核对后用原请求号重试。",
+      "Submission unconfirmed. Review and retry with the same ID."));
+    field("remote-status").textContent = lines.join("\n");
+    field("remote-status").hidden = !lines.length;
+  }
+
+  async function remoteRun(action, epoch) {
+    const row = selectedLocation(), capsule = value("capsule"), run = value("run-id");
+    const send = action === "delegate", cancel = action === "cancel-remote";
+    if (!state.token || (send ? !canDelegate(row) || pending : !canCollect(row)) ||
+        (cancel && receipt && !["queued", "started"].includes(receipt.state))) return;
+    const identity = locationIdentity(row), check = row[locationCheck];
+    const current = () => epoch === state.sessionEpoch && row === selectedLocation() &&
+      identity === locationIdentity(row) && check === row[locationCheck] &&
+      capsule === value("capsule") && run === value("run-id");
+    const target = {target:row.name, expected_root_id:row.root_id, expected_account:row.account};
+    const who = `${row.name} · ${row.service_address}\n${row.root_id} · ${row.account}`;
+    let args = {...target, run};
+    if (send) {
+      const question = L("确认免费发送以下冻结胶囊并运行？包含全部原始输入、图和算子源码。",
+        "Send this frozen capsule and run it for free? Includes all raw inputs, the graph and operator source.");
+      if (!window.confirm(`${question}\n${who}\n${capsule}\n${preview.plan_bytes} B`) || !current() || !canDelegate(row)) return;
+      retryRemote = {identity, capsule, id:retryRemote?.id || newRequestId()};
+      args = {...target, capsule, confirmation:preview.confirmation, request_id:retryRemote.id};
+    } else if (cancel && (!window.confirm(L("请求取消这次远端运行？", "Request cancellation of this remote run?") +
+        "\n" + who + "\n" + run) || !current())) return;
+    try {
+      const reply = await request(action, args);
+      if (!current()) return;
+      const terminal = ["succeeded", "failed", "cancelled"].includes(reply?.state);
+      if (!validJob(reply) || reply.target?.name !== row.name || reply.target.root_id !== row.root_id ||
+          reply.target.account !== row.account || reply.capsule_id !== capsule || (!send && reply.run_id !== run) ||
+          (action === "collect" && reply.collected !== terminal)) throw new Error("Invalid run receipt");
+      if (send) {
+        retryRemote = null;
+        clearResult();
+        field("run-id").value = reply.run_id;
+      }
+      preview = null;
+      setLocationCheck(row, {message:["已收到远端运行回执。可重新核对剩余额度。", "Run receipt received. Check access for remaining quota."]});
+      receipt = {...reply, row, check:row[locationCheck], collected:action === "collect" && terminal};
+      if (receipt.collected) {
+        const saved = capsules.find(item => item.capsule_id === capsule);
+        if (saved && !saved.runs.includes(run)) saved.runs.push(run);
+        updateRuns();
+      }
+    } catch (error) {
+      if (!current()) return;
+      if ((error.status === 401 && !error.code?.startsWith("remote_")) ||
+          ["not_logged_in", "unauthorized", "invalid_token"].includes(error.code)) return signOutLocal();
+      if (send && (error instanceof TypeError || error.code === "request_in_progress" ||
+          ["remote_timeout", "remote_unreachable", "analysis_io_error", "storage_error"].includes(error.code) ||
+          error.status === 408 || error.status >= 500)) return;
+      preview = null;
+      const failure = locationFailure(error.code === "target_changed" ? "remote_target_changed" : error.code);
+      setLocationCheck(row, failure);
+      if (failure.invalid || ["permission_denied", "forbidden", "request_conflict"].includes(error.code)) {
+        receipt = retryRemote = null;
+      }
+      notice = failure.invalid ? failure.message :
+        error.code === "permission_denied" ? ["无法确认计算授权，请重新核对。", "Check compute access again."] :
+        ["未核实远端回执。请重新核对计划和授权。", "Remote receipt unverified. Check plan and access again."];
+    }
+  }
+
   function renderPreview() {
+    renderDelegation();
     const scope = field("scope");
     scope.hidden = !preview;
     scope.textContent = "";
@@ -5330,6 +5500,9 @@ const analysisPage = (() => {
     const operators = preview.operators.map(op => `${op.name} @ ${op.version}`).join(", ");
     scope.textContent = [
       ...(preview.unsupported_operators?.length ? [executionUnavailable()] : []),
+      preview.capsule_id,
+      ...(preview.target && reviewed?.row.channel === "https" ? [reviewed.row.service_address] : []),
+      ...(preview.steps ? [L("算子步数 ", "Operator steps ") + preview.steps] : []),
       preview.target ? `${preview.target.name} · ${preview.target.root_id}\n${accessSummary(preview.target.account, preview)}`
         : L("仅在本根核验，未联系远端，费用未知。", "Verified here only. No peer contacted; cost unknown."),
       L(`冻结计划：${preview.plan_bytes} 字节（不含传输开销）`,
@@ -5533,7 +5706,7 @@ const analysisPage = (() => {
     field("preview").disabled = !value("capsule");
     field("capsule-files").disabled = unavailable;
     field("queue").disabled = field("run").disabled = Boolean(pending) || unavailable;
-    field("review").disabled = unavailable || !value("target");
+    field("review").disabled = unavailable || !selectedLocation();
     field("lookup").disabled = !value("capsule") || !value("run-id");
     field("revision").textContent = revision || "—";
     field("graph").textContent = graph ? pretty(graph) : "";
@@ -5689,6 +5862,7 @@ const analysisPage = (() => {
 
   function reset() {
     example = graph = notice = preview = conflict = pending = null;
+    reviewed = retryRemote = receipt = null;
     jobNotice = null;
     field("queue-panel").open = false;
     field("transfer").open = false;
@@ -5734,7 +5908,10 @@ const analysisPage = (() => {
 
   function updateRuns() {
     const runs = capsules.find(row => row.capsule_id === value("capsule"))?.runs || [];
-    field("runs").replaceChildren(...runs.map(run => new Option(run, run)));
+    const waiting = preview?.pending_runs || [];
+    field("runs").replaceChildren(
+      ...waiting.map(run => new Option(L("待查收", "Pending collection"), run)),
+      ...runs.filter(run => !waiting.includes(run)).map(run => new Option(run, run)));
   }
 
   function openGraph(source, saved = "") {
@@ -6000,7 +6177,8 @@ const analysisPage = (() => {
     if (action === "build" && field("build").disabled) return;
     if (action === "save-plan" && (!canSaveCapsulePlan() || savedPlanId)) return;
     if (["run", "submit", "review"].includes(action) && cannotRun(value("capsule"))) return;
-    const reviewing = action === "review" && state.rootTargets.find(row => row.name === value("target") && canReviewAt(row));
+    const reviewing = action === "review" && selectedLocation();
+    const access = reviewing && reviewing[locationCheck];
     if (action === "review" && !reviewing) return refreshTargets();
     const inputAction = ["import-csv", "files", "inspect", "up"].includes(action);
     if (inputAction && (action === "import-csv" ? field(action).disabled : !fromStorage())) return;
@@ -6028,6 +6206,11 @@ const analysisPage = (() => {
       if (inputAction) {
         notice = null;
         await prepareInput(action, epoch);
+        return;
+      }
+      if (["delegate", "collect", "cancel-remote"].includes(action)) {
+        notice = null;
+        await remoteRun(action, epoch);
         return;
       }
       if (jobAction) {
@@ -6170,17 +6353,26 @@ const analysisPage = (() => {
         }
         const data = await request(action, args);
         if (epoch !== state.sessionEpoch || capsule !== value("capsule")) return;
-        if (action === "review" && identity !== field("target").selectedOptions[0]?.dataset.identity) {
+        if (action === "review" && (reviewing !== selectedLocation() || access !== reviewing[locationCheck])) {
           notice = ["位置已变更，请重新选择。", "Location changed. Select again."];
           return;
         }
         const matches = action === "preview" ? data.target === null :
           data.target?.name === args.target && data.target.root_id === args.expected_root_id &&
           data.target.account === args.expected_account && data.signed_in === true &&
-          typeof data.compute_granted === "boolean" && data.analysis_submission === false && data.quota === null;
-        if (!matches || data.capsule_id !== capsule || data.sent !== false || data.cost !== null ||
-            !Array.isArray(data.inputs) || !Array.isArray(data.operators)) {
+          validAccess(reviewing, data);
+        if (!matches || data.capsule_id !== capsule || data.sent !== false || (!reviewing && data.cost !== null) ||
+            !Array.isArray(data.inputs) || !Array.isArray(data.operators) || !validPreview(data)) {
           throw new Error(L("预览与所选计划不匹配。", "Preview does not match the selected plan."));
+        }
+        if (reviewing) {
+          setLocationCheck(reviewing, accessSnapshot(data));
+          reviewed = {row:reviewing, identity, check:reviewing[locationCheck]};
+          if (!freeCompute(data) || (!data.analysis_submission && data.pending_runs?.length)) retryRemote = null;
+          if (data.pending_runs?.length && !data.pending_runs.includes(value("run-id"))) {
+            clearResult();
+            field("run-id").value = data.pending_runs.length === 1 ? data.pending_runs[0] : "";
+          }
         }
         preview = data;
         notice = null;
@@ -6287,7 +6479,8 @@ const analysisPage = (() => {
       }
       if (action === "review" && error.code?.startsWith("remote_")) {
         const check = locationFailure(error.code);
-        if (check.invalid && state.rootTargets.includes(reviewing)) setLocationCheck(reviewing, check);
+        if (reviewing !== selectedLocation() || access !== reviewing[locationCheck]) return;
+        setLocationCheck(reviewing, check);
         notice = error.code === "remote_target_changed" ? ["位置或账户已变更，请刷新后重新选择。", "Location or account changed. Refresh and select again."]
           : ["无法核实授权，请到计算位置检查登录及连接。", "Access not verified. Check sign-in and connection at Compute locations."];
         return;
@@ -6409,6 +6602,7 @@ const analysisPage = (() => {
       compare: "compare", keep: "keep", adopt: "adopt",
       example: "sample", search: "search", "open-match": "match", "library-files": "library-files",
       "capsule-files": "capsule-files", "save-plan": "save-plan", link: "link",
+      delegate: "delegate", collect: "collect", "cancel-remote": "cancel-remote",
       quick: "group", build: "build", preview: "preview", review: "review", run: "run", lookup: "result"})) field(button).onclick = () => perform(action);
     for (const name of ["csv", "group", "value", "capsule", "run-id"]) {
       field(name).oninput = () => {

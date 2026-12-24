@@ -146,6 +146,7 @@ def create_gateway(
     releases_dir: str | Path | None = None,
     allow_configured_mcp: bool = False,
     advertised_endpoint: str | None = None,
+    accept_capsules: bool = False,
 ) -> FastAPI:
     """Build the gateway app for one root.
 
@@ -156,7 +157,7 @@ def create_gateway(
     from src.web.v0 import create_app
 
     root_path = Path(root).expanduser().resolve() if root else None
-    web = create_app(root_path, releases_dir=releases_dir)
+    web = create_app(root_path, releases_dir=releases_dir, accept_capsules=accept_capsules)
     resolved = Path(web.state.root)
     if advertised_endpoint is not None:
         from operon.mcp_service import validate_endpoint
@@ -244,6 +245,8 @@ def _service_addresses(arguments, port: int) -> tuple[str, str]:
     key = getattr(arguments, "tls_key", None)
     if (cert is None) != (key is None) or cert == "" or key == "" or not 1 <= port <= 65535:
         raise ValueError("Specify a valid port and supply --tls-cert and --tls-key together")
+    if getattr(arguments, "accept_free_capsules", False) and not cert:
+        raise ValueError("--accept-free-capsules requires --tls-cert and --tls-key")
     host = arguments.host
     if not host or "/" in host:
         raise ValueError("--host must be a bind address, not a URL")
@@ -301,7 +304,8 @@ def run_serve(arguments: Any) -> int:
         return 3
     try:
         app = create_gateway(arguments.root, mcp_token=token, releases_dir=arguments.releases,
-                             allow_configured_mcp=True, advertised_endpoint=endpoint)
+                             allow_configured_mcp=True, advertised_endpoint=endpoint,
+                             accept_capsules=getattr(arguments, "accept_free_capsules", False))
     except (ValueError, OSError) as error:
         print("error: %s" % error, file=os.sys.stderr)
         return 3

@@ -1,0 +1,221 @@
+"""Bound HTTPS handoff of a frozen docs/protocol/capsule.md plan."""
+
+import json
+import ssl
+from types import SimpleNamespace
+
+import pytest
+
+from operon.accounts import Accounts
+from operon.analysis import Workspace
+from operon.analysis_delegation import Outbox
+from operon.root_remote import RemoteAdapter, RemoteError
+from test_analysis_delegation import build
+
+
+@pytest.fixture
+def transport(tmp_path, monkeypatch):
+    actor = Accounts(tmp_path / "data", tmp_path / "secrets")
+    actor.create("alice", "owner")
+    adapter = RemoteAdapter(tmp_path, tmp_path / "data", actor="alice")
+    target = dict(root_id="root:" + "a" * 32, account="worker", binding="b" * 64)
+    limits = dict(max_runs=1, max_plan_bytes=4194304, max_running=1, step_budget=3)
+    usage = dict(stored_plan_bytes=0, accepted_runs=0, running=0, queued=0,
+                 reserved_steps=0, recorded_steps=0, interrupted_steps=0)
+    quota = dict(limits=limits, usage=usage)
+    peer = SimpleNamespace(calls=[], replies=[], callback=lambda method: None, status=200,
+                           access=dict(target, compute_granted=True, analysis_submission=True, quota=quota, cost=0))
+    token = "rses1_" + "c" * 64
+    out = Outbox(Workspace(tmp_path / "data", actor.list()[0]))
+    run = out.prepare(build(out.workspace), target)
+    request, plan = out.submission(run, target)
+
+    class Connection:
+        def __init__(self, host, port, *, timeout, context):
+            assert host == "127.0.0.1" and port == 8443 and 0 < timeout <= 15
+            assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
+
+        def request(self, method, path, *, body, headers):
+            assert method == "POST" and headers["Content-Type"] == "application/json"
+            obj = json.loads(body)
+            self.action = action = obj["method"]
+            peer.calls.append(action)
+            self.status = 200
+            if path == "/api/compute/access":
+                assert obj.keys() == {"method", "root_id", "params"}
+                assert obj["root_id"] == ("" if action == "root.info" else target["root_id"])
+                if action == "root.info":
+                    self.result = dict(root_id=target["root_id"], version="1.0.0")
+                elif action == "auth.login":
+                    self.result = dict(peer.access, session_token=token, expires_at="2099-01-01T00:00:00Z")
+                else:
+                    assert action == "compute.access" and obj["params"] == {"remote_session": token}
+                    self.result = peer.access
+            else:
+                assert path == "/api/compute/run" and action in ("submit", "status", "fetch", "cancel")
+                self.status = peer.status
+                expected = dict(method=action, remote_session=token, request=request)
+                if action == "submit":
+                    expected["plan"] = plan
+                assert obj == expected
+                self.result = peer.replies.pop(0)
+
+        def getresponse(self):
+            return self
+
+        def read(self, limit):
+            assert limit == (32 * 1024 * 1024 if self.action == "fetch" else 16384) + 1
+            peer.callback(self.action)
+            if isinstance(self.result, bytes):
+                return self.result[:limit]
+            return json.dumps({"ok": True, "result": self.result}).encode()[:limit]
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("operon.root_remote.http.client.HTTPSConnection", Connection)
+    adapter.add("lab", "https", target="https://127.0.0.1:8443")
+    adapter.connect("lab")
+    peer.login = adapter.login("lab", "disposable", "worker")
+    peer.calls.clear()
+    return adapter, peer, request, plan
+
+
+def refused(code, func, *args):
+    with pytest.raises(RemoteError) as raised:
+        func(*args)
+    assert raised.value.code == code
+    for private in ("rses1_", "private", "disposable"):
+        assert private not in str(raised.value.to_dict()) + str(raised.value.details)
+
+
+def test_compute_rechecks_the_actual_allocation_and_only_sends_the_selected_plan(transport, record_property):
+    adapter, peer, request, plan = transport
+    assert peer.login["analysis_submission"] and peer.login["quota"] == peer.access["quota"]
+    assert peer.login["cost"] == 0 and "binding" not in peer.login and "session_token" not in peer.login
+    saved = adapter.profile_path("lab").read_text(encoding="utf-8")
+    assert not any(k in saved for k in ("quota", "cost", "binding", "analysis_submission", "compute_granted"))
+    assert adapter.check("lab")["binding"] == request["target"]["binding"]
+    queued = dict(request, state="queued")
+    peer.replies.append(queued)
+    assert adapter.compute("lab", "submit", request, plan) == queued
+    assert peer.calls == ["root.info", "compute.access", "root.info", "compute.access", "submit"]
+    peer.access["quota"]["usage"].update(queued=1, accepted_runs=1, reserved_steps=3)
+    peer.access["analysis_submission"] = False
+    peer.replies.extend([queued, queued])
+    assert adapter.compute("lab", "submit", request, plan) == queued
+    assert peer.calls[-4:] == ["root.info", "compute.access", "status", "submit"]
+    peer.access["quota"]["usage"].update(queued=0, running=1)
+    for state in ("queued", "started", "succeeded", "failed", "cancel_requested", "cancelled"):
+        peer.replies.append(dict(request, state=state))
+        assert adapter.compute("lab", "submit", request, plan)["state"] == state
+        assert peer.calls[-3:] == ["root.info", "compute.access", "status"]
+    for method in ("status", "cancel", "fetch"):
+        result = (dict(request=request, envelope={"large": "x" * 18000}) if method == "fetch"
+                  else dict(request, state="cancelled"))
+        peer.replies.append(result)
+        assert adapter.compute("lab", method, request) == result
+        assert peer.calls[-3:] == ["root.info", "compute.access", method]
+    record_property("transport_calls", json.dumps(peer.calls))
+
+
+def test_compute_exhausted_or_insufficient_allocation_never_sends_a_new_plan(transport):
+    adapter, peer, request, plan = transport
+    for overrides, allowed in (({"max_runs": 0}, False), ({"step_budget": 2}, True), ({"max_plan_bytes": 1}, True)):
+        peer.access["quota"]["limits"].update(max_runs=1, max_plan_bytes=4194304, step_budget=3)
+        peer.access["quota"]["limits"].update(overrides)
+        peer.access["analysis_submission"] = allowed
+        peer.replies.append(b'{"ok":false,"error":{"code":"not_found"}}')
+        refused("quota_exceeded", adapter.compute, "lab", "submit", request, plan)
+        assert peer.calls[-3:] == ["root.info", "compute.access", "status"]
+    assert "submit" not in peer.calls
+
+
+def test_compute_rejects_unconfirmed_bindings_and_unexpected_grants(transport):
+    adapter, peer, request, plan = transport
+    original = peer.access
+    quota = original["quota"]
+    for invalid in (dict(binding="A" * 64), dict(cost=False), dict(cost=0.0), dict(cost=1),
+                    dict(analysis_submission=1), dict(analysis_submission=False), dict(compute_granted=False),
+                    dict(quota=None), dict(quota=dict(quota, extra=1)), dict(extra="private"),
+                    dict(quota=dict(quota, limits=dict(quota["limits"], step_budget=True))),
+                    dict(quota=dict(quota, usage=dict(quota["usage"], interrupted_steps=-1)))):
+        peer.access = dict(original, **invalid)
+        refused("remote_protocol_error", adapter.check, "lab")
+        refused("remote_protocol_error", adapter.login, "lab", "disposable", "worker")
+    for key in ("binding", "quota", "cost"):
+        peer.access = {k: v for k, v in original.items() if k != key}
+        refused("remote_protocol_error", adapter.check, "lab")
+    peer.access = dict(original, binding="d" * 64)
+    refused("remote_target_changed", adapter.compute, "lab", "submit", request, plan)
+    peer.access = dict(root_id=original["root_id"], account="worker", analysis_submission=False)
+    for granted in (False, True):
+        peer.access["compute_granted"] = granted
+        refused("permission_denied", adapter.compute, "lab", "submit", request, plan)
+    assert "submit" not in peer.calls
+
+
+@pytest.mark.parametrize("when", ["compute.access", "status"])
+def test_compute_rechecks_local_signin_before_and_after_transmission(transport, when):
+    adapter, peer, request, _ = transport
+
+    def sign_out(method):
+        if method == when:
+            adapter.logout("lab", expected_root_id=peer.login["root_id"], expected_account="worker",
+                           expected_expires_at=peer.login["expires_at"], local_only=True)
+
+    peer.callback = sign_out
+    peer.replies.append(dict(request, state="queued"))
+    with pytest.raises(RemoteError) as refused:
+        adapter.compute("lab", "status", request)
+    assert refused.value.code in {"remote_login_required", "remote_target_changed"}
+    assert ("status" in peer.calls) == (when == "status")
+    assert not adapter.get("lab")["accounts"]
+
+
+def test_compute_limits_methods_and_fields_before_contacting_the_service(transport):
+    adapter, peer, request, plan = transport
+    for method in ("submit", "status", "fetch", "cancel", "compute.submit", "analysis.submit"):
+        for call in (adapter.execute, adapter.execute_named):
+            refused("remote_method_forbidden", call, "lab", method)
+    refused("remote_method_forbidden", adapter.compute, "lab", "execute", request)
+    refused("invalid_request", adapter.compute, "lab", "status", request, plan)
+    refused("invalid_plan", adapter.compute, "lab", "submit", request, dict(plan, extra="private"))
+    refused("request_too_large", adapter.compute, "lab", "submit", request, dict(plan, files={"a": "x" * 4194304}))
+    for bad in (dict(request, token="private"), dict(request, run_id="wrong"), dict(request, capsule_id="wrong"),
+                dict(request, target=dict(request["target"], extra=1))):
+        refused("invalid_request", adapter.compute, "lab", "status", bad)
+    for change in (dict(account="other"), dict(root_id="root:" + "1" * 32)):
+        changed = dict(request, target=dict(request["target"], **change))
+        refused("remote_target_changed", adapter.compute, "lab", "status", changed)
+    assert not peer.calls
+
+
+def test_compute_checks_receipts_redacts_errors_and_does_not_follow_redirects(transport):
+    adapter, peer, request, _ = transport
+    ok = dict(request, state="succeeded")
+    for invalid in (dict(ok, state="private"), dict(ok, extra="private"), dict(ok, target={}),
+                    dict(ok, capsule_id="wrong"), dict(ok, run_id="wrong"), request, b"x" * 16385,
+                    b'{"ok":true,"ok":false}', b'{"ok":false,"error":{"code":"private"}}',
+                    b'{"ok":false,"error":{"code":"not_found","message":"private"}}'):
+        peer.replies.append(invalid)
+        refused("remote_protocol_error", adapter.compute, "lab", "status", request)
+    for code in ("request_conflict", "quota_exceeded", "remote_session_revoked", "response_too_large"):
+        peer.replies.append(json.dumps({"ok": False, "error": {"code": code}}).encode())
+        refused(code, adapter.compute, "lab", "status", request)
+    peer.replies.append(dict(request=dict(request, target={}), envelope={}))
+    refused("remote_protocol_error", adapter.compute, "lab", "fetch", request)
+    peer.status = 307
+    peer.replies.append(ok)
+    refused("remote_protocol_error", adapter.compute, "lab", "status", request)
+    assert peer.calls[-3:] == ["root.info", "compute.access", "status"]
+
+
+def test_final_check_refuses_a_changed_allocation_before_sending(transport):
+    adapter, peer, request, plan = transport
+    limits = dict(peer.access["quota"]["limits"])
+    peer.access["quota"]["limits"]["max_runs"] += 1
+    with pytest.raises(RemoteError) as error:
+        adapter.compute("lab", "submit", request, plan, expected_limits=limits)
+    assert error.value.code == "confirmation_required"
+    assert peer.calls == ["root.info", "compute.access"]

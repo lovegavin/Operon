@@ -270,15 +270,21 @@ operon account bootstrap</pre>
             </div>
           </details>
           <details id="analysis-transfer">
-            <summary>Remote compute · Preview and check access</summary>
-            <p class="small muted">Contacts the selected location to check access. No plan is sent or run.</p>
-            <label>Remote access check<select id="analysis-target" data-no-i18n disabled></select></label>
+            <summary>Remote compute · Review and run</summary>
+            <p class="small muted">Check access without sending the plan. Only send a capsule after reviewing the inputs and destination.</p>
+            <label>Location and account to check<select id="analysis-target" data-no-i18n disabled></select></label>
             <div class="row">
               <button id="analysis-preview" type="button" class="ghost" disabled>Preview transfer</button>
               <button id="analysis-review" type="button" class="ghost" disabled>Check plan and access</button>
               <a class="text-link" href="#/remotes">Compute locations</a>
             </div>
             <pre id="analysis-scope" role="status" data-no-i18n hidden></pre>
+            <p id="analysis-remote-status" class="small" role="status" data-no-i18n hidden></p>
+            <div class="row">
+              <button id="analysis-delegate" type="button" data-no-i18n disabled hidden></button>
+              <button id="analysis-collect" type="button" class="ghost" disabled hidden>Collect remote run</button>
+              <button id="analysis-cancel-remote" type="button" class="ghost danger" disabled hidden>Cancel remote run</button>
+            </div>
           </details>
         </section>
       </fieldset>
@@ -697,7 +703,7 @@ operon account bootstrap</pre>
         <span class="flow-step">Choose compute location</span><span class="flow-arrow">→</span>
         <span class="flow-step">Run</span>
       </div>
-      <p class="muted">Capsules currently run here only. You can check remote access under Compute locations.</p>
+      <p class="muted">This page runs capsules locally. To review a remote run, open CSV analysis.</p>
       <div class="row">
         <label>Capsule <select id="run-capsule"><option value="">No capsule available</option></select></label>
         <label>Run on <select id="run-target" data-no-i18n></select></label>
@@ -715,7 +721,7 @@ operon account bootstrap</pre>
     <section id="page-remotes" class="card" hidden>
       <h2>Compute locations</h2>
       <p id="remote-workspace" data-no-i18n></p>
-      <p>Connections are for running local capsules on other computers. This version can only check access. It cannot submit capsules remotely.</p>
+      <p>Check access here. This page cannot submit capsules remotely. To send local capsules, review the destination in CSV analysis.</p>
       <div id="remote-management" hidden>
         <h3>Add a shared location</h3>
         <div class="row">

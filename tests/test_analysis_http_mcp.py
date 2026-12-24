@@ -40,6 +40,7 @@ def test_failed_start_does_not_publish_or_replace_live_endpoint(tmp_path):
         sock.listen()
         assert b'bind' in rejected('--port', str(sock.getsockname()[1])).lower()
     assert b'--tls-cert' in rejected('--host', '0.0.0.0')
+    assert b'--tls-cert' in rejected('--accept-free-capsules')
     assert b'--tls-key' in rejected('--tls-cert', 'unused.pem')
     assert b'--public-url' in rejected('--public-url', 'http://lab.example')
     tls_rotate(tmp_path / 'data')

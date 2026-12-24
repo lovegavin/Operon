@@ -1,0 +1,225 @@
+"""An originating account hands off only docs/protocol/capsule.md plan bytes over TLS."""
+
+import hashlib
+import json
+import socket
+import time
+
+import pytest
+
+from operon import mcp_server
+from operon.accounts import Accounts
+from operon.analysis import Workspace
+from operon.root_maintenance import tls_rotate
+from operon.root_remote import RemoteAdapter
+from operon.root_state import root_fingerprint
+from operon.serve import create_gateway
+from test_analysis_named_outputs import INPUTS, _check_branches, _graph, _json, _supply, _verify
+from test_analysis_surfaces import analysts
+from test_studio_analysis_live import _serve_studio
+
+
+def _collect(read, destination, run):
+    deadline = time.monotonic() + 30
+    while True:
+        status = read("collect", **destination, run=run)
+        assert status["run_id"] == run
+        if status["collected"]:
+            return status
+        assert status["state"] in ("queued", "started", "cancel_requested")
+        assert time.monotonic() < deadline
+        time.sleep(.1)
+
+
+def _sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+@pytest.fixture
+def service(tmp_path, tmp_path_factory, monkeypatch):
+    peer = tmp_path_factory.mktemp("compute")
+    accounts = Accounts(peer / "data", peer / "secrets")
+    accounts.create("chief", "owner")
+    accounts.create("worker", "agent", password="Worker-Test-12345")
+    tls_rotate(peer / "data")
+    tls = peer / "data/tls"
+    monkeypatch.setenv("SSL_CERT_FILE", str(tls / "ca.pem"))
+    app = create_gateway(peer, accept_capsules=True)
+    sender = RemoteAdapter(tmp_path, tmp_path / "data", actor="owner")
+    wire = []
+
+    @app.middleware("http")
+    async def observe(request, call_next):
+        assert request.method == "POST" and request.url.scheme == "https"
+        assert not request.url.query and not {"authorization", "cookie"}.intersection(request.headers)
+        body = await request.json()
+        method = body["method"]
+        if request.url.path == "/api/compute/access":
+            assert body.keys() == {"method", "params", "root_id"}
+            assert "cap_" not in _json(body)
+        else:
+            assert request.url.path == "/api/compute/run"
+            assert body.keys() == {"method", "remote_session", "request"} | ({"plan"} if method == "submit" else set())
+            assert body["request"].keys() == {"target", "capsule_id", "run_id"}
+        wire.append((method, _sha(_json(body["plan"]).encode()) if "plan" in body else None))
+        return await call_next(request)
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        with _serve_studio(app, sock, ssl_certfile=str(tls / "server.pem"), ssl_keyfile=str(tls / "server.key")):
+            sender.add("lab", "https", target=f"https://127.0.0.1:{sock.getsockname()[1]}")
+            pin = sender.connect("lab")["root_id"]
+            assert pin == root_fingerprint(peer) != root_fingerprint(tmp_path)
+            yield accounts, pin, wire
+
+
+def _limits(accounts, pin, *, runs=2, steps=7):
+    limits = dict(max_plan_bytes=4194304, max_runs=runs, max_running=1, step_budget=steps)
+    accounts.set_compute_limits("worker", pin, actor="chief",
+                                binding=accounts.compute_binding("worker", pin), limits=limits)
+
+
+def test_review_missing_asset_then_seven_steps_and_exact_receipts(analysts, service, tmp_path, record_property):
+    alice, bob = analysts
+    remote, pin, wire = service
+    dest = dict(target="lab", expected_root_id=pin, expected_account="worker")
+    revision = alice.mcp("save", graph=_json(_graph()))["revision"]
+    capsule = alice.cli("build", revision=revision, inputs=_json(INPUTS))["capsule_id"]
+    required, = alice.http("assets", capsule=capsule)["files"]
+    plan, = (tmp_path / "data/analysis").glob(f"*/capsules/{capsule}/plan.json")
+    original = plan.read_bytes()
+    files = json.loads(original)["files"]
+    assert len(files) == 11 and all(value in files.values() for value in INPUTS.values())
+    other = tmp_path / "data/workspaces/alice/keep-local.csv"
+    other.parent.mkdir(exist_ok=True, parents=True)
+    other.write_text("private-sibling-file", encoding="utf-8")
+    preview = dict(capsule=capsule, **dest)
+    connections = RemoteAdapter(tmp_path, tmp_path / "data", actor="alice")
+    alice.http("review", **preview, error="remote_target_changed")
+    signed = connections.login("lab", "Worker-Test-12345", "worker")
+    assert signed["compute_granted"] is signed["analysis_submission"] is False
+    assert "confirmation" not in alice.cli("review", **preview)
+    remote.set_compute_grant("worker", pin, granted=True, actor="chief")
+    access = alice.mcp("review", **preview)
+    assert access["compute_granted"] and not access["analysis_submission"] and access["cost"] is None
+    _limits(remote, pin, steps=6)
+    short = alice.http("review", **preview)
+    assert not short["analysis_submission"] and "confirmation" not in short
+    _limits(remote, pin, steps=8)
+    prior = alice.cli("review", **preview)
+    assert prior["analysis_submission"] and not prior["sent"] and prior["cost"] == 0
+    _limits(remote, pin)
+    alice.http("delegate", **preview, confirmation=prior["confirmation"], request_id="one", error="confirmation_required")
+    current = alice.mcp("review", **preview)
+    assert current["steps"] == 7 and current["confirmation"] != prior["confirmation"]
+    assert current["analysis_submission"] and "binding" not in _json(current)
+    assert all(method in ("root.info", "auth.login", "compute.access") for method, _ in wire)
+    assert not (remote.data_root / "incoming").exists()
+    send = dict(**preview, confirmation=current["confirmation"])
+    failed = alice.http("delegate", **send, request_id="one")
+    assert failed["state"] == "queued"
+    first = failed["run_id"]
+    assert alice.cli("review", **preview)["pending_runs"] == [first]
+    bob.http("collect", **dest, run=first, error="not_found")
+    done = _collect(alice.mcp, dest, first)
+    assert done["state"] == "failed" and done["capsule_id"] == capsule
+    alice.cli("result", capsule=capsule, run=first, error="environment_failed")
+    assert "pending_runs" not in alice.http("review", **preview)
+    local = plan.parent / "runs"
+    failure = json.loads((local / (first + ".json")).read_bytes())["record"]
+    assert failure["steps"] == [] and failure["error"]["code"] == "environment_failed"
+    assert "result" not in failure
+    incoming = remote.data_root / "incoming" / remote.compute_binding("worker", pin)
+    assert not list((incoming / "cache").glob("*"))
+    owner = remote.list(only="chief")[0]
+    Workspace(remote.data_root, owner).link(_supply(remote.data_root.parent, "chief", required))
+    assert not alice.http("assets", capsule=capsule)["files"][0]["verified"]
+    second = alice.cli("delegate", **send, request_id="two")["run_id"]
+    assert second != first
+    busy = alice.http("review", **preview)
+    assert busy["pending_runs"] == [second] and not busy["analysis_submission"]
+    assert _collect(alice.http, dest, second)["state"] == "succeeded"
+    assert alice.mcp("delegate", **send, request_id="two")["run_id"] == second
+    alice.cli("delegate", **send, request_id="three", error="quota_exceeded")
+    assert alice.cli("cancel-remote", **dest, run=second)["state"] == "succeeded"
+    ids = dict(capsule=capsule, run=second)
+    record = alice.cli("result", **ids)
+    _check_branches(record)
+    _verify(record, alice.mcp("export", **ids, format="json"))
+    usage = alice.cli("review", **preview)["quota"]["usage"]
+    assert usage == dict(accepted_runs=2, running=0, queued=0, recorded_steps=7, interrupted_steps=0,
+                         reserved_steps=0, stored_plan_bytes=len(original))
+    remote.set_compute_grant("worker", pin, granted=False, actor="chief")
+    alice.http("collect", **dest, run=second, error="permission_denied")
+    assert not alice.cli("review", **preview)["analysis_submission"]
+    assert alice.http("result", **ids) == record
+    assert [digest for method, digest in wire if method == "submit"] == [_sha(original)] * 2
+    replica = incoming / "capsules" / capsule
+    assert (replica / "plan.json").read_bytes() == original == plan.read_bytes()
+    assert not list((incoming / "cache").glob("*"))
+    assert not list((remote.data_root / "analysis").glob("*/capsules/*"))
+    assert not list(remote.data_root.rglob(other.name))
+    results = {}
+    for run in (first, second):
+        data = (local / (run + ".json")).read_bytes()
+        assert data == (replica / "runs" / (run + ".json")).read_bytes()
+        results[run] = _sha(data)
+    record_property("https_transfer", _json(dict(
+        root=pin, revision=revision, capsule=capsule, plan_sha256=_sha(original), run_sha256=results,
+        usage=usage, steps=[s["id"] for s in record["steps"]], missing_asset_steps=len(failure["steps"]),
+        outputs=sorted(record["result"]), result_sha256=record["result_sha256"],
+        submitted=[digest for method, digest in wire if method == "submit"], revoked=True)))
+
+
+@pytest.mark.parametrize("scope", ["analysis.*", "@analysis", "remote.check", "analysis.*,remote.check",
+                                   "analysis.delegate,analysis.collect,analysis.cancel-remote"])
+def test_original_scopes_do_not_acquire_transfer_privileges(scope):
+    for command in ("analysis.delegate", "analysis.collect", "analysis.cancel-remote"):
+        assert not mcp_server._scope_allows(scope, command)
+        assert mcp_server._scope_allows(f"remote.check,{command}", command)
+
+
+def test_cancel_between_steps_over_https(analysts, service, tmp_path, monkeypatch, record_property):
+    from threading import Event
+    from operon.analysis import interpreter
+
+    alice, _ = analysts
+    remote, pin, wire = service
+    remote.set_compute_grant("worker", pin, granted=True, actor="chief")
+    _limits(remote, pin, runs=1, steps=3)
+    adapter = RemoteAdapter(tmp_path, tmp_path / "data", actor="alice")
+    assert adapter.login("lab", "Worker-Test-12345", "worker")["analysis_submission"]
+    dest = dict(target="lab", expected_root_id=pin, expected_account="worker")
+    example = alice.cli("discover")["example"]
+    rev = alice.http("save", graph=_json(example["graph"]))["revision"]
+    cap = alice.cli("build", revision=rev, inputs=_json(example["inputs"]))["capsule_id"]
+    review = alice.http("review", capsule=cap, **dest)
+    reached, resume = Event(), Event()
+    original = interpreter._run
+
+    def after_first_step(*args):
+        result = original(*args)
+        reached.set()
+        assert resume.wait(30)
+        return result
+
+    monkeypatch.setattr(interpreter, "_run", after_first_step)
+    try:
+        job = alice.mcp("delegate", **dest, capsule=cap, confirmation=review["confirmation"], request_id="cancel")
+        run = job["run_id"]
+        assert reached.wait(30)
+        assert alice.http("cancel-remote", **dest, run=run)["state"] == "cancel_requested"
+    finally:
+        resume.set()
+    assert _collect(alice.cli, dest, run)["state"] == "cancelled"
+    alice.mcp("export", capsule=cap, run=run, error="cancelled")
+    source, = (tmp_path / "data/analysis").glob(f"*/capsules/{cap}/runs/{run}.json")
+    incoming = remote.data_root / "incoming" / remote.compute_binding("worker", pin)
+    assert not list((incoming / "cache").glob("*"))
+    assert source.read_bytes() == (incoming / "capsules" / cap / "runs" / source.name).read_bytes()
+    record = json.loads(source.read_bytes())["record"]
+    assert record["error"]["code"] == "cancelled" and len(record["steps"]) == 1 and "result" not in record
+    usage = adapter.check("lab")["quota"]["usage"]
+    assert usage["recorded_steps"] == 1 and not usage["reserved_steps"] and not usage["running"]
+    record_property("https_cancel", _json(dict(capsule=cap, run=run, sha256=_sha(source.read_bytes()),
+                                               methods=[m for m, _ in wire], usage=usage, state="cancelled")))

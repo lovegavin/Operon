@@ -16,7 +16,7 @@ from src.web.v0 import commands, create_app
 # shared by the HTTP and MCP catalog loaders must still fail the audit.
 COMMANDS = {
     'workspace': 'files inspect save build list submit status cancel export',
-    'analysis': 'assets build build-files cancel discover export files group import-csv inspect jobs link list preview result review run save show stage-file status submit verify-assets',
+    'analysis': 'assets build build-files cancel cancel-remote collect delegate discover export files group import-csv inspect jobs link list preview result review run save show stage-file status submit verify-assets',
     'account': ('bootstrap compute-usage create delete disable enable grant-compute list password '
                 'recover reset revoke-compute set-compute-limits unlock'),
     'auth': 'login logout profile',
@@ -39,7 +39,7 @@ COMMANDS = {
     'run': 'journal status',
 }
 IDS = {f'{family}.{verb}' for family, verbs in COMMANDS.items() for verb in verbs.split()}
-COUNTS = {'owner': 112, 'admin': 90, 'agent': 70}
+COUNTS = {'owner': 115, 'admin': 93, 'agent': 73}
 
 # The general bridge and the separately registered convenience endpoints.
 PARITY = {
@@ -111,7 +111,7 @@ def surfaces(tmp_path_factory):
 
 
 def test_api_method_count_is_pinned(surfaces):
-    assert len(IDS) == 112
+    assert len(IDS) == 115
     for role, (http, mcp) in surfaces.items():
         assert len(http) == len(mcp) == COUNTS[role]
     assert set(surfaces['owner'][0]) == IDS
@@ -122,6 +122,9 @@ def test_every_api_method_is_classified(tmp_path):
               if route.name != 'openapi' for method in getattr(route, 'methods', ())]
     assert len(routes) == len(set(routes)) == 33
     assert set(routes) == PARITY.keys() | ALLOWLIST.keys()
+    enabled = [f'{method} {route.path}' for route in create_app(tmp_path, accept_capsules=True).routes
+               if route.name != 'openapi' for method in getattr(route, 'methods', ())]
+    assert len(enabled) == 34 and set(enabled) == set(routes) | {'POST /api/compute/run'}
     assert not PARITY.keys() & ALLOWLIST.keys()
     for route, command_ids in PARITY.items():
         assert command_ids and command_ids <= IDS, route
@@ -250,7 +253,8 @@ def test_every_mapped_tool_is_documented(surfaces):
 
 def test_remote_tools_take_a_profile_id(surfaces):
     http, mcp = surfaces['owner']
-    for name in {key for key in http if key.startswith(('remote.', 'workspace.'))} | {'analysis.review'}:
+    for name in {key for key in http if key.startswith(('remote.', 'workspace.'))} | {
+            'analysis.review', 'analysis.delegate', 'analysis.collect', 'analysis.cancel-remote'}:
         schema = mcp[_tool(name)].inputSchema
         if name == 'remote.list':
             assert not schema.get('required') and 'name' not in schema['properties']

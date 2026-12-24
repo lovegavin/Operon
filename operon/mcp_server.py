@@ -468,12 +468,13 @@ def _scope_allows(scope, command_id):
     import fnmatch
 
     # Existing analysis.* keys must not gain network access via a combined query.
-    if command_id == "analysis.review" and not _scope_allows(scope, "remote.check"):
+    if command_id in {"analysis.review", "analysis.delegate", "analysis.collect", "analysis.cancel-remote"} and not _scope_allows(scope, "remote.check"):
         return False
     # Keep new file, queue and sign-out permissions out of existing family wildcards.
     if command_id.startswith("workspace.") or command_id in (
             "analysis.link", "analysis.stage-file", "analysis.verify-assets", SET_COMPUTE_LIMITS, "analysis.submit", "analysis.jobs",
             "analysis.status", "analysis.cancel", "analysis.import-csv", "analysis.files",
+            "analysis.delegate", "analysis.collect", "analysis.cancel-remote",
             "analysis.inspect", "analysis.build-files", "remote.logout"):
         return any(part.strip() in ("*", command_id) for part in str(scope or "*").split(","))
     for part in str(scope or "*").split(","):

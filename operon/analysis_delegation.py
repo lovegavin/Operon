@@ -1,4 +1,4 @@
-"""Account-scoped handoff of docs/protocol/capsule.md plans; no network listener."""
+"""Account-scoped handoff of docs/protocol/capsule.md plans."""
 
 from __future__ import annotations
 
@@ -6,12 +6,30 @@ from contextlib import contextmanager
 import os
 import uuid
 
-from .accounts import AccountsError
+from .accounts import LIMIT_FIELDS, AccountsError
 from .assets.plan import _exclusive as _asset_writer
 from .engine.fs import FileLock
 from .analysis import (AnalysisError, Workspace, _CAPSULE, _RUN, _RunStorage, _create, _digest,
                        _encode, _id, _local_paths, _publish, _read, _regular_file, _request_claim, _retire_cache,
                        _run_cache, _worker_lease)
+
+
+def can_submit(quota, *, steps=1, plan_bytes=0):
+    """Preflight a free compute allocation. The receiver reserves actual usage under lock."""
+    if not isinstance(quota, dict) or quota.keys() != {'limits', 'usage'}:
+        raise ValueError('Invalid compute allocation')
+    limits, usage = quota['limits'], quota['usage']
+    if (not isinstance(limits, dict) or limits.keys() != set(LIMIT_FIELDS)
+            or not isinstance(usage, dict)
+            or usage.keys() != {'stored_plan_bytes', 'accepted_runs', 'running', 'queued',
+                                'reserved_steps', 'recorded_steps', 'interrupted_steps'}
+            or any(type(n) is not int or not 0 <= n < 2**53 for n in (*limits.values(), *usage.values()))):
+        raise ValueError('Invalid compute counters')
+    used = usage['reserved_steps'] + usage['recorded_steps'] + usage['interrupted_steps']
+    return (all(limits.values()) and usage['accepted_runs'] < limits['max_runs']
+            and usage['running'] + usage['queued'] < limits['max_running']
+            and used + steps <= limits['step_budget']
+            and max(usage['stored_plan_bytes'], plan_bytes) <= limits['max_plan_bytes'])
 
 
 def _entries(directory):
@@ -46,6 +64,10 @@ def _check_claim(base, request):
         raise AnalysisError('integrity_error', 'Missing worker claim for existing execution')
 
 
+def _result_state(record):
+    return 'cancelled' if record.get('error', {}).get('code') == 'cancelled' else record['status']
+
+
 def _stored(request):
     return {'request': request, 'sha256': _digest(request)}
 
@@ -65,7 +87,58 @@ class Outbox:
         self.workspace = workspace
         self.directory = workspace.base / 'outgoing'
 
-    def prepare(self, capsule, target, request_id=None):
+    def transfer(self, adapter, action, *, target, expected_root_id, expected_account,
+                 capsule=None, run=None, request_id=None, confirmation=None):
+        """Review locally first. Only an explicit, matching delegation can send a frozen plan."""
+        if action in ('review', 'delegate'):
+            review = self.workspace.preview(capsule, require_approved=True)
+        else:
+            # Reject unknown or mismatched local runs before contacting any service.
+            previous = self._outgoing(run)
+            destination = previous['target']
+            if (destination.get('root_id'), destination.get('account')) != (expected_root_id, expected_account):
+                raise AnalysisError('target_changed', 'This run belongs to another compute account')
+        access = adapter.check(target, expected_root_id=expected_root_id, expected_account=expected_account)
+        selected = {k: access[k] for k in ('name', 'root_id', 'account')}
+        if action in ('review', 'delegate'):
+            review.update(target=selected, signed_in=access['signed_in'], compute_granted=access['compute_granted'],
+                          analysis_submission=False, quota=access['quota'], cost=access['cost'], sent=False)
+        if not access.get('binding') or not access['compute_granted'] or access['cost'] != 0 or not access['quota']:
+            if action == 'review':
+                return review
+            raise AnalysisError('permission_denied', 'Verify sign-in, compute permission and allocation')
+        peer = {k: access[k] for k in ('root_id', 'account', 'binding')}
+        if action in ('review', 'delegate'):
+            quota = access['quota']
+            steps = len(self.workspace._verified(capsule)[0]['nodes'])
+            available = access['analysis_submission'] and can_submit(quota, steps=steps, plan_bytes=review['plan_bytes'])
+            # Bind confirmation to the frozen inputs and destination. Live occupancy varies on retries.
+            approval = _digest([self.workspace.base.name, capsule, target, peer, quota['limits'], access['cost']])
+            if action == 'review':
+                review.update(steps=steps, analysis_submission=available)
+                pending = self._pending(capsule, peer)
+                if pending:
+                    review['pending_runs'] = pending
+                if available:
+                    review['confirmation'] = approval
+                return review
+            if confirmation != approval or not request_id:
+                raise AnalysisError('confirmation_required', 'Review this capsule and compute account again')
+            run = self.prepare(capsule, peer, request_id, allow_new=available)
+            request, plan = self.submission(run, peer)
+            status = adapter.compute(target, 'submit', request, plan, expected_limits=quota['limits'])
+        else:
+            _check_request(previous, peer)
+            status = adapter.compute(target, 'cancel' if action == 'cancel-remote' else 'status', previous)
+        result = {**status, 'target': selected}
+        if action == 'collect':
+            result['collected'] = status['state'] in ('succeeded', 'failed', 'cancelled')
+            if result['collected']:
+                reply = adapter.compute(target, 'fetch', previous)
+                self.collect(run, peer, reply, expected_state=status['state'])
+        return result
+
+    def prepare(self, capsule, target, request_id=None, *, allow_new=True):
         # The caller provides an explicitly approved destination, not a connection alias.
         if (not isinstance(target, dict) or target.keys() != {'root_id', 'account', 'binding'}
                 or not all(isinstance(v, str) and v.strip() for v in target.values())):
@@ -82,6 +155,8 @@ class Outbox:
                         raise AnalysisError('integrity_error', 'Wrong outgoing capsule identity')
                     run = claim['run_id']
                 else:
+                    if not allow_new:
+                        raise AnalysisError('quota_exceeded', 'No capacity for a new run')
                     run = 'run_' + uuid.uuid4().hex
                     job = self.workspace._request_directory(key)
                     _publish(job / 'claim.json', _request_claim(key, signature, capsule, run))
@@ -91,11 +166,33 @@ class Outbox:
         _publish(path, _stored(request))
         return run
 
-    def request(self, run, verified_target):
-        request = _load(self.directory / (_id(_RUN, run) + '.json'))
-        _, stored = _check_request(request, verified_target)
+    def _pending(self, capsule, target):
+        # A local request may precede its receipt. Do not imply that it was accepted.
+        runs = self.workspace.capsules / capsule / 'runs'
+        _local_paths(self.directory, runs)
+        pending = []
+        for path in _entries(self.directory):
+            if path.suffix != '.json' or not _RUN.fullmatch(path.stem) or (runs / path.name).exists():
+                continue
+            request = self._outgoing(path.stem)
+            if request['capsule_id'] == capsule and request['target'] == target:
+                pending.append(path.stem)
+        return sorted(pending)
+
+    def _outgoing(self, run):
+        path = self.directory / (_id(_RUN, run) + '.json')
+        _local_paths(self.directory, path)
+        request = _load(path)
+        if not isinstance(request.get('target'), dict):
+            raise AnalysisError('integrity_error', 'Missing compute destination')
+        _, stored = _check_request(request, request['target'])
         if stored != run:
             raise AnalysisError('integrity_error', 'Wrong outgoing run identity')
+        return request
+
+    def request(self, run, verified_target):
+        request = self._outgoing(run)
+        _check_request(request, verified_target)
         return request
 
     def submission(self, run, verified_target):
@@ -103,7 +200,7 @@ class Outbox:
         plan, _ = self.workspace._plan(request['capsule_id'])
         return request, plan
 
-    def collect(self, run, verified_target, reply):
+    def collect(self, run, verified_target, reply, *, expected_state=None):
         request = self.request(run, verified_target)
         if (not isinstance(reply, dict) or reply.keys() != {'request', 'envelope'}
                 or reply['request'] != request):
@@ -113,6 +210,8 @@ class Outbox:
         obj = reply['envelope']
         try:
             record = self.workspace._verify_record(capsule, run, graph, operators, obj)
+            if expected_state is not None and expected_state != _result_state(record):
+                raise AnalysisError('integrity_error', 'Conflicting remote status and outcome')
             data = _encode(obj)
         except (ValueError, TypeError, RecursionError) as exc:
             raise AnalysisError('integrity_error', 'Invalid delegated outcome') from exc
@@ -124,7 +223,7 @@ class Outbox:
             if self.workspace._staging(run).exists():
                 raise AnalysisError('integrity_error', 'Run already has a local pending record')
             self._receive(path, data)
-        return self.workspace._outcome(record)
+        return record if expected_state is not None else self.workspace._outcome(record)
 
     @staticmethod
     def _receive(path, data):
@@ -271,7 +370,7 @@ class Inbox:
             self._check_access()
             return {'limits': limits, 'usage': usage, 'cost': None}
 
-    def _reserve(self, limits, *, plan=None, steps=0, starting=False):
+    def _reserve(self, limits, *, plan=None, steps=0, starting=False, immediate=False):
         if limits is None:
             raise AnalysisError('quota_unavailable', 'The owner must allocate compute resources')
         usage, plans = self._snapshot(self.directory, self.target, self._terminal)
@@ -283,7 +382,9 @@ class Inbox:
             raise AnalysisError('quota_exceeded', 'Stored plan byte limit exceeded')
         if usage['accepted_runs'] > limits['max_runs']:
             raise AnalysisError('quota_exceeded', 'Total accepted run limit exceeded')
-        if not limits['max_running'] or usage['running'] + int(starting) > limits['max_running']:
+        # The HTTPS gateway dispatches on receipt. Reserve capacity for any prior pending dispatch.
+        occupied = usage['running'] + (usage['queued'] + 1 if immediate else int(starting))
+        if not limits['max_running'] or occupied > limits['max_running']:
             raise AnalysisError('quota_exceeded', 'Concurrent run limit reached')
         required = usage['recorded_steps'] + usage['interrupted_steps'] + usage['reserved_steps'] + steps
         if required > limits['step_budget']:
@@ -314,14 +415,14 @@ class Inbox:
             _check_claim(self.directory, request)
         return job, self.directory / 'capsules' / capsule
 
-    def submit(self, request, plan):
+    def submit(self, request, plan, *, immediate=False):
         job, directory = self._paths(request, new=True)
         graph, _, _ = Workspace._verify_plan(request['capsule_id'], plan)
         if (job / 'request.json').exists():
             return self.status(request)
         with self._allocation() as limits:
             if not (job / 'request.json').exists():
-                self._reserve(limits, plan=plan, steps=len(graph['nodes']))
+                self._reserve(limits, plan=plan, steps=len(graph['nodes']), immediate=immediate)
                 with _asset_writer(self.accounts.data_root):
                     _publish(directory / 'plan.json', plan)
                 # Publish the queue entry last. Only an admitted plan can become runnable.
@@ -337,10 +438,7 @@ class Inbox:
         if obj is None:
             state = 'cancel_requested' if (job / 'cancel.json').exists() else 'started'
         else:
-            record = obj['record']
-            state = record['status']
-            if record.get('error', {}).get('code') == 'cancelled':
-                state = 'cancelled'
+            state = _result_state(obj['record'])
         return {**request, 'state': state}
 
     def _terminal(self, request, job, directory, *, verified=None):
