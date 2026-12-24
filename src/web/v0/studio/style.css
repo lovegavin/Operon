@@ -1780,7 +1780,9 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
 #analysis-library, #analysis-link-controls, #analysis-copy { margin-top: 12px; }
 #analysis-metadata, #analysis-folder { white-space: pre-wrap; overflow-wrap: anywhere; }
 #analysis-input { max-width: 100%; }
-#analysis-file-list, #analysis-sources { overflow-wrap: anywhere; }
+#analysis-file-list, #analysis-sources, #analysis-plan-id { overflow-wrap: anywhere; }
+#analysis-plan-help { margin-block: 12px; }
+#analysis-plan-id:not([hidden]) { display: block; margin-top: 8px; user-select: all; }
 #analysis-link-controls { border-left: 2px solid var(--accent); padding-left: 12px; }
 .reference-picker {
   display: grid;
@@ -1827,12 +1829,13 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
 #analysis-step-detail .step-identity span { font-size: 12px; color: var(--muted); }
 #analysis-step-operator { color: var(--accent); font-weight: 600; }
 #analysis-step-digests summary { cursor: pointer; color: var(--accent); }
-#analysis-step-digests dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; font-size: 12px; }
-#analysis-step-digests dt { color: var(--muted); }
-#analysis-step-digests dd { margin: 0; user-select: all; }
+#analysis-result-identity { overflow-wrap: anywhere; margin: 0 0 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+#analysis-result-identity, #analysis-step-digests dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; font-size: 12px; }
+#analysis-result-identity dt, #analysis-step-digests dt { color: var(--muted); }
+#analysis-result-identity dd, #analysis-step-digests dd { margin: 0; user-select: all; }
 @media (max-width: 660px) {
-  #analysis-step-digests dl { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  #analysis-step-digests dd { margin-bottom: 8px; }
+  #analysis-result-identity, #analysis-step-digests dl { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  #analysis-result-identity dd, #analysis-step-digests dd { margin-bottom: 8px; }
 }
 :is(#analysis-result, #workspace-result) :is(td, th):not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 800px) { .analysis-grid { grid-template-columns: 1fr; } }

@@ -210,6 +210,7 @@ operon account bootstrap</pre>
             <button id="analysis-open" type="button" class="ghost">Open graph</button>
             <button id="analysis-save" type="button">Save revision</button>
           </div>
+          <p id="analysis-open-hint" class="small" role="status" hidden>Click “Open graph” before building the selected revision. Your CSV will stay unchanged.</p>
           <p class="small muted"><span>Current revision</span> · <code id="analysis-revision"></code></p>
           <div id="analysis-conflict" hidden>
             <p role="alert">A different revision was saved. Your draft and CSV are still here.</p>
@@ -240,6 +241,11 @@ operon account bootstrap</pre>
             <button id="analysis-capsule-files" type="button" class="ghost" disabled>Check capsule files</button>
           </div>
           <pre id="analysis-file-list" role="status" hidden></pre>
+          <div id="analysis-plan-help" data-no-i18n hidden>
+            <p id="analysis-plan-note" class="small"></p>
+            <button id="analysis-save-plan" class="ghost" type="button" disabled></button>
+            <code id="analysis-plan-id" role="status" hidden></code>
+          </div>
           <div id="analysis-link-controls" hidden>
             <p class="small muted">Enter paths relative to your account workspace on this server. Use / between folders. Hard links share file contents. Editing a source changes the shared file for everyone.</p>
             <div id="analysis-sources" data-no-i18n></div>
@@ -294,6 +300,11 @@ operon account bootstrap</pre>
         <pre id="analysis-output-value"></pre>
       </section>
       <section id="analysis-steps" class="card" hidden>
+        <dl id="analysis-result-identity">
+          <dt>Result revision</dt><dd><code id="analysis-result-revision"></code></dd>
+          <dt>Capsule ID</dt><dd><code id="analysis-result-capsule"></code></dd>
+          <dt>Run ID</dt><dd><code id="analysis-result-run"></code></dd>
+        </dl>
         <div class="section-heading">
           <h2>Run steps</h2>
           <button id="analysis-load-steps" type="button" class="ghost" data-no-i18n

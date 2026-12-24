@@ -457,13 +457,26 @@ def verify_exports(root, accounts, url, observed, files, *, account='alice', ver
 
 @pytest.mark.parametrize(('live_studio', 'actor'), [('await region()', 'curator'), ('await region(true)', 'owner')],
                          indirect=['live_studio'], ids=['m49-library-admin', 'm49-capsule-owner'])
-def test_studio_m49_search_shared_file_recovery_and_export(live_studio, actor, tmp_path):
+def test_studio_m49_search_shared_file_recovery_and_export(live_studio, actor, tmp_path, record_property):
+    from operon.assets import plan
     observations, resume, accounts, url = live_studio
     download = observations.get(timeout=90)
     assert download.get('downloading'), download
     source = tmp_path / 'data/workspaces' / actor / '基础数据/大区.csv'
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     assert digest in download['missing'] and digest in download['verified']
+    saved, = plan.list_plans(tmp_path / 'data')
+    assert saved['plan_id'] == download['planID'] and saved['created_by']['username'] == 'alice'
+    assert saved['capsule_id'] == download['capsule'] and saved['source']['type'] == 'capsule'
+    entry, = saved['entries']
+    assert entry['sha256'] == digest and entry['sources'] == [
+        {'kind': 'local', 'mode': 'hardlink', 'path': 'm49-regions.csv'}]
+    assert download['confirmed_requests'] == [{'capsule': saved['capsule_id'], 'save': True}]
+    record_property('capsule_handoff', json.dumps({
+        'actor': actor, 'capsule': saved['capsule_id'], 'plan': saved['plan_id'], 'sha256': digest,
+        'confirmed_requests': download['confirmed_requests'], 'failed': download['failed'],
+        'simulated_unconfirmed': 5 if actor == 'curator' else 0,
+    }))
     assert source.samefile(tmp_path / 'data/assets/blobs' / digest)
     files = wait_for_downloads(tmp_path)
     resume.set()
@@ -1240,10 +1253,57 @@ async function exercise() {
     const missing = field('file-list').textContent;
     check(missing.includes('asset_not_found') && missing.includes(capsule) &&
           field('link-controls').hidden && !field('sources').children.length && !field('run-id').value, 'read only check');
+    const frame = doc.defaultView, original = frame.fetch, resolved = [];
+    frame.fetch = async (url, init) => {
+      const req = JSON.parse(init?.body || '{}');
+      if (req.command === 'asset.resolve') resolved.push(req.args);
+      return original.call(frame, url, init);
+    };
     await click('run');
     const failed = field('run-id').value;
-    check(failed && field('result').hidden, 'missing file run');
+    check(failed && field('result').hidden && field('status').textContent.includes('Check capsule files') &&
+          field('status').textContent.includes('asset_not_found'), 'file check after environment failure');
+    await click('capsule-files');
+    check(!field('plan-help').hidden && !field('save-plan').disabled && !resolved.length &&
+          !field('plan-id').textContent, 'explicit action required');
+    const forward = frame.fetch;
+    if (!ownerScope) {
+      for (const problem of ['denied', 'other capsule', 'other owner', 'other file', 'lost reply']) {
+        frame.fetch = async (url, init) => {
+          const req = JSON.parse(init?.body || '{}');
+          if (req.command !== 'asset.resolve') return forward(url, init);
+          if (problem === 'denied') return new Response(JSON.stringify({ok:false,error:{code:'forbidden'}}));
+          const response = await original.call(frame, url, init);
+          if (problem === 'lost reply') throw new TypeError('lost reply');
+          const outcome = await response.json(), plan = outcome.result.plan;
+          if (problem === 'other capsule') plan.capsule_id = plain.capsule;
+          if (problem === 'other owner') plan.created_by.username = 'bob';
+          if (problem === 'other file') plan.entries[0].sha256 = '0'.repeat(64);
+          return new Response(JSON.stringify(outcome));
+        };
+        await click('save-plan');
+        check(!field('plan-id').textContent && !field('save-plan').disabled &&
+              field('status').textContent.includes('Assets') && field('run-id').value === failed,
+              'plan not confirmed ' + problem);
+      }
+      frame.fetch = forward;
+    }
+    await click('save-plan');
+    const planID = field('plan-id').textContent;
+    check(/^[a-f0-9]{64}$/.test(planID) && field('save-plan').disabled &&
+          field('plan-note').textContent.includes('administrator') && field('run-id').value === failed &&
+          field('csv').value === csv && field('result').hidden, 'saved capsule file plan only');
+    lang.value = 'zh'; lang.dispatchEvent(new Event('change', {bubbles:true}));
+    check(field('plan-note').textContent.includes('管理员') && field('plan-id').textContent === planID,
+          'localize handoff without repeating the save');
+    lang.value = 'en'; lang.dispatchEvent(new Event('change', {bubbles:true}));
+    frame.fetch = original;
+    if (!ownerScope) {
+      input('capsule', plain.capsule);
+      check(field('plan-help').hidden && !field('plan-id').textContent, 'clear plan on capsule change');
+    }
     await logout(); await login(ownerScope ? 'Owner' : 'Curator');
+    check(field('plan-help').hidden && !field('plan-id').textContent, 'clear plan on logout');
     check(!field('file-list').textContent && !field('query').value && !options('capsules').length, 'isolated admin');
     if (ownerScope) {
       input('capsule', capsule);
@@ -1305,7 +1365,8 @@ async function exercise() {
     const success = await result();
     check(success.capsule === capsule && success.run !== failed && options('runs').length === 2, 'same plan rerun');
     for (const kind of ['groups','chart','report']) field('download-' + kind).click();
-    await observe({downloading:true, missing, verified, revision, failed});
+    check(field('plan-help').hidden && !field('plan-id').textContent, 'clear plan when verified');
+    await observe({downloading:true, missing, verified, revision, failed, capsule, confirmed_requests:resolved, planID});
     await choose('mode', 'standard');
     check(!field('quick').disabled && field('csv').value === newCSV && !field('file-list').textContent, 'back to standard');
     await choose('saved', revision); await click('open');

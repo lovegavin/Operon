@@ -4361,6 +4361,7 @@ Object.assign(I18N_ZH, {
   "Install a workspace library": "安装工作空间算子库",
   "Installed workspace libraries": "工作空间已安装的算子库",
   "Graph outputs": "图的最终输出", "Output name": "输出名称",
+  "Result revision": "结果修订",
   "Run steps": "运行步骤", "Execution step": "执行步骤", "Output port": "输出端口",
   "View the operator versions and outputs recorded for this run. Intermediate outputs may include input data.": "可查看本次运行实际使用的算子版本和各步输出。中间输出可能包含输入数据。",
   "Recorded SHA-256 digests": "记录中的 SHA-256 摘要", "All step outputs": "本步全部输出",
@@ -4411,6 +4412,7 @@ Object.assign(I18N_ZH, {
   "Analyze this CSV": "一键分析当前 CSV",
   "Saves the standard graph, freezes this CSV and runs it here. For a saved graph, use steps 2 and 3.": "保存标准分组图，将当前 CSV 打包并在本根运行。如要使用已保存的图，请走第 2、3 步。",
   "Graph preview": "预览图内容", "2 · Save and build": "2 · 保存与打包", "Saved revisions": "已保存的图修订",
+  "Click “Open graph” before building the selected revision. Your CSV will stay unchanged.": "请先点击“打开图”再打包所选修订。当前 CSV 会保留。",
   "Open graph": "打开图", "Current revision": "当前修订", "Build with this CSV": "用当前 CSV 打包",
   "3 · Run or look up results": "3 · 运行或查询结果", "Capsule ID": "胶囊号", "Run ID": "运行号",
   "Remote access check": "远端授权核对", "Check plan and access": "核对计划和授权",
@@ -5303,7 +5305,7 @@ const analysisPage = (() => {
   const regionOperator = "table.m49_region";
   const regionNode = source => Array.isArray(source?.nodes) && source.nodes.find(n => n.operator?.name === regionOperator);
   const graphNames = new Map();
-  let catalog, regionVersion, checkedFiles, libraryInfo, namedOutputs;
+  let catalog, regionVersion, checkedFiles, savedPlanId, libraryInfo, namedOutputs;
   let stepTarget, stepRows, stepError, readingSteps;
   // Textareas normalize CRLF. Freeze the original text until the user edits it.
   let importedCSV, inputLimit, activeRead;
@@ -5629,6 +5631,7 @@ const analysisPage = (() => {
 
   function setFiles(data) {
     checkedFiles = data;
+    savedPlanId = "";
     const sources = field("sources");
     sources.replaceChildren();
     if (canLinkFiles() && data?.files.some(item => !item.verified)) {
@@ -5669,8 +5672,50 @@ const analysisPage = (() => {
       Boolean(field("sources").querySelector('.reference-picker[data-blocking="true"]'));
   }
 
+  function canSaveCapsulePlan() {
+    return Boolean(state.token && checkedFiles?.capsule_id && checkedFiles.capsule_id === value("capsule") &&
+      checkedFiles.files.some(item => !item.verified));
+  }
+
+  async function saveCapsulePlan(epoch) {
+    const checked = checkedFiles;
+    const capsule = checked.capsule_id;
+    const outcome = await executeCommand("asset.resolve", {capsule, save: true});
+    if (epoch !== state.sessionEpoch || checked !== checkedFiles || capsule !== value("capsule")) return;
+    if (outcome?.ok === false && outcome.error) throw outcome.error;
+    const result = outcome?.result, plan = result?.plan;
+    const ref = verificationRef(plan);
+    const files = plan?.source?.files;
+    if (outcome?.ok !== true || !result?.plan_path || !ref || result.plan_id !== ref.plan_id ||
+        plan.capsule_id !== capsule || plan.source?.type !== "capsule" ||
+        assetPlanOwnerName(plan) !== state.account?.username ||
+        !Array.isArray(files) || files.length !== checked.files.length ||
+        !Array.isArray(plan.entries) || plan.entries.length !== files.length ||
+        !checked.files.every(item => files.some(file => file.id === item.id && file.mount === item.mount &&
+          file.selector?.sha256 === item.selector.sha256) &&
+          plan.entries.some(entry => entry.id === item.id && entry.sha256 === item.selector.sha256))) {
+      notice = ["无法确认已保存的计划。请在资产页核对胶囊号和文件。",
+        "Could not confirm the saved plan. Check the capsule ID and files on the Assets page."];
+      return;
+    }
+    savedPlanId = ref.plan_id;
+    notice = null;
+  }
+
   function renderFiles() {
     syncLinkButton();
+    const offer = canSaveCapsulePlan();
+    field("plan-help").hidden = !offer;
+    field("save-plan").disabled = !offer || busy || Boolean(savedPlanId);
+    field("save-plan").textContent = savedPlanId ? L("已保存资产计划", "Asset plan saved") :
+      L("保存胶囊资产计划", "Save capsule asset plan");
+    field("plan-note").textContent = !offer ? "" : savedPlanId ?
+      L("请将下方计划编号交给本根管理员核对和部署。部署后请再点“检查胶囊所需文件”，确认已核验后重新运行。",
+        "Give this plan ID to the administrator of this root to review and deploy on the Assets page. After deployment, check the capsule files again and start a new run.") :
+      L("保存后，本根管理员可以在资产页查看文件需求。计划不含输入数据或运行结果，保存不会部署文件。",
+        "An administrator on this root can review the saved plan on the Assets page. Saving excludes input data and results and does not deploy files.");
+    field("plan-id").hidden = !offer || !savedPlanId;
+    field("plan-id").textContent = offer ? savedPlanId : "";
     const panel = field("file-list");
     panel.hidden = !checkedFiles;
     panel.textContent = "";
@@ -5681,8 +5726,11 @@ const analysisPage = (() => {
       return `${item.mount} · ${status}\nSHA-256 ${item.selector.sha256}`;
     });
     if (!rows.length) rows.push(L("无需额外文件。", "No additional files required."));
-    if (!canLinkFiles() && checkedFiles.files.some(item => !item.verified)) {
-      rows.push(L("请联系本机管理员补齐文件，再重新核验。", "Ask an administrator to supply the files, then check again."));
+    if (!checkedFiles.capsule_id && canLinkFiles()) {
+      rows.push(L("这里仅核验当前算子库。为其他账户补齐胶囊文件，请在资产页按对方提供的计划编号查找。",
+        "This check covers the current library only. For another account’s capsule, find their plan ID on the Assets page."));
+    } else if (!offer && !canLinkFiles() && checkedFiles.files.some(item => !item.verified)) {
+      rows.push(L("请联系本根管理员补齐文件，再重新核验。", "Ask an administrator to supply the files, then check again."));
     }
     panel.textContent = [scope, ...rows].join("\n");
   }
@@ -5733,14 +5781,17 @@ const analysisPage = (() => {
     field("region-hint").hidden = !regional;
     field("quick").hidden = field("quick-hint").hidden = regional || fromStorage();
     field("example").disabled = !example || (regional && !regionVersion);
-    field("open").disabled = !value("saved");
+    const selected = value("saved");
+    const needsOpen = Boolean(selected && selected !== (revision || baseRevision));
+    field("open").disabled = !selected;
+    field("open-hint").hidden = !needsOpen;
     field("open-match").disabled = !value("matches");
     field("find").disabled = !group || !measure || group === measure;
     const canBuild = Boolean(example && (!regional || regionVersion));
     field("save").disabled = !canBuild || !graph || field("find").disabled || Boolean(conflict);
     field("keep").disabled = !canBuild || !conflict?.graph || field("find").disabled;
     field("quick").disabled = Boolean(pending) || field("quick").hidden || !example || field("save").disabled || !value("csv");
-    field("build").disabled = !canBuild || !revision || !(fromStorage() ? selectedCSV : value("csv"));
+    field("build").disabled = !canBuild || needsOpen || !revision || !(fromStorage() ? selectedCSV : value("csv"));
     const unavailable = !value("capsule") || cannotRun(value("capsule"));
     field("preview").disabled = !value("capsule");
     field("capsule-files").disabled = unavailable;
@@ -5765,6 +5816,9 @@ const analysisPage = (() => {
     stepTarget = target;
     stepRows = stepError = null;
     readingSteps = false;
+    for (const key of ["revision", "capsule", "run"]) {
+      field("result-" + key).textContent = target?.[key] || "";
+    }
     field("steps").hidden = !target;
     field("step-detail").hidden = true;
     field("step-digests").open = false;
@@ -6178,6 +6232,7 @@ const analysisPage = (() => {
   async function perform(action) {
     if (busy || !state.token || (action === "group" && (regionNode(graph) || fromStorage()))) return;
     if (action === "build" && field("build").disabled) return;
+    if (action === "save-plan" && (!canSaveCapsulePlan() || savedPlanId)) return;
     if (["run", "submit", "review"].includes(action) && cannotRun(value("capsule"))) return;
     const inputAction = ["import-csv", "files", "inspect", "up"].includes(action);
     if (inputAction && (action === "import-csv" ? field(action).disabled : !fromStorage())) return;
@@ -6194,7 +6249,7 @@ const analysisPage = (() => {
     busy = true;
     if (["preview", "review", "load"].includes(action)) preview = null;
     if (action === "load") setFiles(null);
-    const fileAction = ["library-files", "capsule-files", "link"].includes(action);
+    const fileAction = ["library-files", "capsule-files", "link", "save-plan"].includes(action);
     const jobAction = action.startsWith("job-");
     if (!jobAction && !fileAction && !["result", "preview", "review", "search", "match"].includes(action)) clearMatches();
     if (!jobAction) notice = ["处理中…", "Working…"];
@@ -6225,6 +6280,8 @@ const analysisPage = (() => {
         if (epoch !== state.sessionEpoch) return;
         setOperators(data);
         notice = null;
+      } else if (action === "save-plan") {
+        await saveCapsulePlan(epoch);
       } else if (fileAction) {
         await inspectFiles(action, epoch);
       } else if (action === "load") {
@@ -6477,6 +6534,19 @@ const analysisPage = (() => {
           "Run interrupted. We couldn't confirm which steps finished. No automatic retry occurred. No results are available. Start a new run to compute again."];
         return;
       }
+      if (error.code === "environment_failed" && error.detail?.status === "failed" &&
+          error.detail.capsule_id === value("capsule") && error.detail.run_id === value("run-id")) {
+        setFiles(null);
+        const reason = error.message || error.code;
+        notice = [`环境准备失败。请先点“检查胶囊所需文件”，如有缺失可保存资产计划。\n${reason}`,
+          `Environment setup failed. Select Check capsule files. If files are missing, save an asset plan.\n${reason}`];
+        return;
+      }
+      if (action === "save-plan") {
+        notice = ["未能确认保存，请在资产页核对本人计划后重试。",
+          "Save not confirmed. Check your plans on the Assets page before retrying."];
+        return;
+      }
       if (action === "link" && error.code) {
         if (error.status === 403 || error.code === "forbidden") setFiles(null);
         notice = error.code === "asset_mismatch" ?
@@ -6568,7 +6638,7 @@ const analysisPage = (() => {
     for (const [button, action] of Object.entries({refresh: "load", open: "show", save: "save",
       compare: "compare", keep: "keep", adopt: "adopt",
       example: "sample", search: "search", "open-match": "match", "library-files": "library-files",
-      "capsule-files": "capsule-files", link: "link",
+      "capsule-files": "capsule-files", "save-plan": "save-plan", link: "link",
       quick: "group", build: "build", preview: "preview", review: "review", run: "run", lookup: "result"})) field(button).onclick = () => perform(action);
     for (const name of ["csv", "group", "value", "capsule", "run-id"]) {
       field(name).oninput = () => {
