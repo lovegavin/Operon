@@ -564,6 +564,7 @@ COMMAND_TREE = """Operon root commands:
   module list
   module help [MODULE] [--version VERSION]
   module describe MODULE
+  asset --help  (add, list, remove, resolve or inspect assets)
   mailbox put --file PLAN.json [--module M] [--version V] [--kind KIND]
   mailbox ls --module M --version V [--state inbox|running|done]
   receipt ls [--plan-id PLAN_ID]
@@ -4444,6 +4445,25 @@ def _run_family(root, token, rest, ticket=None, json_output=False, *, stdout=Non
     # Run one module-owned family command (e.g. ``asset list``).
     from . import module_cli
 
+    family = rest[0]
+    verb = rest[1] if len(rest) > 1 and not rest[1].startswith("-") else None
+    module = _family_module(family, verb)
+    family_help = len(rest) == 2 and rest[1] in ("help", "--help", "-h")
+    command_help = len(rest) == 3 and verb is not None and rest[2] in ("--help", "-h")
+    if module and (family_help or command_help):
+        # Built-in help must also work before the user has created a root.
+        try:
+            _, manifest = module_cli.resolve_module(None, module)
+            commands = [module_cli.resolve_command(manifest, verb)] if command_help else manifest["commands"]
+        except module_cli.ModuleError as error:
+            code = "unknown_command" if error.code == "tool_not_found" else error.code
+            raise CLIError(code, error.message, EXIT_TARGET) from error
+        tree = module_cli.format_help(manifest, commands)
+        if json_output:
+            tree = _json_text({"module": module, "commands": [c["name"] for c in commands], "tree": tree})
+        _write_stream(stdout, tree)
+        return EXIT_OK
+
     app = RootApp(
         root if root is not None else _default_root(),
         token=token,
@@ -4451,9 +4471,6 @@ def _run_family(root, token, rest, ticket=None, json_output=False, *, stdout=Non
         json_output=json_output,
         stdout=stdout, stderr=stderr,
     )
-    family = rest[0]
-    verb = rest[1] if len(rest) > 1 and not rest[1].startswith("-") else None
-    module = _family_module(family, verb)
     if module is None or verb is None:
         raise CLIError(
             "usage_error",

@@ -540,17 +540,19 @@ operon account bootstrap</pre>
       <h2>Libraries</h2>
       <h3>Standalone CSV library</h3>
       <p id="library-tables" class="table-library-info" role="status" data-no-i18n hidden></p>
-      <p class="small muted">The CSV library is managed on the computer running Studio. The workspace installer below cannot change it.</p>
-      <h3>Install a workspace library</h3>
-      <div class="row">
-        <input id="library-file" class="path-input" placeholder="D:\path\to\library.whl">
-        <button id="library-browse" class="ghost" type="button">Choose file</button>
-        <button id="library-install" class="ghost" type="button">Install</button>
+      <p class="small muted">The CSV library is managed separately on the computer running Studio.</p>
+      <div id="library-installer" hidden>
+        <h3>Install a workspace library</h3>
+        <div class="row">
+          <input id="library-file" class="path-input" placeholder="D:\path\to\library.whl">
+          <button id="library-browse" class="ghost" type="button">Choose file</button>
+          <button id="library-install" class="ghost" type="button">Install</button>
+        </div>
+        <input id="library-picker" type="file" accept=".whl" hidden>
       </div>
-      <input id="library-picker" type="file" accept=".whl" hidden>
       <h3>Installed workspace libraries</h3>
       <table>
-        <thead><tr><th>name</th><th>version</th><th>digest</th><th></th></tr></thead>
+        <thead><tr><th>name</th><th>version</th><th>digest</th><th id="library-actions" hidden></th></tr></thead>
         <tbody id="library-rows"></tbody>
       </table>
       <div class="row"><button id="refresh-libraries" class="ghost" type="button">Refresh</button></div>
@@ -561,16 +563,18 @@ operon account bootstrap</pre>
       <h2>Root</h2>
       <div class="row"><button id="refresh-root" class="ghost" type="button">Refresh status</button></div>
       <pre id="root-status"></pre>
-      <div class="row">
-        <input id="root-audit-limit" type="number" min="1" value="20">
-        <label class="check"><input id="root-audit-verify" type="checkbox"> verify chain</label>
-        <button id="root-audit" class="ghost" type="button">Audit</button>
+      <div id="root-audit-panel" hidden>
+        <div class="row">
+          <input id="root-audit-limit" type="number" min="1" value="20">
+          <label class="check"><input id="root-audit-verify" type="checkbox"> verify chain</label>
+          <button id="root-audit" class="ghost" type="button">Audit</button>
+        </div>
+        <table>
+          <thead><tr><th>seq</th><th>action</th><th>actor</th><th>created</th></tr></thead>
+          <tbody id="root-audit-rows"></tbody>
+        </table>
+        <pre id="root-audit-detail" hidden></pre>
       </div>
-      <table>
-        <thead><tr><th>seq</th><th>action</th><th>actor</th><th>created</th></tr></thead>
-        <tbody id="root-audit-rows"></tbody>
-      </table>
-      <pre id="root-audit-detail" hidden></pre>
     </section>
 
     <section id="page-canvas" class="card canvas-shell" hidden>

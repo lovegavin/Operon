@@ -180,6 +180,7 @@ def test_module_list_and_help(tmp_path):
     assert listing.code == 0, listing.err
     payload = json.loads(listing.out)
     assert payload["modules"]
+    assert "operon module help <module>" in invoke(root, ["module", "help"]).out
     first = payload["modules"][0]
     assert first["module"]
     assert first["version"]
@@ -597,6 +598,46 @@ def test_help_shows_how_to_find_a_compute_root_before_setup(tmp_path, flag):
         assert not root.exists()
     help_text = invoke(root, ["remote", "logout", "--help"])
     assert "running" in help_text.out and "HTTPS" in help_text.out
+
+
+@pytest.mark.parametrize("family,verbs", [
+    ("asset", ["add", "list", "remove", "resolve", "status"]),
+    ("capsule", ["list"]),
+    ("env", ["status"]),
+    ("graph", ["list", "show"]),
+    ("run", ["journal", "status"]),
+])
+def test_family_help_uses_builtin_commands_before_setup(tmp_path, family, verbs):
+    root = tmp_path / "unconfigured"
+    for flag in ("--help", "-h", "help"):
+        result = invoke(root, [family, flag])
+        assert result.code == 0 and not result.err
+        assert all("usage: operon %s %s" % (family, verb) in result.out for verb in verbs)
+        if family in ("graph", "capsule", "run"):
+            assert "historical" in result.out
+    detail = invoke(root, ["--json", family, "--help"])
+    assert detail.code == 0 and not detail.err
+    assert json.loads(detail.out) == {"module": family, "commands": verbs, "tree": result.out.rstrip()}
+    for verb in verbs:
+        result = invoke(root, [family, verb, "-h"])
+        assert result.code == 0 and not result.err
+        assert result.out.count("usage:") == 1 and "usage: operon %s %s" % (family, verb) in result.out
+        detail = invoke(root, [family, verb, "--help", "--json"])
+        assert json.loads(detail.out) == {"module": family, "commands": [verb], "tree": result.out.rstrip()}
+    assert not root.exists()
+
+
+def test_family_help_rejects_retired_verbs_and_keeps_execution_checks(tmp_path):
+    root = tmp_path / "root"
+    for family, verb in (("capsule", "build"), ("graph", "save"), ("run", "start"), ("env", "install")):
+        result = invoke(root, [family, verb, "--help", "--json"])
+        assert result.code == root_cli.EXIT_TARGET and not result.out
+        assert json.loads(result.err)["error"]["code"] == "unknown_command"
+    assert not root.exists()
+    bootstrap(root)
+    for args in (["graph", "list"], ["capsule", "list"], ["run", "status", "--run", "example"]):
+        denied = invoke(root, args)
+        assert denied.code == root_cli.EXIT_AUTH and "not_logged_in" in denied.err
 
 
 def test_help_and_usage_errors(tmp_path):

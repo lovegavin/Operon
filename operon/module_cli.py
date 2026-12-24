@@ -823,16 +823,21 @@ def _usage(manifest, command):
 
 def help_text(root, module, version=None):
     """Return the help block of one module, generated from its manifest."""
-    chosen, manifest = resolve_module(root, module, version)
-    lines = ["module %s %s" % (manifest["id"], chosen), manifest["summary"]]
-    if not manifest["commands"]:
+    _, manifest = resolve_module(root, module, version)
+    return format_help(manifest, manifest["commands"])
+
+
+def format_help(manifest, commands):
+    """Format the selected commands from a validated module manifest."""
+    lines = ["module %s %s" % (manifest["id"], manifest["version"]), manifest["summary"]]
+    if not commands:
         lines.append("")
         lines.append("commands: none advertised in this version")
         return "\n".join(lines)
     lines.append("")
     lines.append("commands:")
-    width = max(len(command["name"]) for command in manifest["commands"])
-    for command in manifest["commands"]:
+    width = max(len(command["name"]) for command in commands)
+    for command in commands:
         lines.append("  %-*s  %s" % (width, command["name"], command["summary"]))
         lines.append("      usage: %s" % _usage(manifest, command))
         lines.append("      kind: %s" % command["kind"])
@@ -857,7 +862,7 @@ def help_manifest(root=None, module=None, version=None, *, stdout=None):
                 % (entry["module"], ", ".join(entry["versions"]), entry["summary"])
             )
         lines.append("")
-        lines.append("Run 'operon <module> help' for the commands of one module.")
+        lines.append("Run 'operon module help <module>' for the commands of one module.")
         _write(stdout, "\n".join(lines) + "\n")
         return EXIT_OK
     _write(stdout, help_text(root, module, version) + "\n")

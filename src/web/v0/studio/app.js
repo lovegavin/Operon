@@ -146,7 +146,14 @@ function canAccessAdminPages() {
   return Boolean(state.account);
 }
 
+function hasCommand(id) {
+  return Boolean(state.token && state.catalog.some(item => item.id === id));
+}
+
 function syncAccountNav() {
+  $("#root-audit-panel").hidden = !hasCommand("root.audit");
+  $("#library-installer").hidden = !hasCommand("library-installer.install");
+  $("#library-actions").hidden = !hasCommand("library-installer.uninstall");
   const owner = canManageAccounts();
   const menu = $("#menu-accounts");
   $("#topbar-accounts").hidden = !owner;
@@ -188,6 +195,9 @@ function resetSessionView() {
   state.assetMessages.clear();
   state.selected = null;
   state.catalog = [];
+  $("#root-audit-limit").value = "20";
+  $("#root-audit-verify").checked = false;
+  $("#library-status").hidden = true;
   $("#command-form").hidden = true;
   $("#command-fields").innerHTML = "";
   $("#command-title").textContent = "";
@@ -300,7 +310,7 @@ function resetSessionView() {
   for (const selector of [
     "#account-status", "#profile-message", "#asset-status", "#asset-result",
     "#capsule-result", "#run-result", "#run-status", "#command-result", "#remote-status",
-    "#library-status", "#asset-saved-status",
+    "#root-status", "#library-status", "#asset-saved-status",
     "#asset-upload-status", "#asset-file-status",
     "#asset-saved-count", "#asset-operator-count", "#asset-deps-count",
     "#asset-deps-meta", "#asset-deps-foot", "#asset-deps-empty",
@@ -317,7 +327,7 @@ function resetSessionView() {
   for (const selector of [
     "#profile-current-password", "#profile-new-password",
     "#profile-new-password-repeat", "#login-password",
-    "#remote-name", "#remote-url",
+    "#remote-name", "#remote-url", "#library-file", "#library-picker",
     "#asset-saved-id", "#asset-operator-filter", "#asset-dep-filter",
     "#asset-file-path",
     "#canvas-saved-search", "#capsule-graph-search", "#asset-upload-file",
@@ -408,6 +418,7 @@ async function login(event) {
     state.tokensLoadSeq += 1;
     state.profileLoadSeq += 1;
     resetAccountAuthorityView();
+    state.catalog = [];
     state.token = session.token;
     state.account = session.account;
     sessionStorage.setItem("operon.token", session.token);
@@ -427,11 +438,14 @@ async function enterApp() {
 }
 
 async function refreshStatus() {
+  const epoch = state.sessionEpoch;
   try {
     const status = await api("/api/status");
+    if (epoch !== state.sessionEpoch) return;
     $("#status-json").textContent = pretty(status);
     setConnection(true, "connected");
   } catch (error) {
+    if (epoch !== state.sessionEpoch) return;
     if (error.status === 401) return signOutLocal();
     setConnection(false, error.code || "unreachable");
   }
@@ -448,6 +462,37 @@ async function refreshCatalog() {
   } catch (_) { /* surface through status pill */ }
 }
 
+const COMMAND_LABELS = {
+  "analysis.discover": ["查找算子并查看参数和要求", "Find operators and inspect their parameters and requirements"],
+  "analysis.assets": ["检查胶囊或表格库所需的本地资产", "Check local assets required by a capsule or the table library"],
+  "analysis.verify-assets": ["按资产计划核验本地文件", "Verify local files against an asset plan"],
+  "analysis.stage-file": ["保存已核验的 M49 参考文件", "Save the verified M49 reference file"],
+  "analysis.link": ["将已核验的文件硬链接到共享资产库", "Hardlink verified files into the shared asset library"],
+  "analysis.group": ["在本根按列分组统计 CSV 数据", "Group and summarize CSV data on this root"],
+  "analysis.import-csv": ["在本根保存 CSV 副本", "Save a CSV copy on this root"],
+  "analysis.files": ["列出本账户保存的 CSV 文件和目录", "List CSV files and folders saved by this account"],
+  "analysis.inspect": ["核对已保存 CSV 的大小和摘要", "Check the size and digest of a saved CSV file"],
+  "analysis.save": ["校验并保存分析图修订", "Validate and save an analysis graph revision"],
+  "analysis.show": ["查看指定的分析图修订", "View a saved analysis graph revision"],
+  "analysis.build": ["用图修订和输入内容构建胶囊", "Build a capsule from a graph revision and supplied inputs"],
+  "analysis.build-files": ["用图修订和已保存的文件构建胶囊", "Build a capsule from a graph revision and saved files"],
+  "analysis.preview": ["在本地预览胶囊的输入和算子，不连接远端", "Preview capsule inputs and operators offline"],
+  "analysis.review": ["核对远端登录、计算授权和可用额度，不发送胶囊", "Check remote sign-in, compute access and quota without sending the capsule"],
+  "analysis.run": ["在本根立即运行胶囊", "Run a capsule now on this root"],
+  "analysis.submit": ["将胶囊加入本根的后台队列", "Queue a capsule for background execution on this root"],
+  "analysis.jobs": ["列出我的本地后台任务", "List my local background jobs"],
+  "analysis.status": ["查看本地后台任务状态", "Check a local background job"],
+  "analysis.cancel": ["取消本地后台任务", "Cancel a local background job"],
+  "analysis.result": ["查看已记录的分析结果和运行步骤", "View recorded analysis results and steps"],
+  "analysis.export": ["导出已核验的分析结果", "Export verified analysis results"],
+  "analysis.list": ["查找分析图修订、胶囊和运行记录", "Find graph revisions, capsules and analysis runs"],
+  "root.targets": ["查看本根和已保存的计算位置，不连接远端", "List this root and saved compute locations without connecting"],
+  "graph.list": ["历史图列表（只读）。当前分析请用 analysis.list", "Historical graphs (read-only). Use analysis.list for current analyses"],
+  "graph.show": ["历史图修订（只读）。当前分析请用 analysis.show", "Historical graph revision (read-only). Use analysis.show for current analyses"],
+  "capsule.list": ["历史胶囊列表（只读）。当前分析请用 analysis.list", "Historical capsules (read-only). Use analysis.list for current analyses"],
+  "run.status": ["历史运行状态（只读）。当前后台任务请用 analysis.status", "Historical run status (read-only). Use analysis.status for current background jobs"],
+  "run.journal": ["历史运行日志（只读）。当前结果请用 analysis.result", "Historical run journal (read-only). Use analysis.result for current results"],
+};
 const COMMAND_FAMILY_ZH = {
   account: "账户", auth: "认证", elevated: "提权", "mcp-token": "MCP 令牌", module: "模块",
   mailbox: "邮箱", receipt: "回执", root: "根", operator: "算子", host: "主机", remote: "远端",
@@ -475,11 +520,13 @@ const ARG_ZH = {
   mode: "模式", force: "强制", yes: "确认", silent: "静默", host: "主机", port: "端口", week: "周",
   max_plan_bytes: "计划存储量（字节）", max_runs: "累计接收运行数", max_running: "同时运行数", step_budget: "累计算子步数",
 };
-function commandSummaryZh(command) {
+function commandSummaries(command) {
+  const labels = COMMAND_LABELS[command.id];
+  if (Array.isArray(labels)) return labels;
   const parts = String(command.id || "").split(".");
   const family = COMMAND_FAMILY_ZH[parts[0]] || parts[0];
   const verb = COMMAND_VERB_ZH[parts[1]] || parts[1];
-  return verb ? family + "：" + verb : family;
+  return [verb ? family + "：" + verb : family, command.summary];
 }
 function argLabel(name) {
   if (currentLanguage() !== "zh") return name;
@@ -495,14 +542,9 @@ function renderCatalog() {
   const entries = state.catalog
     .filter(({ id }) => !["analysis.delegate", "analysis.collect", "analysis.cancel-remote"].includes(id))
     .filter(({ id }) => !id.startsWith("workspace.") && (!id.startsWith("remote.") || id === "remote.list"))
-    .map((command) => ({
-      command,
-      label: currentLanguage() === "zh" ? commandSummaryZh(command) : command.summary,
-    }));
-  // Search what is actually shown, including the Chinese label (37 queries / 60 invokes are both searchable).
-  const rows = entries.filter(({ command, label }) => !needle || [
-    command.id, command.summary, commandSummaryZh(command), label,
-  ].join(" ").toLowerCase().includes(needle));
+    .map(command => ({command, labels: commandSummaries(command)}));
+  const rows = entries.filter(({command, labels}) => !needle ||
+    [command.id, command.summary, ...labels].join(" ").toLowerCase().includes(needle));
   if (state.selected && !rows.some(({ command }) => command.id === state.selected.id)) {
     state.selected = null;
     const form = $("#command-form");
@@ -514,10 +556,10 @@ function renderCatalog() {
     const result = $("#command-result");
     if (result) result.textContent = "";
   }
-  $("#command-list").innerHTML = rows.map(({ command, label }) => `
+  $("#command-list").innerHTML = rows.map(({ command, labels }) => `
     <li data-id="${esc(command.id)}">
       <span class="id">${esc(command.id)}</span>
-      <span class="muted">${esc(label)}</span>
+      <span class="muted">${esc(L(...labels))}</span>
       <span class="badge">${esc(currentLanguage() === "zh" ? (kindLabels[command.kind] || "命令") : (command.kind || "command"))}</span>
     </li>`).join("") || `<li class="muted" role="status">${esc(L("没有匹配的命令。请清空筛选条件查看全部命令。", "No matching commands. Clear the filter to see all commands."))}</li>`;
 }
@@ -535,9 +577,8 @@ function openCommand(command) {
   $("#command-form").hidden = false;
   const kindLabels = { query: L("查询", "query"), invoke: L("执行", "invoke") };
   const typeLabels = { string: L("文本", "string"), number: L("数字", "number"), integer: L("整数", "integer"), boolean: L("布尔", "boolean"), object: L("对象", "object"), array: L("列表", "array") };
-  $("#command-title").textContent = currentLanguage() === "zh"
-    ? `${commandSummaryZh(command)} · ${command.id} — ${kindLabels[command.kind] || "命令"}`
-    : `${command.id} — ${command.kind || "command"}`;
+  const label = currentLanguage() === "zh" || COMMAND_LABELS[command.id] ? L(...commandSummaries(command)) : "";
+  $("#command-title").textContent = `${label ? label + " · " : ""}${command.id} — ${kindLabels[command.kind] || L("命令", "command")}`;
   $("#command-result").textContent = "";
   $("#command-fields").innerHTML = command.args.map((field) => {
     const label = `<label>${esc(argLabel(field.name))}${field.required ? " *" : ""} `
@@ -1886,8 +1927,7 @@ async function requestTicket(purpose, detail, target, username, deploymentDigest
 }
 
 async function loadLibrariesPage() {
-  await loadRootTargets();
-  await refreshInstalledLibraries();
+  if (await loadRootTargets()) await refreshInstalledLibraries();
 }
 
 function noticeError(error) {
@@ -2986,10 +3026,18 @@ async function revokeToken(keyId) {
 }
 
 async function refreshRoot() {
-  $("#root-status").textContent = pretty(await runQuery("root.status"));
+  const epoch = state.sessionEpoch;
+  try {
+    const data = await runQuery("root.status");
+    if (epoch === state.sessionEpoch) renderRootStatus(data);
+  } catch (error) {
+    if (epoch === state.sessionEpoch) $("#root-status").textContent = b80ErrorBrief(error);
+  }
 }
 
 async function loadRootAudit() {
+  if (!hasCommand("root.audit")) return;
+  const epoch = state.sessionEpoch;
   const detail = $("#root-audit-detail");
   detail.hidden = false;
   detail.textContent = L("正在读取审计链…", "reading audit chain…");
@@ -2997,6 +3045,7 @@ async function loadRootAudit() {
   if ($("#root-audit-verify").checked) args.verify = true;
   try {
     const document = await runQuery("root.audit", args);
+    if (epoch !== state.sessionEpoch) return;
     detail.textContent = pretty(document);
     const entries = document.entries || [];
     $("#root-audit-rows").innerHTML = entries.slice(-Math.max(1, args.limit)).map((row) => `
@@ -3007,7 +3056,7 @@ async function loadRootAudit() {
         <td>${esc(row.created_at || row.at || "")}</td>
       </tr>`).join("");
   } catch (error) {
-    detail.textContent = `${b80ErrorBrief(error)}`;
+    if (epoch === state.sessionEpoch) detail.textContent = b80ErrorBrief(error);
   }
 }
 
@@ -4489,7 +4538,7 @@ Object.assign(I18N_ZH, {
   "CSV analysis": "CSV 分组分析", "Compare group means on this root": "在本根比较各组均值",
   "Refresh history": "刷新历史记录",
   "Standalone CSV library": "独立表格算子库",
-  "The CSV library is managed on the computer running Studio. The workspace installer below cannot change it.": "表格算子库由运行 Studio 的主机管理。下方的工作空间安装器无法更改它。",
+  "The CSV library is managed separately on the computer running Studio.": "表格算子库由运行 Studio 的主机单独管理。",
   "Install a workspace library": "安装工作空间算子库",
   "Installed workspace libraries": "工作空间已安装的算子库",
   "Graph outputs": "图的最终输出", "Output name": "输出名称",
@@ -4700,19 +4749,18 @@ async function refreshInstalledLibraries() {
   const root = localRootRow();
   renderTableLibrary($("#library-tables"), root?.table_library);
   const rows = (root && Array.isArray(root.libraries)) ? root.libraries : [];
-  const canAdmin = targetRootCanAdmin("local");
+  const canRemove = hasCommand("library-installer.uninstall");
   const tbody = $("#library-rows");
   if (!tbody) return;
   tbody.innerHTML = rows.length ? rows.map((row) => {
-    const disabled = canAdmin ? "" : ` disabled title="${esc(L("仅本根所有者/管理员可以卸载算子库。", "Only a root owner/admin may uninstall an operator library."))}"`;
     return `
     <tr>
       <td>${esc(row.name || "")}</td>
       <td>${esc(row.version || "")}</td>
       <td>${esc(String(row.digest || "").slice(0, 24))}…</td>
-      <td><button class="ghost" type="button" data-uninstall="${esc(row.name || "")}" data-version="${esc(row.version || "")}"${disabled}>卸载</button></td>
+      ${canRemove ? `<td><button class="ghost" type="button" data-uninstall="${esc(row.name || "")}" data-version="${esc(row.version || "")}">${esc(L("卸载", "Uninstall"))}</button></td>` : ""}
     </tr>`;
-  }).join("") : `<tr><td colspan="4" class="muted">${esc(L("暂无工作空间算子库。", "No workspace libraries installed."))}</td></tr>`;
+  }).join("") : `<tr><td colspan="${canRemove ? 4 : 3}" class="muted">${esc(L("暂无工作空间算子库。", "No workspace libraries installed."))}</td></tr>`;
 }
 
 async function elevate(password, purpose) {
@@ -4727,9 +4775,12 @@ function packageTarget() {
   };
 }
 
+let packagePickerEpoch;
 function browsePackage(kind) {
+  if (!hasCommand("library-installer.install")) return;
   const target = packageTarget();
   if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
+    packagePickerEpoch = state.sessionEpoch;
     window.chrome.webview.postMessage({ action: "pick-package", kind, accept: target.accept });
     return;
   }
@@ -4758,31 +4809,33 @@ function standaloneWheel(kind, path) {
 }
 
 async function handlePickedPackage(kind, file) {
+  if (!hasCommand("library-installer.install")) return;
+  const epoch = state.sessionEpoch;
   const target = packageTarget();
   if (!file || standaloneWheel(kind, file.name)) return;
   target.status.hidden = false;
   target.status.textContent = L(`正在读取 ${file.name} …`, `reading ${file.name} ...`);
   try {
+    const body = await file.arrayBuffer();
+    if (epoch !== state.sessionEpoch) return;
     const staged = await api(`/api/packages/stage?name=${encodeURIComponent(file.name)}`, {
       method: "POST",
       headers: { "content-type": "application/octet-stream" },
-      body: await file.arrayBuffer(),
+      body,
     });
-    applyPickedPackage(kind, staged.path || "");
+    if (epoch === state.sessionEpoch) applyPickedPackage(kind, staged.path || "");
   } catch (error) {
-    target.status.textContent = `${b80ErrorBrief(error)}`;
+    if (epoch === state.sessionEpoch) target.status.textContent = b80ErrorBrief(error);
   }
 }
 
 async function installExternalPackage(kind) {
+  if (!hasCommand("library-installer.install")) return;
+  const epoch = state.sessionEpoch;
   const {input, status, detail} = packageTarget();
   const file = input.value.trim();
   if (standaloneWheel(kind, file)) return;
   status.hidden = false;
-  if (!targetRootCanAdmin("local")) {
-    status.textContent = L("只有本根所有者或管理员可以安装算子库。", "Only a root owner or administrator may install operator libraries.");
-    return;
-  }
   if (!file) {
     status.textContent = L("请指定包文件路径。", "Specify a package file path.");
     return;
@@ -4790,44 +4843,46 @@ async function installExternalPackage(kind) {
   status.textContent = L(`正在安装 ${file} 到本根…`, `installing ${file} on this root…`);
   try {
     const outcome = await commandWithTicket("library-installer.install", { file });
+    if (epoch !== state.sessionEpoch) return;
     detail.hidden = false;
     detail.textContent = pretty(outcome);
     if (outcome.ok) {
       status.textContent = L(`已安装到本根：${file}`, `installed on this root: ${file}`);
-      await loadRootTargets();
-      await refreshInstalledLibraries();
+      await loadLibrariesPage();
     } else {
       const error = outcome.error || { code: "command_failed", message: "install failed" };
       status.textContent = `${b80ErrorBrief(error)}`;
     }
   } catch (error) {
-    status.textContent = `${b80ErrorBrief(error)}`;
+    if (epoch === state.sessionEpoch) status.textContent = b80ErrorBrief(error);
   }
 }
 
 async function uninstallLibrary(name, version) {
+  if (!hasCommand("library-installer.uninstall")) return;
+  const epoch = state.sessionEpoch;
   const status = $("#library-status");
   status.hidden = false;
-  if (!targetRootCanAdmin("local")) {
-    status.textContent = L("仅本根所有者/管理员可以卸载算子库；当前账户没有该权限。", "Only a root owner/admin may uninstall operator libraries; this account lacks permission.");
-    return;
-  }
   status.textContent = L(`正在卸载本根算子库 ${name} ${version} …`, `uninstalling local operator library ${name} ${version} …`);
   try {
     let outcome = await api("/api/libraries/uninstall", { method: "POST", body: JSON.stringify({ name, version }) });
+    if (epoch !== state.sessionEpoch) return;
     if (!outcome.ok && outcome.error && outcome.error.code === "ticket_required") {
       const ticket = await requestTicket("library-installer.uninstall");
+      if (epoch !== state.sessionEpoch) return;
       if (!ticket) throw Object.assign(new Error("cancelled"), { code: "cancelled" });
       outcome = await api("/api/libraries/uninstall", { method: "POST", body: JSON.stringify({ name, version, ticket }) });
+      if (epoch !== state.sessionEpoch) return;
     }
     $("#library-detail").hidden = false;
     $("#library-detail").textContent = pretty(outcome);
     status.textContent = outcome.ok ? L(`已从本根卸载 ${name} ${version}`, `uninstalled ${name} ${version} from this root`) : `${b80ErrorBrief(outcome.error)}`;
+    if (outcome.ok) await loadLibrariesPage();
   } catch (error) {
+    if (epoch !== state.sessionEpoch) return;
     if ($("#library-detail") && error.code) { $("#library-detail").hidden = false; $("#library-detail").textContent = b80FailureText(error); }
     status.textContent = b80FailureText(error);
   }
-  await refreshInstalledLibraries().catch(() => {});
 }
 
 const jobLabels = {
@@ -6790,11 +6845,7 @@ function route(onAnalysis) {
     renderAccountDetail();
     renderAccountForms();
   }
-  if (name === "root") {
-    refreshRoot().catch((error) => {
-      $("#root-status").textContent = `${b80ErrorBrief(error)}`;
-    });
-  }
+  if (name === "root") refreshRoot();
   if (name === "remotes") {
     loadRemotes().catch((error) => setRemoteNotice(errorNotice(error)));
   }
@@ -7118,16 +7169,7 @@ function bind() {
     if (use) configureMcpService(use.getAttribute("data-use-mcp"));
   });
   if ($("#mcp-service-disable")) $("#mcp-service-disable").addEventListener("click", disableMcpService);
-  // refreshRoot is replaced later by installReadableRootStatus; resolve it at click time.
-  $("#refresh-root").addEventListener("click", () => {
-    Promise.resolve(refreshRoot()).catch((error) => {
-      const status = $("#root-status");
-      if (status) {
-        status.hidden = false;
-        status.textContent = `${b80ErrorBrief(error)}`;
-      }
-    });
-  });
+  $("#refresh-root").addEventListener("click", refreshRoot);
   $("#root-audit").addEventListener("click", loadRootAudit);
   if (window.chrome && window.chrome.webview && typeof window.chrome.webview.addEventListener === "function") {
     window.chrome.webview.addEventListener("message", (event) => {
@@ -7135,7 +7177,10 @@ function bind() {
       if (typeof data === "string") {
         try { data = JSON.parse(data); } catch (_) { return; }
       }
-      if (data?.action === "picked-package" && data.kind === "library") applyPickedPackage(data.kind, data.path);
+      if (data?.action === "picked-package" && data.kind === "library" && packagePickerEpoch === state.sessionEpoch) {
+        packagePickerEpoch = null;
+        applyPickedPackage(data.kind, data.path);
+      }
     });
   }
   $("#refresh-plans").addEventListener("click", () => {
@@ -10735,7 +10780,7 @@ Object.assign(COMMAND_VERB_ZH, {
 });
 Object.assign(I18N_ZH, {"Saved graphs visible to this account on this root": "本根当前账户可见的已保存图", "Reader": "读取器", "Reader.": "读取器。", "No capsule": "没有可用的胶囊", "No capsule available": "没有可用的胶囊", "No saved plan": "没有已保存的计划", "No graph": "没有可用的图", "No library installed": "尚未安装算子库", "No library": "没有可用的算子库"});
 /* Structured root summary: never present the root status as an undifferentiated JSON blob. */
-(function installReadableRootStatus(){
+function renderRootStatus(data) {
   const labels = {
     version:["版本", "Version"], build:["构建", "Build"], mode:["运行模式", "Run mode"], root:["根目录", "Root directory"],
     data_root:["数据目录", "Data directory"], secrets_root:["密钥目录", "Secrets directory"],
@@ -10750,21 +10795,16 @@ Object.assign(I18N_ZH, {"Saved graphs visible to this account on this root": "�
     loopback:["本机回环（仅本机访问）", "Loopback (this machine only)"], public:["公开访问", "Public access"],
     local:["本根", "This root"], running:["正在运行", "Running"], stopped:["未运行", "Stopped"]
   };
-  if (typeof refreshRoot === 'function') {
-    refreshRoot = async function () {
-      const data = await runQuery("root.status");
-      const rows = Object.entries(data && typeof data === "object" && !Array.isArray(data) ? data : {}).map(([key, value]) => {
-        const pair = labels[key];
-        const label = pair ? L(pair[0], pair[1]) : key;
-        const raw = value !== null && typeof value === "object" ? JSON.stringify(value) : String(value);
-        const v = values[raw];
-        const readable = typeof value === "boolean" ? (value ? L("是", "Yes") : L("否", "No")) : (v ? L(v[0], v[1]) : raw);
-        return `<div><dt>${esc(label)}</dt><dd>${esc(readable)}</dd></div>`;
-      });
-      $("#root-status").innerHTML = rows.length ? `<dl class="b80-root-summary">${rows.join("")}</dl>` : `<p class="b80-muted">${esc(L("根没有返回可展示的状态字段。", "The root returned no status fields to display."))}</p>`;
-    };
-  }
-})();
+  const rows = Object.entries(data && typeof data === "object" && !Array.isArray(data) ? data : {}).map(([key, value]) => {
+    const pair = labels[key];
+    const label = pair ? L(pair[0], pair[1]) : key;
+    const raw = value !== null && typeof value === "object" ? JSON.stringify(value) : String(value);
+    const v = values[raw];
+    const readable = typeof value === "boolean" ? (value ? L("是", "Yes") : L("否", "No")) : (v ? L(v[0], v[1]) : raw);
+    return `<div><dt>${esc(label)}</dt><dd>${esc(readable)}</dd></div>`;
+  });
+  $("#root-status").innerHTML = rows.length ? `<dl class="b80-root-summary">${rows.join("")}</dl>` : `<p class="b80-muted">${esc(L("根没有返回可展示的状态字段。", "The root returned no status fields to display."))}</p>`;
+}
 
 /* Dynamic API fragments bypass the first-pass translator.  Finish only known
  * UI labels after rendering; never rewrite command ids or technical details. */

@@ -461,3 +461,135 @@ def test_admin_without_catalog_unlock_sees_only_their_own_account(live_studio):
     accounts.create("curator", role="admin", password="Curator-Test-12345")
     resume.set()
     assert observed.get(timeout=45) == {"names": ["curator"], "requests": [], "approvals": []}
+
+
+ROOT_TOOLS = SCENARIO + r"""
+  await observe({probe:'libraries'});
+  const visit = async page => {
+    const link = q('#nav a[href="#/' + page + '"]');
+    check(visible(link), 'available navigation ' + page);
+    link.click();
+    await wait(page, () => visible(q('#page-' + page)));
+  };
+  const listed = id => !!q('#command-list [data-id="' + id + '"]');
+  const roles = {}, pending = [];
+  const send = win.fetch;
+  let release;
+  const gate = new Promise(resolve => release = resolve);
+  for (const user of ['Alice','Owner','Curator','Bob']) {
+    if (user !== 'Alice') await login(user);
+    check(['root.status','library-installer.list','mailbox.put','asset.resolve'].every(listed), 'shared commands');
+    const row = roles[user] = {
+      catalog:['root.audit','library-installer.install','library-installer.uninstall'].map(listed)
+    };
+    await visit('libraries');
+    await wait('workspace library', () => q('#library-rows').innerText.includes('sample-sales'));
+    check(visible(q('#library-tables')) && q('#library-tables').textContent, 'standalone library status');
+    row.install = ['#library-browse','#library-file','#library-install'].map(id => visible(q(id)));
+    row.uninstall = visible(q('[data-uninstall="sample-sales"]'));
+    if (user === 'Curator') {
+      win.fetch = async (url, options) => {
+        const reply = await send(url, options);
+        const stage = url.startsWith('/api/packages/stage');
+        if (!stage && !(url === '/api/execute' && JSON.parse(options.body).command === 'root.audit')) return reply;
+        const data = await reply.json();
+        check(reply.ok && (stage ? data.path : data.ok), 'real staff reply');
+        pending.push(stage ? 'stage' : 'audit');
+        await gate;
+        return win.Response.json(data);
+      };
+      const files = new win.DataTransfer();
+      files.items.add(new win.File(['fixture'], 'draft.whl'));
+      q('#library-picker').files = files.files;
+      q('#library-picker').dispatchEvent(new win.Event('change'));
+      q('#library-file').value = 'private/draft.whl';
+    }
+    await visit('root');
+    await wait('read status', () => q('#root-status dl'));
+    row.audit = ['#root-audit-limit','#root-audit-verify','#root-audit'].map(id => visible(q(id)));
+    if (user === 'Curator') {
+      q('#root-audit-limit').value = '3';
+      q('#root-audit-verify').click();
+      q('#root-audit').click();
+      await wait('pending replies', () => pending.length === 2);
+    }
+    if (user !== 'Bob') {
+      await reset();
+      if (user === 'Curator') row.cleaned = !q('#library-file').value && !q('#root-status').textContent &&
+        !q('#root-audit-verify').checked && q('#root-audit-limit').value === '20';
+    }
+  }
+  release();
+  await visit('assets');
+  await wait('available asset plan', () => q('#asset-plan-library').textContent.includes('sample-sales'));
+  check(visible(q('#asset-resolve-library')), 'extract from library');
+  const clean = ['#root-audit-rows','#root-audit-detail','#library-detail','#library-status']
+    .every(id => !q(id).textContent) && !q('#library-file').value;
+  await observe({roles, pending:pending.sort(), clean});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [ROOT_TOOLS], indirect=True, ids=["root-tools"])
+def test_root_and_library_controls_follow_command_access(live_studio, tmp_path, record_property):
+    from sales_library import _install
+
+    observed, resume, accounts, _ = live_studio
+    assert observed.get(timeout=35) == {"probe": "libraries"}
+    accounts.create("curator", "admin", password="Curator-Test-12345")
+    _install(tmp_path, "https://example.invalid")
+    resume.set()
+    result = observed.get(timeout=55)
+    record_property("root_tools", json.dumps(result))
+    assert "error" not in result, result
+    for user in ["Alice", "Owner", "Curator", "Bob"]:
+        row = result["roles"][user]
+        expected = user in {"Owner", "Curator"}
+        assert row["catalog"] == row["install"] == row["audit"] == [expected] * 3
+        assert row["uninstall"] is expected
+    assert result["roles"]["Curator"]["cleaned"] and result["clean"]
+    assert result["pending"] == ["audit", "stage"]
+
+
+REMOVE_LIBRARY = SCENARIO + r"""
+  await logout();
+  await observe({probe:'versions'});
+  await login('Curator');
+  q('#nav a[href="#/libraries"]').click();
+  const versions = () => [...doc.querySelectorAll('#library-rows [data-uninstall="sample-sales"]')]
+    .map(button => button.dataset.version).sort();
+  await wait('two installed versions', () => versions().length === 2);
+  const refreshed = new Promise(resolve => {
+    const observer = new win.MutationObserver(() => { observer.disconnect(); resolve(versions()); });
+    observer.observe(q('#library-rows'), {childList:true});
+  });
+  q('[data-uninstall="sample-sales"][data-version="1.0.0"]').click();
+  await wait('confirm removal', () => q('#credential-dialog').open);
+  approve('Curator');
+  const remaining = await refreshed;
+  check(JSON.parse(q('#library-detail').textContent).ok, 'uninstall succeeded');
+  await reset();
+  await login('Bob');
+  q('#nav a[href="#/libraries"]').click();
+  await wait('ordinary list', () => q('#library-rows').innerText.includes('2.0.0'));
+  check(!q('#library-rows').innerText.includes('1.0.0') && !visible(q('#library-install')) &&
+        !q('[data-uninstall]') && visible(q('#library-tables')), 'ordinary view');
+  await observe({remaining, approvals});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [REMOVE_LIBRARY], indirect=True, ids=["library-removal"])
+def test_uninstall_refreshes_library_versions_without_manual_reload(live_studio, tmp_path, record_property):
+    from operon.libraries import list_libraries
+    from sales_library import _install
+
+    observed, resume, accounts, _ = live_studio
+    assert observed.get(timeout=35) == {"probe": "versions"}
+    accounts.create("curator", "admin", password="Curator-Test-12345")
+    for version in ["1.0.0", "2.0.0"]:
+        _install(tmp_path, "https://example.invalid", version=version)
+    resume.set()
+    result = observed.get(timeout=40)
+    versions = [item["version"] for item in list_libraries(tmp_path / "data")]
+    record_property("library_removal", json.dumps({"installed": versions, "ui": result}))
+    assert versions == ["2.0.0"]
+    assert result == {"remaining": versions, "approvals": ["library-installer.uninstall"]}
