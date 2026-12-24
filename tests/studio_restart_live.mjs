@@ -245,10 +245,12 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
       el("lang").dispatchEvent(new Event("change", {bubbles:true}));
     };
     language("en");
-    check(info.textContent.includes("not installed") && info.textContent.includes(launcher + " install") &&
+    check(info.textContent.includes("writable") && info.textContent.includes("not installed") &&
+      info.textContent.includes(launcher + " install") &&
       info.textContent.includes(wheel) && field("quick").disabled && field("example").disabled, "first install command");
     language("zh");
-    check(info.textContent.includes("尚未安装") && info.textContent.includes(wheel), "Chinese first install");
+    check(info.textContent.includes("可写") && info.textContent.includes("尚未安装") &&
+      info.textContent.includes(wheel), "Chinese first install");
     enterDraft();
     check(field("save").disabled, "no saving before installation");
     document.querySelector('#nav a[href="#/libraries"]').click();

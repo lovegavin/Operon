@@ -252,13 +252,21 @@ def _library_entry(path, *, directory=False, optional=False):
     return True
 
 
-def _library_file(path):
+def _library_file(path) -> bytes:
     _library_entry(path)
     with path.open('rb') as stream:
         data = stream.read(1024 * 1024 + 1)
     if len(data) > 1024 * 1024:
         raise ValueError('oversized table library member')
-    return data.decode('utf-8')
+    return data
+
+
+def parse_table_metadata(data: bytes) -> dict:
+    # Match the installed catalog before publishing or replacing a table library.
+    metadata = json.loads(data.decode('utf-8'), object_pairs_hook=_unique)
+    if not isinstance(metadata, dict) or not isinstance(metadata.get('version'), str):
+        raise ValueError('invalid operator metadata')
+    return metadata
 
 
 def _portable():
@@ -300,8 +308,8 @@ class _Catalog(dict):
                 # The standalone three-operator library has no M49 directory.
                 if not _library_entry(directory, directory=True, optional=name == _REGION):
                     continue
-                metadata = json.loads(_library_file(directory / 'operator.json'), object_pairs_hook=_unique)
-                source = _library_file(directory / 'operator.py')
+                metadata = parse_table_metadata(_library_file(directory / 'operator.json'))
+                source = _library_file(directory / 'operator.py').decode('utf-8')
                 key = (name, metadata['version'])
                 interpreter.check_trusted({key: (metadata, source)})
             except FileNotFoundError:

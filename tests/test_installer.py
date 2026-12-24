@@ -21,7 +21,9 @@ def _snapshot_source(temporary) -> Path:
     source = Path(temporary) / "source"
     source.mkdir(parents=True, exist_ok=True)
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
-    for name in ("operon", "operon_sdk", "src"):
+    for name in ("LICENSE", "NOTICE"):
+        shutil.copyfile(package_release.repo_root() / name, source / name)
+    for name in ("operon", "operon_sdk", "src", "THIRD_PARTY_NOTICES"):
         shutil.copytree(package_release.repo_root() / name, source / name, ignore=ignore)
     scripts = source / "scripts"
     scripts.mkdir(parents=True, exist_ok=True)

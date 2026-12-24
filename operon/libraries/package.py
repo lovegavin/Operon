@@ -276,8 +276,9 @@ def read_library_wheel(wheel: str | Path) -> dict:
                 raise LibraryError(
                     "standalone_table_library",
                     "Manage the standalone CSV wheel on the Studio host. "
-                    "Use the tables launcher in a portable installation or the same Python "
-                    "environment as Operon Studio for a wheel installation.",
+                    r"From the unpacked Operon folder, use .\tables.cmd on Windows or ./tables on Linux and macOS. "
+                    r"For a standard installation, use .\bin\tables.cmd on Windows or ./bin/tables on Linux. "
+                    'Run the launcher with install "path-to-wheel". For pip, use the same Python environment as Studio.',
                     "wheel",
                 )
             members: dict[str, bytes] = {}

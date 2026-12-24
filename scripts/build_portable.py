@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from operon.analysis import parse_table_metadata
 from operon.table_data import REGION_FILE, read_reference
 from operon.table_wheel import present, release_bytes
 
@@ -31,7 +32,7 @@ def digest(path: Path) -> str:
 
 def _table_data() -> bytes:
     operator = ROOT / "library/tables/table.m49_region/operator.json"
-    asset, = json.loads(operator.read_bytes())["assets"]
+    asset, = parse_table_metadata(operator.read_bytes())["assets"]
     selector = asset["selector"]
     payload = read_reference(ROOT / "assets/tables" / REGION_FILE)
     if (asset["mount"] != REGION_FILE or payload is None

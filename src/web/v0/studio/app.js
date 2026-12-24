@@ -4541,8 +4541,8 @@ function renderTableLibrary(panel, info, compact = false) {
     const command = ' ' + action + ' "operon_table_library-1.0.0-py3-none-any.whl"';
     if (["windows", "linux", "macos"].includes(info.portable)) {
       const launcher = info.portable === "windows" ? ".\\tables.cmd" : "./tables";
-      lines.push(L("请主机管理员在解压目录中运行以下命令，将文件名换成独立表格库包的实际路径。完成后刷新。",
-        "Ask the host administrator to run this in the unpacked folder with the actual path to the separate table wheel. Then refresh."));
+      lines.push(L("在运行 Studio 的主机上，进入解压后可写的 Operon 文件夹，将文件名换成独立表库包的实际路径，执行以下命令后刷新。",
+        "On the Studio host, run this command in the writable Operon folder you unpacked. Use the actual path to the separate table wheel, then refresh."));
       lines.push(launcher + command);
     } else {
       lines.push(L("标准安装请主机管理员在安装目录中运行对应命令，将文件名换成独立表格库包的实际路径。完成后刷新。",

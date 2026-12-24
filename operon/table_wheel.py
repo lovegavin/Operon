@@ -2,7 +2,6 @@
 
 from email.parser import BytesParser
 import io
-import json
 import os
 from pathlib import Path
 import re
@@ -11,7 +10,7 @@ import zipfile
 import zlib
 
 from . import analysis_files as files
-from .analysis import _unique
+from .analysis import parse_table_metadata
 from .capsules.interpreter import check_trusted
 
 
@@ -101,10 +100,8 @@ def _contents(archive: zipfile.ZipFile) -> dict[str, bytes]:
     content = {name: archive.read(prefix + name) for name in files}
     operators = {}
     for name in names:
-        metadata = json.loads(content[name + "/operator.json"], object_pairs_hook=_unique)
+        metadata = parse_table_metadata(content[name + "/operator.json"])
         source = content[name + "/operator.py"].decode("utf-8")
-        if not isinstance(metadata, dict) or not isinstance(metadata.get("version"), str):
-            raise ValueError("invalid operator metadata")
         operators[(name, metadata["version"])] = (metadata, source)
     check_trusted(operators)
     return content

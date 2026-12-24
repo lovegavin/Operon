@@ -1,13 +1,17 @@
 """Offline build boundaries for docs/protocol/{README,operator-library}.md."""
 
+import hashlib
+import json
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import zipfile
 
 import pytest
 
+from scripts import build_platform_packages, install_server
 from scripts import build_windows_setup as setup, package_release, package_studio, portable_tables
 
 
@@ -47,6 +51,34 @@ def test_only_the_verified_table_wheel_is_distributed_separately(inputs, tmp_pat
     assert not (tmp_path / "tables").exists()
 
 
+def test_platforms_carry_original_attributions_once_in_the_root_zip(inputs, tmp_path):
+    release = inputs / APP
+    notices = (ROOT / "THIRD_PARTY_NOTICES").rglob("*")
+    expected = {p.relative_to(ROOT).as_posix(): p.read_bytes()
+                for p in (ROOT / "LICENSE", ROOT / "NOTICE", *notices) if p.is_file()}
+    assert {"LICENSE", "NOTICE"} < expected.keys()
+    manifest = install_server.read_manifest(release)
+    digests = {entry["path"]: entry["sha256"] for entry in manifest["files"]}
+    install_server.verify_archive(release, manifest)
+    extracted = tmp_path / "release"
+    install_server.extract_release(release, manifest, extracted)
+    with zipfile.ZipFile(release) as archive:
+        for name, data in expected.items():
+            assert archive.namelist().count(name) == 1
+            assert archive.read(name) == (extracted / name).read_bytes() == data
+            assert digests[name] == hashlib.sha256(data).hexdigest()
+    windows = build_platform_packages.build_windows(release, tmp_path, BUILD)
+    with zipfile.ZipFile(windows) as wrapper:
+        assert wrapper.namelist().count(APP) == 1 and wrapper.read(APP) == release.read_bytes()
+        assert expected.keys().isdisjoint(wrapper.namelist())
+    linux = build_platform_packages.build_linux(release, tmp_path, BUILD)
+    with tarfile.open(linux) as wrapper:
+        prefix = f"operon-{BUILD}/"
+        assert wrapper.getnames().count(prefix + APP) == 1
+        assert wrapper.extractfile(prefix + APP).read() == release.read_bytes()
+        assert expected.keys().isdisjoint(name.removeprefix(prefix) for name in wrapper.getnames())
+
+
 def test_incomplete_table_source_cannot_produce_a_release_wheel(tmp_path, monkeypatch):
     source = tmp_path / "source"
     tables = shutil.copytree(ROOT / "library/tables", source / "library/tables",
@@ -64,6 +96,9 @@ def test_incomplete_table_source_cannot_produce_a_release_wheel(tmp_path, monkey
 @pytest.fixture
 def candidate(inputs, tmp_path, monkeypatch):
     source = tmp_path / "checkout"
+    shutil.copytree(ROOT / "THIRD_PARTY_NOTICES", source / "THIRD_PARTY_NOTICES")
+    for name in ("LICENSE", "NOTICE"):
+        shutil.copyfile(ROOT / name, source / name)
     release = shutil.copytree(inputs, tmp_path / "candidate")
     monkeypatch.setattr(setup, "ROOT", source)
     monkeypatch.setattr(setup, "CSC", source / "csc.exe")
@@ -115,6 +150,19 @@ def test_retired_seed_wheel_in_output_directory_is_not_redistributed(candidate):
     assert not list(candidate.glob("*.exe"))
 
 
+def test_setup_rejects_a_self_consistent_root_missing_a_notice(candidate):
+    path = candidate / APP
+    with zipfile.ZipFile(path) as archive:
+        document = json.loads(archive.read("release.json"))
+        omitted = next(p.name for p in (ROOT / "THIRD_PARTY_NOTICES").iterdir() if p.is_file())
+        document["files"] = [row for row in document["files"] if row["path"] != "THIRD_PARTY_NOTICES/" + omitted]
+        members = [(row["path"], archive.read(row["path"])) for row in document["files"]]
+    path.write_bytes(package_release._zip_bytes(members, document))
+    with pytest.raises(ValueError, match="attribution"):
+        setup.build(path, candidate, BUILD)
+    assert not list(candidate.glob("*.exe"))
+
+
 def test_setup_stages_only_requested_inputs_and_leaves_siblings_alone(candidate, tmp_path, monkeypatch):
     out = tmp_path / "windows"
     stale = candidate / "old.opslot"
@@ -128,6 +176,7 @@ def test_setup_stages_only_requested_inputs_and_leaves_siblings_alone(candidate,
         assert {p.relative_to(payload).as_posix() for p in payload.rglob("*") if p.is_file()} == {
             APP, STUDIO, "desktop/Operon Studio.exe", "python-runtime/python.exe",
         }
+        assert (payload / APP).read_bytes() == (candidate / APP).read_bytes()
         raise ValueError("stop before compilation")
 
     monkeypatch.setattr(setup, "_compile", inspect)

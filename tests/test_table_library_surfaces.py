@@ -43,6 +43,8 @@ def test_standalone_tables_are_read_only_across_workspace_interfaces(env, wheels
     action = {"command": command, "args": {"file": staged.raise_for_status().json()["path"]}, "ticket": ticket}
     error = web.post("/api/execute", headers=headers, json=action).raise_for_status().json()["error"]
     assert error["code"] == "standalone_table_library", error
+    for launcher in ("./tables", r".\tables.cmd", "./bin/tables", r".\bin\tables.cmd"):
+        assert launcher in error["message"], error
     assert not directory.exists()
     check_inventory()
     from scripts import portable_tables

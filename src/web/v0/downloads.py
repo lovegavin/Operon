@@ -108,14 +108,25 @@ def _title(row, zh):
         return platform + (" 解压版" if zh else " portable")
     if name.lower().endswith(".exe"):
         return platform + (" 安装程序" if zh else " installer")
+    if row["platform"] == "windows" and name.lower().endswith("-windows-x86_64.zip"):
+        return ("Windows 脚本安装包（需自备 Python 3.12+ 和 Studio 依赖）" if zh else
+                "Windows script package (requires Python 3.12+ and Studio dependencies)")
     return platform + (" 安装包" if zh else " package")
 
 
 def _file(row, zh):
     name = escape(row["name"])
+    steps = ""
+    if name.lower().endswith("-portable-windows-x86_64.zip"):
+        steps = ("<p>解压到自己可写的目录，在 Operon 文件夹中打开 <code>studio.cmd</code>。"
+                 "按登录页提示创建首个账户。需要表格算子时，在同一文件夹用 <code>tables.cmd</code> 安装独立表库。</p>"
+                 if zh else
+                 "<p>Extract the ZIP to a writable folder. Open <code>studio.cmd</code> in the Operon folder. "
+                 "Follow the sign-in page to create the first account. For table operators, use "
+                 "<code>tables.cmd</code> in that folder to install the separate library.</p>")
     return (
         f'<li><div><h2>{_title(row, zh)}</h2>'
-        f'<a download href="/downloads/{name}">{name}</a></div>'
+        f'<a download href="/downloads/{name}">{name}</a>{steps}</div>'
         f'<strong>{row["bytes"]:,} B</strong>'
         f'<div class="hash">SHA-256 <code>{row["sha256"]}</code></div></li>'
     )

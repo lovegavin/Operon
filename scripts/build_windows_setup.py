@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts import portable_tables
-from scripts.package_release import check_release
+from scripts.package_release import attribution_files, check_release
 
 CSC = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
 TABLE_WHEEL = "operon_table_library-1.0.0-py3-none-any.whl"
@@ -94,6 +94,11 @@ def build(release_zip: Path, out_dir: Path, build: int) -> Path:
     _check_archive(release_zip, {"scripts/install_server.py", "operon/capsules/interpreter.py"})
     if check_release(release_zip)["build"] != build:
         raise ValueError("release manifest build mismatch")
+    with zipfile.ZipFile(release_zip) as archive:
+        expected = attribution_files(ROOT)
+        names = set(archive.namelist())
+        if not expected.keys() <= names or any(archive.read(name) != data for name, data in expected.items()):
+            raise ValueError("release attributions differ from the build source")
     _check_archive(studio, {"index.html", "app.js", "style.css"})
     _check_table_wheel(wheel)
     _require_file(runtime / "python.exe")

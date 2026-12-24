@@ -169,12 +169,25 @@ def _zip_bytes(entries: list[tuple[str, bytes]], document: dict) -> bytes:
     return buffer.getvalue()
 
 
+def attribution_files(source: Path) -> dict[str, bytes]:
+    source = source.resolve()
+    notices = _walk(source / "THIRD_PARTY_NOTICES", allow_any=True)
+    if not notices:
+        raise ValueError("missing third-party attributions")
+    files = {}
+    for path in (source / "LICENSE", source / "NOTICE", *notices):
+        if not path.is_file() or path.resolve() != path or not path.stat().st_size:
+            raise ValueError(f"missing, linked or empty attribution: {path}")
+        files[path.relative_to(source).as_posix()] = path.read_bytes()
+    return files
+
+
 def build_release(source: Path | None = None, build: int | None = None,
                   out_dir: Path | None = None) -> dict:
     """Build ``operon-1.0.0-<build>.zip`` and ``SHA256SUMS``; return a report."""
     root = Path(source) if source else repo_root()
     number = resolve_build(build)
-    entries = payload_entries(root, number)
+    entries = sorted(payload_entries(root, number) + list(attribution_files(root).items()))
     document = manifest(root, number, entries)
     data = _zip_bytes(entries, document)
     digest = sha256_bytes(data)

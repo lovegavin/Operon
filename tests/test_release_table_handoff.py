@@ -11,10 +11,11 @@ import zipfile
 from fastapi.testclient import TestClient
 import pytest
 
+from operon.analysis import table_library
 from operon.serve import create_gateway
 from operon.table_data import REGION_DIGEST, REGION_FILE, REGION_SIZE
 from operon.table_wheel import ALL, layout, verified
-from scripts import build_portable, install_server
+from scripts import build_portable, install_server, portable_tables
 from test_release_setup import APP, WHEEL, inputs
 from test_release_tables import _cli, _launcher
 
@@ -118,6 +119,43 @@ def test_invalid_wheel_never_masks_or_substitutes_for_a_valid_download(inputs, t
                     target.writestr(name, payload)
         assert names() == ([good.name] if damage == "identity" else [])
         assert web.get("/downloads/" + bad.name).status_code == 404
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+def test_table_metadata_must_be_readable_before_publication_install_or_repair(
+        inputs, tmp_path, monkeypatch, encoding):
+    source = tmp_path / "source"
+    member = "library/tables/table.m49_region/operator.json"
+    bad = tmp_path / WHEEL.name
+    shutil.copytree(build_portable.ROOT / "library/tables", source / "library/tables")
+    with zipfile.ZipFile(inputs / WHEEL) as original, zipfile.ZipFile(bad, "w") as wheel:
+        for name in original.namelist():
+            data = original.read(name)
+            if name == member:
+                data = data.decode("utf-8").encode(encoding)
+                (source / name).write_bytes(data)
+            wheel.writestr(name, data)
+    shutil.copytree(build_portable.ROOT / "assets/tables", source / "assets/tables")
+    assert table_library(source / "library/tables")["invalid"] == ["table.m49_region"]
+    output = tmp_path / "publish"
+    output.mkdir()
+    with monkeypatch.context() as env:
+        env.setattr(build_portable, "ROOT", source)
+        with pytest.raises(ValueError):
+            build_portable.publish_table_data(output)
+    with pytest.raises(ValueError):
+        build_portable.publish_table_files(output, bad)
+    assert not list(output.iterdir())
+    target = tmp_path / "installed" / "tables"
+    with pytest.raises(ValueError):
+        portable_tables.install(bad, target)
+    assert not target.exists()
+    portable_tables.install(inputs / WHEEL, target)
+    before = {path: path.read_bytes() for path in target.rglob("*") if path.is_file()}
+    with pytest.raises(ValueError):
+        portable_tables.repair(bad, target)
+    assert {path: path.read_bytes() for path in target.rglob("*") if path.is_file()} == before
+    assert table_library(target)["state"] == "ready"
 
 
 @pytest.mark.parametrize("conflict", [WHEEL.name, REGION_FILE])
