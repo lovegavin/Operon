@@ -33,12 +33,12 @@ function send(method, params = {}) {
 }
 
 async function exercise({phase, password, account = "alice", capsule, run, revision, portable, launcher, wheel,
-                         host, remote, remotePassword, interrupted = []}) {
+                         host, remote, remotePassword, executor, local, interrupted = []}) {
   const el = id => document.getElementById(id);
   const field = name => el("analysis-" + name);
   const check = (ok, label) => { if (!ok) throw Error(label); };
   async function wait(label, until) {
-    const end = Date.now() + (["connect", "access", "recheck"].includes(phase) ? 60000 : 20000);
+    const end = Date.now() + ((phase.startsWith("delegate-") || ["connect", "access", "recheck"].includes(phase)) ? 60000 : 20000);
     while (!until() || field("controls")?.disabled) {
       if (el("fatal") && !el("fatal").hidden) throw Error(el("fatal").textContent);
       if (label === "sign in" && el("login-error").textContent) throw Error(el("login-error").textContent);
@@ -77,7 +77,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     check(field("csv").value === draft && field("group").value === "门店" &&
       field("value").value === "实收" && !field("capsule").value, "unsaved CSV and columns must survive maintenance");
   }
-  if (["empty", "pickup", "history"].includes(phase) || (phase === "create" && !portable)) {
+  if (["empty", "pickup", "history", "delegate-review"].includes(phase) || (phase === "create" && !portable)) {
     await login();
     await wait("overview", () => !el("page-overview").hidden);
     if (phase === "history") {
@@ -168,7 +168,52 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     checkDraft();
     return {...result, remoteSignedOut:true};
   }
-  if (phase === "pickup" || phase === "history") {
+  if (phase === "delegate-review") {
+    el("lang").value = "en";
+    el("lang").dispatchEvent(new Event("change", {bubbles:true}));
+    input("csv", 'group,value\n"南,区",9\n北,-2\n北,6\n');
+    await click("save");
+    await click("build");
+    capsule = field("capsule").value;
+    check(capsule && !field("target").value && field("delegate").hidden, "unexpected default destination");
+    field("transfer").querySelector("summary").click();
+    field("target").value = "lab";
+    field("target").dispatchEvent(new Event("change", {bubbles:true}));
+    await click("review");
+    check([capsule, executor, "worker", "Free", "0/1", "0/3", "All raw inputs"].every(
+      text => field("scope").textContent.includes(text)), "review identity or quota");
+  }
+  if (phase === "delegate-review" || phase === "delegate-send") {
+    const send = phase === "delegate-send";
+    check(field("delegate").getClientRects().length && field("capsule").value === capsule, "no reviewed plan");
+    const original = window.confirm;
+    let prompts = 0, identified = false;
+    try {
+      window.confirm = text => {
+        prompts++;
+        identified = [capsule, executor, "https://", "worker"].every(part => text.includes(part));
+        return send && identified;
+      };
+      await click("delegate");
+    } finally {
+      window.confirm = original;
+    }
+    check(prompts === 1 && identified, "confirmation did not identify destination and capsule");
+    check(!field("runs").options.length && Boolean(field("run-id").value) === send, "unexpected receipt");
+    return {capsule, run:field("run-id").value, local:el("workspace-identity").textContent};
+  }
+  if (phase === "delegate-collect") {
+    check(field("run-id").value === run && !field("collect").hidden && field("delegate").hidden, "missing receipt");
+    const deadline = Date.now() + 90000;
+    do {
+      check(Date.now() < deadline, "collection timeout");
+      await click("collect");
+      if (!field("collect").hidden) await new Promise(resolve => setTimeout(resolve, 300));
+    } while (!field("collect").hidden);
+    check(field("remote-status").textContent.includes("Collected") &&
+          el("workspace-identity").textContent === local, "collection or local identity");
+  }
+  if (["pickup", "history", "delegate-collect"].includes(phase)) {
     await wait("saved analyses", historyReady);
     if (phase === "history") {
       input("group", "地区");
@@ -181,7 +226,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
       matches.value = run;
       matches.dispatchEvent(new Event("change", {bubbles:true}));
       check(field("capsule").value === capsule && field("run-id").value === run, "incorrect selected run");
-    } else input("capsule", capsule);
+    } else if (phase === "pickup") input("capsule", capsule);
     for (const failed of interrupted) {
       check(Array.from(field("runs").options).some(option => option.value === failed), "missing interrupted run");
       input("run-id", failed);
@@ -312,7 +357,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
 }
 
 try {
-  if (["create", "empty", "pickup", "history", "connect", "access", "recheck"].includes(inputs.phase)) {
+  if (["create", "empty", "pickup", "history", "connect", "access", "recheck", "delegate-review"].includes(inputs.phase)) {
     while (true) {
       const ready = await send("Runtime.evaluate", {
         expression: 'document.readyState === "complete" && !!document.getElementById("login-form")'
