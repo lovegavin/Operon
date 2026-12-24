@@ -1409,7 +1409,7 @@ select#theme, select#lang {
 .asset-editor { margin-top: 18px; padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); box-shadow: var(--card-shadow, 0 8px 24px rgba(20, 30, 50, .06)); }
 .asset-editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .asset-editor-head > div:first-child { min-width: 0; flex: 1; }
-.asset-editor-head h3 { margin: 3px 0 4px; font-size: 18px; overflow-wrap: anywhere; word-break: break-word; }
+.asset-editor-head h3 { margin: 3px 0 4px; font-size: 18px; text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; word-break: break-word; }
 .asset-editor-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .asset-editor-note { margin: 10px 0 0; padding: 8px 11px; border-left: 3px solid var(--accent); border-radius: 6px; background: var(--accent-soft); color: var(--text); line-height: 1.7; }
 .asset-subsection { margin-top: 20px; padding-top: 15px; border-top: 1px solid var(--line-soft); }

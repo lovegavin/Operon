@@ -1,0 +1,196 @@
+"""Project exact frozen implementations per docs/protocol/{graph,asset-plan}.md."""
+
+from copy import deepcopy
+import json
+from pathlib import Path
+
+import pytest
+
+from operon import analysis, root_modules
+from operon.accounts import Accounts
+from operon.assets import AssetError, blob_store, inspection, local_files, plan, saved
+from operon.capsules import frozen, interpreter
+from operon.libraries import LibraryError, build_library_wheel, deploy_assets, install_library, uninstall_library
+from sales_library import FILES, NAME, _requirement, _source
+
+
+COUNT = NAME + ".count"
+EMPTY = NAME + ".empty"
+OLD, NEW = COUNT + "@1.2.0", COUNT + "@1.3.0"
+
+
+def _frozen_versions(root, actor, *, assets=True):
+    ws = analysis.Workspace(root / "data", actor)
+    for release, version, second in [("2.0.0", "1.2.0", "regions"), ("3.0.0", "1.3.0", "totals")]:
+        source = root / release
+        manifest = _source(source, "https://example.invalid", version=release, separate=False)
+        names = ["prices", second] if assets else []
+        manifest["operators"][0].update(version=version, environment=names,
+                                        assets=[_requirement(name) for name in names])
+        (source / "library.json").write_bytes(json.dumps(manifest).encode())
+        install_library(ws.data, build_library_wheel(source))
+
+    def node(key, operator, version):
+        return {"id": key, "operator": {"name": operator, "version": version},
+                "params": {}, "inputs": {"csv": "input.csv"}}
+
+    nodes = [node("new", COUNT, "1.3.0"), node("old", COUNT, "1.2.0"),
+             node("repeat", COUNT, "1.3.0"), node("empty", EMPTY, "1.2.0")]
+    graph = {"graph_id": "sales", "inputs": {"csv": {"file": "private.csv", "type": "text"}},
+             "nodes": nodes, "outputs": {n["id"]: n["id"] + ".rows" for n in nodes}}
+    revision = ws.save(json.dumps(graph))["revision"]
+    capsule = ws.build(revision, json.dumps({"csv": "private rows"}))["capsule_id"]
+    for release in ("2.0.0", "3.0.0"):
+        uninstall_library(ws.data, NAME, release)
+    return ws, capsule
+
+
+def _resolve(root, capsule, username="alice", persist=True):
+    ctx = {"root": root, "data": root / "data", "account": username, "role": "agent"}
+    return root_modules.handle({"module": "asset", "kind": "resolve", "capsule": capsule, "save": persist}, ctx)
+
+
+def _ref(name):
+    return name + "@any@" + _requirement(name)["selector"]["sha256"]
+
+
+def test_extract_supply_and_recheck_two_versions_from_own_capsule(tmp_path, monkeypatch, record_property):
+    data = tmp_path / "data"
+    accounts = Accounts(data, tmp_path / "secrets")
+    alice = accounts.create("alice", "agent")["account"]
+    accounts.create("bob", "agent")
+    admin = accounts.create("supplier", "admin")["account"]
+    access = saved.PlanAccess(accounts, alice, saved.local_identity(tmp_path, data))
+    ws, capsule = _frozen_versions(tmp_path, alice)
+    path = ws.capsules / capsule / "plan.json"
+    before = path.read_bytes()
+    _, _, operators = frozen.verify(json.loads(before))
+    assert set(operators) == {(COUNT, "1.2.0"), (COUNT, "1.3.0"), (EMPTY, "1.2.0")}
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unexpected catalog or interpreter access during requirement extraction")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(analysis, "_catalog", forbidden)
+        guard.setattr(interpreter, "check_trusted", forbidden)
+        assert _resolve(tmp_path, capsule, "bob")["status"] == "failed"
+        assert not plan._plan_files(data)
+        preview = _resolve(tmp_path, capsule, persist=False)
+        assert "plan" in preview and not plan._plan_files(data), preview
+        result = _resolve(tmp_path, capsule)
+    document, file = result["plan"], Path(result["plan_path"])
+    assert document["capsule_id"] == capsule and document["created_by"] == access.creator()
+    assert document["origin"]["kind"] == "capsule" and document["origin"]["publisher"] == "alice"
+    assert document["source"] == preview["plan"]["source"] == {
+        "type": "capsule", "implementations": {OLD: "1.2.0", NEW: "1.3.0", EMPTY: "1.2.0"},
+        "files": [_requirement(name) for name in sorted(FILES)]}
+    assert document["operators"] == {OLD: [_ref("prices"), _ref("regions")],
+                                     NEW: [_ref("prices"), _ref("totals")], EMPTY: []}
+    assert not any(text in str(document) for text in ("private rows", "def run", "https://"))
+    assert document["entries"] == preview["entries"] and len(document["entries"]) == len(FILES)
+    assert plan.load_plan(file) == _resolve(tmp_path, capsule)["plan"] == document
+    reference = inspection.reference(document)
+    assert inspection.verify(data, **reference, authorize=lambda: access)["verified_count"] == 0
+    altered = deepcopy(document)
+    altered["operators"][OLD], altered["operators"][NEW] = altered["operators"][NEW], altered["operators"][OLD]
+    with pytest.raises(AssetError):
+        saved.save_plan(data, altered, access)
+    assert plan.load_plan(file) == document
+    altered = deepcopy(document)
+    altered["entries"][0]["sources"][0]["path"] = "商品/价格.csv"
+    edited = saved.save_plan(data, altered, access)
+    assert _resolve(tmp_path, capsule)["plan"] == edited
+    assert edited["operators"] == document["operators"] and edited["source"] == document["source"]
+    with pytest.raises(LibraryError) as changed:
+        deploy_assets(data, plan=str(file), account=admin, expected_plan=reference)
+    assert changed.value.code == "asset_plan_changed"
+    reference = inspection.reference(edited)
+
+    def supply(**options):
+        return deploy_assets(data, plan=str(file), account=admin, expected_plan=reference, **options)
+
+    directory = data / "workspaces/supplier"
+    for entry in edited["entries"]:
+        local = directory / entry["sources"][0]["path"]
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_bytes(FILES[entry["id"]])
+    limit = max(map(len, FILES.values()))
+    total = sum(map(len, FILES.values()))
+    assert document["bytes_total"] == total
+    for limits in ({"max_bytes": limit - 1}, {"budget_bytes": total - 1}):
+        with pytest.raises(LibraryError):
+            supply(**limits)
+        assert not blob_store.list_assets(data)
+    supplied = supply(max_bytes=limit, budget_bytes=total)
+    assert supplied["bytes_installed"] == total and supplied["network_downloads"] == 0
+    assert {row["id"] for row in supplied["installed"]} == set(FILES)
+    for entry in edited["entries"]:
+        assert (data / entry["placement"]).samefile(directory / entry["sources"][0]["path"])
+    reused = supply(budget_bytes=0)
+    assert not reused["installed"] and reused["bytes_skipped"] == total
+    verified = inspection.verify(data, **reference, authorize=lambda: access)
+    assert verified["verified_count"] == verified["entry_count"] == len(FILES)
+    assert {v["id"]: (v["sha256"], v["bytes"]) for v in verified["entries"]} == {
+        key: (_requirement(key)["selector"]["sha256"], len(raw)) for key, raw in FILES.items()}
+    with pytest.raises(analysis.AnalysisError) as rejected:
+        ws.run(capsule)
+    assert rejected.value.code == "invalid_plan"
+    assert path.read_bytes() == before and not (path.parent / "runs").exists()
+    record_property("frozen_versions", json.dumps({
+        "capsule": capsule, "implementations": document["source"]["implementations"],
+        "references": document["operators"], "bytes_installed": supplied["bytes_installed"],
+        "bytes_reused": reused["bytes_skipped"], "verified": verified, "run_rejected": rejected.value.code}))
+
+
+def test_frozen_versions_without_assets_keep_distinct_empty_references(tmp_path):
+    actor = {"username": "reader", "created_at": "fixture"}
+    ws, capsule = _frozen_versions(tmp_path, actor, assets=False)
+    document = ws.asset_plan({"username": "reader"}, capsule=capsule)
+    assert document["operators"] == {OLD: [], NEW: [], EMPTY: []}
+    assert document["source"]["files"] == document["entries"] == [] and document["bytes_total"] == 0
+    _, _, operators = frozen.verify(json.loads((ws.capsules / capsule / "plan.json").read_bytes()))
+    reordered = dict(reversed(list(operators.items())))
+    assert local_files.selection(reordered, document["created_by"], capsule=capsule)["plan_id"] == document["plan_id"]
+    with pytest.raises(AssetError):
+        local_files.selection(reordered, document["created_by"])
+
+
+@pytest.mark.parametrize("versions", [
+    {OLD: "1.2.0"},
+    {OLD: "1.2.0", COUNT: "1.3.0"},
+    {OLD: "1.2.0", COUNT: "1.2.0"},
+    {OLD: "1.2.0", NEW: "1.2.0"},
+    {OLD: "1.3.0", NEW: "1.2.0"},
+    {OLD: "1.2.0", NEW + "@1.3.0": "1.3.0"},
+    {OLD: "1.2.0", COUNT + "@bad/version": "bad/version"},
+    {"@1.2.0": "1.2.0", "@1.3.0": "1.3.0"},
+    {COUNT + ".@1.2.0": "1.2.0", COUNT + ".@1.3.0": "1.3.0"},
+])
+def test_checked_selection_rejects_inconsistent_or_ambiguous_implementation_keys(versions):
+    with pytest.raises(AssetError) as invalid:
+        plan.finalize_plan({"schema": "asset-plan/1", "capsule_id": "cap_" + "c" * 64, "entries": [],
+                            "source": {"type": "capsule", "implementations": versions, "files": []},
+                            "operators": dict.fromkeys(versions, [])})
+    assert invalid.value.code == "asset_plan_invalid"
+
+
+def test_only_frozen_graphs_disambiguate_operator_keys():
+    versions = {OLD: "1.2.0", NEW: "1.3.0"}
+    with pytest.raises(AssetError) as invalid:
+        plan.finalize_plan({"schema": "asset-plan/1", "entries": [], "operators": dict.fromkeys(versions, []),
+                            "source": {"type": "library", "name": NAME, "library_version": "2.0.0",
+                                       "implementations": versions, "files": []}})
+    assert invalid.value.code == "asset_plan_invalid"
+
+
+def test_non_text_implementation_keys_are_rejected_before_sorting_or_splitting():
+    versions = {42: "1.2.0"}
+    document = {"schema": "asset-plan/1", "capsule_id": "cap_" + "c" * 64, "entries": [],
+                "source": {"type": "capsule", "implementations": versions, "files": []},
+                "operators": dict.fromkeys(versions, [])}
+    with pytest.raises(AssetError) as invalid:
+        local_files.validate_selection(document)
+    assert invalid.value.code == "asset_plan_invalid"
+    with pytest.raises(AssetError) as invalid:
+        plan.finalize_plan(document)
+    assert invalid.value.code == "asset_schema_invalid"

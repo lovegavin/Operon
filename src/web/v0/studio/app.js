@@ -20,6 +20,7 @@ const state = {
   targetsLoadSeq: 0,
   targetsError: null,
   assetPlan: null,
+  savedAssetLabels: new Map(),
   assetMessages: new Map(),
   fetchRead: null,
   assetSavedNoticeSeq: 0,
@@ -231,6 +232,7 @@ function resetSessionView() {
   state.editingAssetPlan = null;
   state.editingAssetPlanTarget = null;
   state.savedAssetPlans = [];
+  state.savedAssetLabels.clear();
   state.assetPlansIncomplete = false;
   state.assetListFailed = false;
   renderPlanListWarning();
@@ -8230,25 +8232,29 @@ function assetDepsSummary(plan) {
 
 function buildAssetDepRows(plan, opMap, libName) {
   const operators = plan.operators || {};
+  const frozen = plan.source?.type === "capsule" && hasDeclaredFiles(plan);
   const originVersion = (plan.origin && (plan.origin.library_version || plan.origin.version)) ||
     (plan.source && plan.source.library_version) || "";
   const libRow = (state.assetLibraries || []).find((row) => row.name === libName);
   const fallbackVersion = originVersion || (libRow && libRow.version) || "";
   const keys = Object.keys(operators).sort((a, b) => String(a).toLowerCase().localeCompare(String(b).toLowerCase()));
   return keys.map((key, index) => {
-    const shortKey = String(key).split(".").pop();
-    const op = (opMap && (opMap.get(key) || opMap.get(shortKey))) || {};
-    const fullName = op.id || (libName && !String(key).includes(".") ? `${libName}.${key}` : String(key));
-    const libVersion = plan.source?.implementations?.[key] || originVersion || op.library_version || fallbackVersion || L("未标注版本", "Unspecified version");
-    const lib = libName || op.library || "算子库";
+    const name = frozen ? key.split("@", 1)[0] : key;
+    const shortKey = name.split(".").pop();
+    const op = (opMap && (opMap.get(name) || opMap.get(shortKey))) || {};
+    const fullName = op.id || (libName && !name.includes(".") ? `${libName}.${name}` : name);
+    const implementation = plan.source?.implementations?.[key];
+    const libVersion = plan.source?.library_version || implementation || originVersion || op.library_version || fallbackVersion || L("未标注版本", "Unspecified version");
+    const versionLabel = frozen ? libVersion : `${libName || op.library || "算子库"} ${libVersion}`;
     return {
       index,
       key,
       shortKey,
       fullName,
       title: op.title || "",
-      versionLabel: `${lib} ${libVersion}`,
-      versionKey: `${lib} ${libVersion}`,
+      implementation: plan.source?.library_version ? implementation : "",
+      versionLabel,
+      versionKey: versionLabel,
       selector: Array.isArray(operators[key]) ? operators[key] : [],
     };
   });
@@ -8258,7 +8264,7 @@ async function prepareAssetDepRows() {
   const plan = state.editingAssetPlan;
   if (!plan || (!state.editingAssetPlanIsLibrary && !hasDeclaredFiles(plan))) { state.assetDepRows = []; return; }
   if (hasDeclaredFiles(plan)) {
-    const name = plan.source.type === "library" ? plan.source.name : "tables";
+    const name = plan.source.type === "library" ? plan.source.name : "";
     state.assetDepRows = buildAssetDepRows(plan, new Map(), name);
     return;
   }
@@ -8279,6 +8285,12 @@ async function prepareAssetDepRows() {
     } catch (_) { /* 元数据读取失败时仍按计划中的完整名称与版本展示 */ }
   }
   if (plan === state.editingAssetPlan) state.assetDepRows = buildAssetDepRows(plan, opMap, libName);
+}
+
+function assetDependencyVersion(row) {
+  return row.implementation
+    ? row.versionLabel + L(" · 实现版本 ", " · Implementation version ") + row.implementation
+    : row.versionLabel;
 }
 
 function renderAssetDependencies() {
@@ -8325,7 +8337,7 @@ function renderAssetDependencies() {
   const filtered = rows.filter((row) => {
     if (state.assetDepVersion && row.versionKey !== state.assetDepVersion) return false;
     if (!query) return true;
-    return `${row.fullName} ${row.shortKey} ${row.title} ${row.versionLabel}`.toLowerCase().includes(query);
+    return `${row.key} ${row.fullName} ${row.shortKey} ${row.title} ${assetDependencyVersion(row)}`.toLowerCase().includes(query);
   });
   if (state.assetDepsCollapsed || !filtered.some(row => row.index === state.assetDepEditing)) {
     closeAssetDepEditor();
@@ -8364,7 +8376,7 @@ function renderAssetDependencies() {
   list.innerHTML = filtered.slice(0, shown).map((row) => {
     const active = state.assetDepEditing === row.index;
     const title = row.title ? `<span class="asset-dep-title">${esc(row.title)}</span>` : "";
-    return `<div class="asset-dep-row${active ? " is-editing" : ""}" data-dep-index="${row.index}"><div class="asset-dep-main"><code class="asset-dep-id">${esc(row.fullName)}</code><span class="asset-dep-version">${esc(row.versionLabel)}</span>${title}</div><div class="asset-dep-side"><span class="asset-dep-req-count">${assetCount(row.selector.length, "项资产", "asset")}</span><button class="ghost asset-mini" type="button" data-asset-dep-view="${row.index}" aria-expanded="${active}">${L("查看", "View")}</button></div></div>`;
+    return `<div class="asset-dep-row${active ? " is-editing" : ""}" data-dep-index="${row.index}"><div class="asset-dep-main"><code class="asset-dep-id">${esc(row.fullName)}</code><span class="asset-dep-version" data-no-i18n>${esc(assetDependencyVersion(row))}</span>${title}</div><div class="asset-dep-side"><span class="asset-dep-req-count">${assetCount(row.selector.length, "项资产", "asset")}</span><button class="ghost asset-mini" type="button" data-asset-dep-view="${row.index}" aria-expanded="${active}">${L("查看", "View")}</button></div></div>`;
   }).join("");
   if (filtered.length > shown) {
     const more = Math.min(240, filtered.length - shown);
@@ -8380,7 +8392,7 @@ function openAssetDepEditor(index) {
   const editor = $("#asset-dep-editor");
   if (!state.editingAssetPlan || !row || !editor) return;
   state.assetDepEditing = index;
-  $("#asset-dep-editor-title").textContent = `${row.fullName} · ${row.versionLabel}`;
+  $("#asset-dep-editor-title").textContent = `${row.fullName} · ${assetDependencyVersion(row)}`;
   $("#asset-dep-editor-meta").textContent = L("所需资产（只读）", "Required assets (read-only)");
   const items = row.selector.map(key => {
     const item = document.createElement("li");
@@ -8627,6 +8639,17 @@ function renderPlanListWarning() {
     "The plan list is incomplete. Some records could not be read or distinguished. Check the plan ID and refresh after repair.");
 }
 
+function savedLibrarySelection(label) {
+  const versions = Object.entries(label.operators).map(([name, version]) => esc(name + " " + version));
+  const title = esc(label.library + " · " + label.library_version);
+  const summary = L("实现版本", "Implementation versions") + " · " + versions.slice(0, 3).join(" · ");
+  const operators = versions.length <= 3 ? summary :
+    `<details><summary>${summary} · ${L("另 " + (versions.length - 3) + " 项", (versions.length - 3) + " more")}</summary>
+      ${versions.slice(3).join(" · ")}</details>`;
+  return `<div class="asset-plan-meta" data-no-i18n><strong>${title}</strong>
+    <div class="small">${operators}</div></div>`;
+}
+
 function renderSavedAssetPlanRows() {
   renderPlanListWarning();
   const host = $("#asset-saved-rows");
@@ -8658,6 +8681,7 @@ function renderSavedAssetPlanRows() {
   }
   host.innerHTML = plans.map((plan) => {
     const id = String(plan.plan_id || "");
+    const selection = state.savedAssetLabels.get(id);
     const entries = typeof plan.entry_count === "number" ? plan.entry_count : (plan.entries || []).length;
     const isLibrary = assetPlanIsLibrary(plan);
     const depsCount = isLibrary ? Object.keys(plan.operators || {}).length : 0;
@@ -8672,14 +8696,18 @@ function renderSavedAssetPlanRows() {
     if (isLibrary) meta.push(assetCount(depsCount, "条依赖", "dependency", "dependencies"));
     if (plan.capsule_id) meta.push(L("胶囊 ", "Capsule ") + String(plan.capsule_id).slice(0, 16) + "…");
     if (plan.created_at) meta.push(String(plan.created_at));
-    if (plan.origin?.name) meta.push(L("来源 ", "From ") + [plan.origin.name, plan.origin.library_version].filter(Boolean).join(" "));
+    if (!selection && hasDeclaredFiles(plan) && plan.source.library_version) {
+      meta.push(L("无法核对算子库，请按计划编号确认。", "Library unconfirmed. Check the plan ID."));
+    } else if (!selection && plan.origin?.name) {
+      meta.push(L("来源 ", "From ") + [plan.origin.name, plan.origin.library_version].filter(Boolean).join(" "));
+    }
     const accessBadge = `<span class="asset-badge ${canManage ? "is-editable" : "is-readonly"}">${canManage ? L("可编辑", "Editable") : L("只读", "Read only")}</span>`;
     const completeBadge = completeness ? `<span class="asset-badge ${completeness.ok ? "is-complete" : "is-gap"}">${esc(completeness.text)}</span>` : "";
     const editTitle = canManage ? L("打开计划并编辑", "Open plan to edit or verify") :
       L("只有计划作者或本根管理员可以编辑", "Only the author or a root administrator can edit this plan");
     const runTitle = !canManage ? editTitle : !rootIsAdmin ? targetAdminDenialText(target)
       : canDeploy ? L("部署已保存的计划", "Deploy the saved plan") : L("无需部署外部文件。", "No external files to deploy.");
-    return `<div class="asset-plan-row" data-plan-id="${esc(id)}"><div class="asset-plan-main"><div class="asset-plan-title"><span class="asset-badge${isLibrary ? " is-library" : " is-capsule"}">${badge}</span><code class="asset-plan-id">${esc(id)}</code>${accessBadge}${completeBadge}</div><div class="asset-plan-meta muted small">${esc(meta.join(" · "))}</div></div><div class="asset-plan-actions"><button class="ghost" type="button" data-asset-plan-action="edit" data-plan-id="${esc(id)}"${canManage ? "" : " disabled data-restricted"} title="${esc(editTitle)}">编辑</button><button type="button" data-asset-plan-action="run" data-plan-id="${esc(id)}"${rootIsAdmin ? "" : " hidden"}${canDeploy ? "" : " disabled data-restricted"} title="${esc(runTitle)}">${L("部署已保存的计划", "Deploy saved plan")}</button><button class="ghost asset-danger" type="button" data-asset-plan-action="delete" data-plan-id="${esc(id)}"${canManage ? "" : " disabled data-restricted"} title="${esc(editTitle)}">删除</button></div></div>`;
+    return `<div class="asset-plan-row" data-plan-id="${esc(id)}"><div class="asset-plan-main">${selection ? savedLibrarySelection(selection) : ""}<div class="asset-plan-title"><span class="asset-badge${isLibrary ? " is-library" : " is-capsule"}">${badge}</span><code class="asset-plan-id">${esc(id)}</code>${accessBadge}${completeBadge}</div><div class="asset-plan-meta muted small">${esc(meta.join(" · "))}</div></div><div class="asset-plan-actions"><button class="ghost" type="button" data-asset-plan-action="edit" data-plan-id="${esc(id)}"${canManage ? "" : " disabled data-restricted"} title="${esc(editTitle)}">${L("编辑", "Edit")}</button><button type="button" data-asset-plan-action="run" data-plan-id="${esc(id)}"${rootIsAdmin ? "" : " hidden"}${canDeploy ? "" : " disabled data-restricted"} title="${esc(runTitle)}">${L("部署已保存的计划", "Deploy saved plan")}</button><button class="ghost asset-danger" type="button" data-asset-plan-action="delete" data-plan-id="${esc(id)}"${canManage ? "" : " disabled data-restricted"} title="${esc(editTitle)}">${L("删除", "Delete")}</button></div></div>`;
   }).join("");
   syncAssetActions();
 }
@@ -8704,6 +8732,7 @@ async function loadSavedAssetPlans(notice = ++state.assetSavedNoticeSeq) {
     state.assetListFailed = false;
     state.assetPlansIncomplete = document.plans_incomplete === true;
     state.savedAssetPlans = document.plans;
+    state.savedAssetLabels = new Map((document.library_plans || []).map(item => [item.plan_id, item]));
     checkListedSelection();
     const total = state.savedAssetPlans.length;
     const plans = total + (total === 1 ? " plan" : " plans");
@@ -8713,6 +8742,7 @@ async function loadSavedAssetPlans(notice = ++state.assetSavedNoticeSeq) {
   } catch (error) {
     if (requestSeq !== state.assetSavedPlansRequestSeq) return;
     state.savedAssetPlans = [];
+    state.savedAssetLabels.clear();
     state.assetListFailed = true;
     state.assetPlansIncomplete = false;
     state.assetCheck = null;

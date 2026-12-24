@@ -1,82 +1,105 @@
-"""operon.graph/1 protocol: schema, digest and version compatibility."""
-from __future__ import annotations
+"""Persist and freeze exact revisions per docs/protocol/graph.md."""
 
+from copy import deepcopy
+import hashlib
 import json
-from pathlib import Path
 
 import pytest
 
-from operon.planning.graph_models import Graph
-from operon.planning.graph_protocol import (
-    GraphProtocolError,
-    protocol_document,
-    upgrade_document,
-    validate_graph_document,
-)
-
-ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = json.loads((ROOT / "docs/design/protocols/graph-v1.schema.json").read_text(encoding="utf-8"))
+from operon import analysis
+from operon.capsules import frozen
 
 
-def graph(**overrides) -> Graph:
-    payload = {
-        "schema_version": 2,
-        "name": "protocol-demo",
-        "nodes": [
-            {"id": "q", "kind": "operator", "operator": "acf",
-             "position": {"x": 10, "y": 20}, "params": {"threads": 2}},
-            {"id": "i", "kind": "source", "position": {"x": 0, "y": 0},
-             "source": {"reader": "fastq", "path": "/tmp/a.fq"}},
-        ],
-        "edges": [],
-    }
-    payload.update(overrides)
-    return Graph.model_validate(payload)
+@pytest.fixture
+def workspace(tmp_path):
+    return analysis.Workspace(tmp_path / "data", {"username": "reader", "created_at": "fixture"})
 
 
-def test_documented_schema_accepts_envelope_and_bare_graph() -> None:
-    jsonschema = pytest.importorskip("jsonschema")
-    upgraded = upgrade_document(graph().model_dump(mode="json"))
-    envelope = protocol_document(Graph.model_validate(upgraded["graph"]))
-    validator = jsonschema.Draft202012Validator(SCHEMA)
-    assert list(validator.iter_errors(envelope)) == []
-    assert list(validator.iter_errors(envelope["graph"])) == []
-    assert len(envelope["graph_sha256"]) == 64
-    assert all(ch in "0123456789abcdef" for ch in envelope["graph_sha256"])
+def graph():
+    return analysis._group_graph("门店", "净额")
 
 
-def test_envelope_digest_is_recomputed_and_tamper_is_rejected() -> None:
-    document = protocol_document(Graph.model_validate(upgrade_document(graph())["graph"]))
-    parsed = validate_graph_document(document)
-    assert parsed.schema_version == 3
-    bad = dict(document, graph_sha256="0" * 64)
-    with pytest.raises(GraphProtocolError) as excinfo:
-        validate_graph_document(bad)
-    assert excinfo.value.code == "graph_digest_mismatch"
+def save(workspace, document, **kwargs):
+    return workspace.save(json.dumps(document, ensure_ascii=False), **kwargs)
 
 
-def test_v3_operator_without_binding_is_rejected() -> None:
-    legacy = graph().model_dump(mode="json")
-    legacy["schema_version"] = 3
-    with pytest.raises(GraphProtocolError) as excinfo:
-        validate_graph_document(legacy)
-    assert excinfo.value.code == "graph_binding_required"
+def test_saved_graph_is_the_complete_canonical_revision(workspace):
+    original = graph()
+    saved = save(workspace, original, create_only=True)
+    revision = saved["revision"]
+    raw = (workspace.graphs / (revision + ".json")).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == revision
+    assert json.loads(raw) == original == saved["graph"]
+    original["nodes"].reverse()
+    assert save(workspace, original, base_revision=revision) == saved
+    assert workspace.show(revision) == saved
 
 
-def test_v2_is_readable_and_upgrade_adds_bindings() -> None:
-    upgraded = upgrade_document(graph().model_dump(mode="json"))
-    node = upgraded["graph"]["nodes"][0]
-    assert upgraded["graph"]["schema_version"] == 3
-    assert node["library"] == "operon-core"
-    assert node["library_version"] == "1.0.0"
+def test_graph_digest_is_recomputed_and_tamper_is_rejected_before_build(workspace):
+    first = save(workspace, graph())
+    changed = graph()
+    changed["nodes"][0]["params"]["value"] = "含税金额"
+    second = save(workspace, changed, base_revision=first["revision"])
+    path = workspace.graphs / (first["revision"] + ".json")
+    path.write_bytes((workspace.graphs / (second["revision"] + ".json")).read_bytes())
+    for action in (workspace.show, lambda revision: workspace.build(revision, '{"csv":"data"}')):
+        with pytest.raises(analysis.AnalysisError) as error:
+            action(first["revision"])
+        assert error.value.code == "integrity_error"
+    assert not workspace.capsules.exists()
+    assert workspace.show(second["revision"]) == second
 
 
-def test_digest_ignores_presentation_and_tracks_params() -> None:
-    first = Graph.model_validate(upgrade_document(graph())["graph"])
-    moved = first.model_copy(deep=True)
-    moved.nodes[0].position = moved.nodes[0].position.model_copy(update={"x": 999, "y": 999})
-    moved.nodes[0].title = "renamed"
-    assert protocol_document(first)["graph_sha256"] == protocol_document(moved)["graph_sha256"]
-    changed = first.model_copy(deep=True)
-    changed.nodes[0].params = {"threads": 8}
-    assert protocol_document(first)["graph_sha256"] != protocol_document(changed)["graph_sha256"]
+@pytest.mark.parametrize("binding", [
+    {"name": "table.group"},
+    {"name": "table.group", "library_version": "1.0.0"},
+    {"name": "table.group", "version": "latest"},
+    {"name": "table.group", "version": "1.0.0", "library": "tables"},
+    "table.group",
+])
+def test_unbound_or_library_bound_nodes_are_rejected(workspace, binding):
+    document = graph()
+    document["nodes"][0]["operator"] = binding
+    with pytest.raises(analysis.AnalysisError) as error:
+        save(workspace, document)
+    assert error.value.code == "invalid_graph"
+    assert not workspace.graphs.exists()
+
+
+@pytest.mark.parametrize("extra", [
+    {"schema_version": 2}, {"schema_version": 3}, {"protocol": "graph/1"},
+    {"slot": "local"}, {"interpreter": "auto"}, {"source": "pass"},
+    {"environment": {}}, {"assets": []}, {"runs": []},
+])
+def test_graph_cannot_choose_a_protocol_or_embed_runtime_state(workspace, extra):
+    with pytest.raises(analysis.AnalysisError) as error:
+        save(workspace, {**graph(), **extra})
+    assert error.value.code == "invalid_graph"
+    assert not workspace.graphs.exists()
+
+
+def test_changed_parameters_get_their_own_revision_and_freeze_only_the_selected_graph(workspace):
+    original = graph()
+    first = save(workspace, original)
+    changed = deepcopy(original)
+    changed["nodes"][0]["params"]["value"] = "含税金额"
+    latest = save(workspace, changed, base_revision=first["revision"])
+    assert latest["revision"] != first["revision"]
+    data = {"csv": "门店,净额,含税金额\r\n东,10,12\r\n"}
+    capsules = set()
+    for selected, expected in [(first, 10), (latest, 12)]:
+        built = workspace.build(selected["revision"], json.dumps(data))
+        capsule = built["capsule_id"]
+        capsules.add(capsule)
+        path = workspace.capsules / capsule / "plan.json"
+        before = path.read_bytes()
+        saved_graph, inputs, operators = frozen.verify(json.loads(before))
+        assert saved_graph == selected["graph"] and inputs == data
+        assert set(operators) == {(node["operator"]["name"], node["operator"]["version"])
+                                  for node in saved_graph["nodes"]}
+        result = workspace.run(capsule)
+        assert result["revision"] == selected["revision"]
+        assert result["result"]["groups"][0]["sum"] == expected
+        assert path.read_bytes() == before
+    assert len(capsules) == 2
+    assert workspace.show(first["revision"]) == first

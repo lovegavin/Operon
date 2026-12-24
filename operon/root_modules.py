@@ -518,6 +518,29 @@ def _asset_status(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     )
 
 
+def _library_plan_labels(data, documents):
+    """Match visible selections to installed declarations. See docs/protocol/operator-library.md."""
+    from .assets.inspection import _READ_ERRORS
+    from .assets.library_files import check_provenance
+
+    labels = []
+    incomplete = False
+    for doc in documents:
+        source = doc.get("source")
+        if (doc["plan_id"].startswith("asp1_") or not isinstance(source, Mapping)
+                or source.get("type") != "library" or "files" not in source or "library_version" not in source):
+            continue
+        try:
+            check_provenance(data, doc)
+        except _READ_ERRORS:
+            # Keep the saved reference usable by ID, without inferring a match from a partial catalog.
+            incomplete = True
+            continue
+        labels.append({"plan_id": doc["plan_id"], "library": source["name"],
+                       "library_version": source["library_version"], "operators": dict(source["implementations"])})
+    return labels, incomplete
+
+
 def _asset_list(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     data = ctx["data"]
     assets = _entry_names(data / "assets") if _ctx_admin(ctx) else []
@@ -527,6 +550,7 @@ def _asset_list(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         documents, incomplete = _visible_plans(ctx)
         plans = [doc["plan_id"] + ".json" for doc in documents]
         refs = [reference(doc) for doc in documents if not doc["plan_id"].startswith("asp1_")]
+        library_plans, unconfirmed = _library_plan_labels(data, documents)
         stored = blob_store.list_assets(data, include_references=_ctx_admin(ctx))
         materialized = _materialized_asset_rows(data)
         if not _ctx_admin(ctx):
@@ -538,8 +562,9 @@ def _asset_list(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         return failure("asset", "list", error.code, error.message)
     except AssetError as error:
         return failure("asset", "list", getattr(error, "code", "asset_index_invalid"), str(error))
-    return success("asset", "list", plans=plans, verification_refs=refs, assets=assets,
-                   store=stored, materialized=materialized, **({"plans_incomplete": True} if incomplete else {}))
+    return success("asset", "list", plans=plans, verification_refs=refs, library_plans=library_plans,
+                   assets=assets, store=stored, materialized=materialized,
+                   **({"plans_incomplete": True} if incomplete or unconfirmed else {}))
 
 
 def _asset_add(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:

@@ -45,9 +45,9 @@ def canonical_bytes(value: Any) -> bytes:
         return b"[" + b",".join(canonical_bytes(item) for item in value) + b"]"
     if isinstance(value, dict):
         parts = []
+        if not all(isinstance(key, str) for key in value):
+            raise AssetError("asset_schema_invalid", "object keys must be strings")
         for key in sorted(value, key=_sort_key):
-            if not isinstance(key, str):
-                raise AssetError("asset_schema_invalid", "object keys must be strings")
             parts.append(json.dumps(key, ensure_ascii=False).encode("utf-8") + b":" + canonical_bytes(value[key]))
         return b"{" + b",".join(parts) + b"}"
     raise AssetError("asset_schema_invalid", f"unsupported JSON value: {type(value).__name__}")

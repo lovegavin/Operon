@@ -568,3 +568,34 @@ def test_review_only_capsule_never_reaches_remote_access_check(ws, analysts, mon
         read("review", capsule=capsule, target="lab", expected_root_id="chosen", expected_account="worker",
              error="invalid_plan")
     assert not attempts
+
+
+def test_frozen_operator_source_keeps_the_installed_line_endings_across_replacement(ws):
+    from sales_library import NAME, VERSION, _source
+
+    folder = ws.data.parent / "line-endings"
+    manifest = _source(folder, "https://example.invalid")
+    identity = {key: manifest["operators"][0][key] for key in ("name", "version")}
+    graph = _graph()
+    graph["nodes"][0].update(operator=identity, params={})
+    path = folder / "operators/count.py"
+    lf = path.read_bytes()
+    assert b"\n" in lf and b"\r" not in lf
+    revision = None
+    cases = {}
+    for source in (lf, lf.replace(b"\n", b"\r\n")):
+        path.write_bytes(source)
+        install_library(ws.data, build_library_wheel(folder))
+        saved = ws.save(json.dumps(graph))
+        if revision is None:
+            revision = saved["revision"]
+        assert saved["revision"] == revision
+        capsule = ws.build(revision, json.dumps(RAW))["capsule_id"]
+        cases[capsule] = source
+        uninstall_library(ws.data, NAME, VERSION)
+    assert len(cases) == 2
+    for capsule, expected in cases.items():
+        plan = json.loads((ws.capsules / capsule / "plan.json").read_bytes())
+        _, inputs, operators = frozen.verify(plan)
+        assert inputs == RAW
+        assert operators[identity["name"], identity["version"]][1].encode() == expected

@@ -64,7 +64,7 @@
     {
       "name": "analysis.verify-assets",
       "kind": "query",
-      "description": "Read-only check of installed files on this root. Copy one whole verification_refs object from asset.list as the arguments, preserving all 64 characters of both values. For each artifact report id and the exact entries[].state value as its original status. Omit kind and version unless requested. A version can look like a SHA-256 even for missing files. Only state=verified confirms the installed file. Report file bytes and sha256 only from that verified row. No downloads, deployment, workspace reads or execution.",
+      "description": "Read-only check of installed files on this root. 先用 asset.list。用户指定编号，或完整清单按用户条件筛选后恰好一份时，立即核验该计划，即使还列有其他版本。未指定编号且 plans_incomplete 为 true 或筛选后仍有多份时，须等待用户选择。 Copy one whole verification_refs object from asset.list as the arguments, preserving all 64 characters of both values. For each artifact report id and the exact entries[].state value as its original status. Omit kind and version unless requested. A version can look like a SHA-256 even for missing files. Only state=verified confirms the installed file. Report file bytes and sha256 only from that verified row. No downloads, deployment, workspace reads or execution.",
       "args": [
         {
           "name": "plan_id",
@@ -1447,7 +1447,7 @@
       "name": "asset.list",
       "owner": "asset",
       "kind": "query",
-      "description": "List stored assets and visible saved plans. For analysis.verify-assets, copy the selected verification_refs object unchanged, including both plan_id and content_sha256. The saved ID stays fixed across edits. The current content digest can change. Listing alone does not check installed bytes. If plans_incomplete is true, some records could not be read or distinguished. Never infer a unique match from a partial list or several candidates. Ask for an explicit plan ID first.",
+      "description": "List visible saved plans and stored assets. Use an explicit plan ID when given. Otherwise match the requested library, library_version and exact set of operators in library_plans. Each operator maps to its implementation version. 先筛选再计数。“上次”不能按顺序推断。未指定编号时，若 plans_incomplete 为 true 或筛选后仍有多份，只列出所有候选完整编号，等用户选择再核验。 If the list is complete and exactly one plan matches, call analysis.verify-assets now, even if other versions exist. Listing alone never checks files. Copy plan_id and content_sha256 unchanged from the same verification_refs item for that plan. Edits can change the digest without changing the ID.",
       "args": [
         {
           "name": "plans",

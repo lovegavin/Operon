@@ -54,7 +54,7 @@ def _source(folder, url, *, version=VERSION, separate=True, union=False):
     for operator in manifest["operators"]:
         name = operator["name"].split(".")[-1]
         (target / (name + ".py")).write_text(
-            'def run(inputs, params):\n    return {"rows": len(inputs["csv"].splitlines())}\n', encoding="utf-8")
+            'def run(inputs, params):\n    return {"rows": len(inputs["csv"].splitlines())}\n', encoding="utf-8", newline="\n")
         selected = [_entry(item["id"], url) for item in operator["assets"]]
         mapping[name] = [entry["id"] + "@any@1" for entry in selected]
         entries.update({entry["id"]: entry for entry in selected})

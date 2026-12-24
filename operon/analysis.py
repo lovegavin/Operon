@@ -214,6 +214,7 @@ def _read(path):
         raise AnalysisError('integrity_error', 'Damaged analysis record') from exc
 
 
+_TABLE_VERSION = '1.0.0'
 _REGION = 'table.m49_region'
 _DESCRIPTIONS = {
     'table.group': {
@@ -311,9 +312,14 @@ class _Catalog(dict):
                 self[key] = (metadata, source)
         self.state = 'invalid' if self.invalid else 'incomplete' if self.missing else 'ready'
 
-    def check(self, name, available=None):
-        if name in self.invalid and not any(key[0] == name and _supported(key, pair)
-                                            for key, pair in (available or {}).items()):
+    def check(self, name, available, version=None):
+        if name not in self.invalid or version not in (None, _TABLE_VERSION):
+            return
+        # Standalone damage concerns the bundled implementation only.
+        if version is None and any(op == name and impl != _TABLE_VERSION for op, impl in available):
+            return
+        key = name, _TABLE_VERSION
+        if key not in available or not _supported(key, available[key]):
             raise AnalysisError('library_invalid', f'Cannot verify installed operator {name}')
 
     def public(self):
@@ -332,7 +338,7 @@ def table_library(tables: Path | None = None):
 
 def _group_graph(group, value):
     def node(key, name, inputs, **params):
-        return {'id': key, 'operator': {'name': name, 'version': '1.0.0'},
+        return {'id': key, 'operator': {'name': name, 'version': _TABLE_VERSION},
                 'params': params, 'inputs': inputs}
 
     return {'graph_id': 'grouped_csv', 'name': 'Grouped CSV',
@@ -348,7 +354,7 @@ def _region_graph(group, value):
     graph.update(graph_id='grouped_m49_csv', name='Grouped CSV by UN M49 region')
     graph['nodes'][0]['inputs']['csv'] = 'regions.csv'
     graph['nodes'].insert(0, {
-        'id': 'regions', 'operator': {'name': _REGION, 'version': '1.0.0'},
+        'id': 'regions', 'operator': {'name': _REGION, 'version': _TABLE_VERSION},
         'params': {'column': group}, 'inputs': {'csv': 'input.csv'},
     })
     return graph
@@ -387,7 +393,7 @@ def _graph_catalog(graph, *, data, building=False):
     for key in sorted(requested):
         if key in conflicts:
             raise _ambiguous(*key)
-        tables.check(key[0], catalog)
+        tables.check(key[0], catalog, key[1])
     return catalog
 
 
@@ -395,7 +401,7 @@ def _table_assets(data, names=None, version=None):
     tables = _catalog()
     available, _, conflicts = _available(data, tables)
     for name in tables.invalid if names is None else names:
-        tables.check(name, available)
+        tables.check(name, available, _TABLE_VERSION)
     for key in sorted(conflicts):
         if key[0] in (names or _DESCRIPTIONS) and (version is None or key[1] == version):
             raise _ambiguous(*key)
@@ -414,7 +420,7 @@ def discover(query=None, name=None, version=None, *, data=None):
     catalog, titles, conflicts = _available(data, tables)
     if (name, version) in conflicts:
         raise _ambiguous(name, version)
-    tables.check(name, catalog)
+    tables.check(name, catalog, version)
     operators, descriptions, unsupported = [], {}, []
     versions = {}
     supported = set()
@@ -423,6 +429,8 @@ def discover(query=None, name=None, version=None, *, data=None):
         approved = _supported(identity, pair)
         if approved:
             supported.add(identity)
+        elif key in tables.invalid and implementation == _TABLE_VERSION:
+            continue
         if (name is not None and key != name) or (version is not None and implementation != version):
             continue
         meta, _ = pair

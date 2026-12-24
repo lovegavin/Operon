@@ -1098,7 +1098,14 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
             row["owner"] = owner
             row["can_manage"] = True  # visibility == editability for asset plans
             decorated.append(row)
+        labels = []
+        if target == "local" and decorated:
+            from operon.root_modules import _library_plan_labels
+
+            labels, unconfirmed = await run_in_threadpool(_library_plan_labels, data_dir(root_path), decorated)
+            incomplete = incomplete or unconfirmed
         return {"schema": "asset-plans/1", "ok": True, "plans": decorated,
+                **({"library_plans": labels} if labels else {}),
                 **({"plans_incomplete": True} if incomplete else {})}
 
     @app.get("/api/asset-files")

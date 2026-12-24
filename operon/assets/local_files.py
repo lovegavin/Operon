@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 from ..graphs.bindings import _filename, _identity, validate_declaration, validate_files
@@ -121,22 +122,30 @@ def _reference(item):
     return item["id"] + "@any@" + item["selector"]["sha256"]
 
 
+def _operator_keys(identities, *, frozen):
+    """Disambiguate coexisting versions in a single graph (docs/protocol/graph.md)."""
+    counts = Counter(name for name, _ in identities)
+    if not frozen and any(count > 1 for count in counts.values()):
+        raise AssetError("asset_plan_invalid", "Select one implementation per operator name")
+    return {(name if counts[name] == 1 else f"{name}@{version}"): (name, version)
+            for name, version in sorted(identities)}
+
+
 def selection(operators, creator, *, capsule=None, library=None, sources=None):
     """Project only the selected operators' file requirements into the asset plan."""
     from .plan import finalize_plan
 
-    if len({name for name, _ in operators}) != len(operators):
-        raise AssetError("asset_plan_invalid", "Select one implementation per operator name")
+    keys = _operator_keys(operators, frozen=capsule is not None)
     files = requirements(operators)["requirements"]
     source = {"type": "library" if capsule is None else "capsule",
-              "implementations": {name: version for name, version in sorted(operators)}, "files": files}
+              "implementations": {key: version for key, (_, version) in keys.items()}, "files": files}
     if capsule is None:
         source["name"] = library["name"] if library else "tables"
         if library:
             source["library_version"] = library["version"]
     body = {"schema": "asset-plan/1", "source": source,
-            "operators": {name: [_reference(item) for item in meta["assets"]]
-                          for (name, _), (meta, _) in operators.items()},
+            "operators": {key: [_reference(item) for item in operators[identity][0]["assets"]]
+                          for key, identity in keys.items()},
             "entries": [_entry(item, item["mount"]) for item in files]}
     if creator is not None:
         body["created_by"] = creator
@@ -191,12 +200,15 @@ def validate_selection(document):
         raise AssetError("asset_plan_invalid", "Unexpected file selection fields")
     versions, operators = source["implementations"], document.get("operators")
     if (not isinstance(versions, dict) or not versions or not isinstance(operators, dict)
-            or versions.keys() != operators.keys()):
+            or versions.keys() != operators.keys() or not all(isinstance(key, str) for key in versions)):
         raise AssetError("asset_plan_invalid", "Select concrete operator implementations")
     try:
         validate_files(files)
-        for name, version in versions.items():
-            _identity({"name": name, "version": version})
+        identities = [_identity({"name": key.partition("@")[0], "version": version})
+                      for key, version in versions.items()]
+        keys = _operator_keys(identities, frozen=source["type"] == "capsule")
+        if versions != {key: version for key, (_, version) in keys.items()}:
+            raise AssetError("asset_plan_invalid", "Expected exact implementation references")
     except ValueError as error:
         raise AssetError("asset_plan_invalid", str(error)) from error
     if (any(len(refs) != len(set(refs)) for refs in operators.values())

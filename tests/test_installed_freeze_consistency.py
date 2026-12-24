@@ -1,0 +1,164 @@
+"""Catalog identity and source completeness per docs/protocol/{operator-library,capsule}.md."""
+
+import json
+import shutil
+
+import pytest
+
+from operon import analysis, analysis_catalog
+from operon.capsules import frozen, interpreter
+from operon.libraries import build_library_wheel, install_library, uninstall_library
+from test_fixed_library_package import make_package
+from test_library_graph_binding import RAW, TABLES, _graph, _install, _install_table_packages, ws
+
+
+def _install_entry(ws, release, statement, *, include=True):
+    root, _ = make_package(ws.data.parent, version=release)
+    code = (statement + '\ndef run(inputs, params):\n    return {"rows": count(inputs["csv"])}\n')
+    (root / "operators/count.py").write_text(code, encoding="utf-8")
+    if include:
+        (root / "operators/helper.py").write_text("def count(csv):\n    return len(csv.splitlines())\n",
+                                                 encoding="utf-8")
+    install_library(ws.data, build_library_wheel(root))
+
+
+def _attempt(ws, saved):
+    try:
+        built = ws.build(saved["revision"], json.dumps(RAW))
+    except analysis.AnalysisError as exc:
+        return {"error": exc.code}
+    capsule = built["capsule_id"]
+    plan = json.loads((ws.capsules / capsule / "plan.json").read_bytes())
+    _, _, operators = frozen.verify(plan)
+    with pytest.raises(ValueError, match="unapproved operator"):
+        interpreter.check_trusted(operators)
+    return {"capsule": capsule, "sources": [p for p in plan["files"] if p.endswith(".py")],
+            "operators": sorted(operators), "approved": False}
+
+
+@pytest.mark.parametrize("helper_release", ["2.0.0", "3.0.0"])
+def test_dependency_check_covers_both_copies_of_a_shared_entry(ws, helper_release, record_property):
+    for release in ("2.0.0", "3.0.0"):
+        _install_entry(ws, release, "from operators.helper import count", include=release == helper_release)
+    saved = ws.save(json.dumps(_graph()))
+    both = _attempt(ws, saved)
+    uninstall_library(ws.data, "prices", "3.0.0" if helper_release == "2.0.0" else "2.0.0")
+    single = _attempt(ws, saved)
+    record_property("shared_entry", json.dumps({"helper_release": helper_release, "both": both, "single": single}))
+    assert both == single == {"error": "build_failed"}
+    assert not ws.capsules.exists()
+
+
+@pytest.mark.parametrize("statement", [
+    'import importlib\ncount = importlib.import_module("operators.helper").count',
+    'from importlib import import_module\ncount = import_module("operators.helper").count',
+    'count = __import__("operators.helper", fromlist=["count"]).count',
+    'import importlib as loader\ncount = loader.import_module(name="operators.helper").count',
+    'from importlib import import_module as load\ncount = load(".helper", "operators").count',
+    'import builtins as api\ncount = api.__import__("operators", fromlist=("helper",)).helper.count',
+    'from builtins import __import__ as load\ncount = load(name="operators.helper", fromlist=["count"]).count',
+    'count = __import__("helper", level=1, fromlist=["count"]).count',
+])
+def test_explicit_library_lookup_cannot_freeze_only_the_entry(ws, statement, record_property):
+    _install_entry(ws, "2.0.0", statement)
+    saved = ws.save(json.dumps(_graph()))
+    result = _attempt(ws, saved)
+    record_property("literal_import", json.dumps({"source": statement, "freeze": result}))
+    assert result == {"error": "build_failed"}
+    assert not ws.capsules.exists()
+
+
+def test_damaged_standalone_installation_does_not_shadow_a_distinct_version(ws, monkeypatch, record_property):
+    example = analysis.discover()["example"]
+    original = ws.save(json.dumps(example["graph"]))
+    _install_table_packages(ws, change="source")
+    root, doc = make_package(ws.data.parent, library="table")
+    doc["operators"][0].update(name="table.group", version="2.5.0")
+    (root / "library.json").write_text(json.dumps(doc), encoding="utf-8")
+    install_library(ws.data, build_library_wheel(root))
+    graph = _graph("2.5.0")
+    identity = graph["nodes"][0]["operator"]
+    identity["name"] = "table.group"
+    saved = ws.save(json.dumps(graph))
+    damaged = ws.data.parent / "damaged"
+    shutil.copytree(TABLES, damaged)
+    (damaged / "table.group/operator.py").write_bytes(b"# damaged\n")
+    monkeypatch.setattr(analysis, "TABLES", damaged)
+    report = analysis.discover(data=ws.data)
+    assert "table.group" in report["table_library"]["invalid"]
+    assert identity in report["unsupported_operators"]
+    for call in (lambda: analysis.discover(data=ws.data, name="table.group", version="1.0.0"),
+                 lambda: ws.save(json.dumps(example["graph"])),
+                 lambda: ws.build(original["revision"], json.dumps(example["inputs"]))):
+        with pytest.raises(analysis.AnalysisError) as rejected:
+            call()
+        assert rejected.value.code == "library_invalid"
+    assert analysis.discover(data=ws.data, name=identity["name"])["unsupported_operators"] == [identity]
+    actions = {}
+    for name, call in (
+        ("exact", lambda: analysis.discover(data=ws.data, **identity)),
+        ("save", lambda: ws.save(json.dumps(graph))),
+        ("build", lambda: ws.build(saved["revision"], json.dumps(RAW))),
+    ):
+        try:
+            call()
+            actions[name] = "ok"
+        except analysis.AnalysisError as exc:
+            actions[name] = exc.code
+    record_property("independent_version", json.dumps({"available": identity, "actions": actions}))
+    assert actions == {"exact": "ok", "save": "ok", "build": "ok"}
+    item, = ws.list()["capsules"]
+    assert item["run_supported"] is False
+    capsule = item["capsule_id"]
+    assert ws.preview(capsule)["unsupported_operators"] == [identity]
+    with pytest.raises(analysis.AnalysisError) as denied:
+        ws.preview(capsule, require_approved=True)
+    assert denied.value.code == "invalid_plan"
+    with pytest.raises(analysis.AnalysisError) as invalid:
+        ws.assets()
+    assert invalid.value.code == "library_invalid"
+    assert not (ws.capsules / capsule / "runs").exists() and not (ws.base / "cache").exists()
+
+
+@pytest.mark.parametrize("statement", [
+    'import json',
+    'import importlib\nmodule = importlib.import_module("json")',
+    'from importlib import import_module\nmodule = import_module("independent.helper")',
+    'count = service.import_module("operators.helper").count',
+    'count = read_column("operators.helper")',
+])
+def test_unrelated_names_do_not_match_a_local_dependency(statement):
+    assert not analysis_catalog._needs_library(statement, {"json", "operators.helper"})
+
+
+def test_conflict_precedes_incomplete_source_and_does_not_cross_versions(ws, record_property):
+    _install_entry(ws, "2.0.0", "from operators.helper import count")
+    saved = ws.save(json.dumps(_graph()))
+    _install(ws, "3.0.0")
+    _install(ws, "4.0.0", "1.3.0")
+    identity = _graph()["nodes"][0]["operator"]
+    actions = {}
+    for name, call in (
+        ("exact", lambda: analysis.discover(data=ws.data, **identity)),
+        ("save", lambda: ws.save(json.dumps(_graph()))),
+        ("build", lambda: ws.build(saved["revision"], json.dumps(RAW))),
+    ):
+        with pytest.raises(analysis.AnalysisError) as error:
+            call()
+        actions[name] = error.value.code
+        assert error.value.code == "operator_ambiguous"
+    assert not ws.capsules.exists()
+    other = ws.save(json.dumps(_graph("1.3.0")))
+    unaffected = _attempt(ws, other)
+    assert unaffected["operators"] == [("prices.count", "1.3.0")]
+    uninstall_library(ws.data, "prices", "2.0.0")
+    restored = _attempt(ws, saved)
+    assert restored["operators"] == [("prices.count", "1.2.0")]
+    uninstall_library(ws.data, "prices", "3.0.0")
+    assert _attempt(ws, saved) == {"error": "build_failed"}
+    assert ws.show(saved["revision"]) == saved and ws.show(other["revision"]) == other
+    assert _attempt(ws, other) == unaffected
+    for result in (unaffected, restored):
+        assert result["approved"] is False and len(result["sources"]) == 1
+        assert ws.preview(result["capsule"])["unsupported_operators"]
+    record_property("conflict", json.dumps({"rejections": actions, "other": unaffected, "restored": restored}))

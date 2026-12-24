@@ -15,8 +15,16 @@ from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_asset_plans_live import saved_library
 
 
+def download_owner(live_studio):
+    observations, _, accounts, _ = live_studio
+    assert observations.get(timeout=40) == {"probe": "downloads"}
+    actor, = accounts.list(only="alice")
+    return actor
+
+
 @pytest.fixture
-def downloads(tmp_path, local_mirror):
+def downloads(tmp_path, local_mirror, live_studio):
+    actor = download_owner(live_studio)
     mirror, data, calls = local_mirror
     root = tmp_path / "data"
     entries = []
@@ -42,10 +50,10 @@ def downloads(tmp_path, local_mirror):
     source = _make_source(tmp_path / "source", name, operators=[operator])
     (source / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
     install_library(root, Path(build_library_wheel(source)))
-    dest = root / "asset-files"
-    fetched = fetch_library_assets(root, library=name)
+    fetched = fetch_library_assets(root, library=name, account=actor)
+    dest = Path(fetched["dest"])
     assert fetched["verified"] and sorted(calls) == sorted(data)
-    report = verify_library_assets(root, library=name)
+    report = verify_library_assets(root, library=name, account=actor)
     assert report["plan_id"] == fetched["plan_id"] and report["plan_path"] is None
     assert report["verified"] and report["files"] == report["digest_checked"] == 9
     calls.clear()
@@ -66,7 +74,10 @@ OPEN = r"""
 """
 
 
-INSPECTION = OPEN + r"""
+WAIT_FOR_DOWNLOADS = "await observe({probe: 'downloads'});" + OPEN
+
+
+INSPECTION = WAIT_FOR_DOWNLOADS + r"""
   const queries = [];
   win.fetch = async (url, options) => {
     if (url === '/api/execute') {
@@ -148,6 +159,7 @@ INSPECTION = OPEN + r"""
 def test_real_download_verification_across_the_eighth_file(downloads, live_studio, record_property):
     folder, report, calls = downloads
     observations, resume, _, _ = live_studio
+    resume.set()
     last = folder / "price9/prices-9.csv"
     raw = last.read_bytes()
     data = []
@@ -174,7 +186,7 @@ def test_real_download_verification_across_the_eighth_file(downloads, live_studi
     record_property("download_inspection", json.dumps(data))
 
 
-SESSION = OPEN + r"""
+SESSION = WAIT_FOR_DOWNLOADS + r"""
   const go = method => method === 'status' ? status : verify;
   const change = path => {
     folder.value = path;
@@ -251,6 +263,7 @@ SESSION = OPEN + r"""
 @pytest.mark.parametrize("live_studio", [SESSION.replace("METHOD", name) for name in ("status", "verify")],
                          indirect=True, ids=["download-status", "offline-check"])
 def test_download_results_belong_to_the_selected_directory_and_login(downloads, live_studio, record_property):
+    live_studio[1].set()
     observed = live_studio[0].get(timeout=60)
     assert observed.get("settled") in ("status", "verify"), observed
     assert not downloads[-1]
@@ -337,7 +350,9 @@ def test_plan_actions_follow_the_signed_in_role_across_languages(saved_library, 
 
 
 @pytest.fixture
-def versions(tmp_path, downloads):
+def versions(tmp_path, downloads, live_studio):
+    actor, = live_studio[2].list(only="alice")
+    root = tmp_path / "data"
     folder, report, calls = downloads
     name = "sample-prices"
     for index in range(2, 6):
@@ -363,11 +378,17 @@ def versions(tmp_path, downloads):
             plan = finalize_plan({"schema": "asset-plan/1", "source": {"type": "library", "name": name},
                                   "entries": [entry], "operators": {operator["name"]: [identifier + "@any@1"]}})
             (source / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
-        install_library(folder.parent, Path(build_library_wheel(source)))
+        install_library(root, Path(build_library_wheel(source)))
+        if index in (2, 3):
+            preview = fetch_library_assets(root, library=name, version=version, account=actor, dry_run=True)
+            destination = Path(preview["dest"]) / identifier / f"prices-{index}.csv"
+            assert destination.parent.parent != folder
+            destination.parent.mkdir(parents=True)
+            destination.write_bytes(raw)
     return calls
 
 
-VERSIONS = OPEN + r"""
+VERSIONS = WAIT_FOR_DOWNLOADS + r"""
   const select = q('#fetch-library'), raw = q('#fetch-raw');
   const selectVersion = number => {
     const option = [...select.options].find(item => item.textContent === 'sample-prices · ' + number + '.0.0');
@@ -450,6 +471,7 @@ VERSIONS = OPEN + r"""
 
 @pytest.mark.parametrize("live_studio", [VERSIONS], indirect=True, ids=["multiple-versions"])
 def test_downloads_require_an_explicit_version_and_declared_digest(versions, live_studio, record_property):
+    live_studio[1].set()
     observed = live_studio[0].get(timeout=50)
     assert observed.get("requests") == [
         {"library": "sample-prices", "version": f"{n}.0.0"} for n in range(1, 6)
@@ -480,7 +502,7 @@ def test_linked_files_are_checked_from_saved_plans(live_studio):
     assert live_studio[0].get(timeout=45) == {"empty": True}
 
 
-INCONSISTENT = OPEN + r"""
+INCONSISTENT = WAIT_FOR_DOWNLOADS + r"""
   const refused = [];
   let mutate = null;
   win.fetch = async (url, options) => {
@@ -571,6 +593,7 @@ INCONSISTENT = OPEN + r"""
 
 @pytest.mark.parametrize("live_studio", [INCONSISTENT], indirect=True, ids=["inconsistent-report"])
 def test_download_count_never_overrides_a_contradictory_file_report(downloads, live_studio, record_property):
+    live_studio[1].set()
     observed = live_studio[0].get(timeout=55)
     assert len(set(observed.get("refused", []))) == 28 and observed["retry"] == 9, observed
     assert not downloads[-1]

@@ -9,7 +9,7 @@ from operon.libraries import fetch_library_assets, verify_library_assets
 from test_asset_install_cli import local_mirror
 from test_selected_library_assets import FILES, NAME, _install
 from test_studio_analysis_live import live_studio, studio_chrome
-from test_studio_fetch_inspection_live import OPEN
+from test_studio_fetch_inspection_live import OPEN, WAIT_FOR_DOWNLOADS, download_owner
 
 
 @pytest.fixture
@@ -144,7 +144,7 @@ def test_studio_approves_selected_release_and_protects_declared_sources(two_vers
     record_property("pinned_release", json.dumps({**done, "downloads": sorted(calls)}))
 
 
-DIRECTORY = OPEN + r"""
+DIRECTORY = WAIT_FOR_DOWNLOADS + r"""
   const pick = q('#fetch-library');
   const item = [...pick.options].find(row => row.textContent === 'sample-sales · 1.9.0');
   check(item, 'download version');
@@ -168,10 +168,10 @@ DIRECTORY = OPEN + r"""
 
 
 @pytest.fixture
-def staged(two_versions, tmp_path):
+def staged(two_versions, tmp_path, live_studio):
     _, calls = two_versions
     root = tmp_path / "data"
-    args = {"library": NAME, "version": "1.9.0"}
+    args = {"library": NAME, "version": "1.9.0", "account": download_owner(live_studio)}
     staged = fetch_library_assets(root, **args)
     assert staged["verified"] and staged["files_total"] == 2 and staged["link_files"] == 1
     assert sorted(calls) == ["/prices.csv", "/totals.csv"]
@@ -182,6 +182,7 @@ def staged(two_versions, tmp_path):
 
 @pytest.mark.parametrize("live_studio", [DIRECTORY], indirect=True, ids=["download-scope"])
 def test_studio_counts_link_only_files_separately(staged, live_studio):
+    live_studio[1].set()
     row = live_studio[0].get(timeout=40)
     assert row == {"history": True}, row
     assert not staged

@@ -142,7 +142,11 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
             assert alice.post("/api/tasks", json=command).status_code == 403
             asset = (ROOT / "assets/tables/m49-regions.csv").read_bytes()
             source = entry["sources"][0]["path"]
-            cli("analysis", "stage-file", "--path", source, "--sha256", entry["sha256"], "--csv", asset.decode())
+            assert hashlib.sha256(asset).hexdigest() == entry["sha256"]
+            staged = cli("analysis", "stage-file", "--path", source, "--sha256", entry["sha256"],
+                         "--csv-stdin", stdin=asset.decode("utf-8"))
+            assert staged == {"path": source, "sha256": entry["sha256"], "bytes": len(asset), "created": True}
+            assert (data / "workspaces/owner" / source).read_bytes() == asset
             material = admin.post("/api/plans", json={"document": document}).raise_for_status().json()
             assert material["account"] == "owner"
             task = approved_supply(admin, material["path"], document, app.owner)
@@ -204,7 +208,7 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
                   for step in first["steps"]],
         "packages": packages, "versions": versions, "revision": revision, "newer": changed["revision"],
         "capsule": capsule, "plan_sha256": hashlib.sha256(before).hexdigest(), "asset_plan": ref,
-        "asset": entry["sha256"], "receipt": task["receipt_id"],
+        "asset": entry["sha256"], "staged_stdin": staged, "receipt": task["receipt_id"],
         "network_downloads": task["result"]["network_downloads"],
         "runs": [first["run_id"], again["run_id"]],
         "result_sha256": first["result_sha256"], "files": {k: v["sha256"] for k, v in files.items()},

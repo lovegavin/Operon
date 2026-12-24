@@ -83,20 +83,59 @@ def _snapshot(data, name, release):
     return operators, modules
 
 
-def _needs_library(source, modules):
-    """A frozen operator has one source file and no containing Python package."""
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.ImportFrom):
-            if node.level:
-                return True
-            names = [node.module, *(node.module + "." + alias.name for alias in node.names)]
-        elif isinstance(node, ast.Import):
-            names = [alias.name for alias in node.names]
+def _literal_imports(tree):
+    """Match explicit standard loader names and literal targets without running source."""
+    loaders = {"importlib": "import_module", "builtins": "__import__"}
+    functions = {"__import__": "__import__"}
+    modules = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in loaders:
+                    modules[alias.asname or alias.name] = loaders[alias.name]
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module in loaders:
+            for alias in node.names:
+                if alias.name == loaders[node.module]:
+                    functions[alias.asname or alias.name] = alias.name
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call):
+            continue
+        func = call.func
+        if isinstance(func, ast.Name) and func.id in functions:
+            loader = functions[func.id]
+        elif (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+              and modules.get(func.value.id) == func.attr):
+            loader = func.attr
         else:
             continue
-        if any(name in modules and name.partition(".")[0] not in sys.stdlib_module_names for name in names):
+        keywords = {keyword.arg: keyword.value for keyword in call.keywords}
+        target = call.args[0] if call.args else keywords.get("name")
+        if not isinstance(target, ast.Constant) or not isinstance(target.value, str):
+            continue
+        yield target.value
+        if loader == "__import__":
+            level = call.args[4] if len(call.args) > 4 else keywords.get("level")
+            if isinstance(level, ast.Constant) and isinstance(level.value, int) and level.value > 0:
+                yield "." + target.value
+            members = call.args[3] if len(call.args) > 3 else keywords.get("fromlist")
+            if isinstance(members, (ast.List, ast.Tuple)):
+                for item in members.elts:
+                    if isinstance(item, ast.Constant) and isinstance(item.value, str):
+                        yield target.value + "." + item.value
+
+
+def _needs_library(source, modules):
+    """A frozen operator has one source file and no containing Python package."""
+    tree = ast.parse(source)
+    local = {name for name in modules if name.partition(".")[0] not in sys.stdlib_module_names}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.level or node.module in local or any(
+                    node.module + "." + alias.name in local for alias in node.names):
+                return True
+        elif isinstance(node, ast.Import) and any(alias.name in local for alias in node.names):
             return True
-    return False
+    return any(name.startswith(".") or name in local for name in _literal_imports(tree))
 
 
 def _children(data, parts, validate):
@@ -115,7 +154,7 @@ def _children(data, parts, validate):
 def select(data: Path, standalone: dict, *, requested=None, building=False):
     """Resolve only exact implementation identities. Conflicts affect their own key."""
     selected = dict(standalone)
-    titles, ambiguous = {}, set()
+    titles, ambiguous, incomplete = {}, set(), set()
     relevant = None if requested is None else {key[0].partition(".")[0] for key in requested}
     for name in _children(data, ("libraries",), validate_library_name):
         if relevant is not None and name not in relevant:
@@ -129,15 +168,18 @@ def select(data: Path, standalone: dict, *, requested=None, building=False):
                 key = metadata["name"], metadata["version"]
                 if key in ambiguous or (requested is not None and key not in requested):
                     continue
+                if building and _needs_library(source, modules):
+                    incomplete.add(key)
                 if key in selected:
                     previous, code = selected[key]
                     if source != code or canonical_json_bytes(metadata) != canonical_json_bytes(previous):
                         ambiguous.add(key)
                         del selected[key]
                     continue
-                if building and _needs_library(source, modules):
-                    raise AnalysisError("build_failed",
-                                        f"{key[0]} {key[1]} requires library modules outside its source file")
                 selected[key] = metadata, source
                 titles[key] = title
+    if incomplete and not ambiguous:
+        key = min(incomplete)
+        raise AnalysisError("build_failed",
+                            f"{key[0]} {key[1]} requires library modules outside its source file")
     return selected, titles, ambiguous
