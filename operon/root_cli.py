@@ -687,7 +687,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
             super()._print_message(message, file)
 
     parser = CommandParser(
-        prog="python -m operon.root_cli",
+        prog="operon",
         description="Operon root command line (accounts, mailbox and root state).",
         epilog=COMMAND_TREE,
         formatter_class=argparse.RawDescriptionHelpFormatter,

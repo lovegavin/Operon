@@ -5776,6 +5776,9 @@ const analysisPage = (() => {
     renderPreview();
     showHistoryWarning(field("saved-warning"), unavailableSaves);
     showHistoryWarning(field("matches-warning"), unavailableMatches);
+    for (const option of field("saved").querySelectorAll("option:disabled")) {
+      option.text = L("修订暂时无法核验，请刷新或重新选择", "Revision unavailable. Refresh or choose another revision.") + " · " + option.value;
+    }
     for (const option of field("saved").querySelectorAll("option[data-current]")) {
       option.text = L("最新保存", "Latest save") + " · " + graphNames.get(option.value) + " · " + option.value;
     }
@@ -5813,15 +5816,16 @@ const analysisPage = (() => {
     field("example").disabled = !example || (regional && !regionVersion);
     const selected = value("saved");
     const needsOpen = Boolean(selected && selected !== (revision || baseRevision));
-    field("open").disabled = !selected;
-    field("open-hint").hidden = !needsOpen;
+    const missingRevision = selected && !graphNames.has(selected);
+    field("open").disabled = !selected || missingRevision;
+    field("open-hint").hidden = !needsOpen || missingRevision;
     field("open-match").disabled = !value("matches");
     field("find").disabled = !group || !measure || group === measure;
     const canBuild = Boolean(example && (!regional || regionVersion));
     field("save").disabled = !canBuild || !graph || field("find").disabled || Boolean(conflict);
     field("keep").disabled = !canBuild || !conflict?.graph || field("find").disabled;
     field("quick").disabled = Boolean(pending) || field("quick").hidden || !example || field("save").disabled || !value("csv");
-    field("build").disabled = !canBuild || needsOpen || !revision || !(fromStorage() ? selectedCSV : value("csv"));
+    field("build").disabled = !canBuild || needsOpen || missingRevision || !revision || !(fromStorage() ? selectedCSV : value("csv"));
     const unavailable = !value("capsule") || cannotRun(value("capsule"));
     field("preview").disabled = !value("capsule");
     field("capsule-files").disabled = unavailable;
@@ -6513,12 +6517,19 @@ const analysisPage = (() => {
         capsules = history.capsules;
         graphNames.clear();
         for (const item of history.graphs) graphNames.set(item.revision, item.name || item.graph_id);
+        const selected = value("saved");
         field("saved").replaceChildren(new Option("—", ""), ...history.graphs.map(item => {
           const option = new Option(`${item.name || item.graph_id} · ${item.revision}`, item.revision);
           if (item.current) option.dataset.current = "true";
           return option;
         }));
-        field("saved").value = revision;
+        const choice = (action === "load" || action === "run") && selected ? selected : revision;
+        if (choice && !graphNames.has(choice)) {
+          const missing = new Option(choice, choice);
+          missing.disabled = true;
+          field("saved").add(missing);
+        }
+        field("saved").value = choice;
         field("capsules").replaceChildren(...capsules.map(item => new Option(item.revision, item.capsule_id)));
         updateRuns();
       }

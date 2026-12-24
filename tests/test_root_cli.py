@@ -640,6 +640,19 @@ def test_family_help_rejects_retired_verbs_and_keeps_execution_checks(tmp_path):
         assert denied.code == root_cli.EXIT_AUTH and "not_logged_in" in denied.err
 
 
+@pytest.mark.parametrize("args", [
+    ("analysis", "discover"), ("analysis", "build-files"),
+    ("analysis", "result"), ("analysis", "export"),
+    ("remote", "login"), ("root", "targets"),
+])
+def test_command_usage_uses_the_installed_launcher_before_setup(tmp_path, args):
+    root = tmp_path / "unconfigured"
+    result = invoke(root, [*args, "--help"])
+    assert result.code == 0 and not result.err
+    assert result.out.startswith("usage: operon " + " ".join(args) + " ")
+    assert not root.exists()
+
+
 def test_help_and_usage_errors(tmp_path):
     root = tmp_path / "root"
     help_result = invoke(root, ["help"])
