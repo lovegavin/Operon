@@ -101,7 +101,7 @@ def _check_paths(data: str | Path) -> None:
             raise BlobStoreError("asset_store_invalid", "unexpected link in local asset library")
 
 
-def _load_store(data: str | Path) -> dict[str, Any]:
+def _load_store(data: str | Path, *, for_update=False) -> dict[str, Any]:
     _check_paths(data)
     path = _store_path(data)
     if not path.exists():
@@ -124,6 +124,21 @@ def _load_store(data: str | Path) -> dict[str, Any]:
                 or not isinstance(row.get("media_type"), str) or not row["media_type"].strip()):
             raise BlobStoreError("asset_store_invalid", "invalid or duplicate asset registration")
         seen.add(sha)
+    if "_removing" in document:
+        # Removal takes effect at unlink. A stopped writer never authorizes a
+        # second unlink, even when the same file is installed again.
+        removing = document.pop("_removing")
+        if not isinstance(removing, str) or removing not in seen:
+            raise BlobStoreError("asset_store_invalid", "invalid pending asset removal")
+        try:
+            _blob_path(data, removing).lstat()
+        except FileNotFoundError:
+            document["assets"] = [row for row in document["assets"] if row["sha256"] != removing]
+        except OSError as exc:
+            raise BlobStoreError("asset_unavailable", "cannot check pending asset removal") from exc
+        if for_update:
+            # Only the next locked writer may compact the resolved record.
+            _write_atomic(path, document)
     return document
 
 
@@ -336,7 +351,7 @@ def _register(data: str | Path, items: list[_Incoming]) -> tuple[dict, set[str]]
         return {}, set()
     _check_paths(data)
     with _exclusive(_root(data)):
-        document = _load_store(data)
+        document = _load_store(data, for_update=True)
         records = {row["sha256"]: row for row in document["assets"]}
         additions = set()
         created = []
@@ -436,8 +451,26 @@ def remove_asset(data: str | Path, sha256: Any, force: Any = False) -> dict[str,
         raise BlobStoreError("invalid_plan", "plan.force must be a boolean")
     _check_paths(data)
     # Plan writers take the outer lock. Hold it until the removal is published.
-    with _exclusive(data), _exclusive(_root(data)):
-        return _remove_asset(data, digest, force)
+    try:
+        with _exclusive(data), _exclusive(_root(data)):
+            return _remove_asset(data, digest, force)
+    except OSError as exc:
+        error = _storage_error(exc)
+        if error.code == "asset_disk_full":
+            raise error from exc
+        raise BlobStoreError("asset_unavailable", "Cannot remove the asset. Check storage access and retry.") from exc
+
+
+def _check_removal(data, folders, intent):
+    _check_paths(data)
+    try:
+        for folder, observed in folders:
+            if not os.path.samestat(observed, folder.lstat()):
+                raise ValueError
+        if strict_loads(_store_path(data).read_bytes()) != intent:
+            raise ValueError
+    except (AssetError, OSError, ValueError, RecursionError) as exc:
+        raise BlobStoreError("asset_store_invalid", "Asset library changed during removal") from exc
 
 
 def _remove_asset(data: str | Path, digest: str, force: bool) -> dict[str, Any]:
@@ -455,14 +488,36 @@ def _remove_asset(data: str | Path, digest: str, force: bool) -> dict[str, Any]:
             "asset is still referenced by " + str(len(references)) + " plan/capsule document(s); use force to remove it",
         )
     blob = _blob_path(data, digest)
-    removed_blob = False
+    path = _store_path(data)
+    remaining = {**document, "assets": [row for row in document["assets"] if row["sha256"] != digest]}
     try:
-        blob.unlink()
-        removed_blob = True
+        original = blob.lstat()
     except FileNotFoundError:
-        pass
-    document["assets"] = [row for row in document["assets"] if row.get("sha256") != digest]
-    _write_atomic(_store_path(data), document)
+        _write_atomic(path, remaining)
+        removed_blob = False
+    else:
+        if (not stat.S_ISREG(original.st_mode)
+                or getattr(original, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise BlobStoreError("asset_store_corrupt", "unexpected asset file type")
+        folders = [(folder, folder.lstat()) for folder in (path.parent, blob.parent)]
+        intent = {**document, "_removing": digest}
+        _write_atomic(path, intent)
+        _check_removal(data, folders, intent)
+        removed_blob = False
+        try:
+            current = blob.lstat()
+            if (not os.path.samestat(original, current) or current.st_size != original.st_size
+                    or current.st_mtime_ns != original.st_mtime_ns or current.st_ctime_ns != original.st_ctime_ns):
+                raise BlobStoreError("asset_store_corrupt", "asset changed during removal")
+            blob.unlink()
+            removed_blob = True
+        finally:
+            try:
+                _check_removal(data, folders, intent)
+                _write_atomic(path, remaining if removed_blob else document)
+            except OSError:
+                # The published intent and the directory entry already describe the outcome.
+                pass
     return {
         "sha256": digest,
         "removed": True,
