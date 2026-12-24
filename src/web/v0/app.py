@@ -208,7 +208,7 @@ _COMPUTE_FETCH = 32 * 1024 * 1024
 _RUN_ERRORS = {
     "invalid_argument", "invalid_plan", "permission_denied", "target_changed",
     "remote_session_invalid", "remote_session_expired", "remote_session_revoked",
-    "quota_unavailable", "quota_exceeded", "budget_exhausted", "request_conflict",
+    "quota_unavailable", "quota_exceeded", "budget_exhausted", "request_conflict", "resume_unavailable",
     "not_found", "integrity_error", "forbidden", "invalid_request", "request_too_large", "response_too_large",
 }
 

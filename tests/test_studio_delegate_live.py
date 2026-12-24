@@ -3,6 +3,7 @@
 import hashlib
 import json
 import socket
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from operon import root_remote
 from operon.accounts import Accounts
 from operon.analysis_delegation import compute_usage
+from operon.capsules import interpreter
 from operon.root_maintenance import tls_rotate
 from operon.root_remote import RemoteAdapter
 from operon.root_state import root_fingerprint
@@ -59,7 +61,9 @@ def receiver(tmp_path, monkeypatch):
 def _delegate(request):
     peer = request.getfixturevalue("receiver")
     retry = request.getfixturevalue("retry")
-    return f"const executor = {json.dumps(peer.root_id)}, retry = {json.dumps(retry)};\n" + DELEGATE
+    automatic = request.getfixturevalue("automatic")
+    return (f"const executor = {json.dumps(peer.root_id)}, retry = {json.dumps(retry)}, "
+            f"automatic = {json.dumps(automatic)};\n" + DELEGATE)
 
 
 DELEGATE = r"""
@@ -163,6 +167,33 @@ DELEGATE = r"""
   }
   const run = field('run-id').value;
   check(prompts === (retry ? 3 : 2) && run && !field('collect').hidden && field('delegate').hidden, 'receipt');
+  if (automatic) {
+    const text = field('progress-text'), bar = field('progress');
+    await wait('automatic remote progress', () => !field('watch').hidden &&
+      text.textContent.includes('Operator 2 · chart.bar'));
+    check(bar.value === 1 && bar.max === 3 && text.textContent.includes(run) && field('result').hidden,
+      'only completed steps count');
+    await observe({probe:'submitted', run, caption:text.textContent});
+    await wait('failed run collected', () => field('remote-status').textContent.includes('Run record collected'));
+    check(field('watch').hidden && field('collect').hidden && field('run-id').value === run, 'stopped polling');
+    await click('lookup');
+    check(!field('resume').disabled && field('result').hidden && field('resume-note').textContent.includes(run),
+      'checkpoint offered after failure');
+    await observe({probe:'failed', run});
+    await click('resume');
+    const scope = field('scope').textContent;
+    check(scope.includes(run) && scope.includes('Reused steps 1') && scope.includes('Remaining steps 2') &&
+      !field('delegate').disabled && prompts === 2, 'review before resuming');
+    await click('delegate');
+    const resumed = field('run-id').value;
+    check(prompts === 3 && resumed && resumed !== run, 'explicit remote resume');
+    await wait('resumed run collected', () => field('remote-status').textContent.includes('Collected'));
+    check(field('watch').hidden && field('collect').hidden && options('runs').includes(resumed), 'final receipt');
+    await click('lookup');
+    const received = await result();
+    await observe({received:received.run, rows:received.rows});
+    return;
+  }
   await observe({probe:'submitted', run});
   await reopen();
   check(field('run-id').value === run && !field('collect').hidden && field('delegate').hidden &&
@@ -183,8 +214,9 @@ DELEGATE = r"""
 
 
 @pytest.mark.parametrize("live_studio", [_delegate], indirect=True, ids=["free-https"])
-@pytest.mark.parametrize("retry", [False, True], ids=["direct", "before-delivery"])
-def test_studio_review_delegate_collect_and_revoke(live_studio, receiver, tmp_path, record_property, retry, monkeypatch):
+@pytest.mark.parametrize(("retry", "automatic"), [(False, False), (True, False), (False, True)],
+                         ids=["direct", "before-delivery", "poll-and-resume"])
+def test_studio_review_delegate_collect_and_revoke(live_studio, receiver, tmp_path, record_property, retry, automatic, monkeypatch):
     observations, resume, _, _ = live_studio
     peer = receiver
     incoming = peer.accounts.data_root / "incoming"
@@ -219,6 +251,51 @@ def test_studio_review_delegate_collect_and_revoke(live_studio, receiver, tmp_pa
             return post(address, path, request, *args)
 
         monkeypatch.setattr(root_remote, "_https_post", interrupt)
+    if automatic:
+        original = interpreter._run
+        attempted = []
+        release = threading.Event()
+
+        def pause_chart(*args):
+            attempted.append(args[1][0]['name'])
+            if len(attempted) == 2:
+                assert release.wait(30)
+                raise ValueError('test interruption')
+            return original(*args)
+
+        monkeypatch.setattr(interpreter, '_run', pause_chart)
+        resume.set()
+        try:
+            live = observations.get(timeout=35)
+            assert live.get('probe') == 'submitted' and attempted == ['table.group', 'chart.bar'], live
+            assert peer.calls.count('submit') == 1 and 'status' in peer.calls and 'fetch' not in peer.calls
+        finally:
+            release.set()
+            resume.set()
+        failure = observations.get(timeout=35)
+        assert failure == {'probe': 'failed', 'run': live['run']}, failure
+        first, = incoming.glob(f"*/capsules/{capsule}/runs/*.json")
+        saved = first.read_bytes()
+        assert json.loads(saved)['record']['checkpoint_count'] == 1
+        assert peer.calls.count('submit') == peer.calls.count('fetch') == 1
+        peer.accounts.set_compute_limits('worker', peer.root_id, actor='supervisor', binding=binding,
+                                         limits=dict(max_plan_bytes=131072, max_runs=2, max_running=1, step_budget=4))
+        resume.set()
+        final = observations.get(timeout=35)
+        assert final.get('rows') == [['East', '2', '10', '5']], final
+        run = final['received']
+        source, = (tmp_path / 'data/analysis').glob(f"*/capsules/{capsule}/runs/{run}.json")
+        target = first.with_name(run + '.json')
+        assert first.read_bytes() == saved and target.read_bytes() == source.read_bytes()
+        record = json.loads(target.read_bytes())['record']
+        assert record['resume_from'] == live['run'] and record['reused_steps'] == 1
+        assert attempted == ['table.group', 'chart.bar', 'chart.bar', 'report.summary']
+        assert peer.calls.count('submit') == peer.calls.count('fetch') == 2
+        usage = compute_usage(peer.accounts, peer.root_id, 'worker')['usage']
+        assert usage['accepted_runs'] == 2 and usage['recorded_steps'] == 4
+        record_property('remote_progress', json.dumps(dict(live=live, final=final, usage=usage,
+                                                           attempted=attempted, requests=peer.calls)))
+        return
     resume.set()
     if retry:
         missing = observations.get(timeout=35)

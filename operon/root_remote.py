@@ -55,7 +55,7 @@ _RUN_STATES = ("queued", "started", "cancel_requested", "succeeded", "failed", "
 _RUN_ERRORS = {
     "invalid_argument", "invalid_plan", "quota_unavailable", "quota_exceeded", "budget_exhausted",
     "request_conflict", "target_changed", "not_found", "integrity_error", "remote_internal_error",
-    "response_too_large", "request_too_large", "forbidden",
+    "response_too_large", "request_too_large", "forbidden", "resume_unavailable",
 }
 COMPUTE_ACCESS_FIELDS = {
     "root.info": set(),
@@ -303,7 +303,8 @@ def _compute_access(profile, reply, *, login=False):
 
 
 def _compute_request(method, request, plan):
-    from .analysis import _CAPSULE, _RUN
+    from .analysis import AnalysisError
+    from .analysis_delegation import _check_request
 
     if method not in ("submit", "status", "fetch", "cancel"):
         raise RemoteError("remote_method_forbidden", "Unknown compute operation", exit_code=EXIT_AUTH)
@@ -311,13 +312,15 @@ def _compute_request(method, request, plan):
     if (not isinstance(target, dict) or target.keys() != {"root_id", "account", "binding"}
             or not _valid_string(target["root_id"], _ROOT_ID)
             or not _valid_string(target["account"], USERNAME_PATTERN)
-            or not _valid_string(target["binding"], _COMPUTE_BINDING)
-            or request.keys() != {"target", "capsule_id", "run_id"}
-            or not _valid_string(request["capsule_id"], _CAPSULE) or not _valid_string(request["run_id"], _RUN)):
+            or not _valid_string(target["binding"], _COMPUTE_BINDING)):
         raise RemoteError("invalid_request", "Expected one approved capsule run", exit_code=EXIT_USAGE)
+    try:
+        _check_request(request, target)
+    except AnalysisError as exc:
+        raise RemoteError("invalid_request", "Expected one approved capsule run", exit_code=EXIT_USAGE) from exc
     if method != "submit" and plan is not None:
         raise RemoteError("invalid_request", "Only submit accepts a plan", exit_code=EXIT_USAGE)
-    return dict(request, target=dict(target))
+    return dict(request, target=dict(target), **({"resume": dict(request["resume"])} if "resume" in request else {}))
 
 
 def _compute_body(method, token, request, plan=None):
@@ -1273,7 +1276,7 @@ class RemoteAdapter:
     def compute(self, name, method, request, plan=None, *, expected_limits=None, previously_collected=False):
         """Send a bound Outbox request. Only submit may transfer a docs/protocol/capsule.md plan."""
         from .analysis import AnalysisError, Workspace, _encode
-        from .analysis_delegation import can_submit
+        from .analysis_delegation import _valid_progress, can_submit
 
         request = _compute_request(method, request, plan)
         target = request["target"]
@@ -1288,7 +1291,10 @@ class RemoteAdapter:
                 graph, _, _ = Workspace._verify_plan(request["capsule_id"], plan)
             except AnalysisError:
                 raise RemoteError("invalid_plan", "Cannot verify the selected plan", exit_code=EXIT_USAGE) from None
-            steps, plan_bytes = len(graph["nodes"]), len(_encode(plan))
+            steps = len(graph["nodes"]) - request.get("resume", {}).get("count", 0)
+            if steps < 0:
+                raise RemoteError("invalid_request", "Too many reused steps", exit_code=EXIT_USAGE)
+            plan_bytes = len(_encode(plan))
         access = self.check(name, expected_root_id=target["root_id"], expected_account=target["account"])
         if not access["compute_granted"] or not access.get("binding"):
             raise RemoteError("permission_denied", "Compute submission unavailable", exit_code=EXIT_AUTH)
@@ -1308,13 +1314,21 @@ class RemoteAdapter:
                 reply = _https_post(profile["verified_address"], _RUN_ENDPOINT, encoded, EXEC_TIMEOUT, limit)
             finally:
                 verify_session()
-            if operation == "fetch":
-                # Outbox.collect verifies the complete record before publication.
-                if (reply.keys() == {"request", "envelope"} and reply["request"] == request
-                        and isinstance(reply["envelope"], dict)):
-                    return reply
-            elif reply.get("state") in _RUN_STATES and reply == {**request, "state": reply["state"]}:
-                return reply
+            try:
+                if operation == "fetch":
+                    # Outbox.collect verifies the complete record before publication.
+                    if (reply.keys() == {"request", "envelope"} and _encode(reply["request"]) == _encode(request)
+                            and isinstance(reply["envelope"], dict)):
+                        return reply
+                elif isinstance(reply.get("state"), str) and reply["state"] in _RUN_STATES:
+                    expected = {**request, "state": reply["state"]}
+                    if ("progress" in reply and reply["state"] in ("started", "cancel_requested")
+                            and _valid_progress(reply["progress"], request)):
+                        expected["progress"] = reply["progress"]
+                    if _encode(reply) == _encode(expected):
+                        return reply
+            except (ValueError, TypeError, RecursionError):
+                pass
             raise RemoteError("remote_protocol_error", "Unexpected compute receipt")
 
         if method == "submit" and not can_submit(access["quota"], steps=steps, plan_bytes=plan_bytes,

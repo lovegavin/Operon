@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -170,7 +171,7 @@ def _cleanup(cache: tempfile.TemporaryDirectory) -> None:
 
 
 def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_parent: Path,
-            *, data: Path | None = None, cancelled=None) -> dict:
+            *, data: Path | None = None, cancelled=None, reuse=(), checkpoint=None) -> dict:
     """Execute an already verified plan. The caller owns admission and persistence."""
     steps = []
     code = "invalid_plan"
@@ -191,17 +192,31 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
             key: _prepare(Path(cache.name).absolute() / str(index), metadata, data)
             for index, (key, (metadata, _)) in enumerate(operators.items())
         }
-        for node, key in zip(graph["nodes"], keys):
+        for index, (node, key) in enumerate(zip(graph["nodes"], keys)):
             code = "cancellation_check_failed"
             if cancelled is not None and cancelled():
                 error = {"code": "cancelled", "message": "Cancelled before next step"}
                 break
-            code = "step_failed"
             step = _step(node, key)
-            steps.append(step)
             connected = _connected(node["inputs"], values)
-            outputs = _run(environments[key], operators[key], connected, node["params"])
-            _complete(step, outputs, operators[key][0], values)
+            if index < len(reuse):
+                # The storage layer verified the prior run before admission.
+                code = "resume_unavailable"
+                _complete(step, reuse[index]["outputs"], operators[key][0], values)
+                if _encode(step) != _encode(reuse[index]):
+                    raise ValueError("Prior step does not match this computation")
+                steps.append(step)
+            else:
+                code = "checkpoint_failed"
+                if checkpoint is not None:
+                    checkpoint(steps, running=True)
+                code = "step_failed"
+                steps.append(step)
+                outputs = _run(environments[key], operators[key], connected, node["params"])
+                _complete(step, outputs, operators[key][0], values)
+            code = "checkpoint_failed"
+            if checkpoint is not None:
+                checkpoint(steps, running=False)
         else:
             result = _connected(graph["outputs"], values)
             result_hash = _digest(result)
@@ -229,15 +244,36 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
     return {"status": "succeeded", "steps": steps, "result": result, "result_sha256": result_hash}
 
 
+def checkpoint_digest(record: dict) -> str:
+    """Recompute the chain head from the ordered outputs and their frozen identities."""
+    head = _digest([record["capsule_id"], record["revision"], record["run_id"], record["checkpoint_scope"],
+                    record.get("resume_from"), record.get("resume_sha256"), record.get("reused_steps", 0)])
+    for index, step in enumerate(record["steps"][:record["checkpoint_count"]], 1):
+        head = _digest([head, index, step])
+    return head
+
+
 def _completed_count(record: dict, count: int) -> int:
     if not isinstance(record, dict) or not isinstance(record.get("steps"), list):
         raise ValueError("expected a run record with steps")
     fields = {"capsule_id", "revision", "run_id", "status", "steps"}
     length = len(record["steps"])
+    if "resume_from" in record:
+        fields.update(("resume_from", "resume_sha256", "reused_steps"))
+        if (not isinstance(record["resume_from"], str) or not re.fullmatch(r"run_[0-9a-f]{32}", record["resume_from"])
+                or record["resume_from"] == record.get("run_id")
+                or not isinstance(record.get("resume_sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", record["resume_sha256"])
+                or type(record.get("reused_steps")) is not int or not 0 <= record["reused_steps"] <= length):
+            raise ValueError("invalid resume provenance")
     if record.get("status") == "succeeded":
         if record.keys() != fields | {"result", "result_sha256"} or length != count:
             raise ValueError("incomplete or unexpected success record")
+        if "resume_from" in record and not record["reused_steps"]:
+            raise ValueError("missing reused steps")
         return count
+    if "checkpoint_sha256" in record:
+        fields.update(("checkpoint_sha256", "checkpoint_scope", "checkpoint_count"))
     if record.get("status") != "failed" or record.keys() != fields | {"error"}:
         raise ValueError("invalid run status or fields")
     error = record["error"]
@@ -245,8 +281,14 @@ def _completed_count(record: dict, count: int) -> int:
             or not isinstance(error["message"], str)):
         raise ValueError("invalid run error")
     code = error["code"]
-    if code in ("invalid_plan", "environment_failed", "worker_interrupted") and length == 0:
+    if "checkpoint_sha256" in record and code not in ("step_failed", "step_timeout", "worker_interrupted", "cancelled"):
+        raise ValueError("this failure cannot supply a checkpoint")
+    if code in ("invalid_plan", "environment_failed") and length == 0:
         return 0
+    if code in ("worker_interrupted", "checkpoint_failed", "resume_unavailable") and length <= count:
+        if code == "worker_interrupted" and length and "checkpoint_sha256" not in record:
+            raise ValueError("unverified interrupted steps")
+        return length
     if code in ("cancelled", "cancellation_check_failed", "cancellation_cleanup_failed") and length < count:
         return length
     if code in ("step_failed", "step_timeout") and 0 < length <= count:
@@ -263,8 +305,17 @@ def verify_record(record: dict, graph: dict, operators: _Operators) -> None:
     """
     graph, keys = _bindings(graph, operators)
     completed = _completed_count(record, len(keys))
+    if record.get("reused_steps", 0) > completed:
+        raise ValueError("invalid reused step count")
     values = {}
     try:
+        if "checkpoint_sha256" in record:
+            if (type(record["checkpoint_count"]) is not int or not completed
+                    or record["checkpoint_count"] != completed
+                    or not isinstance(record["checkpoint_scope"], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", record["checkpoint_scope"])
+                    or record["checkpoint_sha256"] != checkpoint_digest(record)):
+                raise ValueError("invalid checkpoint chain")
         for index, step in enumerate(record["steps"]):
             if not isinstance(step, dict):
                 raise ValueError("invalid run step")
@@ -272,7 +323,7 @@ def verify_record(record: dict, graph: dict, operators: _Operators) -> None:
             expected = _step(graph["nodes"][index], key)
             if index < completed:
                 _complete(expected, step.get("outputs"), operators[key][0], values)
-            if step != expected:
+            if _encode(step) != _encode(expected):
                 raise ValueError(f"inconsistent run step at index {index}")
         if record["status"] == "succeeded":
             # Canonical bytes distinguish JSON values such as true, 1 and 1.0.

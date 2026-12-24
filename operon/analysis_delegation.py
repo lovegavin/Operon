@@ -9,7 +9,7 @@ import uuid
 from .accounts import LIMIT_FIELDS, AccountsError
 from .assets.plan import _exclusive as _asset_writer
 from .engine.fs import FileLock
-from .analysis import (AnalysisError, Workspace, _CAPSULE, _RUN, _RunStorage, _create, _digest,
+from .analysis import (AnalysisError, Workspace, _CAPSULE, _REVISION, _RUN, _RunStorage, _create, _digest,
                        _encode, _id, _local_paths, _publish, _read, _regular_file, _request_claim, _retire_cache,
                        _run_cache, _worker_lease)
 
@@ -46,11 +46,36 @@ def _entries(directory):
 
 
 def _check_request(request, target):
-    if not isinstance(request, dict) or request.keys() != {'target', 'capsule_id', 'run_id'}:
+    fields = {'target', 'capsule_id', 'run_id'}
+    if not isinstance(request, dict) or request.keys() not in (fields, fields | {'resume'}):
         raise AnalysisError('invalid_argument', 'Expected a single capsule run request')
     if request['target'] != target:
         raise AnalysisError('target_changed', 'Compute root or authorized account changed')
+    if 'resume' in request:
+        source = request['resume']
+        if (not isinstance(source, dict) or source.keys() != {'run_id', 'sha256', 'count'}
+                or type(source['count']) is not int or not 1 <= source['count'] <= 16
+                or source['run_id'] == request['run_id']):
+            raise AnalysisError('invalid_argument', 'Expected a distinct source run and completed steps')
+        _id(_RUN, source['run_id'])
+        _id(_REVISION, source['sha256'])
     return _id(_CAPSULE, request['capsule_id']), _id(_RUN, request['run_id'])
+
+
+def _valid_progress(value, request, graph=None):
+    if (not isinstance(value, dict) or value.keys() != {'completed', 'total', 'current', 'operator', 'reused'}
+            or any(type(value[key]) is not int for key in ('completed', 'total', 'reused'))):
+        return False
+    done, total = value['completed'], value['total']
+    if (not 0 <= value['reused'] <= done <= total <= 16 or not total
+            or (graph is not None and total != len(graph['nodes']))
+            or value['reused'] != request.get('resume', {}).get('count', 0)):
+        return False
+    if done == total:
+        return value['current'] is None and value['operator'] is None
+    return (type(value['current']) is int and value['current'] == done + 1
+            and isinstance(value['operator'], str) and bool(value['operator'])
+            and (graph is None or value['operator'] == graph['nodes'][done]['operator']['name']))
 
 
 def _check_claim(base, request):
@@ -61,8 +86,9 @@ def _check_claim(base, request):
         return
     cache = _run_cache(base / 'cache' / run, _digest(request))
     result = base / 'capsules' / request['capsule_id'] / 'runs' / (run + '.json')
-    pending = _RunStorage(base)._staging(run)
-    if (cache.exists() or result.exists() or pending.exists()) and not claim.exists():
+    storage = _RunStorage(base)
+    if ((cache.exists() or result.exists() or storage._staging(run).exists() or storage._progress(run).exists())
+            and not claim.exists()):
         raise AnalysisError('integrity_error', 'Missing worker claim for existing execution')
 
 
@@ -90,7 +116,7 @@ class Outbox:
         self.directory = workspace.base / 'outgoing'
 
     def transfer(self, adapter, action, *, target, expected_root_id, expected_account,
-                 capsule=None, run=None, request_id=None, confirmation=None):
+                 capsule=None, run=None, request_id=None, confirmation=None, resume_from=None):
         """Review locally first. Only an explicit, matching delegation can send a frozen plan."""
         from .root_remote import RemoteError
 
@@ -100,8 +126,8 @@ class Outbox:
             review = self.workspace.preview(capsule, require_approved=True)
         else:
             # Reject unknown or mismatched local runs before contacting any service.
-            previous = self._outgoing(run)
-            destination = previous['target']
+            request = self._outgoing(run)
+            destination = request['target']
             if (destination.get('root_id'), destination.get('account')) != (expected_root_id, expected_account):
                 raise AnalysisError('target_changed', 'This run belongs to another compute account')
         access = adapter.check(target, expected_root_id=expected_root_id, expected_account=expected_account)
@@ -116,13 +142,19 @@ class Outbox:
         peer = {k: access[k] for k in ('root_id', 'account', 'binding')}
         if action in ('review', 'delegate'):
             quota = access['quota']
-            graph, _, operators = self.workspace._verified(capsule)
-            steps = len(graph['nodes'])
-            pending, collected = self._history(capsule, peer, graph, operators)
-            available = access['analysis_submission'] and can_submit(
+            verified = self.workspace._verified(capsule)
+            graph, _, operators = verified
+            resume = self._source(capsule, peer, verified, resume_from)
+            steps = len(graph['nodes']) - (resume['count'] if resume else 0)
+            pending, collected = self._history(capsule, peer, graph, operators, resume)
+            available = (access['analysis_submission'] or steps == 0) and can_submit(
                 quota, steps=steps, plan_bytes=review['plan_bytes'], previously_collected=collected)
             # Bind confirmation to the frozen inputs and destination. Live occupancy varies on retries.
-            approval = _digest([self.workspace.base.name, capsule, target, peer, quota['limits'], access['cost']])
+            selection = [self.workspace.base.name, capsule, target, peer, quota['limits'], access['cost']]
+            if resume:
+                selection.append(resume)
+                review.update(resume_from=resume_from, reused_steps=resume['count'])
+            approval = _digest(selection)
             if action == 'review':
                 review.update(steps=steps, analysis_submission=available)
                 if collected:
@@ -136,10 +168,12 @@ class Outbox:
                 raise AnalysisError('confirmation_required', 'Review this capsule and compute account again')
             retry = run is not None
             if run is None:
-                run, retry = self._prepare(capsule, peer, request_id, allow_new=available)
+                run, retry = self._prepare(capsule, peer, request_id, allow_new=available, resume=resume)
             elif _id(_RUN, run) not in pending:
                 raise AnalysisError('not_found', 'No pending run for this capsule and compute account')
             request = self.request(run, peer)
+            if request.get('resume') != resume:
+                raise AnalysisError('request_conflict', 'Retry must keep the original source run')
             if retry:
                 # A missing local receipt says nothing about whether the peer accepted the plan.
                 try:
@@ -150,32 +184,46 @@ class Outbox:
                     if not available:
                         raise AnalysisError('quota_exceeded', 'No capacity for a new run') from None
                 else:
-                    return {**status, 'target': selected}
+                    return {**self._observe(request, status), 'target': selected}
             plan, _ = self.workspace._plan(capsule)
             status = adapter.compute(target, 'submit', request, plan, expected_limits=quota['limits'],
                                      previously_collected=collected)
         else:
-            _check_request(previous, peer)
+            _check_request(request, peer)
             try:
-                status = adapter.compute(target, 'cancel' if action == 'cancel-remote' else 'status', previous)
+                status = adapter.compute(target, 'cancel' if action == 'cancel-remote' else 'status', request)
             except RemoteError as error:
                 if error.code != 'not_found':
                     raise
                 raise AnalysisError('not_found', 'The remote root has no record of this run. Review the capsule '
                                      'and confirm a retry using the same pending run ID.') from None
-        result = {**status, 'target': selected}
+        result = {**self._observe(request, status), 'target': selected}
         if action == 'collect':
-            result['collected'] = status['state'] in ('succeeded', 'failed', 'cancelled')
-            if result['collected']:
-                reply = adapter.compute(target, 'fetch', previous)
+            result['collected'] = result['state'] in ('succeeded', 'failed', 'cancelled')
+            if status['state'] in ('succeeded', 'failed', 'cancelled'):
+                reply = adapter.compute(target, 'fetch', request)
                 self.collect(run, peer, reply, expected_state=status['state'])
         return result
 
-    def prepare(self, capsule, target, request_id=None, *, allow_new=True):
-        run, _ = self._prepare(capsule, target, request_id, allow_new=allow_new)
+    def _source(self, capsule, peer, verified, resume_from):
+        if resume_from is None:
+            return None
+        try:
+            prior = self.request(resume_from, peer)
+        except AnalysisError as exc:
+            if exc.code != 'not_found':
+                raise
+            raise AnalysisError('resume_unavailable', 'No matching outgoing run') from exc
+        if prior['capsule_id'] != capsule:
+            raise AnalysisError('resume_unavailable', 'Source run belongs to another capsule')
+        return self.workspace._resume(capsule, resume_from, verified, scope=peer['binding'])
+
+    def prepare(self, capsule, target, request_id=None, *, allow_new=True, resume_from=None):
+        resume = self._source(capsule, target, self.workspace._verified(capsule), resume_from)
+        run, _ = self._prepare(capsule, target, request_id, allow_new=allow_new, resume=resume)
         return run
 
-    def _prepare(self, capsule, target, request_id, *, allow_new):
+    def _prepare(self, capsule, target, request_id, *, allow_new, resume=None):
         # The caller provides an explicitly approved destination, not a connection alias.
         if (not isinstance(target, dict) or target.keys() != {'root_id', 'account', 'binding'}
                 or not all(isinstance(v, str) and v.strip() for v in target.values())):
@@ -187,7 +235,10 @@ class Outbox:
             run = 'run_' + uuid.uuid4().hex
         else:
             # A lost first response must not create a second run on the executing root.
-            with self.workspace._locked_request(request_id, ['delegate', capsule, target]) as (key, signature, claim):
+            arguments = ['delegate', capsule, target]
+            if resume:
+                arguments.append(resume)
+            with self.workspace._locked_request(request_id, arguments) as (key, signature, claim):
                 if claim:
                     if claim['capsule_id'] != capsule:
                         raise AnalysisError('integrity_error', 'Wrong outgoing capsule identity')
@@ -199,12 +250,14 @@ class Outbox:
                     job = self.workspace._request_directory(key)
                     _publish(job / 'claim.json', _request_claim(key, signature, capsule, run))
         request = {'target': target, 'capsule_id': capsule, 'run_id': run}
+        if resume:
+            request['resume'] = resume
         path = self.directory / (run + '.json')
         _local_paths(self.directory, path)
         _publish(path, _stored(request))
         return run, claim is not None
 
-    def _history(self, capsule, target, graph, operators):
+    def _history(self, capsule, target, graph, operators, resume=None):
         # No capsule identifiers go to the peer during review. Credit an existing plan
         # only after verifying a result collected from this exact compute account.
         runs = self.workspace.capsules / capsule / 'runs'
@@ -218,9 +271,12 @@ class Outbox:
                 continue
             result = runs / path.name
             if not result.exists():
-                pending.append(path.stem)
+                if request.get('resume') == resume:
+                    pending.append(path.stem)
             elif not collected:
-                self.workspace._verify_record(capsule, path.stem, graph, operators, self.workspace._published(result))
+                record = self.workspace._verify_record(capsule, path.stem, graph, operators,
+                                                       self.workspace._published(result))
+                self.workspace._verify_reuse(record, graph, operators, request)
                 collected = True
         return sorted(pending), collected
 
@@ -245,16 +301,61 @@ class Outbox:
         plan, _ = self.workspace._plan(request['capsule_id'])
         return request, plan
 
+    @staticmethod
+    def _read_progress(path, request, graph):
+        if not path.exists():
+            return None, None
+        saved = _read(path)
+        state, value = saved.get('state'), saved.get('progress')
+        if (state not in ('started', 'cancel_requested') or (value is not None and not _valid_progress(value, request, graph))
+                or saved != {'state': state, 'progress': value, 'sha256': _digest([request, state, value])}):
+            raise AnalysisError('integrity_error', 'Damaged remote progress')
+        return state, value
+
+    def _observe(self, request, status):
+        """Retain only verified progress counters, serialized with terminal publication."""
+        run, capsule = request['run_id'], request['capsule_id']
+        path = self.directory / (run + '.progress')
+        lock = self.directory / 'collect.lock'
+        result = self.workspace.capsules / capsule / 'runs' / (run + '.json')
+        _local_paths(self.directory, lock, path, result.parent.parent, result.parent, result)
+        with FileLock(lock, timeout=15):
+            state = status['state']
+            if not result.exists() and (state in ('succeeded', 'failed', 'cancelled')
+                                        or (state == 'queued' and not path.exists())):
+                return status
+            graph, _, operators = self.workspace._verified(capsule)
+            if result.exists():
+                record = self.workspace._verify_record(capsule, run, graph, operators, self.workspace._published(result))
+                self.workspace._verify_reuse(record, graph, operators, request)
+                return {**request, 'state': _result_state(record)}
+            value = status.get('progress')
+            if 'progress' in status and not _valid_progress(value, request, graph):
+                raise AnalysisError('integrity_error', 'Invalid remote progress')
+            previous, prior = self._read_progress(path, request, graph)
+            if previous == 'cancel_requested' or state == 'queued':
+                state = previous
+            if prior is not None and (value is None or value['completed'] <= prior['completed']):
+                value = prior
+            if (state, value) != (previous, prior):
+                saved = {'state': state, 'progress': value, 'sha256': _digest([request, state, value])}
+                _create(path, saved, replace=True)
+            return {**request, 'state': state, **({'progress': value} if value is not None else {})}
+
     def collect(self, run, verified_target, reply, *, expected_state=None):
         request = self.request(run, verified_target)
-        if (not isinstance(reply, dict) or reply.keys() != {'request', 'envelope'}
-                or reply['request'] != request):
-            raise AnalysisError('integrity_error', 'Unexpected delegation reply')
         capsule = request['capsule_id']
-        graph, _, operators = self.workspace._verified(capsule)
-        obj = reply['envelope']
+        verified = self.workspace._verified(capsule)
+        graph, _, operators = verified
         try:
+            if (not isinstance(reply, dict) or reply.keys() != {'request', 'envelope'}
+                    or _encode(reply['request']) != _encode(request)):
+                raise AnalysisError('integrity_error', 'Unexpected delegation reply')
+            obj = reply['envelope']
             record = self.workspace._verify_record(capsule, run, graph, operators, obj)
+            self.workspace._verify_reuse(record, graph, operators, request)
+            if 'checkpoint_sha256' in record:
+                self.workspace._resume(capsule, run, verified, scope=verified_target['binding'], obj=obj)
             if expected_state is not None and expected_state != _result_state(record):
                 raise AnalysisError('integrity_error', 'Conflicting remote status and outcome')
             data = _encode(obj)
@@ -265,9 +366,15 @@ class Outbox:
         _local_paths(self.directory, lock)
         with FileLock(lock, timeout=15):
             # A locally staged record belongs to a different execution.
-            if self.workspace._staging(run).exists():
+            if self.workspace._staging(run).exists() or self.workspace._progress(run).exists():
                 raise AnalysisError('integrity_error', 'Run already has a local pending record')
+            progress = self.directory / (run + '.progress')
+            _local_paths(progress)
+            _, value = self._read_progress(progress, request, graph)
+            if value is not None and value['completed'] > sum(s['status'] == 'succeeded' for s in record['steps']):
+                raise AnalysisError('integrity_error', 'Terminal record contradicts progress')
             self._receive(path, data)
+            progress.unlink(missing_ok=True)
         return record if expected_state is not None else self.workspace._outcome(record)
 
     @staticmethod
@@ -313,6 +420,37 @@ class Outbox:
         staged.unlink()
 
 
+def _remaining(base, request, verified):
+    """Reserve only verified work left on this particular receiving account."""
+    steps = len(verified[0]['nodes'])
+    resume = request.get('resume')
+    if not resume:
+        return steps
+    capsule, source = request['capsule_id'], resume['run_id']
+    job = base / 'jobs' / source
+    _local_paths(base, job.parent, job)
+    try:
+        original = _load(job / 'request.json')
+        if (_check_request(original, request['target']) != (capsule, source)
+                or _read(job / 'claim.json') != {'action': 'execute'}
+                or _RunStorage(base)._resume(capsule, source, verified) != resume):
+            raise AnalysisError('resume_unavailable', 'Cannot verify the selected source on this root')
+    except AnalysisError as exc:
+        if exc.code != 'not_found':
+            raise
+        raise AnalysisError('resume_unavailable', 'Source run not found on this root') from exc
+    return steps - resume['count']
+
+
+def _with_source(request, obj):
+    """Even a cancellation or crash before the first step retains its source."""
+    if 'resume' in request and 'resume_from' not in obj['record']:
+        record = {**obj['record'], 'resume_from': request['resume']['run_id'],
+                  'resume_sha256': request['resume']['sha256'], 'reused_steps': 0}
+        return {'record': record, 'sha256': _digest(record)}
+    return obj
+
+
 class Inbox:
     """Local worker for an explicitly granted account. Keep incoming plans out of authoring."""
 
@@ -347,7 +485,7 @@ class Inbox:
         usage = dict(stored_plan_bytes=0, accepted_runs=0, running=0, queued=0,
                      reserved_steps=0, recorded_steps=0, interrupted_steps=0)
         plans, results = {}, set()
-        pending = {item.stem for item in _entries(base / 'running') if item.suffix == '.pending'}
+        pending = {item.stem for item in _entries(base / 'running') if item.suffix in ('.pending', '.progress')}
         for directory in _entries(base / 'capsules'):
             if directory.is_symlink() or not _CAPSULE.fullmatch(directory.name):
                 raise AnalysisError('integrity_error', 'Unexpected incoming capsule directory')
@@ -358,8 +496,7 @@ class Inbox:
             if not path.exists():
                 continue
             plan = _read(path)
-            graph, _, operators = Workspace._verify_plan(capsule, plan)
-            plans[capsule] = graph, operators
+            plans[capsule] = Workspace._verify_plan(capsule, plan)
             usage['stored_plan_bytes'] += len(_encode(plan))
         for job in _entries(base / 'jobs'):
             if job.is_symlink() or not _RUN.fullmatch(job.name):
@@ -374,8 +511,8 @@ class Inbox:
             if run != job.name or capsule not in plans:
                 raise AnalysisError('integrity_error', 'Invalid compute queue identity')
             usage['accepted_runs'] += 1
-            graph, operators = plans[capsule]
-            steps = len(graph['nodes'])
+            verified = plans[capsule]
+            steps = _remaining(base, request, verified)
             if not claimed:
                 _check_claim(base, request)
                 usage['queued'] += 1
@@ -384,7 +521,7 @@ class Inbox:
             pending.discard(run)
             results.discard((capsule, run))
             directory = base / 'capsules' / capsule
-            obj = terminal(request, job, directory, verified=(graph, operators))
+            obj = terminal(request, job, directory, verified=verified)
             if obj is None:
                 if _read(job / 'claim.json') == {'action': 'cancel'}:
                     # Cancellation won before execution, even if its record is still pending.
@@ -395,7 +532,7 @@ class Inbox:
                 # Progress was lost. Do not grant a second budget for steps that may have run.
                 usage['interrupted_steps'] += steps
             else:
-                usage['recorded_steps'] += len(obj['record']['steps'])
+                usage['recorded_steps'] += len(obj['record']['steps']) - obj['record'].get('reused_steps', 0)
         if results or pending:
             raise AnalysisError('integrity_error', 'Run records without matching claimed requests')
         return usage, plans
@@ -462,12 +599,13 @@ class Inbox:
 
     def submit(self, request, plan, *, immediate=False):
         job, directory = self._paths(request, new=True)
-        graph, _, _ = Workspace._verify_plan(request['capsule_id'], plan)
+        verified = Workspace._verify_plan(request['capsule_id'], plan)
         if (job / 'request.json').exists():
             return self.status(request)
         with self._allocation() as limits:
             if not (job / 'request.json').exists():
-                self._reserve(limits, plan=plan, steps=len(graph['nodes']), immediate=immediate)
+                steps = _remaining(self.directory, request, verified)
+                self._reserve(limits, plan=plan, steps=steps, immediate=immediate)
                 with _asset_writer(self.accounts.data_root):
                     _publish(directory / 'plan.json', plan)
                 # Publish the queue entry last. Only an admitted plan can become runnable.
@@ -479,12 +617,14 @@ class Inbox:
         job, directory = self._paths(request)
         if not (job / 'claim.json').exists():
             return {**request, 'state': 'queued'}
-        obj = self._terminal(request, job, directory)
-        if obj is None:
-            state = 'cancel_requested' if (job / 'cancel.json').exists() else 'started'
-        else:
-            state = _result_state(obj['record'])
-        return {**request, 'state': state}
+        capsule, run = request['capsule_id'], request['run_id']
+        verified = Workspace._verify_plan(capsule, _read(directory / 'plan.json'))
+        obj = self._terminal(request, job, directory, verified=verified)
+        if obj is not None:
+            return {**request, 'state': _result_state(obj['record'])}
+        state = 'cancel_requested' if (job / 'cancel.json').exists() else 'started'
+        progress = self._runs._live(capsule, run, verified[0], verified[2], request)
+        return {**request, 'state': state, **({'progress': progress} if progress is not None else {})}
 
     def _terminal(self, request, job, directory, *, verified=None):
         capsule, run = request['capsule_id'], request['run_id']
@@ -492,18 +632,19 @@ class Inbox:
         pending = self._runs._staging(run)
         _local_paths(directory, path.parent, path)
         if verified is None:
-            graph, _, operators = Workspace._verify_plan(capsule, _read(directory / 'plan.json'))
-            verified = graph, operators
+            verified = Workspace._verify_plan(capsule, _read(directory / 'plan.json'))
+        graph, _, operators = verified
+        progress = self._runs._progress(run)
         claim = _read(job / 'claim.json')
         if claim == {'action': 'cancel'}:
-            if pending.exists():
+            if pending.exists() or progress.exists():
                 raise AnalysisError('integrity_error', 'Cancelled claim has an execution outcome')
             if not path.exists():
                 error = {'code': 'cancelled', 'message': 'Cancelled before execution'}
                 record = {'capsule_id': capsule, 'run_id': run, 'revision': _digest(verified[0]),
                           'status': 'failed', 'steps': [], 'error': error}
-                _publish(path, {'record': record, 'sha256': _digest(record)})
-        elif claim == {'action': 'execute'} and (not path.exists() or pending.exists()):
+                _publish(path, _with_source(request, {'record': record, 'sha256': _digest(record)}))
+        elif claim == {'action': 'execute'} and (not path.exists() or pending.exists() or progress.exists()):
             with _worker_lease(job) as acquired:
                 if acquired:
                     # A claimed run is never replayed. Recover only its verified outcome.
@@ -511,7 +652,8 @@ class Inbox:
                     cache = self.directory / 'cache' / run
                     if pending.exists():
                         obj = self._runs._pending_outcome(pending, binding)
-                        Workspace._verify_record(capsule, run, *verified, obj)
+                        record = Workspace._verify_record(capsule, run, graph, operators, obj)
+                        self._runs._verify_reuse(record, graph, operators, request)
                         _retire_cache(cache, binding)
                         if not path.exists():
                             _publish(path, obj)
@@ -520,7 +662,9 @@ class Inbox:
                         pending.unlink()
                     elif not path.exists():
                         _retire_cache(cache, binding)
-                        Workspace._interrupted(path, capsule, run, _digest(verified[0]))
+                        obj = self._runs._lost(capsule, run, graph, operators, binding, request)
+                        _publish(path, _with_source(request, obj))
+                    self._runs._retire_progress(run)
         return _published(request, job, directory, verified=verified)
 
     def cancel(self, request):
@@ -555,14 +699,16 @@ class Inbox:
                         raise
                     if not _create(job / 'claim.json', {'action': 'execute'}):
                         return
-                obj = Workspace._execute(capsule, run, *verified, environment, data=self.accounts.data_root,
-                                         cancelled=lambda: self._cancelled(job, limits))
+                obj = self._runs._execute(capsule, run, *verified, environment, binding=binding,
+                                          resume=request.get('resume'), data=self.accounts.data_root,
+                                          cancelled=lambda: self._cancelled(job, limits))
                 pending = self._runs._stage(cache, binding, obj)
                 path = directory / 'runs' / (run + '.json')
                 _local_paths(directory, path.parent, path)
                 _publish(path, obj)
                 if pending is not None:
                     pending.unlink()
+                self._runs._retire_progress(run)
 
     def fetch(self, request):
         job, directory = self._paths(request)
@@ -583,7 +729,7 @@ def _published(request, job, directory, *, verified):
     _local_paths(directory, path.parent, path)
     storage = _RunStorage(directory.parent.parent)
     pending = storage._staging(run)
-    if claim['action'] == 'cancel' and pending.exists():
+    if claim['action'] == 'cancel' and (pending.exists() or storage._progress(run).exists()):
         raise AnalysisError('integrity_error', 'Cancelled claim has an execution outcome')
     if not path.exists():
         # Keep a full reservation until the worker or normal recovery publishes its outcome.
@@ -599,7 +745,8 @@ def _published(request, job, directory, *, verified):
         else:
             if _encode(outcome) != _encode(obj):
                 raise AnalysisError('integrity_error', 'Published and pending run records disagree')
-    record = Workspace._verify_record(capsule, run, *verified, obj)
+    record = Workspace._verify_record(capsule, run, verified[0], verified[2], obj)
+    storage._verify_reuse(record, verified[0], verified[2], request)
     if claim['action'] == 'cancel' and (record.get('error', {}).get('code') != 'cancelled' or record['steps']):
         raise AnalysisError('integrity_error', 'Inconsistent cancellation record')
     return obj

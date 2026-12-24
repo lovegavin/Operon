@@ -421,8 +421,10 @@ work_once(accounts)
     reopened = Accounts(accounts.data_root, accounts.secrets_root)
     queue = LocalQueue(reopened, user)
     before = snapshot(accounts.data_root)
-    assert queue.status(run)['state'] == 'started'
-    assert queue.jobs() == {'jobs': [queue.status(run)]}
+    row = {'capsule_id': capsule, 'run_id': run, 'state': 'started'}
+    assert queue.jobs() == {'jobs': [row]}
+    assert queue.status(run) == {**row, 'progress': dict(completed=0, total=3, current=1,
+                                                         operator='table.group', reused=0)}
     assert snapshot(accounts.data_root) == before
     monkeypatch.setattr(interpreter, 'execute', lambda *a, **k: pytest.fail('must not replay'))
     assert work_once(reopened)

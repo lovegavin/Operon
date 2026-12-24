@@ -332,7 +332,7 @@ def input_schema(
     for arg in command.args:
         if _hidden_credential_control(command, arg.name):
             continue
-        if (command.id == "analysis.list" and account is not None
+        if ((command.id == "analysis.list" or arg.name == "resume_from") and account is not None
                 and not _scope_allows(account.get("scope"), "analysis.result")):
             continue
         properties[arg.name] = _argument_schema(arg)
@@ -798,6 +798,8 @@ def dispatch_tool(
     if (command.id == "elevated.issue"
             and str(payload.get("purpose") or "").strip().partition(":")[0] in _EXTERNAL_APPROVAL):
         return _error("permission_denied", "This operation requires independent approval outside MCP")
+    if "resume_from" in payload and command.id.startswith("analysis.") and not _scope_allows(scope, "analysis.result"):
+        return _error("scope_denied", "Resuming a prior run also requires analysis.result")
     if command.id == "analysis.list" and payload and not _scope_allows(scope, "analysis.result"):
         return _error("scope_denied", "Filtered history also requires analysis.result")
     unknown = sorted(set(payload) - _argument_names(command))

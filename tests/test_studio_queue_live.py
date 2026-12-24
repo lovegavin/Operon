@@ -202,8 +202,35 @@ STEP_CHECK = QUEUE_DRIVER + r"""
   await click('job-refresh');
   await requireState(run, 'started');
   check(!field('job-cancel').disabled, 'running job is cancellable');
+  const win = doc.defaultView, send = win.fetch, attempts = [];
+  if (loseCancel) {
+    language('en');
+    await wait('active step', () => field('progress-text').textContent.includes('Operator 1 · table.group'));
+    win.fetch = async (url, init) => {
+      const body = JSON.parse(init?.body || '{}');
+      if (['analysis.cancel', 'analysis.status'].includes(body.command)) {
+        attempts.push([body.command, body.args.run]);
+      }
+      const reply = await send.call(win, url, init);
+      if (body.command === 'analysis.cancel') {
+        await reply.arrayBuffer();
+        throw new win.TypeError('connection closed');
+      }
+      return reply;
+    };
+  }
   await click('job-cancel');
+  if (loseCancel) {
+    check(field('job-status').textContent.includes('Cancellation unconfirmed') && jobs.value === run &&
+      field('job-cancel').disabled && field('progress-text').textContent.includes('table.group') &&
+      field('progress-text').textContent.includes('Connection lost'), 'retain verified progress');
+  }
   await requireState(run, 'cancel_requested');
+  if (loseCancel) {
+    win.fetch = send;
+    check(JSON.stringify(attempts) === JSON.stringify([['analysis.cancel', run], ['analysis.status', run]]),
+      'only poll the original run');
+  }
   check(field('job-cancel').disabled, 'only one cancellation request');
   await observe({lease:'stopping', run});
   await click('job-refresh');
@@ -223,7 +250,8 @@ STEP_CHECK = QUEUE_DRIVER + r"""
 """
 
 
-@pytest.mark.parametrize('live_studio', [STEP_CHECK], indirect=True, ids=['step-cancel'])
+@pytest.mark.parametrize('live_studio', ['const loseCancel = false;' + STEP_CHECK, 'const loseCancel = true;' + STEP_CHECK],
+                         indirect=True, ids=['step-cancel', 'step-cancel-lost-reply'])
 def test_queue_cancel_between_steps_then_inspect_failed_job(live_studio, tmp_path, monkeypatch):
     observations, resume, accounts, _ = live_studio
     ready = observations.get(timeout=35)
@@ -365,3 +393,81 @@ def test_studio_queue_retry_and_uncertain_cancellation(live_studio, tmp_path, re
         assert queue.jobs() == {'jobs': [success, {**pending, 'run_id': second, 'state': 'cancelled'}]}
     record_property('submit_count', len(result['submissions']))
     record_property('unique_job_count', len(queue.jobs()['jobs']))
+
+
+CHECKPOINT_CHECK = QUEUE_DRIVER + r"""
+  language('en');
+  const source = await start();
+  await requireState(source, 'failed');
+  await openRun(source);
+  check(!field('checkpoint').hidden && !field('resume').disabled && field('result').hidden &&
+    field('resume-note').textContent.includes(source), 'verified checkpoint, no partial result');
+  await click('resume');
+  const resumed = jobs.value;
+  check(resumed && resumed !== source && field('checkpoint').hidden, 'new queued run');
+  const progress = field('progress'), text = field('progress-text');
+  await wait('automatic checkpoint progress', () => !field('watch').hidden &&
+    text.textContent.includes('Operator 2 · chart.bar'));
+  check(progress.value === 1 && progress.max === 3 && text.textContent.includes('Reused 1') &&
+    text.textContent.includes(resumed) && progress.getClientRects().length && field('result').hidden,
+    'live progress matches selected run');
+  await observe({lease:'resuming', source, resumed, caption:text.textContent});
+  await requireState(resumed, 'succeeded');
+  check(field('watch').hidden && !text.textContent, 'terminal receipt');
+  await openRun(resumed);
+  const view = await result();
+  check(view.run === resumed && view.capsule === capsule, 'verified result');
+  await click('load-steps');
+  await wait('inspect reuse', () => !field('step-detail').hidden);
+  check(field('step-resume').textContent.includes(source) && field('step').options[0].text.includes('Reused') &&
+    !field('step').options[1].text.includes('Reused'), 'only first step reused');
+  await openRun(source);
+  check(!field('checkpoint').hidden && !field('step-resume').textContent, 'source intact');
+  await click('run');
+  const full = await result();
+  check(full.run !== resumed && full.run !== source && full.capsule === capsule && full.chart === view.chart &&
+    full.report === view.report && !field('step-resume').textContent, 'full rerun');
+  await observe({source, resumed, full:full.run, rows:view.rows});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [CHECKPOINT_CHECK], indirect=True, ids=['resume-or-rerun'])
+def test_studio_step_progress_resume_and_full_rerun(live_studio, tmp_path, monkeypatch, record_property):
+    observations, resume, accounts, _ = live_studio
+    ready = observations.get(timeout=35)
+    assert ready.get('lease') == 'ready', ready
+    runs = _alice(accounts).workspace.capsules / ready['capsule'] / 'runs'
+    release = threading.Event()
+    original = interpreter._run
+    attempted = []
+
+    def interrupt_second(*args):
+        attempted.append(args[1][0]['name'])
+        if len(attempted) == 2:
+            raise ValueError('second step interrupted for this test')
+        if len(attempted) == 3:
+            assert release.wait(30)
+        return original(*args)
+
+    monkeypatch.setattr(interpreter, '_run', interrupt_second)
+    try:
+        resume.set()
+        live = observations.get(timeout=35)
+        assert live.get('lease') == 'resuming', live
+        assert attempted == ['table.group', 'chart.bar', 'chart.bar']
+        source = runs / (live['source'] + '.json')
+        first = source.read_bytes()
+        assert json.loads(first)['record']['checkpoint_count'] == 1
+        assert not (runs / (live['resumed'] + '.json')).exists()
+    finally:
+        release.set()
+        resume.set()
+    seen = observations.get(timeout=35)
+    assert seen.get('source') == live['source'] and seen.get('resumed') == live['resumed'], seen
+    assert seen['rows'] == [['市场,华南', '1', '-2', '-2'], ['研发', '2', '12', '6']]
+    assert source.read_bytes() == first
+    resumed, full = [json.loads((runs / (seen[key] + '.json')).read_bytes())['record'] for key in ('resumed', 'full')]
+    assert resumed['resume_from'] == live['source'] and resumed['reused_steps'] == 1
+    assert 'resume_from' not in full and 'reused_steps' not in full and full['steps'] == resumed['steps']
+    assert len(attempted) == 7 and attempted[-3:] == [step['operator']['name'] for step in full['steps']]
+    record_property('checkpoint_progress', json.dumps(dict(live=live, terminal=seen, attempted=attempted)))

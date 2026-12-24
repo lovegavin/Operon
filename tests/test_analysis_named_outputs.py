@@ -185,7 +185,13 @@ def test_multiple_inputs_cross_client_failure_and_scoped_export(analysts, tmp_pa
     assert [step['id'] for step in prefix['steps']] == ['cost_total', 'regions', 'cost_chart', 'cost_report', 'sales_total']
     assert 'result' not in prefix and prefix['steps'][-1]['status'] == 'failed'
     failure = alice.mcp('export', capsule=bad['capsule_id'], run=failed['run_id'], format='json', error='step_failed')
-    assert failure['details'] == failed and 'files' not in failure
+    checkpoint = dict(completed=4, total=7, remote=False)
+    assert failure['details'] == {**failed, 'checkpoint': checkpoint} and 'files' not in failure
+    retry = alice.http('run', capsule=bad['capsule_id'], resume_from=failed['run_id'], error='step_failed')['detail']
+    assert retry['failed_step'] == 'sales_total' and retry['run_id'] != failed['run_id']
+    resumed = json.loads(path.with_name(retry['run_id'] + '.json').read_bytes())['record']
+    assert resumed['steps'] == prefix['steps'] and resumed['reused_steps'] == 4 and 'result' not in resumed
+    assert resumed['resume_from'] == failed['run_id'] and json.loads(path.read_bytes())['record'] == prefix
 
 
 @native_client

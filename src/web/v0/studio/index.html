@@ -236,6 +236,14 @@ operon account bootstrap</pre>
           <datalist id="analysis-capsules" data-no-i18n></datalist>
           <label>Run ID<input id="analysis-run-id" list="analysis-runs" autocomplete="off" spellcheck="false"></label>
           <datalist id="analysis-runs" data-no-i18n></datalist>
+          <div id="analysis-watch" class="b80-progress-panel" data-no-i18n hidden>
+            <span id="analysis-progress-text" role="status" class="small"></span>
+            <progress id="analysis-progress" aria-labelledby="analysis-progress-text"></progress>
+          </div>
+          <div id="analysis-checkpoint" data-no-i18n hidden>
+            <p class="small" id="analysis-resume-note"></p>
+            <button id="analysis-resume" type="button" aria-describedby="analysis-resume-note" disabled></button>
+          </div>
           <div class="row">
             <button id="analysis-library-files" type="button" class="ghost">Check library files</button>
             <button id="analysis-capsule-files" type="button" class="ghost" disabled>Check capsule files</button>
@@ -329,6 +337,7 @@ operon account bootstrap</pre>
         <p class="small muted">View the operator versions and outputs recorded for this run. Intermediate outputs may include input data.</p>
         <p id="analysis-step-status" role="status" data-no-i18n></p>
         <div id="analysis-step-detail" hidden>
+          <p id="analysis-step-resume" class="small" data-no-i18n hidden></p>
           <div class="analysis-columns">
             <label>Execution step<select id="analysis-step" data-no-i18n></select></label>
             <label>Output port<select id="analysis-step-output" data-no-i18n></select></label>

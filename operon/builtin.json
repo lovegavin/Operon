@@ -439,6 +439,13 @@
           "type": "string",
           "required": true,
           "description": "Exact remote account from that same root.targets entry."
+        },
+        {
+          "name": "resume_from",
+          "flag": "--resume-from",
+          "type": "string",
+          "required": false,
+          "description": "Explicitly resume from a prior failed run ID of this capsule on the same execution account. Omit to start from the beginning. A new run requires a fresh request ID."
         }
       ],
       "roles": [
@@ -503,6 +510,13 @@
           "type": "string",
           "required": false,
           "description": "Retry a pending run_id returned by analysis.review for the same capsule, root and account. Omit request_id."
+        },
+        {
+          "name": "resume_from",
+          "flag": "--resume-from",
+          "type": "string",
+          "required": false,
+          "description": "Explicitly resume from a prior failed run ID of this capsule on the same execution account. Omit to start from the beginning. A new run requires a fresh request ID."
         }
       ],
       "roles": [
@@ -618,6 +632,13 @@
           "type": "string",
           "required": false,
           "description": "Optional unique ID per account. Retry the identical request with the same ID after a lost reply. Use a fresh ID to rerun. 1-64 ASCII letters, digits, _ or -, starting with a letter or digit."
+        },
+        {
+          "name": "resume_from",
+          "flag": "--resume-from",
+          "type": "string",
+          "required": false,
+          "description": "Explicitly resume from a prior failed run ID of this capsule on the same execution account. Omit to start from the beginning. A new run requires a fresh request ID."
         }
       ],
       "roles": [
@@ -647,6 +668,13 @@
           "type": "string",
           "required": true,
           "description": "Unique ID for this submission. Retry with the same ID only for this capsule. Use a new ID to rerun. 1-64 ASCII letters, digits, _ or -, starting with a letter or digit."
+        },
+        {
+          "name": "resume_from",
+          "flag": "--resume-from",
+          "type": "string",
+          "required": false,
+          "description": "Explicitly resume from a prior failed run ID of this capsule on the same execution account. Omit to start from the beginning. A new run requires a fresh request ID."
         }
       ],
       "roles": [

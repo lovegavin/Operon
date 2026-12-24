@@ -30,6 +30,8 @@ def _serve(peer, port, control, pause):
         raise AssertionError("Receiver was not stopped")
 
     def tracked(*args):
+        if pause == "prefix" and args[1][0]["name"] == "chart.bar":
+            stop()
         with (peer / "steps").open("a", encoding="utf-8") as steps:
             print(args[1][0]["name"], file=steps)
         result = run(*args)
@@ -43,7 +45,9 @@ def _serve(peer, port, control, pause):
             stop()
 
     interpreter._run = tracked
-    if pause == "queued":
+    if pause == "completed":
+        analysis._RunStorage._stage = stop
+    elif pause == "queued":
         from src.web.v0 import app as web
         web._execute_received = stop
     elif pause == "staged":
@@ -82,8 +86,8 @@ def _receiver(peer, port=0, pause=None):
             assert process.exitcode is not None
 
 
-@pytest.mark.parametrize("pause", ["step", "staged", "queued"])
-def test_collect_after_receiver_restart(analysts, tmp_path, tmp_path_factory, monkeypatch, record_property, pause):
+@pytest.fixture
+def restart_case(analysts, tmp_path, tmp_path_factory, monkeypatch):
     alice, _ = analysts
     peer = tmp_path_factory.mktemp("receiver")
     accounts = Accounts(peer / "data", peer / "secrets")
@@ -95,6 +99,24 @@ def test_collect_after_receiver_restart(analysts, tmp_path, tmp_path_factory, mo
     rev = alice.cli("save", graph=json.dumps(example["graph"]))["revision"]
     capsule = alice.cli("build", revision=rev, inputs=json.dumps(example["inputs"]))["capsule_id"]
     plan, = (tmp_path / "data/analysis").glob(f"*/capsules/{capsule}/plan.json")
+    return alice, peer, accounts, capsule, plan
+
+
+def _connect(tmp_path, peer, accounts, port, *, runs, steps):
+    sender = RemoteAdapter(tmp_path, tmp_path / "data", actor="owner")
+    sender.add("lab", "https", target=f"https://127.0.0.1:{port}")
+    pin = sender.connect("lab")["root_id"]
+    assert pin == root_fingerprint(peer) != root_fingerprint(tmp_path)
+    accounts.set_compute_grant("worker", pin, granted=True, actor="chief")
+    _limits(accounts, pin, runs=runs, steps=steps)
+    adapter = RemoteAdapter(tmp_path, tmp_path / "data", actor="alice")
+    assert adapter.login("lab", "Worker-Test-12345", "worker")["analysis_submission"]
+    return dict(target="lab", expected_root_id=pin, expected_account="worker")
+
+
+@pytest.mark.parametrize("pause", ["step", "staged", "queued"])
+def test_collect_after_receiver_restart(restart_case, tmp_path, monkeypatch, record_property, pause):
+    alice, peer, accounts, capsule, plan = restart_case
     frozen = plan.read_bytes()
     wire, post = [], root_remote._https_post
 
@@ -107,15 +129,8 @@ def test_collect_after_receiver_restart(analysts, tmp_path, tmp_path_factory, mo
     monkeypatch.setattr(root_remote, "_https_post", observe)
 
     with _receiver(peer, pause=pause) as (first, control, port):
-        sender = RemoteAdapter(tmp_path, tmp_path / "data", actor="owner")
-        sender.add("lab", "https", target=f"https://127.0.0.1:{port}")
-        pin = sender.connect("lab")["root_id"]
-        assert pin == root_fingerprint(peer) != root_fingerprint(tmp_path)
-        accounts.set_compute_grant("worker", pin, granted=True, actor="chief")
-        _limits(accounts, pin, runs=1, steps=3)
-        adapter = RemoteAdapter(tmp_path, tmp_path / "data", actor="alice")
-        assert adapter.login("lab", "Worker-Test-12345", "worker")["analysis_submission"]
-        dest = dict(target="lab", expected_root_id=pin, expected_account="worker")
+        dest = _connect(tmp_path, peer, accounts, port, runs=1, steps=3)
+        pin = dest["expected_root_id"]
         review = alice.cli("review", capsule=capsule, **dest)
         args = dict(dest, capsule=capsule, request_id="restart", confirmation=review["confirmation"])
         submitted = alice.cli("delegate", **args)
@@ -195,3 +210,72 @@ def test_collect_after_receiver_restart(analysts, tmp_path, tmp_path_factory, mo
         peer_plan_sha256=_sha((replica / "plan.json").read_bytes()), peer_run_sha256=_sha(remote.read_bytes()),
         state=fetched["state"], retry=retry["run_id"], error=record.get("error", {}).get("code"),
         usage=usage, run_sha256=_sha(local.read_bytes()), plan_sha256=_sha(frozen))))
+
+
+@pytest.mark.parametrize(("pause", "count"), [("prefix", 1), ("completed", 3)])
+def test_resume_after_https_receiver_restart(restart_case, tmp_path, record_property, pause, count):
+    alice, peer, accounts, capsule, plan = restart_case
+    frozen = plan.read_bytes()
+    local_runs = plan.parent / "runs"
+    outgoing = plan.parent.parent.parent / "outgoing"
+    remaining = 3 - count
+    expected = ["table.group", "chart.bar", "report.summary"]
+    with _receiver(peer, pause=pause) as (first, control, port):
+        dest = _connect(tmp_path, peer, accounts, port, runs=2, steps=3 + remaining)
+        pin = dest["expected_root_id"]
+        review = alice.cli("review", capsule=capsule, **dest)
+        old = alice.cli("delegate", capsule=capsule, request_id="first", **dest,
+                        confirmation=review["confirmation"])["run_id"]
+        assert control.poll(30) and control.recv() == pause
+        busy = alice.cli("collect", run=old, **dest)
+        assert busy["state"] == "started" and not busy["collected"]
+        assert busy["progress"] == dict(completed=count, total=3, current=count + 1 if remaining else None,
+                                         operator=expected[count] if remaining else None, reused=0)
+        assert (outgoing / (old + ".progress")).is_file()
+        assert not (local_runs / (old + ".json")).exists()
+
+    incoming = accounts.data_root / "incoming" / accounts.compute_binding("worker", pin)
+    replica = incoming / "capsules" / capsule
+    assert first.exitcode != 0 and (incoming / "running" / (old + ".progress")).is_file()
+    assert (peer / "steps").read_text().splitlines() == expected[:count]
+    with _receiver(peer, port) as (second, _, _):
+        failed = _collect(alice.cli, dest, old)
+        assert failed["state"] == "failed" and not (outgoing / (old + ".progress")).exists()
+        previous = (local_runs / (old + ".json")).read_bytes()
+        parent = json.loads(previous)
+        record = parent["record"]
+        assert record["error"]["code"] == "worker_interrupted" and "result" not in record
+        assert record["checkpoint_count"] == len(record["steps"]) == count
+        full = alice.cli("review", capsule=capsule, **dest)
+        assert full["steps"] == 3 and not full["analysis_submission"] and "confirmation" not in full
+        selection = dict(dest, capsule=capsule, resume_from=old)
+        resume = alice.cli("review", **selection)
+        assert resume["analysis_submission"] and resume["steps"] == remaining and resume["reused_steps"] == count
+        assert resume["resume_from"] == old and not resume["sent"]
+        args = dict(selection, request_id="second", confirmation=resume["confirmation"])
+        run = alice.cli("delegate", **args)["run_id"]
+        assert run != old
+        assert _collect(alice.cli, dest, run)["state"] == "succeeded"
+        retry = alice.cli("delegate", **args)
+        assert retry["run_id"] == run and retry["state"] == "succeeded"
+        usage = alice.cli("review", capsule=capsule, **dest)["quota"]["usage"]
+
+    calls = (peer / "steps").read_text().splitlines()
+    assert calls == expected
+    assert frozen == plan.read_bytes() == (replica / "plan.json").read_bytes()
+    assert previous == (local_runs / (old + ".json")).read_bytes() == (replica / "runs" / (old + ".json")).read_bytes()
+    current = (local_runs / (run + ".json")).read_bytes()
+    assert current == (replica / "runs" / (run + ".json")).read_bytes()
+    result = alice.cli("result", capsule=capsule, run=run)
+    assert result == json.loads(current)["record"] and result["status"] == "succeeded"
+    assert result["resume_from"] == old and result["resume_sha256"] == parent["sha256"]
+    assert result["reused_steps"] == count and result["steps"][:count] == record["steps"]
+    assert usage == dict(accepted_runs=2, running=0, queued=0, stored_plan_bytes=len(frozen), reserved_steps=0,
+                         recorded_steps=remaining, interrupted_steps=3)
+    assert not list((incoming / "cache").glob("*")) and not list((incoming / "running").glob("*.progress"))
+    assert not list(outgoing.glob("*.progress"))
+    record_property("https_receiver_resume", json.dumps(dict(
+        peer=pin, port=port, processes=[first.pid, second.pid], exitcodes=[first.exitcode, second.exitcode],
+        capsule=capsule, source=old, run=run, retry=retry["run_id"], progress=busy["progress"],
+        interrupted=record["error"]["code"], reused=result["reused_steps"], calls=calls, usage=usage,
+        plan_sha256=_sha(frozen), source_sha256=_sha(previous), run_sha256=_sha(current))))

@@ -25,18 +25,33 @@ in progress.
 
 ## Execution
 
-After all environments are cached, the root executes the frozen graph starting
-from the capsule's raw inputs. For each step it uses the operator source from the
-capsule, that operator's cached environment, and the root's one embedded
+By default a new run starts at the beginning of the frozen graph with the
+capsule's raw inputs. For each step it executes, the root uses the operator source
+from the capsule, that operator's cached environment, and the root's one embedded
 interpreter. The step receives its declared parameters and connected upstream
 outputs and returns only its declared outputs.
+
+The executing root checkpoints completed steps in order, chaining their digests
+to the run and frozen capsule. On explicit request a new run may resume a failed
+or interrupted run of that capsule on the same root for the same account. After
+the same admission and full environment preparation, it reuses only a continuous
+prefix of successful steps whose chain and actual outputs have been verified.
+The first unfinished step starts from its beginning. A missing or invalid
+checkpoint cannot authorize reuse or silently switch the request to a full run.
+The new record identifies the prior run and distinguishes reused steps from
+steps executed in this run. The prior record remains unchanged.
+
+The initiating root polls the executing root for the same run and refreshes
+its local receipt with the number of completed and total steps and the current
+operator when one is running. The progress bar reflects completed steps.
+Reconnecting or checking progress does not resubmit the computation.
 
 The root passes outputs along graph connections in dependency order. A failing
 step stops subsequent steps. Partial outputs are never reported as success.
 
 ## Results and cleanup
 
-Only when every step succeeds may the root write a successful run record into the
+Only when every step has succeeded may the root write a successful record into the
 capsule's run directory. The record contains each step's actual output, the final
 result, the operator implementation versions actually executed, digests, and the
 success status. A failed run records its real failure state instead.

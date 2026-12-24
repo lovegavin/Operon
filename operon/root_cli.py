@@ -517,12 +517,12 @@ COMMAND_TREE = """Operon root commands:
   analysis show --revision REVISION
   analysis build --revision REVISION (--inputs JSON | --inputs-stdin | --csv-stdin)
   analysis preview --capsule ID
-  analysis review --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT
-  analysis delegate --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT --confirmation DIGEST (--request-id ID | --run PENDING_ID)
+  analysis review --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT [--resume-from RUN_ID]
+  analysis delegate --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT --confirmation DIGEST (--request-id ID | --run PENDING_ID) [--resume-from RUN_ID]
   analysis collect --run ID --target NAME --expected-root-id ID --expected-account ACCOUNT
   analysis cancel-remote --run ID --target NAME --expected-root-id ID --expected-account ACCOUNT
-  analysis run --capsule ID [--request-id ID]
-  analysis submit --capsule ID --request-id ID  (local queue, processed by host serve)
+  analysis run --capsule ID [--request-id ID] [--resume-from RUN_ID]
+  analysis submit --capsule ID --request-id ID [--resume-from RUN_ID]  (local queue, processed by host serve)
   analysis jobs
   analysis status --run ID
   analysis cancel --run ID
@@ -729,6 +729,9 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
                                     help="reject an existing graph ID, incompatible with --base-revision")
             elif field == "format":
                 action.add_argument("--format", help="use json for all named outputs in outputs.json")
+            elif field == "resume_from":
+                action.add_argument("--resume-from", metavar="RUN_ID",
+                                    help="reuse a verified checkpoint from this capsule on the same execution account")
             elif field == "request_id":
                 action.add_argument("--request-id", required=verb == "submit",
                                     help="reuse on retry only, choose a new ID to rerun")
@@ -1223,12 +1226,12 @@ _ANALYSIS_ARGS = {
     "show": ("revision",),
     "build": ("revision", "inputs"),
     "preview": ("capsule",),
-    "review": ("capsule", "target", "expected_root_id", "expected_account"),
-    "delegate": ("capsule", "target", "expected_root_id", "expected_account", "confirmation", "request_id", "run"),
+    "review": ("capsule", "target", "expected_root_id", "expected_account", "resume_from"),
+    "delegate": ("capsule", "target", "expected_root_id", "expected_account", "confirmation", "request_id", "run", "resume_from"),
     "collect": ("run", "target", "expected_root_id", "expected_account"),
     "cancel-remote": ("run", "target", "expected_root_id", "expected_account"),
-    "run": ("capsule", "request_id"),
-    "submit": ("capsule", "request_id"),
+    "run": ("capsule", "request_id", "resume_from"),
+    "submit": ("capsule", "request_id", "resume_from"),
     "jobs": (),
     "status": ("run",),
     "cancel": ("run",),

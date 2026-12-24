@@ -195,8 +195,17 @@ def _retire_cache(cache, binding):
         raise AnalysisError('cleanup_failed', 'Cannot remove the run environment cache') from exc
 
 
-def _request_claim(key, signature, capsule, run):
+def _valid_resume(source, run):
+    return (isinstance(source, dict) and source.keys() == {'run_id', 'sha256', 'count'}
+            and isinstance(source['run_id'], str) and _RUN.fullmatch(source['run_id'])
+            and source['run_id'] != run and type(source['count']) is int and 1 <= source['count'] <= 16
+            and isinstance(source['sha256'], str) and _REVISION.fullmatch(source['sha256']))
+
+
+def _request_claim(key, signature, capsule, run, resume=None):
     binding = {'key': key, 'signature': signature, 'capsule_id': capsule, 'run_id': run}
+    if resume is not None:
+        binding['resume'] = resume
     return {**binding, 'sha256': _digest(binding)}
 
 
@@ -605,17 +614,179 @@ class _RunStorage:
     def __init__(self, base):
         self.base = base
         self.capsules = base / 'capsules'
+        self._checkpoint_scope = _digest(base.name)
 
     def _staging(self, run):
         path = self.base / 'running' / (_id(_RUN, run) + '.pending')
         _local_paths(self.base.parent, self.base, path.parent, path)
         return path
 
+    def _progress(self, run):
+        path = self._staging(run).with_suffix('.progress')
+        _local_paths(path)
+        return path
+
+    def _retire_progress(self, run):
+        self._progress(run).unlink(missing_ok=True)
+
+    def _published(self, path):
+        obj = _read(path)
+        pending = self._staging(path.stem)
+        if not pending.exists():
+            return obj
+        try:
+            saved = _read(pending)
+        except AnalysisError as exc:
+            # Publication can retire the matching temporary copy during a read.
+            if exc.code == 'not_found':
+                return obj
+            raise
+        if _encode(saved.get('outcome')) != _encode(obj):
+            raise AnalysisError('integrity_error', 'Published and pending run records disagree')
+        return obj
+
+    def _resume(self, capsule, resume_from, verified, *, scope=None, obj=None):
+        """Resolve an explicit parent under its original account, before claiming work."""
+        if resume_from is None:
+            return None
+        graph, _, operators = verified
+        source = _id(_RUN, resume_from)
+        if obj is None:
+            path = self.capsules / _id(_CAPSULE, capsule) / 'runs' / (source + '.json')
+            _local_paths(self.base.parent, self.base, self.capsules, path.parent.parent, path.parent, path)
+            try:
+                obj = self._published(path)
+            except AnalysisError as exc:
+                if exc.code != 'not_found':
+                    raise
+                raise AnalysisError('resume_unavailable', 'No completed run record for this capsule') from exc
+        record = Workspace._verify_record(capsule, source, graph, operators, obj)
+        if (record['status'] != 'failed' or not record.get('checkpoint_sha256')
+                or record.get('checkpoint_scope') != (self._checkpoint_scope if scope is None else _digest(scope))):
+            raise AnalysisError('resume_unavailable', 'No verified checkpoint for this execution account')
+        self._verify_reuse(record, graph, operators, admission=True)
+        return {'run_id': source, 'sha256': obj['sha256'], 'count': record['checkpoint_count']}
+
+    def _verify_reuse(self, record, graph, operators, request=None, *, scope=None, admission=False):
+        """Check the immediate source only. A known fresh request must have no source."""
+        expected = request.get('resume') if request is not None else None
+        if request is not None and (expected is None) != ('resume_from' not in record):
+            raise AnalysisError('integrity_error', 'Run source does not match its request')
+        if 'resume_from' not in record:
+            return
+        source, count = record['resume_from'], record['reused_steps']
+        if expected is not None and (source != expected['run_id'] or record['resume_sha256'] != expected['sha256']
+                                     or count != min(len(record['steps']), expected['count'])):
+            raise AnalysisError('integrity_error', 'Unexpected number or source of reused steps')
+        if not record['steps']:
+            # A failure during preparation can be the loss of the parent itself.
+            return
+        capsule = record['capsule_id']
+        path = self.capsules / capsule / 'runs' / (source + '.json')
+        _local_paths(path.parent, path)
+        try:
+            obj = self._published(path)
+        except AnalysisError as exc:
+            raise AnalysisError('integrity_error', 'Cannot verify the source of reused steps') from exc
+        parent = Workspace._verify_record(capsule, source, graph, operators, obj)
+        available = parent.get('checkpoint_count')
+        if (parent['status'] != 'failed' or not available
+                or parent['checkpoint_scope'] != (scope if scope is not None else self._checkpoint_scope)
+                or obj['sha256'] != record['resume_sha256']
+                or (expected is not None and available != expected['count'])
+                or count != min(len(record['steps']), available)
+                or _encode(record['steps'][:count]) != _encode(parent['steps'][:count])):
+            raise AnalysisError('integrity_error', 'Reused steps differ from the selected run')
+
+    def _envelope(self, capsule, run, revision, outcome, resume=None):
+        record = dict(outcome, capsule_id=capsule, revision=revision, run_id=run)
+        completed = len(record['steps'])
+        if completed and record['steps'][-1]['status'] != 'succeeded':
+            completed -= 1
+        if resume:
+            record.update(resume_from=resume['run_id'], resume_sha256=resume['sha256'],
+                          reused_steps=min(completed, resume['count']))
+        if (completed and record['status'] == 'failed' and record['error']['code'] in
+                ('step_failed', 'step_timeout', 'worker_interrupted', 'cancelled')):
+            record.update(checkpoint_scope=self._checkpoint_scope, checkpoint_count=completed)
+            record['checkpoint_sha256'] = interpreter.checkpoint_digest(record)
+        return {'record': record, 'sha256': _digest(record)}
+
+    def _interruption(self, capsule, run, revision, steps, resume=None):
+        error = {'code': 'worker_interrupted', 'message': 'Worker exited without a published result'}
+        return self._envelope(capsule, run, revision, {'status': 'failed', 'steps': steps, 'error': error}, resume)
+
+    def _snapshot(self, capsule, run, graph, operators, binding, request):
+        try:
+            saved = _read(self._progress(run))
+        except AnalysisError as exc:
+            if exc.code != 'not_found':
+                raise
+            return None
+        obj, running = saved.get('outcome'), saved.get('running')
+        if (type(running) is not bool or saved.keys() != {'outcome', 'running', 'sha256'}
+                or saved['sha256'] != _digest([binding, running, obj])):
+            raise AnalysisError('integrity_error', 'Damaged step checkpoint')
+        record = Workspace._verify_record(capsule, run, graph, operators, obj)
+        self._verify_reuse(record, graph, operators, request)
+        if (record.get('error', {}).get('code') != 'worker_interrupted'
+                or (running and len(record['steps']) < request.get('resume', {}).get('count', 0))
+                or (record['steps'] and record.get('checkpoint_scope') != self._checkpoint_scope)
+                or (running and len(record['steps']) == len(graph['nodes']))):
+            raise AnalysisError('integrity_error', 'Unexpected step checkpoint')
+        return obj, running
+
+    def _live(self, capsule, run, graph, operators, request):
+        saved = self._snapshot(capsule, run, graph, operators, _digest(request), request)
+        if saved is None:
+            return None
+        obj, running = saved
+        record = obj['record']
+        completed, total = len(record['steps']), len(graph['nodes'])
+        if not running and completed < total:
+            return None
+        return {'completed': completed, 'total': total, 'reused': record.get('reused_steps', 0),
+                'current': completed + 1 if running else None,
+                'operator': graph['nodes'][completed]['operator']['name'] if running else None}
+
+    def _lost(self, capsule, run, graph, operators, binding, request):
+        saved = self._snapshot(capsule, run, graph, operators, binding, request)
+        return saved[0] if saved else self._interruption(capsule, run, _digest(graph), [], request.get('resume'))
+
+    def _execute(self, capsule, run, graph, raw, operators, cache, *, binding=None, resume=None, **options):
+        revision = _digest(graph)
+        reuse = ()
+        if resume is not None:
+            try:
+                source = _id(_RUN, resume['run_id'])
+                path = self.capsules / capsule / 'runs' / (source + '.json')
+                _local_paths(path.parent, path)
+                parent = self._published(path)
+                expected = self._resume(capsule, source, (graph, raw, operators), obj=parent)
+                if source == run or _encode(expected) != _encode(resume):
+                    raise AnalysisError('resume_unavailable', 'Checkpoint changed after admission')
+                reuse = parent['record']['steps'][:resume['count']]
+            except (OSError, AnalysisError):
+                error = {'code': 'resume_unavailable', 'message': 'Cannot verify prior checkpoint before execution'}
+                return self._envelope(capsule, run, revision, {'status': 'failed', 'steps': [], 'error': error}, resume)
+
+        def checkpoint(steps, *, running):
+            obj = self._interruption(capsule, run, revision, steps, resume)
+            saved = {'outcome': obj, 'running': running, 'sha256': _digest([binding, running, obj])}
+            try:
+                _create(self._progress(run), saved, replace=True)
+            except AnalysisError as exc:
+                raise ValueError('Cannot publish this step checkpoint') from exc
+
+        result = interpreter.execute(graph, raw, operators, cache, reuse=reuse,
+                                     checkpoint=checkpoint if binding else None, **options)
+        return self._envelope(capsule, run, revision, result, resume)
+
     def _check_destination(self, result):
         directory = result.parent
         _local_paths(self.base.parent, self.base, self.capsules, directory.parent, directory, result)
         staged = self._staging(result.stem)
-        if result.exists() or staged.exists():
+        if result.exists() or staged.exists() or self._progress(result.stem).exists():
             raise AnalysisError('integrity_error', 'Run identity already exists')
         # Probe with the same user as _create before claiming or starting this run.
         for target in (directory, staged.parent):
@@ -634,6 +805,7 @@ class _RunStorage:
             return None
         finally:
             _retire_cache(cache, binding)
+        self._retire_progress(cache.name)
         return path
 
     @staticmethod
@@ -657,6 +829,10 @@ class Workspace(_RunStorage):
         self.admin = is_admin(account)
         super().__init__(data / 'analysis' / _digest([account['username'], account['created_at']]))
         self.graphs = self.base / 'graphs'
+        # Account names and even creation timestamps can coincide across different roots.
+        from .root_state import read_root_id
+        self._checkpoint_scope = _digest([os.path.normcase(str(data.resolve())), read_root_id(data.parent),
+                                          self.base.name])
 
     def group(self, csv, group, value, request_id=None):
         """Run the standard local graph with the supplied CSV, never sample data."""
@@ -870,7 +1046,8 @@ class Workspace(_RunStorage):
         if (not isinstance(capsule, str) or not _CAPSULE.fullmatch(capsule)
                 or not isinstance(run, str) or not _RUN.fullmatch(run)
                 or not isinstance(signature, str) or not _REVISION.fullmatch(signature)
-                or claim != _request_claim(job.name, signature, capsule, run)):
+                or ('resume' in claim and not _valid_resume(claim['resume'], run))
+                or claim != _request_claim(job.name, signature, capsule, run, claim.get('resume'))):
             raise AnalysisError('integrity_error', 'Invalid analysis request binding')
         return claim
 
@@ -879,11 +1056,12 @@ class Workspace(_RunStorage):
         _local_paths(self.base.parent, self.base, marker.parent, marker)
         return marker
 
-    def _staged(self, path, binding, capsule, run, revision, *, expected=()):
+    def _staged(self, path, binding, capsule, run, revision, request, *, expected=()):
         obj = self._pending_outcome(path, binding)
         if obj not in expected:
             graph, _, operators = self._verified(capsule)
             record = self._verify_record(capsule, run, graph, operators, obj)
+            self._verify_reuse(record, graph, operators, request)
             if record['revision'] != revision:
                 raise AnalysisError('integrity_error', 'Pending run revision mismatch')
         return obj
@@ -911,9 +1089,11 @@ class Workspace(_RunStorage):
             if acquired and not (directory / (run + '.json')).exists():
                 (directory / lock).unlink(missing_ok=True)
 
-    def _marker(self, capsule, run, revision, claim):
+    def _marker(self, capsule, run, revision, claim, resume=None):
         binding = {'owner': self.base.name, 'capsule_id': capsule, 'run_id': run,
                    'revision': revision, 'request': claim}
+        if resume is not None:
+            binding['resume'] = resume
         return {**binding, 'sha256': _digest(binding)}
 
     def _recover_sync(self, marker, claim):
@@ -922,27 +1102,27 @@ class Workspace(_RunStorage):
         capsule, run, revision = (binding.get(k) for k in ('capsule_id', 'run_id', 'revision'))
         result, expected, cache = self._sync_paths(capsule, run, claim)
         if (marker != expected or not isinstance(revision, str) or not _REVISION.fullmatch(revision)
-                or binding != self._marker(capsule, run, revision, claim)
+                or ('resume' in binding and not _valid_resume(binding['resume'], run))
+                or (claim and claim.get('resume') != binding.get('resume'))
+                or binding != self._marker(capsule, run, revision, claim, binding.get('resume'))
                 or (claim and (claim['capsule_id'] != capsule or claim['run_id'] != run))):
             raise AnalysisError('integrity_error', 'Invalid running analysis binding')
         pending = self._staging(run)
         if pending.exists():
-            obj = self._staged(pending, binding['sha256'], capsule, run, revision)
+            obj = self._staged(pending, binding['sha256'], capsule, run, revision, binding)
             _retire_cache(cache, binding['sha256'])
             _publish(result, obj)
             pending.unlink()
         elif not result.exists():
             _retire_cache(cache, binding['sha256'])
-            self._interrupted(result, capsule, run, revision)
+            if self._progress(run).exists():
+                graph, _, operators = self._verified(capsule)
+                obj = self._lost(capsule, run, graph, operators, binding['sha256'], binding)
+            else:
+                obj = self._interruption(capsule, run, revision, [], binding.get('resume'))
+            _publish(result, obj)
+        self._retire_progress(run)
         marker.unlink()
-
-    @staticmethod
-    def _interrupted(result, capsule, run, revision):
-        error = {'code': 'worker_interrupted',
-                 'message': 'Worker exited without a published result; execution progress unknown'}
-        record = {'capsule_id': capsule, 'revision': revision, 'run_id': run,
-                  'status': 'failed', 'steps': [], 'error': error}
-        _publish(result, {'record': record, 'sha256': _digest(record)})
 
     def _recover_one(self):
         """Probe only outstanding synchronous runs, never the entire run history."""
@@ -972,20 +1152,23 @@ class Workspace(_RunStorage):
                 continue
         return False
 
-    def _start_sync(self, capsule, run, verified, claim=None):
+    def _start_sync(self, capsule, run, verified, claim=None, resume=None):
         result, marker, cache = self._sync_paths(capsule, run, claim)
         self._check_destination(result)
         if marker.exists() or cache.exists():
             raise AnalysisError('integrity_error', 'Run identity already exists')
-        binding = self._marker(capsule, run, _digest(verified[0]), claim)
+        binding = self._marker(capsule, run, _digest(verified[0]), claim, resume)
         if claim:
             _publish(self._request_directory(claim['key']) / 'claim.json', claim)
         _publish(marker, binding)
         environment = _run_cache(cache, binding['sha256'], fresh=True)
-        obj = self._execute(capsule, run, *verified, environment, data=self.data)
+        obj = self._execute(capsule, run, *verified, environment, data=self.data,
+                            binding=binding['sha256'], resume=resume)
         pending = self._stage(cache, binding['sha256'], obj)
         _local_paths(self.base.parent, self.base, self.capsules, result.parent.parent, result.parent, result)
         _publish(result, obj)
+        if pending is None:
+            self._retire_progress(run)
         if pending is not None:
             pending.unlink()
         marker.unlink()
@@ -1017,7 +1200,7 @@ class Workspace(_RunStorage):
                 claim = None
             yield key, signature, claim
 
-    def _run_once(self, request_id, arguments, prepare):
+    def _run_once(self, request_id, arguments, prepare, resume_from=None):
         with self._locked_request(request_id, arguments) as (key, signature, claim):
             if claim:
                 capsule, run = claim['capsule_id'], claim['run_id']
@@ -1028,31 +1211,32 @@ class Workspace(_RunStorage):
                     raise AnalysisError('integrity_error', 'Missing running analysis binding')
                 elif not result.exists():
                     graph, _, _ = self._verified(capsule)
-                    self._interrupted(result, capsule, run, _digest(graph))
-                return self.result(capsule, run)
+                    if self._progress(run).exists():
+                        raise AnalysisError('integrity_error', 'Missing running analysis binding')
+                    _publish(result, self._interruption(capsule, run, _digest(graph), [], claim.get('resume')))
+                return self._record(capsule, run, request=claim)[1]
 
             capsule = prepare()
             verified = self._verified(capsule)
             run = 'run_' + uuid.uuid4().hex
-            claim = _request_claim(key, signature, capsule, run)
-            return self._outcome(self._start_sync(capsule, run, verified, claim))
+            resume = self._resume(capsule, resume_from, verified)
+            claim = _request_claim(key, signature, capsule, run, resume)
+            return self._outcome(self._start_sync(capsule, run, verified, claim, resume))
 
-    def run(self, capsule, request_id=None):
+    def run(self, capsule, request_id=None, resume_from=None):
         if request_id is not None:
-            return self._run_once(request_id, ['run', capsule], lambda: capsule)
+            arguments = ['run', capsule]
+            if resume_from is not None:
+                arguments.append(_id(_RUN, resume_from))
+            return self._run_once(request_id, arguments, lambda: capsule, resume_from)
         verified = self._verified(capsule)
+        resume = self._resume(capsule, resume_from, verified)
         run = 'run_' + uuid.uuid4().hex
         with self._anonymous_lease(run, create=True) as acquired:
             if not acquired:
                 raise AnalysisError('request_in_progress', 'Run is active')
-            record = self._start_sync(capsule, run, verified)
+            record = self._start_sync(capsule, run, verified, resume=resume)
         return self._outcome(record)
-
-    @staticmethod
-    def _execute(capsule, run, graph, raw, operators, cache, **options):
-        record = interpreter.execute(graph, raw, operators, cache, **options)
-        record.update(capsule_id=capsule, revision=_digest(graph), run_id=run)
-        return {'record': record, 'sha256': _digest(record)}
 
     @staticmethod
     def _outcome(record):
@@ -1065,29 +1249,79 @@ class Workspace(_RunStorage):
     def result(self, capsule, run):
         return self._record(capsule, run)[1]
 
-    def _published(self, path):
-        obj = _read(path)
-        pending = self._staging(path.stem)
-        if not pending.exists():
-            return obj
-        try:
-            saved = _read(pending)
-        except AnalysisError as exc:
-            # Publication can retire the matching temporary copy during a read.
-            if exc.code == 'not_found':
-                return obj
-            raise
-        if _encode(saved.get('outcome')) != _encode(obj):
-            raise AnalysisError('integrity_error', 'Published and pending run records disagree')
-        return obj
-
-    def _record(self, capsule, run):
+    def _record(self, capsule, run, *, request=None):
         graph, _, operators = self._verified(capsule)
         path = self.capsules / capsule / 'runs' / (_id(_RUN, run) + '.json')
         _local_paths(path.parent)
         obj = self._published(path)
         record = self._verify_record(capsule, run, graph, operators, obj)
-        return graph, self._outcome(record)
+        self._verify_reuse(record, graph, operators, request)
+        try:
+            return graph, self._outcome(record)
+        except AnalysisError as exc:
+            if request is None and 'checkpoint_sha256' in record:
+                scope = record['checkpoint_scope']
+                local = scope == self._checkpoint_scope
+                if local or self._remote_checkpoint(capsule, run, scope):
+                    exc.details['checkpoint'] = {'completed': record['checkpoint_count'], 'total': len(graph['nodes']),
+                                                 'remote': not local}
+            raise
+
+    def _indexed_request(self, record):
+        from .analysis_delegation import Outbox
+        from .analysis_queue import _queue_entry
+
+        run = record['run_id']
+        queue = self.base / 'queue' / (run + '.json')
+        outgoing = self.base / 'outgoing' / (run + '.json')
+        _local_paths(queue.parent, queue, outgoing.parent, outgoing)
+        try:
+            if queue.exists():
+                entry = _queue_entry(self, run)
+                if (outgoing.exists() or entry['capsule_id'] != record['capsule_id']
+                        or entry['revision'] != record['revision']):
+                    raise AnalysisError('integrity_error', 'Conflicting analysis job')
+                return entry
+            if outgoing.exists():
+                return Outbox(self)._outgoing(run)
+        except AnalysisError as exc:
+            raise AnalysisError('integrity_error', 'Cannot verify the original run request') from exc
+        return None
+
+    def _verify_reuse(self, record, graph, operators, request=None, *, admission=False):
+        if request is None and (admission or record['status'] == 'succeeded' or 'resume_from' in record):
+            request = self._indexed_request(record)
+        scope = None
+        if request is not None and 'target' in request:
+            from .analysis_delegation import Outbox
+
+            target = request['target']
+            if (request['capsule_id'] != record['capsule_id'] or request['run_id'] != record['run_id']
+                    or target.keys() != {'root_id', 'account', 'binding'}
+                    or not all(isinstance(v, str) and v.strip() for v in target.values())):
+                raise AnalysisError('integrity_error', 'Wrong outgoing capsule or target')
+            if record.get('reused_steps'):
+                try:
+                    parent = Outbox(self).request(record['resume_from'], target)
+                except AnalysisError as exc:
+                    raise AnalysisError('integrity_error', 'Cannot verify the outgoing source') from exc
+                if parent['capsule_id'] != record['capsule_id']:
+                    raise AnalysisError('integrity_error', 'Wrong outgoing source capsule')
+            scope = _digest(target['binding'])
+        super()._verify_reuse(record, graph, operators, request, scope=scope)
+
+    def _remote_checkpoint(self, capsule, run, scope):
+        from .analysis_delegation import Outbox
+
+        try:
+            request = Outbox(self)._outgoing(run)
+        except (AnalysisError, OSError):
+            # A missing or damaged outgoing request must not mask the original failure.
+            return False
+        target = request['target']
+        return (request['capsule_id'] == capsule and target.keys() == {'root_id', 'account', 'binding'}
+                and all(isinstance(v, str) and v.strip() for v in target.values())
+                and _digest(target['binding']) == scope)
 
     @staticmethod
     def _verify_record(capsule, run, graph, operators, obj):
@@ -1244,6 +1478,7 @@ class Workspace(_RunStorage):
                         runs.append(run)
                         continue
                     record = self._verify_record(capsule, run, graph, operators, self._published(file))
+                    self._verify_reuse(record, graph, operators)
                     result['matches'].append({key: record[key] for key in
                                               ('revision', 'capsule_id', 'run_id', 'status')})
                 except (AnalysisError, OSError):

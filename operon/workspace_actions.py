@@ -383,12 +383,9 @@ def _dispatch(queue, action, args):
         if 'unavailable_count' in jobs:
             history['unavailable_count'] = history.get('unavailable_count', 0) + jobs['unavailable_count']
         return history
-    if action == 'submit':
-        return queue.submit(**args)
-    if action == 'status':
-        return queue.status(**args)
-    if action == 'cancel':
-        return queue.cancel(**args)
+    if action in ('submit', 'status', 'cancel'):
+        job = getattr(queue, action)(**args)
+        return {name: job[name] for name in ('capsule_id', 'run_id', 'state')}
     if action == 'export':
         # The default verifies common grouping provenance and the static SVG.
         # Never pass a caller-selected format or expose Workspace.result.

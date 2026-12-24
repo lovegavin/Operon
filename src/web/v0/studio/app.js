@@ -5134,6 +5134,7 @@ const analysisPage = (() => {
   let example, graph, revision, capsules, notice, busy, preview;
   let baseRevision, conflict;
   let reviewed, retryRemote, receipt, pendingRun;
+  let checkpoint, stepReuse, watch, polling;
   const regionOperator = "table.m49_region";
   const regionNode = source => Array.isArray(source?.nodes) && source.nodes.find(n => n.operator?.name === regionOperator);
   const graphNames = new Map();
@@ -5320,6 +5321,126 @@ const analysisPage = (() => {
 
   const resultLabels = {...jobLabels, unverified: ["无法核验", "Unverified"]};
 
+  function validProgress(p) {
+    return p && [p.completed, p.total, p.reused].every(Number.isSafeInteger) &&
+      0 <= p.reused && p.reused <= p.completed && p.completed <= p.total && p.total > 0 &&
+      (p.completed === p.total ? p.current === null && p.operator === null :
+        p.current === p.completed + 1 && typeof p.operator === "string" && p.operator.length > 0);
+  }
+
+  function watching(item) {
+    if (watch !== item || item.epoch !== state.sessionEpoch || !state.token ||
+        item.capsule !== value("capsule") || item.selection !== value("run-id")) return false;
+    if (item.row) return item.row === selectedLocation() && item.identity === locationIdentity(item.row) &&
+      canCollect(item.row) && receipt?.run_id === item.run;
+    return item.run === value("jobs") && jobs.some(job => job.run_id === item.run &&
+      job.capsule_id === item.capsule && ["queued", "started", "cancel_requested"].includes(job.state));
+  }
+
+  function stopWatch() {
+    clearTimeout(watch?.timer);
+    watch = null;
+    field("watch").hidden = true;
+    field("progress-text").textContent = "";
+    field("progress").removeAttribute("value");
+    field("progress").removeAttribute("max");
+  }
+
+  function follow(job, row = null) {
+    if (!job || (row ? job.collected : !["queued", "started", "cancel_requested"].includes(job.state))) {
+      stopWatch();
+      return;
+    }
+    // Supersede any stale status read when a manual refresh or cancellation wins.
+    const same = watch?.run === job.run_id && watch.row === row;
+    if (same) clearTimeout(watch.timer);
+    else stopWatch();
+    watch = {epoch:state.sessionEpoch, run:job.run_id, capsule:job.capsule_id, row,
+      identity:row && locationIdentity(row), selection:value("run-id"), state:job.state, misses:0,
+      progress:validProgress(job.progress) ? job.progress : same && watch.progress};
+    renderWatch();
+  }
+
+  function renderWatch() {
+    if (!watch) return;
+    if (!watching(watch)) return stopWatch();
+    const p = watch.progress, bar = field("progress");
+    const lines = [L(...jobLabels[watch.state]) + " · " + watch.run];
+    if (p) {
+      bar.max = p.total;
+      bar.value = p.completed;
+      lines.push(L("已完成 ", "Completed ") + p.completed + "/" + p.total + L(" · 复用 ", " · Reused ") + p.reused);
+      lines.push(p.current === null ? L("等待最终回执", "Waiting for final receipt") :
+        L("第 " + p.current + " 个算子", "Operator " + p.current) + " · " + p.operator);
+    }
+    if (watch.misses) lines.push(L("连接中断，保留上次进度。将自动重查，也可手动刷新。",
+      "Connection lost. Showing last known progress. Retrying automatically. You can also refresh manually."));
+    field("watch").hidden = false;
+    const text = lines.join("\n");
+    if (field("progress-text").textContent !== text) field("progress-text").textContent = text;
+    if (!watch.timer && !polling) {
+      const item = watch;
+      item.timer = setTimeout(() => poll(item), Math.min(30000, 1500 * 2 ** item.misses));
+    }
+  }
+
+  function interrupted(error) {
+    return error instanceof TypeError || error.status === 408 || error.status >= 500 ||
+      ["remote_timeout", "remote_unreachable", "request_in_progress"].includes(error.code);
+  }
+
+  async function poll(item) {
+    if (watch !== item) return;
+    item.timer = null;
+    if (!watching(item)) return stopWatch();
+    if (busy || polling) return renderWatch();
+    polling = item;
+    if (item.row) field("collect").disabled = true;
+    try {
+      if (item.row) return await remoteRun("collect", item.epoch, item);
+      const job = await request("status", {run:item.run});
+      if (!watching(item) || busy) return;
+      if (!validJob(job) || job.run_id !== item.run || job.capsule_id !== item.capsule ||
+          (job.progress !== undefined && !validProgress(job.progress))) throw new Error("Invalid background run");
+      acceptJob(job);
+    } catch (error) {
+      if (!watching(item) || busy) return;
+      if (error.status === 401 || ["not_logged_in", "invalid_token", "unauthorized"].includes(error.code)) return signOutLocal();
+      if (interrupted(error)) item.misses++;
+      else {
+        stopWatch();
+        jobNotice = ["无法核验后台运行，请刷新重试。", "Cannot verify background runs. Refresh to retry."];
+      }
+    } finally {
+      if (polling === item) {
+        polling = null;
+        update();
+      }
+    }
+  }
+
+  function resumeDetails(run, count) {
+    return L("来源运行号 ", "Source run ") + run + L(" · 复用步骤 ", " · Reused steps ") + count;
+  }
+
+  function renderCheckpoint() {
+    const row = selectedLocation(), identity = row && locationIdentity(row);
+    if (checkpoint && (checkpoint.capsule !== value("capsule") || checkpoint.run !== value("run-id") ||
+        (checkpoint.identity && checkpoint.identity !== identity))) checkpoint = null;
+    if (checkpoint?.remote && identity) checkpoint.identity = identity;
+    const button = field("resume");
+    field("checkpoint").hidden = !checkpoint;
+    button.disabled = !checkpoint || Boolean(pending) || cannotRun(value("capsule")) ||
+      (checkpoint.remote && row?.channel !== "https");
+    button.textContent = checkpoint?.remote ? L("核对远端断点并继续", "Review remote checkpoint") :
+      L("从断点继续（在本根排队）", "Resume from checkpoint on this root");
+    field("resume-note").textContent = !checkpoint ? "" :
+      resumeDetails(checkpoint.run, checkpoint.completed) + "/" + checkpoint.total +
+      (checkpoint.remote ? L("。请在下方选择原计算位置和账户。常规核对会从头运行。",
+        ". Choose the original location and account below. Regular review starts from the beginning.") :
+        L("。常规运行或排队将从头计算。", ". Regular runs and queue submissions start from the beginning."));
+  }
+
   function syncResultStatus(capsule, run, status) {
     for (const option of field("matches").options) {
       if (option.value === run && option.dataset.capsule === capsule) option.dataset.status = status;
@@ -5340,7 +5461,8 @@ const analysisPage = (() => {
     }
     select.disabled = !jobs.length;
     field("job-open").disabled = !selected;
-    field("job-cancel").disabled = !["queued", "started"].includes(selected?.state);
+    field("job-cancel").disabled = !["queued", "started"].includes(selected?.state) ||
+      Boolean(watch?.cancelPending && watch.run === selected?.run_id);
     const lines = [];
     if (jobNotice) lines.push(L(...jobNotice));
     if (selected) lines.push(L(...resultLabels[selected.state]) + " · " + selected.run_id, selected.capsule_id);
@@ -5366,6 +5488,7 @@ const analysisPage = (() => {
     jobNotice = null;
     const next = jobs.filter(row => row.run_id !== item.run_id);
     setJobs([item, ...next], item.run_id, unreadableJobs);
+    follow(item);
   }
 
   async function queueAction(action, epoch) {
@@ -5377,11 +5500,12 @@ const analysisPage = (() => {
       notice = null;
       selectCapsule(selected.capsule_id);
       field("run-id").value = run;
+      follow(selected);
       jobNotice = ["已填入编号。运行结束后可查询结果。", "IDs filled in. Look up the result when the run finishes."];
       return;
     }
     if (action === "job-cancel") {
-      if (!selected || !["queued", "started"].includes(selected.state)) return;
+      if (!selected || field("job-cancel").disabled || !["queued", "started"].includes(selected.state)) return;
       const reply = await request("cancel", {run});
       if (epoch !== state.sessionEpoch) return;
       if (!validJob(reply) || reply.run_id !== run || reply.capsule_id !== selected.capsule_id) throw new Error("Invalid job");
@@ -5395,6 +5519,7 @@ const analysisPage = (() => {
         new Set(data.jobs.map(item => item.run_id)).size !== data.jobs.length) throw new Error("Invalid jobs");
     if (!data.jobs.length && !unavailable) jobNotice = ["暂无后台运行。", "No background runs yet."];
     setJobs([...data.jobs].reverse(), run, unavailable);
+    if (watch && !watch.row) follow(jobs.find(job => job.run_id === run));
   }
 
   function refreshTargets() {
@@ -5443,10 +5568,16 @@ const analysisPage = (() => {
 
   function currentReview(row) {
     return row && preview?.target && row === reviewed?.row && row[locationCheck] === reviewed.check &&
-      preview?.capsule_id === value("capsule") && reviewed.identity === locationIdentity(row);
+      preview?.capsule_id === value("capsule") && reviewed.identity === locationIdentity(row) &&
+      (!preview.resume_from || preview.resume_from === value("run-id") ||
+        preview.pending_runs?.some(run => run.startsWith(value("run-id"))));
   }
 
-  function validReview(data, row, capsule) {
+  function validReview(data, row, capsule, source = null) {
+    if (source) {
+      if (data?.resume_from !== source.run || data.reused_steps !== source.completed ||
+          data.steps !== source.total - source.completed || data.pending_runs?.includes(source.run)) return false;
+    } else if (data?.resume_from !== undefined || data?.reused_steps !== undefined) return false;
     return data?.capsule_id === capsule && data.sent === false && data.target?.name === row.name &&
       data.target.root_id === row.root_id && data.target.account === row.account && data.signed_in === true &&
       validAccess(row, data) && Array.isArray(data.inputs) && Array.isArray(data.operators) && validPreview(data);
@@ -5454,7 +5585,7 @@ const analysisPage = (() => {
 
   function fitsQuota(data) {
     if (data.analysis_submission !== true || !freeCompute(data) || data.unsupported_operators?.length ||
-        !Number.isSafeInteger(data.steps) || data.steps < 1 ||
+        !Number.isSafeInteger(data.steps) || data.steps < (data.resume_from ? 0 : 1) ||
         typeof data.confirmation !== "string" || !/^[0-9a-f]{64}$/.test(data.confirmation)) return false;
     const {limits, usage} = data.quota;
     const stored = usage.stored_plan_bytes;
@@ -5465,7 +5596,8 @@ const analysisPage = (() => {
   }
 
   function canDelegate(row) {
-    return currentReview(row) && row.channel === "https" && !cannotRun(value("capsule")) && fitsQuota(preview);
+    return currentReview(row) && row.channel === "https" && !cannotRun(value("capsule")) && fitsQuota(preview) &&
+      (!preview.resume_from || !preview.pending_runs?.length || preview.pending_runs.includes(value("run-id")));
   }
 
   function checkRunTargets() {
@@ -5538,8 +5670,10 @@ const analysisPage = (() => {
     send.hidden = send.disabled = !canDelegate(row) || Boolean(pending);
     send.textContent = waiting?.includes(value("run-id")) ? L("按原运行号重试", "Retry this pending run") :
       retryRemote ? L("用原请求号重试", "Retry with the same ID") :
+      preview?.resume_from ? L("确认从远端断点继续", "Confirm remote resume") :
       waiting?.length ? L("确认并另发一次", "Confirm a new run") : L("确认并发送到远端", "Confirm and send to remote");
-    collect.hidden = collect.disabled = !canCollect(row);
+    collect.hidden = !canCollect(row);
+    collect.disabled = collect.hidden || Boolean(polling && watch?.row);
     cancel.hidden = cancel.disabled = collect.hidden || Boolean(receipt && !["queued", "started"].includes(receipt.state));
     const lines = [];
     if (receipt) {
@@ -5559,13 +5693,13 @@ const analysisPage = (() => {
     field("remote-status").hidden = !lines.length;
   }
 
-  async function remoteRun(action, epoch) {
+  async function remoteRun(action, epoch, pollItem = null) {
     const row = selectedLocation(), capsule = value("capsule"), run = value("run-id");
     const send = action === "delegate", cancel = action === "cancel-remote";
     if (!state.token || (send ? !canDelegate(row) || pending : !canCollect(row)) ||
         (cancel && receipt && !["queued", "started"].includes(receipt.state))) return;
     const identity = locationIdentity(row), check = row[locationCheck];
-    const current = () => epoch === state.sessionEpoch && row === selectedLocation() &&
+    const current = () => (!pollItem || (!busy && watching(pollItem))) && epoch === state.sessionEpoch && row === selectedLocation() &&
       identity === locationIdentity(row) && check === row[locationCheck] &&
       capsule === value("capsule") && run === value("run-id");
     const target = {target:row.name, expected_root_id:row.root_id, expected_account:row.account};
@@ -5573,14 +5707,18 @@ const analysisPage = (() => {
     let args = {...target, run};
     if (send) {
       const resume = preview.pending_runs?.includes(run);
-      const detail = resume ? "\n" + L("按原运行号重试 ", "Retry pending run ") + run : "";
+      let detail = resume ? "\n" + L("按原运行号重试 ", "Retry pending run ") + run : "";
+      if (preview.resume_from) detail += "\n" + resumeDetails(preview.resume_from, preview.reused_steps) +
+        L(" · 剩余步骤 ", " · Remaining steps ") + preview.steps;
       const question = L("确认免费发送以下冻结胶囊并运行？包含全部原始输入、图和算子源码。",
         "Send this frozen capsule and run it for free? Includes all raw inputs, the graph and operator source.");
       if (!window.confirm(`${question}\n${who}\n${capsule}\n${preview.plan_bytes} B` + detail) || !current() || !canDelegate(row)) return;
       args = {...target, capsule, confirmation:preview.confirmation};
+      if (preview.resume_from) args.resume_from = preview.resume_from;
       if (resume) args.run = run;
       else {
-        retryRemote = {identity, capsule, id:retryRemote?.id || newRequestId()};
+        const source = preview.resume_from;
+        retryRemote = {identity, capsule, source, id:retryRemote && retryRemote.source === source ? retryRemote.id : newRequestId()};
         args.request_id = retryRemote.id;
       }
     } else if (cancel && (!window.confirm(L("请求取消这次远端运行？", "Request cancellation of this remote run?") +
@@ -5591,6 +5729,7 @@ const analysisPage = (() => {
       const terminal = ["succeeded", "failed", "cancelled"].includes(reply?.state);
       if (!validJob(reply) || reply.target?.name !== row.name || reply.target.root_id !== row.root_id ||
           reply.target.account !== row.account || reply.capsule_id !== capsule || (args.run && reply.run_id !== args.run) ||
+          (reply.progress !== undefined && !validProgress(reply.progress)) ||
           (action === "collect" && reply.collected !== terminal)) throw new Error("Invalid run receipt");
       if (send) {
         retryRemote = null;
@@ -5598,8 +5737,10 @@ const analysisPage = (() => {
         field("run-id").value = reply.run_id;
       }
       preview = null;
-      setLocationCheck(row, {message:["已收到远端运行回执。可重新核对剩余额度。", "Run receipt received. Check access for remaining quota."]});
+      if (!pollItem && (send || !receipt)) setLocationCheck(row, {
+        message:["已收到远端运行回执。可重新核对剩余额度。", "Run receipt received. Check access for remaining quota."]});
       receipt = {...reply, row, check:row[locationCheck], collected:action === "collect" && terminal};
+      follow(receipt, row);
       if (receipt.collected) {
         const saved = capsules.find(item => item.capsule_id === capsule);
         if (saved && !saved.runs.includes(run)) saved.runs.push(run);
@@ -5612,6 +5753,11 @@ const analysisPage = (() => {
       if (send && (error instanceof TypeError || error.code === "request_in_progress" ||
           ["remote_timeout", "remote_unreachable", "analysis_io_error", "storage_error"].includes(error.code) ||
           error.status === 408 || error.status >= 500)) return;
+      if (!send && watch?.row === row && watch.run === run && interrupted(error)) {
+        watch.misses++;
+        if (cancel) notice = ["未确认取消，正在查询原运行号。", "Cancellation unconfirmed. Checking the same run ID."];
+        return;
+      }
       if (!send && error.code === "not_found" && preview?.pending_runs?.includes(run)) {
         notice = canDelegate(row)
           ? ["远端没有这条运行记录。确认后可按原运行号重试。", "No record on the remote root. Confirm to retry this pending run."]
@@ -5642,7 +5788,9 @@ const analysisPage = (() => {
       ...(preview.unsupported_operators?.length ? [executionUnavailable()] : []),
       preview.capsule_id,
       ...(preview.target && reviewed?.row.channel === "https" ? [reviewed.row.service_address] : []),
-      ...(preview.steps ? [L("算子步数 ", "Operator steps ") + preview.steps] : []),
+      ...(preview.resume_from ? [resumeDetails(preview.resume_from, preview.reused_steps),
+        L("剩余步骤 ", "Remaining steps ") + preview.steps] :
+        preview.steps ? [L("算子步数 ", "Operator steps ") + preview.steps] : []),
       preview.target ? `${preview.target.name} · ${preview.target.root_id}\n${accessSummary(preview.target.account, preview)}`
         : L("仅在本根核验，未联系远端，费用未知。", "Verified here only. No peer contacted; cost unknown."),
       L(`冻结计划：${preview.plan_bytes} 字节（不含传输开销）`,
@@ -5794,6 +5942,8 @@ const analysisPage = (() => {
     renderOperator();
     renderFiles();
     renderPreview();
+    renderWatch();
+    renderCheckpoint();
     showHistoryWarning(field("saved-warning"), unavailableSaves);
     showHistoryWarning(field("matches-warning"), unavailableMatches);
     for (const option of field("saved").querySelectorAll("option[disabled]")) {
@@ -5866,11 +6016,16 @@ const analysisPage = (() => {
     button.textContent = readingSteps ? L("正在读取…", "Loading…") :
       stepRows ? L("收起步骤", "Hide steps") : L("查看运行步骤", "View steps");
     field("step-status").textContent = stepError ? L(...stepError) : "";
+    field("step-resume").hidden = !stepReuse;
+    field("step-resume").textContent = stepReuse ? resumeDetails(stepReuse.run, stepReuse.count) : "";
+    if (stepReuse) for (let index = 0; index < stepReuse.count; index++) {
+      field("step").options[index].text = (index + 1) + " · " + stepRows[index].id + L(" · 复用", " · Reused");
+    }
   }
 
   function resetSteps(target = null) {
     stepTarget = target;
-    stepRows = stepError = null;
+    stepRows = stepError = stepReuse = null;
     readingSteps = false;
     for (const key of ["revision", "capsule", "run"]) {
       field("result-" + key).textContent = target?.[key] || "";
@@ -5959,6 +6114,10 @@ const analysisPage = (() => {
         !record.result || typeof record.result !== "object" || Array.isArray(record.result) ||
         Object.keys(record.result).length !== Object.keys(selected.outputs).length ||
         !Array.isArray(record.steps) || !record.steps.length) return false;
+    if ((record.resume_from !== undefined || record.reused_steps !== undefined) &&
+        (typeof record.resume_from !== "string" || !/^run_[0-9a-f]{32}$/.test(record.resume_from) ||
+          record.resume_from === selected.run || !Number.isSafeInteger(record.reused_steps) ||
+          record.reused_steps < 1 || record.reused_steps > record.steps.length)) return false;
     for (const [key, output] of Object.entries(selected.outputs)) {
       if (!Object.hasOwn(record.result, key) || JSON.stringify(record.result[key]) !== JSON.stringify(output)) return false;
     }
@@ -5995,6 +6154,7 @@ const analysisPage = (() => {
         return;
       }
       stepRows = record.steps;
+      if (record.resume_from) stepReuse = {run:record.resume_from, count:record.reused_steps};
       field("step").replaceChildren(...stepRows.map((step, index) =>
         new Option(`${index + 1} · ${step.id}`, step.id)));
       renderStep();
@@ -6029,7 +6189,8 @@ const analysisPage = (() => {
 
   function reset() {
     example = graph = notice = preview = conflict = pending = null;
-    reviewed = retryRemote = receipt = pendingRun = null;
+    reviewed = retryRemote = receipt = pendingRun = checkpoint = polling = null;
+    stopWatch();
     jobNotice = null;
     field("queue-panel").open = false;
     field("transfer").open = false;
@@ -6065,7 +6226,8 @@ const analysisPage = (() => {
   }
 
   function selectCapsule(id) {
-    preview = null;
+    stopWatch();
+    checkpoint = preview = null;
     setFiles(null);
     clearResult();
     field("capsule").value = id;
@@ -6341,6 +6503,13 @@ const analysisPage = (() => {
 
   async function perform(action) {
     if (busy || !state.token || (action === "group" && (regionNode(graph) || fromStorage()))) return;
+    if (action === "collect" && polling && watch?.row) return;
+    const source = action === "resume" && checkpoint;
+    if (action === "resume") {
+      renderCheckpoint();
+      if (!source || field("resume").disabled) return;
+      action = source.remote ? "review" : "submit";
+    }
     if (action === "build" && field("build").disabled) return;
     if (action === "save-plan" && (!canSaveCapsulePlan() || savedPlanId)) return;
     if (["run", "submit", "review"].includes(action) && cannotRun(value("capsule"))) return;
@@ -6483,6 +6652,7 @@ const analysisPage = (() => {
           submission = pending;
         } else {
           const args = action === "group" ? {csv: csvText(), group: value("group"), value: value("value")} : {capsule};
+          if (source) args.resume_from = source.run;
           args.request_id = newRequestId();
           submission = {action, args, template: action === "group" ? example.graph : null};
         }
@@ -6517,6 +6687,7 @@ const analysisPage = (() => {
         if (action === "review") {
           if (!identity) throw new Error("Select a remote account");
           [args.target, args.expected_root_id, args.expected_account] = JSON.parse(identity);
+          if (source) args.resume_from = source.run;
         }
         const data = await request(action, args);
         if (epoch !== state.sessionEpoch || capsule !== value("capsule")) return;
@@ -6524,7 +6695,8 @@ const analysisPage = (() => {
           notice = ["位置已变更，请重新选择。", "Location changed. Select again."];
           return;
         }
-        const matches = reviewing ? validReview(data, reviewing, capsule) :
+        if (source && (checkpoint !== source || source.run !== value("run-id"))) return;
+        const matches = reviewing ? validReview(data, reviewing, capsule, source) :
           data?.target === null && data.capsule_id === capsule && data.sent === false && data.cost === null &&
           Array.isArray(data.inputs) && Array.isArray(data.operators) && validPreview(data);
         if (!matches) {
@@ -6533,7 +6705,8 @@ const analysisPage = (() => {
         if (reviewing) {
           setLocationCheck(reviewing, accessSnapshot(data));
           reviewed = {row:reviewing, identity, check:reviewing[locationCheck]};
-          if (!freeCompute(data) || (!data.analysis_submission && data.pending_runs?.length)) retryRemote = null;
+          if (!freeCompute(data) || (!data.analysis_submission && data.pending_runs?.length) ||
+              retryRemote?.source !== data.resume_from) retryRemote = null;
           if (data.pending_runs?.length && !data.pending_runs.includes(value("run-id"))) {
             clearResult();
             field("run-id").value = data.pending_runs.length === 1 ? data.pending_runs[0] : "";
@@ -6542,6 +6715,7 @@ const analysisPage = (() => {
         preview = data;
         notice = null;
       } else if (action === "result") {
+        checkpoint = null;
         clearResult();
         await showResult(capsule, run, epoch);
       }
@@ -6579,6 +6753,17 @@ const analysisPage = (() => {
       if (error.status === 401 || ["not_logged_in", "unauthorized", "invalid_token"].includes(error.code)) return signOutLocal();
       if (error.status === 403 || ["forbidden", "permission_denied"].includes(error.code)) pending = null;
       if (jobAction) {
+        if (action === "job-cancel" && watch?.progress && !watch.row && watching(watch) && interrupted(error)) {
+          // Ignore any status read started before the cancellation request.
+          clearTimeout(watch.timer);
+          watch = {...watch, timer:null, cancelPending:true, misses:watch.misses + 1};
+          jobNotice = ["尚未确认取消。正在查询原运行号。", "Cancellation unconfirmed. Checking the same run ID."];
+          return;
+        }
+        if (action === "job-refresh" && watch && !watch.row && interrupted(error)) {
+          watch.misses++;
+          return;
+        }
         jobNotice = action === "job-cancel"
           ? ["尚未确认取消。请刷新运行状态。", "Cancellation unconfirmed. Refresh runs."]
           : ["无法核验后台运行，请刷新重试。", "Cannot verify background runs. Refresh to retry."];
@@ -6662,10 +6847,27 @@ const analysisPage = (() => {
       }
       if (action === "group" && error.detail?.status === "failed" && error.detail.revision &&
           error.detail.capsule_id && error.detail.run_id) selectGroupRun(error.detail, submission.template);
+      const point = error.detail?.checkpoint;
+      if (["run", "group", "result"].includes(action) && error.detail?.status === "failed" &&
+          error.detail.run_id === value("run-id") && error.detail.capsule_id === value("capsule") &&
+          /^run_[0-9a-f]{32}$/.test(error.detail.run_id) && /^cap_[0-9a-f]{64}$/.test(error.detail.capsule_id) &&
+          Number.isSafeInteger(point?.completed) && Number.isSafeInteger(point.total) &&
+          point.completed > 0 && point.completed <= point.total && typeof point.remote === "boolean") {
+        checkpoint = {...point, capsule:error.detail.capsule_id, run:error.detail.run_id};
+        if (point.remote) field("transfer").open = true;
+        const reason = error.message || error.code;
+        const interruptedRun = error.code === "worker_interrupted";
+        notice = [(interruptedRun ? "运行中断。" : "运行未完成。") + "可从头运行或从已核验的断点继续。\n" + reason,
+          (interruptedRun ? "Run interrupted. " : "Run incomplete. ") + "Start over or resume from the verified checkpoint.\n" + reason];
+        return;
+      }
       if (error.code === "worker_interrupted" && error.detail?.status === "failed" &&
           error.detail.run_id === value("run-id") && error.detail.capsule_id === value("capsule")) {
         clearResult();
-        notice = ["运行中断，无法确认已完成哪些步骤。未自动重跑，也没有可下载的结果。如需重新计算，请发起新的运行。",
+        notice = ["run", "group"].includes(action) ?
+          ["运行中断，未自动重跑。请用原运行号查询结果，核对是否可以从断点继续。也可从头重新运行。",
+            "Run interrupted. No automatic retry occurred. Use Look up result with the original run ID to check for a checkpoint, or start over."] :
+          ["运行中断，无法确认已完成哪些步骤。未自动重跑，也没有可下载的结果。如需重新计算，请发起新的运行。",
           "Run interrupted. We couldn't confirm which steps finished. No automatic retry occurred. No results are available. Start a new run to compute again."];
         return;
       }
@@ -6751,8 +6953,13 @@ const analysisPage = (() => {
     field("queue-panel").ontoggle = () => {
       if (field("queue-panel").open) perform("job-refresh");
     };
-    field("jobs").onchange = () => { jobNotice = null; renderJobs(); };
+    field("jobs").onchange = () => {
+      jobNotice = null;
+      renderJobs();
+      follow(jobs.find(job => job.run_id === value("jobs")));
+    };
     field("queue").onclick = () => perform("submit");
+    field("resume").onclick = () => perform("resume");
     for (const id of ["job-refresh", "job-cancel", "job-open"]) field(id).onclick = () => perform(id);
     field("retry").onclick = () => perform("retry");
     field("dismiss").onclick = () => {
@@ -6786,7 +6993,11 @@ const analysisPage = (() => {
           field("file").value = "";
         }
         if ((name === "group" || name === "value") && graph) syncColumns();
-        if (name === "run-id") clearResult();
+        if (name === "run-id") {
+          checkpoint = null;
+          stopWatch();
+          clearResult();
+        }
         else selectCapsule(name === "capsule" ? field(name).value : "");
         update();
       };

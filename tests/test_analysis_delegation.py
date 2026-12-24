@@ -192,13 +192,13 @@ def test_local_recovery_keeps_delegation_separate(pair, tmp_path, monkeypatch, f
     capsule = build(ws)
     original = (ws.capsules / capsule / 'plan.json').read_bytes()
     calls, local_runs = [], set()
-    execute = Workspace._execute
+    execute = analysis._RunStorage._execute
 
-    def counted(cid, run, *args, **kwargs):
+    def counted(storage, cid, run, *args, **kwargs):
         calls.append((kwargs['data'], run))
-        return execute(cid, run, *args, **kwargs)
+        return execute(storage, cid, run, *args, **kwargs)
 
-    monkeypatch.setattr(Workspace, '_execute', staticmethod(counted))
+    monkeypatch.setattr(analysis._RunStorage, '_execute', counted)
     key = 'shared'
     if first != 'delegated':
         if first != 'sync':
@@ -430,6 +430,134 @@ def test_cancel_before_start_and_between_steps(pair, monkeypatch):
     check('cancelled', out.collect, run, peer.target, reply)
     check('cancelled', out.workspace.export, req['capsule_id'], run)
     assert not list((peer.directory / 'cache').iterdir())
+
+
+def test_receiver_rechecks_resume_parent_quota_and_actual_reused_outputs(pair, monkeypatch):
+    out, peer, (request, plan) = pair
+    capsule, parent = request['capsule_id'], request['run_id']
+    calls = []
+    execute = interpreter._run
+
+    def count(*args):
+        calls.append(args[1][0]['name'])
+        result = execute(*args)
+        if len(calls) == 1:
+            assert peer.cancel(request)['state'] == 'cancel_requested'
+        return result
+
+    monkeypatch.setattr(interpreter, '_run', count)
+    peer.submit(request, plan)
+    assert peer.execute(request)['state'] == 'cancelled'
+    with pytest.raises(AnalysisError) as missing:
+        out.prepare(capsule, peer.target, 'resume', resume_from=parent)
+    assert missing.value.code == 'resume_unavailable'
+    reply = peer.fetch(request)
+    check('cancelled', out.collect, parent, peer.target, reply)
+    original = analysis._encode(reply['envelope'])
+    with pytest.raises(AnalysisError) as changed:
+        out.prepare(capsule, dict(peer.target, binding='f' * 64), 'resume', resume_from=parent)
+    assert changed.value.code == 'target_changed'
+    run = out.prepare(capsule, peer.target, 'resume', resume_from=parent)
+    assert run != parent and out.prepare(capsule, peer.target, 'resume', resume_from=parent) == run
+    check('request_conflict', out.prepare, capsule, peer.target, 'resume')
+    req, frozen_again = out.submission(run, peer.target)
+    assert frozen_again == plan
+    assert req['resume'] == dict(run_id=parent, count=1, sha256=reply['envelope']['sha256'])
+    for reused in (0, 1):
+        invalid = dict(completed=0, total=3, current=1, operator='table.group', reused=reused)
+        check('integrity_error', out._observe, req, dict(req, state='started', progress=invalid))
+    for fields, code in ((dict(count=True), 'invalid_argument'), (dict(count=2), 'resume_unavailable'),
+                         (dict(sha256='f' * 64), 'resume_unavailable'), (dict(run_id=run), 'invalid_argument')):
+        check(code, peer.submit, dict(req, resume={**req['resume'], **fields}), plan)
+    assert peer.usage()['usage']['accepted_runs'] == 1
+    peer.accounts.set_compute_limits('worker', 'root-b', actor='owner', binding=peer.target['binding'],
+                                     limits=dict(max_plan_bytes=4194304, max_runs=3, max_running=1, step_budget=3))
+    fresh = out.prepare(capsule, peer.target, 'full')
+    check('budget_exhausted', peer.submit, out.request(fresh, peer.target), plan)
+    assert peer.submit(req, plan)['state'] == 'queued'
+    assert peer.usage()['usage']['reserved_steps'] == 2
+    assert peer.execute(req)['state'] == peer.submit(req, plan)['state'] == 'succeeded'
+    assert calls == ['table.group', 'chart.bar', 'report.summary']
+    assert peer.usage()['usage']['recorded_steps'] == 3
+    fetched = peer.fetch(req)
+    altered = deepcopy(fetched)
+    altered['request']['resume']['count'] = True
+    check('integrity_error', out.collect, run, peer.target, altered)
+    altered = deepcopy(fetched)
+    altered['envelope']['record']['resume_sha256'] = 'f' * 64
+    altered['envelope']['sha256'] = analysis._digest(altered['envelope']['record'])
+    check('integrity_error', out.collect, run, peer.target, altered)
+    altered = deepcopy(fetched)
+    record = altered['envelope']['record']
+    record['steps'][0]['outputs']['groups'][0]['group'] = 'altered'
+    record['steps'][0]['outputs_sha256'] = analysis._digest(record['steps'][0]['outputs'])
+    record['result']['groups'] = record['steps'][0]['outputs']['groups']
+    record['result_sha256'] = analysis._digest(record['result'])
+    altered['envelope']['sha256'] = analysis._digest(record)
+    check('integrity_error', out.collect, run, peer.target, altered)
+    assert not (out.workspace.capsules / capsule / 'runs' / (run + '.json')).exists()
+    result = out.collect(run, peer.target, fetched)
+    assert result['resume_from'] == parent and result['reused_steps'] == 1
+    assert result['resume_sha256'] == reply['envelope']['sha256']
+    assert result['steps'][0] == reply['envelope']['record']['steps'][0]
+    assert analysis._encode(peer.fetch(request)['envelope']) == original
+    assert (out.workspace.capsules / capsule / 'runs' / (parent + '.json')).read_bytes() == original
+
+
+@pytest.mark.parametrize('early', ['cancelled', 'worker_interrupted'])
+def test_resume_preserves_source_before_first_checkpoint(pair, monkeypatch, early):
+    out, peer, (request, plan) = pair
+    capsule, parent = request['capsule_id'], request['run_id']
+    execute = interpreter._run
+
+    def stop(*args):
+        value = execute(*args)
+        peer.cancel(request)
+        return value
+
+    monkeypatch.setattr(interpreter, '_run', stop)
+    peer.submit(request, plan)
+    assert peer.execute(request)['state'] == 'cancelled'
+    check('cancelled', out.collect, parent, peer.target, peer.fetch(request))
+    run = out.prepare(capsule, peer.target, resume_from=parent)
+    req = out.request(run, peer.target)
+    peer.submit(req, plan)
+    if early == 'cancelled':
+        assert peer.cancel(req)['state'] == 'cancelled'
+    else:
+        analysis._publish(peer.directory / 'jobs' / run / 'claim.json', {'action': 'execute'})
+        assert peer.status(req)['state'] == 'failed'
+    reply = peer.fetch(req)
+    record = reply['envelope']['record']
+    assert record['resume_from'] == parent and record['resume_sha256'] == req['resume']['sha256']
+    assert not record['steps'] and not record['reused_steps'] and record['error']['code'] == early
+    check(early, out.collect, run, peer.target, reply)
+
+
+def test_late_progress_cannot_replace_newer_progress_or_a_collected_result(pair):
+    out, peer, (request, plan) = pair
+    run = request['run_id']
+    path = out.directory / (run + '.progress')
+    first = dict(completed=0, total=3, current=1, operator='table.group', reused=0)
+    next_step = dict(completed=1, total=3, current=2, operator='chart.bar', reused=0)
+    late = dict(request, state='started', progress=first)
+    latest = dict(request, state='started', progress=next_step)
+    assert out._observe(request, latest) == latest
+    saved = path.read_bytes()
+    reopened = Outbox(out.workspace)
+    assert reopened._observe(request, late) == latest
+    assert reopened._observe(request, dict(request, state='queued')) == latest
+    assert saved == path.read_bytes() and b'outputs' not in saved
+    for invalid in (dict(next_step, completed=True), dict(next_step, operator='unexpected'),
+                    dict(next_step, outputs={}), dict(next_step, current=1), dict(next_step, reused=1)):
+        check('integrity_error', reopened._observe, request, dict(latest, progress=invalid))
+    assert reopened._observe(request, dict(latest, state='cancel_requested'))['state'] == 'cancel_requested'
+    assert reopened._observe(request, late)['state'] == 'cancel_requested'
+    peer.submit(request, plan)
+    assert peer.execute(request)['state'] == 'succeeded'
+    reopened.collect(run, peer.target, peer.fetch(request))
+    assert reopened._observe(request, late) == dict(request, state='succeeded')
+    assert not path.exists()
 
 
 def test_revoke_from_another_instance_while_executing(pair, monkeypatch):

@@ -19,7 +19,7 @@ class Element {
   }
   setAttribute() {} removeAttribute() {} hasAttribute() { return false; }
   querySelectorAll() { return []; }
-  addEventListener() {} contains() { return false; }
+  addEventListener() {} scrollIntoView() {} contains() { return false; }
 }
 const elements = new Map();
 function el(name) {
@@ -336,6 +336,232 @@ blocked();
 for (const name of ["scope","remote-status"]) assert.equal(field(name).textContent,"");
 assert.equal(field("run-id").value,"");
 assert.equal(calls.some(c => ["analysis.submit","analysis.run","analysis.group"].includes(c.command)),false);
+// Drive only the selected run's one-shot timer. No real time or network is involved.
+const timers = new Map();
+let handle = 0;
+context.setTimeout = (callback, delay) => {
+  if (delay >= 1500 && delay <= 30000) timers.set(++handle, {callback,delay});
+  return handle;
+};
+context.clearTimeout = id => timers.delete(id);
+async function tick(answer, delay = 1500) {
+  assert.equal(timers.size,1);
+  const [[id, scheduled]] = timers;
+  assert.equal(scheduled.delay,delay);
+  timers.delete(id);
+  reply = answer;
+  await scheduled.callback();
+}
+const failed = (remote,completed = 2) => () => ({ok:false,error:{code:"step_failed", message:"check inputs",
+  detail:{status:"failed",capsule_id:capsule,run_id:run,checkpoint:{completed,total:3,remote}}}});
+const resumed = {...offer,resume_from:run,reused_steps:2,steps:1};
+const progress = {completed:2,total:3,reused:2,current:3,operator:"chart.bar"};
+const activeReceipt = {...receipt,run_id:secondRun,state:"started",progress,collected:false};
+const done = {...activeReceipt,state:"succeeded",collected:true,progress:undefined};
+const offline = () => ({ok:false,error:{code:"remote_unreachable"}});
+const caption = () => field("progress-text").textContent;
+assert.match(markup,/<progress id="analysis-progress" aria-labelledby="analysis-progress-text">/);
+state.sessionEpoch++;
+analysis.reset();
+input("capsule",capsule);
+input("run-id",run);
+await action("lookup",failed(true));
+assert.equal(field("resume").disabled,true);
+select();
+assert.equal(field("resume").disabled,false);
+for (const change of [{resume_from:secondRun},{reused_steps:1},{steps:0},{cost:2},{confirmation:null}]) {
+  await action("resume",{...resumed,...change});
+  blocked();
+}
+await action("review",resumed);
+blocked();
+await action("resume",resumed);
+assert.deepEqual(calls.at(-1),{command:"analysis.review",args:{...args,capsule,resume_from:run}});
+assert.match(field("scope").textContent,/Reused steps 2\nRemaining steps 1/);
+assert.equal(field("delegate").disabled,false);
+input("run-id",secondRun);
+blocked();
+assert.equal(field("checkpoint").hidden,true);
+input("run-id",run);
+await action("lookup",failed(true,3));
+await action("resume",{...resumed,reused_steps:3,steps:0});
+assert.equal(field("delegate").disabled,false);
+assert.match(field("scope").textContent,/Remaining steps 0/);
+select(different);
+blocked();
+assert.equal(field("checkpoint").hidden,true);
+select();
+await action("lookup",failed(true));
+await action("resume",resumed);
+const before = sendCount();
+confirm = false;
+await action("delegate");
+assert.equal(sendCount(),before);
+assert.ok(questions.at(-1).includes(run) && questions.at(-1).includes("Remaining steps 1"));
+confirm = true;
+await action("delegate",offline);
+const original = calls.at(-1);
+assert.equal(original.args.resume_from,run);
+assert.ok(original.args.request_id && !original.args.run);
+await action("delegate",{...receipt,run_id:secondRun});
+assert.deepEqual(calls.at(-1),original);
+assert.equal(field("checkpoint").hidden,true);
+assert.equal(field("watch").hidden,false);
+assert.equal(timers.size,1);
+analysis.renderStatus();
+await tick(activeReceipt);
+assert.deepEqual(calls.at(-1),{command:"analysis.collect",args:{...args,run:secondRun}});
+assert.equal(field("progress").value,2);
+assert.equal(field("progress").max,3);
+assert.match(caption(),/Completed 2\/3 · Reused 2\nOperator 3 · chart.bar/);
+language = "zh";
+analysis.renderStatus();
+assert.match(caption(),/已完成 2\/3 · 复用 2\n第 3 个算子 · chart.bar/);
+language = "en";
+await tick(offline);
+assert.match(caption(),/chart.bar.*\nConnection lost/);
+assert.equal(field("collect").disabled,false);
+const slow = tick(delayed,3000);
+assert.equal(timers.size,0);
+const reads = calls.length;
+await action("collect",done);
+assert.equal(calls.length,reads);
+finish({...activeReceipt,progress:{...progress,completed:3,current:null,operator:null}});
+await slow;
+assert.match(caption(),/Completed 3\/3.*\nWaiting for final receipt/);
+assert.doesNotMatch(caption(),/Succeeded/);
+await tick(done);
+assert.equal(timers.size,0);
+assert.equal(field("watch").hidden,true);
+assert.match(field("remote-status").textContent,/Succeeded.*\nCollected/);
+assert.equal(sendCount(),before+2);
+
+// Pending runs from a resumed submission require their original source and ID.
+input("run-id",run);
+await action("lookup",failed(true));
+await action("resume",{...resumed,pending_runs:[secondRun]});
+await action("delegate",{...receipt,run_id:secondRun});
+assert.deepEqual(calls.at(-1).args,{...args,capsule,confirmation:offer.confirmation,resume_from:run,run:secondRun});
+const wrongPeer = tick(delayed);
+select(different);
+finish(done);
+await wrongPeer;
+assert.equal(timers.size,0);
+assert.equal(caption(),"");
+assert.ok(!field("remote-status").textContent.includes(secondRun));
+
+// Multiple resumptions can be awaiting confirmation for one checkpoint.
+const thirdRun = "run_" + "8".repeat(32);
+select();
+input("run-id",run);
+await action("lookup",failed(true));
+await action("resume",{...resumed,pending_runs:[secondRun,thirdRun]});
+assert.equal(field("run-id").value,"");
+assert.deepEqual(field("runs").options.map(o => o.value),[secondRun,thirdRun]);
+assert.ok(field("scope").textContent.includes(run));
+const unresolved = calls.length;
+for (const candidate of ["", "run_", run]) {
+  input("run-id",candidate);
+  blocked();
+  assert.equal(field("collect").hidden,true);
+  await action("delegate");
+  assert.equal(calls.length,unresolved);
+}
+input("run-id",secondRun);
+await action("collect",() => ({ok:false,error:{code:"not_found"}}));
+assert.deepEqual(calls.at(-1),{command:"analysis.collect",args:{...args,run:secondRun}});
+input("run-id",thirdRun);
+confirm = false;
+await action("delegate");
+assert.equal(calls.length,unresolved+1);
+assert.ok(questions.at(-1).includes(run) && questions.at(-1).includes(thirdRun));
+confirm = true;
+await action("delegate",{...receipt,run_id:thirdRun});
+assert.deepEqual(calls.at(-1).args,{...args,capsule,confirmation:offer.confirmation,resume_from:run,run:thirdRun});
+await tick({...done,run_id:thirdRun});
+assert.deepEqual(calls.at(-1),{command:"analysis.collect",args:{...args,run:thirdRun}});
+
+// A local checkpoint creates a fresh submission only after explicit selection.
+analysis.reset();
+input("capsule",capsule);
+input("run-id",run);
+await action("lookup",failed(false,4));
+assert.equal(field("checkpoint").hidden,true);
+await action("lookup",failed(false));
+const queued = {capsule_id:capsule,run_id:secondRun,state:"queued"};
+await action("resume",queued);
+assert.equal(calls.at(-1).command,"analysis.submit");
+assert.deepEqual(calls.at(-1).args,{capsule,resume_from:run,request_id:calls.at(-1).args.request_id});
+assert.match(calls.at(-1).args.request_id,/^[a-f0-9]{32}$/);
+const running = {...queued,state:"started",progress};
+await tick(running);
+assert.deepEqual(calls.at(-1),{command:"analysis.status",args:{run:secondRun}});
+assert.match(caption(),/Operator 3 · chart.bar/);
+await tick(offline);
+assert.match(caption(),/chart.bar.*\nConnection lost/);
+await tick(running,3000);
+// Lose the cancellation response while an older status request is in flight.
+const previousRead = tick(delayed);
+const startCancel = calls.length;
+await action("job-cancel",offline);
+assert.equal(field("jobs").value,secondRun);
+assert.match(field("job-status").textContent,/Cancellation unconfirmed/);
+assert.equal(field("job-cancel").disabled,true);
+assert.match(caption(),/chart.bar.*\nConnection lost/);
+assert.equal(timers.size,0);
+finish(running);
+await previousRead;
+assert.match(field("job-status").textContent,/Cancellation unconfirmed/);
+await tick({...running,state:"cancel_requested"},3000);
+assert.deepEqual(calls.slice(startCancel),[
+  {command:"analysis.cancel",args:{run:secondRun}},
+  {command:"analysis.status",args:{run:secondRun}},
+]);
+assert.match(caption(),/Cancellation requested/);
+await tick({...queued,state:"cancelled"});
+assert.equal(timers.size,0);
+assert.equal(field("watch").hidden,true);
+await action("queue",queued);
+assert.equal(calls.at(-1).command,"analysis.submit");
+assert.equal(calls.at(-1).args.resume_from,undefined);
+const stale = tick(delayed);
+input("capsule","");
+input("capsule",capsule);
+finish(running);
+await stale;
+assert.equal(timers.size,0);
+assert.equal(caption(),"");
+await action("queue",queued);
+const previousUser = tick(delayed);
+state.sessionEpoch++;
+analysis.reset();
+finish(running);
+await previousUser;
+assert.equal(timers.size,0);
+assert.equal(caption(),"");
+assert.equal(field("job-status").textContent,"");
+
+// Replaying a synchronous request may report an interruption without a checkpoint hint.
+input("capsule",capsule);
+await action("run",() => ({ok:false,error:{code:"request_in_progress"}}));
+const syncRequest = calls.at(-1);
+const interruption = () => ({ok:false,error:{code:"worker_interrupted",detail:{status:"failed",run_id:run,capsule_id:capsule}}});
+await action("retry",interruption);
+assert.deepEqual(calls.at(-1),syncRequest);
+assert.equal(field("run-id").value,run);
+assert.match(field("status").textContent,/Run interrupted.*Look up result.*checkpoint/);
+assert.equal(field("checkpoint").hidden,true);
+await action("lookup",interruption);
+assert.match(field("status").textContent,/Run interrupted.*No results are available/);
+await action("lookup",() => ({ok:false,error:{...interruption().error,
+  detail:{...interruption().error.detail,checkpoint:{completed:1,total:3,remote:false}}}}));
+assert.match(field("status").textContent,/Run interrupted.*resume/);
+assert.equal(field("resume").disabled,false);
+language = "zh";
+analysis.renderStatus();
+assert.match(field("status").textContent,/运行中断.*已核验的断点/);
 console.log(JSON.stringify({status:"passed",network:false,acceptance:false,invalid_offers:invalid.length,
+  progress:{local:true,remote:true,one_timer:true,lost_cancel:true,offline_backoff:true,stale_ignored:true},
+  checkpoint:{local:true,remote:true,interruption_lookup:true,multiple_pending:true,zero_remaining:true,pending_retry:true,wrong_source_blocked:true},
   confirmed_retry_same_id:true,pending_recovered:true,multiple_pending:true,mismatched_receipt_blocked:true,legacy_check:true,local_before_review:true,late_picker_reply_ignored:true,changed_root_removed:true,storage_checked:true,eligible_https_picker:true,pending_retry_confirmed:true,manual_cancel:true,
   collected:["succeeded","failed","cancelled"],revocation:true,expiry:true,account_change:true,pending_account_change:true,late_receipt_ignored:true}));
