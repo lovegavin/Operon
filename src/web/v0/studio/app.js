@@ -4080,7 +4080,16 @@ function renderCanvasInspector() {
     };
   }
   for (const input of host.querySelectorAll("[data-param]")) {
-    input.oninput = () => canvasSetParam(node, input.dataset.param, canvasReadField(input));
+    const name = input.dataset.param;
+    if (input.hasAttribute("data-string")) {
+      const raw = canvasParam(node, name, spec.parameters[name]) ?? "";
+      input.value = raw;
+      showLineBreaks(input, raw);
+      input.oninput = () => {
+        showLineBreaks(input, input.value);
+        canvasSetParam(node, name, input.value);
+      };
+    } else input.oninput = () => canvasSetParam(node, name, canvasReadField(input));
   }
   const editor = host.querySelector("[data-params-json]");
   if (editor) {
@@ -4105,8 +4114,21 @@ function renderCanvasInspector() {
   }
 }
 
+// Textareas display CR, LF and CRLF alike. Show the exact string alongside a multiline value.
+function showLineBreaks(input, text) {
+  const multiline = /[\r\n]/.test(text);
+  input.rows = multiline ? 2 : 1;
+  const hint = input.nextElementSibling;
+  hint.hidden = !multiline;
+  hint.textContent = multiline ? JSON.stringify(text) : "";
+}
+
+function canvasParam(node, name, field) {
+  return Object.hasOwn(node.params, name) ? node.params[name] : field.default;
+}
+
 function canvasFieldHtml(node, name, field, required) {
-  const value = Object.prototype.hasOwnProperty.call(node.params, name) ? node.params[name] : field.default;
+  const value = canvasParam(node, name, field);
   const label = `${esc(field.title || name)}${required ? " *" : ""}`;
   const type = field.type;
   let control;
@@ -4117,7 +4139,7 @@ function canvasFieldHtml(node, name, field, required) {
   } else if (type === "integer" || type === "number") {
     control = `<input type="number" step="${type === "integer" ? "1" : "any"}" data-param="${esc(name)}" value="${value === undefined || value === null ? "" : esc(String(value))}">`;
   } else if (type === "string") {
-    control = `<input type="text" data-param="${esc(name)}" value="${esc(value === undefined || value === null ? "" : String(value))}">`;
+    control = `<textarea data-param="${esc(name)}" data-string rows="1" spellcheck="false"></textarea><code data-no-i18n hidden></code>`;
   } else {
     control = `<textarea data-param="${esc(name)}" rows="3" spellcheck="false">${esc(value === undefined ? "" : JSON.stringify(value, null, 2))}</textarea>`;
   }
@@ -5133,8 +5155,11 @@ function addReferencePicker(host, file, {path, current, saved, sync, plan = fals
 // Keep the M49 input column aligned with grouping without replacing the CSV.
 const analysisPage = (() => {
   const field = name => $(`#analysis-${name}`);
-  const value = name => field(name).value.trim();
   let example, graph, revision, capsules, notice, busy, preview;
+  // Keep the exact saved column until the user edits that field.
+  const groupParams = () => graph?.nodes.find(node => node.operator.name === "table.group").params;
+  const column = name => groupParams()?.[name] ?? field(name).value;
+  const value = name => (name === "group" || name === "value" ? column(name) : field(name).value).trim();
   let baseRevision, conflict;
   let reviewed, retryRemote, receipt, pendingRun;
   let assetVisit = 0;
@@ -6065,6 +6090,7 @@ const analysisPage = (() => {
   function update() {
     const group = value("group"), measure = value("value");
     const regional = Boolean(regionNode(graph));
+    for (const name of ["group", "value"]) showLineBreaks(field(name), column(name));
     field("conflict").hidden = !conflict;
     field("newer").textContent = conflict?.revision || "";
     field("comparison").hidden = !conflict?.graph;
@@ -6359,7 +6385,7 @@ const analysisPage = (() => {
       ...runs.filter(run => !waiting.includes(run)).map(run => new Option(run, run)));
   }
 
-  function openGraph(source, saved = "") {
+  function openGraph(source, saved = "", columns = null) {
     const nodes = source?.nodes;
     const find = name => Array.isArray(nodes) && nodes.find(n => n.operator?.name === name);
     const group = find("table.group"), plot = find("chart.bar"), report = find("report.summary");
@@ -6375,20 +6401,19 @@ const analysisPage = (() => {
       throw new Error(L("这里只能编辑 CSV 分组分析图。", "Only CSV group analysis graphs can be edited here."));
     }
     graph = structuredClone(source);
+    if (columns) syncColumns(columns);
     revision = baseRevision = saved;
     conflict = null;
     field("mode").value = region ? "m49" : "standard";
-    field("group").value = group.params.group;
-    field("value").value = group.params.value;
+    for (const name of ["group", "value"]) field(name).value = column(name);
     selectCapsule("");
   }
 
-  function syncColumns() {
-    const grouping = graph.nodes.find(node => node.operator.name === "table.group");
-    grouping.params.group = value("group");
-    grouping.params.value = value("value");
+  function syncColumns(changes) {
+    const params = groupParams();
+    Object.assign(params, changes);
     const region = regionNode(graph);
-    if (region) region.params.column = grouping.params.group;
+    if (region) region.params.column = params.group;
     revision = "";
   }
 
@@ -6567,11 +6592,7 @@ const analysisPage = (() => {
     if (action === "sample") {
       useExample(source);
     } else {
-      const group = field("group").value, measure = field("value").value;
-      openGraph(source.graph);
-      field("group").value = group;
-      field("value").value = measure;
-      syncColumns();
+      openGraph(source.graph, "", {group: column("group"), value: column("value")});
       notice = ["已切换分组方式，CSV 和列名保持不变。", "Grouping method changed. CSV and column names are unchanged."];
     }
     field("saved").value = "";
@@ -6709,8 +6730,7 @@ const analysisPage = (() => {
           if (!fromStorage() && !csvText() && !value("group") && !value("value")) useExample();
           else {
             // The user may have filled in the form before the library was installed.
-            graph = structuredClone(example.graph);
-            syncColumns();
+            openGraph(example.graph, "", {group: value("group"), value: value("value")});
           }
         }
       } else if (action === "find") {
@@ -7146,7 +7166,7 @@ const analysisPage = (() => {
           importedCSV = null;
           field("file").value = "";
         }
-        if ((name === "group" || name === "value") && graph) syncColumns();
+        if ((name === "group" || name === "value") && graph) syncColumns({[name]: field(name).value.trim()});
         if (name === "run-id") {
           checkpoint = null;
           stopWatch();

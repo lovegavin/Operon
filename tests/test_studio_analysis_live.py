@@ -1850,3 +1850,171 @@ async function exercise() {
 }
 window.onload = () => exercise().catch(error => observe({error:String(error), stack:error.stack}));
 </script>"""
+
+
+@pytest.mark.parametrize('live_studio', [r"""
+  const win = doc.defaultView, q = s => doc.querySelector(s), send = win.fetch, writes = [];
+  const csv = '\ufeff部门,团队,"实\r\n收","实\n收","实\r收",实收,实\\n收\r\nA,B,8,6,9,4,2\r\n';
+  win.fetch = (url, init) => {
+    if (url === '/api/execute') {
+      const {command} = JSON.parse(init.body);
+      if (/^analysis\.(save|build|submit|run|group|delegate)$/.test(command)) writes.push(command.slice(9));
+    }
+    return send.call(win, url, init);
+  };
+  const seed = await save(), current = () => q('#canvas-revision').textContent;
+  q('#nav a[href="#/canvas"]').click();
+  const load = () => q('[data-canvas-graph-load="' + seed + '"]');
+  await wait('canvas', () => load() && q('#canvas-palette [data-operator="table.group"]'));
+  load().click();
+  await wait('load seed', () => current() === seed && !q('#page-canvas').inert);
+  q('.workflow-node[data-node="grouped"]').click();
+  q('.canvas-advanced summary').click();
+  const editor = q('[data-params-json]');
+  editor.value = JSON.stringify({group:'部门', value:'实\r\n收'});
+  for (const type of ['input','change']) editor.dispatchEvent(new win.Event(type, {bubbles:true}));
+  const inspector = q('#canvas-inspector [data-param="value"]').value;
+  q('#canvas-save').click();
+  await wait('save header', () => current() && current() !== seed && !q('#page-canvas').inert);
+  const first = current();
+  q('#nav a[href="#/analysis"]').click();
+  await wait('revision list', () => options('saved').includes(first));
+  const params = () => JSON.parse(field('graph').textContent).nodes.find(n => n.id === 'grouped').params;
+  async function reopen(id) {
+    field('saved').value = id;
+    field('saved').dispatchEvent(new win.Event('change', {bubbles:true}));
+    await click('open');
+    return {id:field('revision').textContent, params:params()};
+  }
+  await reopen(first);
+  const transfer = new win.DataTransfer();
+  transfer.items.add(new win.File([csv], '部门.csv', {type:'text/csv'}));
+  field('file').files = transfer.files;
+  field('file').dispatchEvent(new win.Event('change', {bubbles:true}));
+  await wait('read file', () => field('csv').value.includes('A,B,8'));
+  async function analyze(fast=false) {
+    if (fast) await click('quick');
+    else { await click('build'); await click('run'); }
+    const {capsule,run,rows} = await result();
+    const groups = await (await fetch(field('download-groups').href)).json();
+    return {capsule,run,rows,groups,params:params(),id:field('revision').textContent,shown:field('value').value};
+  }
+  const before = await analyze();
+  input('group', '团队');
+  const second = await save(), after = await analyze(), fast = await analyze(true);
+  await click('find');
+  const matches = options('matches'), reopened = [await reopen(first), await reopen(second)];
+  await observe({csv,inspector,writes,first,second,before,after,fast,matches,reopened});
+"""], indirect=True, ids=['quoted-headers'])
+def test_studio_edit_one_column_keeps_the_other_quoted_header(live_studio, tmp_path, record_property):
+    seen = live_studio[0].get(timeout=60)
+    assert 'error' not in seen, seen
+    before, after, fast = (seen[k] for k in ('before', 'after', 'fast'))
+    key = 'inputs/' + hashlib.sha256(b'csv').hexdigest() + '.txt'
+    frozen = {p.parent.name: hashlib.sha256(json.loads(p.read_bytes())['files'][key].encode()).hexdigest()
+              for p in (tmp_path / 'data/analysis').glob('*/capsules/*/plan.json')}
+    record_property('quoted_headers', json.dumps(dict(seen, frozen=frozen, synthetic=True, acceptance=False)))
+    assert seen['writes'] == ['save', 'save', 'build', 'run', 'save', 'build', 'run', 'group']
+    assert [r['id'] for r in (before, after, fast)] == [seen['first'], seen['second'], seen['second']]
+    assert len({r['run'] for r in (before, after, fast)}) == 3
+    assert before['capsule'] != after['capsule'] == fast['capsule']
+    assert frozen == dict.fromkeys([before['capsule'], after['capsule']], hashlib.sha256(seen['csv'].encode()).hexdigest())
+    assert sorted(seen['matches']) == sorted([after['run'], fast['run']])
+    assert seen['reopened'] == [{k: r[k] for k in ('id', 'params')} for r in (before, after)]
+    for record, column, label in ((before, '部门', 'A'), (after, '团队', 'B'), (fast, '团队', 'B')):
+        assert record['rows'] == [[label, '1', '8', '8']], seen
+        assert record['groups'] == [dict(group=label, count=1, sum=8, mean=8)]
+        assert record['params'] == dict(group=column, value='实\r\n收')
+    assert all(text and text != '实收' for text in (seen['inspector'], before['shown'], after['shown'], fast['shown']))
+
+
+@pytest.mark.parametrize('live_studio', [r"""
+  const q = s => doc.querySelector(s), win = doc.defaultView;
+  const seed = await save(), current = () => q('#canvas-revision').textContent;
+  q('#nav a[href="#/canvas"]').click();
+  const load = () => q('[data-canvas-graph-load="' + seed + '"]');
+  await wait('canvas', () => load() && q('#canvas-palette [data-operator="table.group"]'));
+  load().click();
+  await wait('load', () => current() === seed && !q('#page-canvas').inert);
+  q('.workflow-node[data-node="grouped"]').click();
+  q('.canvas-advanced summary').click();
+  const inspect = name => q('#canvas-inspector [data-param="' + name + '"]');
+  const edit = () => q('[data-params-json]');
+  const visible = el => !!el.getClientRects().length && win.getComputedStyle(el).visibility === 'visible';
+  function shown(el, raw) {
+    const hint = el.nextElementSibling, multiline = /[\r\n]/.test(raw);
+    check(visible(el) && el.value === raw.replace(/\r\n?/g,'\n'), 'field');
+    check(visible(hint) === multiline && hint.textContent === (multiline ? JSON.stringify(raw) : ''), 'exact value');
+    return hint.textContent;
+  }
+  const typed = [];
+  for (const text of ['123','true','null','实\\n收','实\n收','实收']) {
+    const el = inspect('value');
+    el.value = text;
+    el.dispatchEvent(new win.Event('input', {bubbles:true}));
+    shown(el, text);
+    typed.push(JSON.parse(edit().value).value);
+  }
+  const group = '团\r队', value = '实\r\n收';
+  edit().value = JSON.stringify({group,value});
+  for (const type of ['input','change']) edit().dispatchEvent(new win.Event(type, {bubbles:true}));
+  const hints = [shown(inspect('group'),group), shown(inspect('value'),value)];
+  q('#canvas-save').click();
+  await wait('save', () => current() && current() !== seed && !q('#page-canvas').inert);
+  const saved = current();
+  q('#nav a[href="#/analysis"]').click();
+  await wait('saved graph', () => options('saved').includes(saved));
+  async function choose(name, id) {
+    field(name).value = id;
+    field(name).dispatchEvent(new win.Event('change', {bubbles:true}));
+    await wait(name, () => true);
+  }
+  await choose('saved',saved); await click('open');
+  hints.push(shown(field('group'),group), shown(field('value'),value));
+  input('value','null');
+  const views = [];
+  function capture() {
+    shown(field('group'),group); shown(field('value'),'null');
+    const nodes = JSON.parse(field('graph').textContent).nodes;
+    const params = name => nodes.find(n => n.operator.name === name)?.params;
+    views.push({columns:params('table.group'), region:params('table.m49_region')?.column});
+  }
+  capture();
+  await choose('mode','m49'); capture();
+  const regional = await save();
+  await choose('mode','standard');
+  await choose('saved',regional); await click('open'); capture();
+  await choose('mode','standard'); capture();
+  const csv = '"团\r队","团\n队",团队,null\r\nB,C,A,8\r\n';
+  const transfer = new win.DataTransfer();
+  transfer.items.add(new win.File([csv], '团队.csv', {type:'text/csv'}));
+  field('file').files = transfer.files;
+  field('file').dispatchEvent(new win.Event('change', {bubbles:true}));
+  await wait('CSV', () => field('csv').value.includes('B,C,A'));
+  await click('quick'); capture();
+  const {capsule,run,rows} = await result(), graph = JSON.parse(field('graph').textContent);
+  await logout();
+  for (const name of ['group','value']) {
+    const el = field(name);
+    check(!el.value && !el.nextElementSibling.textContent, 'cleared after logout');
+  }
+  await observe({typed,hints,views,csv,capsule,run,rows,graph,regional});
+"""], indirect=True, ids=['quoted-group'])
+def test_studio_string_parameters_and_exact_group_across_templates(live_studio, tmp_path, record_property):
+    seen = live_studio[0].get(timeout=60)
+    assert 'error' not in seen, seen
+    path, = (tmp_path / 'data/analysis').glob('*/capsules/*/runs/*.json')
+    record = json.loads(path.read_bytes())['record']
+    record_property('quoted_group', json.dumps(dict(seen, record=record, synthetic=True, acceptance=False)))
+    assert seen['typed'] == ['123', 'true', 'null', '实\\n收', '实\n收', '实收']
+    assert seen['hints'] == ['"团\\r队"', '"实\\r\\n收"'] * 2
+    standard = dict(columns=dict(group='团\r队', value='null'))
+    regional = dict(standard, region='团\r队')
+    assert seen['views'] == [standard, regional, regional, standard, standard]
+    assert seen['rows'] == [['B', '1', '8', '8']]
+    assert record['run_id'] == seen['run'] and record['capsule_id'] == seen['capsule']
+    assert record['status'] == 'succeeded' and record['revision'] != seen['regional']
+    grouped, chart, report = record['steps']
+    assert grouped['outputs'] == {'groups': [dict(group='B', count=1, sum=8, mean=8)]}
+    assert record['result'] == dict(groups=grouped['outputs']['groups'], chart=chart['outputs']['svg'],
+                                    report=report['outputs']['report'])

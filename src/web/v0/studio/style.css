@@ -677,6 +677,8 @@ body.canvas-mode main { padding: 12px 18px 20px; }
 #page-canvas .field input, #page-canvas .field select, #page-canvas .field textarea { font-size: 12px; width: 100%; margin-top: 0; }
 #page-canvas .field input:not([type="checkbox"]), #page-canvas .field select { height: 32px; padding: 0 8px; }
 #page-canvas .field textarea { padding: 8px; min-height: 70px; }
+#page-canvas .field textarea[data-string] { min-height: 32px; padding: 6px 8px; }
+#page-canvas .field code { overflow-wrap: anywhere; }
 #canvas-result { margin-top: 10px; }
 #canvas-revision {
   max-width: 12ch;
@@ -1772,6 +1774,7 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
   padding: 0;
   min-width: 0;
 }
+.analysis-columns textarea { min-height: 36px; padding: 8px 11px; font: inherit; }
 .analysis-grid .card { min-width: 0; margin: 0; }
 .analysis-grid summary { cursor: pointer; color: var(--accent); }
 #analysis-drop { padding: 12px; border: 1px dashed var(--line); border-radius: 9px; }
