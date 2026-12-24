@@ -13,7 +13,7 @@ from operon.table_wheel import release_bytes
 
 _DOWNLOAD_NAME = re.compile(
     r"operon-(?P<version>[0-9]+\.[0-9]+\.[0-9]+)-(?:(?P<portable>portable)-|(?P<build>[0-9]+)-)?"
-    r"(?P<package>(?P<platform>windows|linux|macos)(?:-[a-z0-9_]+)*\.(?:zip|tgz|exe|tar\.gz))",
+    r"(?P<package>(?P<platform>windows|linux)(?:-[a-z0-9_]+)*\.(?:zip|tgz|exe|tar\.gz))",
     re.ASCII | re.IGNORECASE,
 )
 _DOWNLOAD_WHEEL = re.compile(
@@ -103,7 +103,7 @@ def _title(row, zh):
         return "表格算子库" if zh else "Table operator library"
     if name.startswith("operon_studio-"):
         return "Studio 应用包" if zh else "Studio Python wheel"
-    platform = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}[row["platform"]]
+    platform = {"windows": "Windows", "linux": "Linux"}[row["platform"]]
     if "-portable-" in name.lower():
         return platform + (" 解压版" if zh else " portable")
     if name.lower().endswith(".exe"):

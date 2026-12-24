@@ -875,22 +875,34 @@ def test_portable_downloads_list_each_available_cpu_and_stream_the_indexed_bytes
     monkeypatch.delenv("OPERON_RELEASES_DIR", raising=False)
     releases = tmp_path / "解压版"
     releases.mkdir()
-    names = {"operon-1.0.0-portable-" + suffix: platform for suffix, platform in [
-        ("windows-x86_64.zip", "windows"), ("linux-x86_64.tar.gz", "linux"),
-        ("macos-x86_64.tar.gz", "macos"), ("macos-arm64.tar.gz", "macos")]}
+    names = {
+        "operon-1.0.0-portable-windows-x86_64.zip": "windows",
+        "operon-1.0.0-portable-linux-x86_64.tar.gz": "linux",
+    }
+    unpublished = {
+        "operon-1.0.0-portable-macos-x86_64.tar.gz",
+        "operon-1.0.0-portable-macos-arm64.tar.gz",
+        "operon-1.0.0-34-MacOS-arm64.zip",
+        "operon-1.0.0-macos-x86_64.tgz",
+    }
     names[WHEEL.name] = "any"
     names["operon_studio-1.1.0-py3-none-any.whl"] = "any"
-    for name in names:
+    for name in names.keys() | unpublished:
         (releases / name).write_bytes((inputs / WHEEL).read_bytes() if name == WHEEL.name else name.encode("ascii"))
     (releases / "operon-0.0.0-99-windows-x86_64.zip").write_bytes(b"old")
     (releases / "unrelated.zip").write_bytes(b"other")
     with TestClient(create_gateway(tmp_path / "one", releases_dir=releases)) as first:
         rows = first.get("/api/downloads").raise_for_status().json()["files"]
         assert {row["name"]: row["platform"] for row in rows} == names
-        html = first.get("/downloads").raise_for_status().text
+        for lang in ("zh", "en"):
+            html = first.get("/downloads?lang=" + lang).raise_for_status().text
+            assert "macos" not in html.lower()
+            for name in names:
+                assert f'href="/downloads/{name}"' in html
+        for name in unpublished:
+            assert first.get("/downloads/" + name).status_code == 404
         for row in rows:
             name = row["name"]
-            assert f'href="/downloads/{name}"' in html
             response = first.get("/downloads/" + name).raise_for_status()
             assert response.content == (releases / name).read_bytes()
             assert row["bytes"] == len(response.content)
@@ -907,19 +919,26 @@ def test_numbered_setup_and_independent_cpu_builds_do_not_hide_portable_archives
         "operon-1.0.0-34-windows-x64-setup.exe",
         "operon-1.0.0-33-windows-x86_64.zip",
         "operon-1.0.0-portable-windows-x86_64.zip",
+        "operon-1.0.0-portable-linux-x86_64.tar.gz",
+        "operon-1.0.1-portable-linux-arm64.tar.gz",
+    }
+    unpublished = {
         "operon-1.0.0-portable-macos-x86_64.tar.gz",
         "operon-1.0.1-portable-macos-arm64.tar.gz",
+        "operon-1.0.0-portable-macos-arm64.tar.gz",
     }
     older = {
         "operon-1.0.0-9-windows-x64-setup.exe",
         "operon-1.0.0-9-windows-x86_64.zip",
-        "operon-1.0.0-portable-macos-arm64.tar.gz",
+        "operon-1.0.0-portable-linux-arm64.tar.gz",
     }
-    for name in expected | older:
+    for name in expected | older | unpublished:
         (directory / name).write_bytes(b"package")
     with TestClient(create_gateway(tmp_path / "root", releases_dir=directory)) as web:
         rows = web.get("/api/downloads").raise_for_status().json()["files"]
         assert {row["name"] for row in rows} == expected
+        for name in unpublished:
+            assert web.get("/downloads/" + name).status_code == 404
         for language, writable in (("zh", "可写"), ("en", "writable")):
             html = web.get("/downloads?lang=" + language).raise_for_status().text
             assert writable in html and "studio.cmd" in html and "tables.cmd" in html
