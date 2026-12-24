@@ -157,6 +157,73 @@ def test_real_lookup_missing_asset_install_uninstall_replay_and_export(workspace
     assert file.read_bytes() == before and not list((workspace.base / "cache").iterdir())
 
 
+def test_late_asset_failure_never_starts_ready_branch_or_cleans_another_run(workspace, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    # The first branch can run directly from the input, independently of the M49 lookup.
+    graph = analysis._region_graph("region", "value")
+    graph["nodes"][1]["inputs"]["csv"] = "input.csv"
+    graph["outputs"]["labels"] = "regions.csv"
+    capsule = _build(workspace, graph, "region,value\n002,4\n142,3\n")
+    plan = workspace.capsules / capsule / "plan.json"
+    frozen = plan.read_bytes()
+    reference = _REGIONS.read_bytes()
+    source = workspace.data / "workspaces" / "alice" / "regions.csv"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(reference)
+    requirements = local_files.requirements(workspace._verified(capsule)[2])
+    selected = {hashlib.sha256(reference).hexdigest(): source.name}
+    link = local_files.link_plan(workspace.data, "alice", requirements, selected, capsule_id=capsule)
+    local_files.link(workspace.data, "alice", requirements, link)
+
+    ready, resume = Event(), Event()
+    launched = []
+    execute = analysis.interpreter._run
+
+    def observe(env, *args):
+        launched.append(Path(env["HOME"]))
+        if len(launched) == 1:
+            ready.set()
+            assert resume.wait(30)
+        return execute(env, *args)
+
+    monkeypatch.setattr(analysis.interpreter, "_run", observe)
+    cache = workspace.base / "cache"
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        active = pool.submit(workspace.run, capsule)
+        try:
+            assert ready.wait(30)
+            folder = launched[0].parent
+            assert len(list(folder.iterdir())) == 4
+            mounted, = folder.glob("*/m49-regions.csv")
+            assert not mounted.samefile(source) and mounted.read_bytes() == reference
+            source.write_bytes(reference.replace(b"Africa", b"Europe"))
+            with pytest.raises(AnalysisError) as caught:
+                workspace.run(capsule)
+            assert caught.value.code == "environment_failed" and caught.value.details["failed_step"] is None
+            failed = caught.value.details["run_id"]
+            record = json.loads((plan.parent / "runs" / (failed + ".json")).read_bytes())["record"]
+            assert record["status"] == "failed" and record["steps"] == [] and "result" not in record
+            assert "asset_store_corrupt" in record["error"]["message"]
+            assert len(launched) == 1 and not (cache / failed).exists()
+            assert mounted.read_bytes() == reference
+        finally:
+            resume.set()
+        first = active.result(timeout=30)
+    assert first["steps"][0]["id"] == "grouped" and "Africa" in first["result"]["labels"]
+    assert len(launched) == 4 and not any(cache.iterdir())
+    source.write_bytes(reference)
+    replay = workspace.run(capsule)
+    assert replay["result_sha256"] == first["result_sha256"]
+    assert len({first["run_id"], failed, replay["run_id"]}) == 3
+    assert len(launched) == len(set(launched)) == 8
+    with pytest.raises(AnalysisError) as caught:
+        workspace.result(capsule, failed)
+    assert caught.value.code == "environment_failed"
+    assert plan.read_bytes() == frozen and not any(cache.iterdir())
+
+
 def test_all_region_codes_and_quoted_csv_fields(workspace):
     text = ('\ufeff金额, 大区 ,备注\r\n1,002,"两个,字段"\r\n2,009,"跨\n行"\r\n'
             '\r\n3,019,"双""引号"\r\n4, 142 ,\r\n-5,150,end\r\n,150,空值')
