@@ -457,3 +457,138 @@ def test_standard_export_points_to_the_group_feeding_all_three_files(analysts, r
     record_property('standard_group_history', _json(dict(
         graph=graph, inputs=inputs, searches=searches, record=record, export=bundle, history_unchanged=True)))
     assert searches == {key: dict(columns, matches=[match]) for key in ('cli', 'http', 'mcp')}
+
+
+@native_client
+@pytest.mark.parametrize('gateway', [('@results', False)], indirect=True)
+def test_codex_traces_crossed_named_figures_in_one_run(gateway, tmp_path, record_property):
+    from test_analysis_metric_review import CSV, _expected, _sha
+    from test_codex_queue_live import _denied, _select
+
+    config, owner, cli, key = gateway
+    intended = {'actual': '实收', 'budget': '预算'}
+
+    def graph(first, second):
+        return {
+            'graph_id': 'two_figures', 'inputs': {'csv': {'type': 'text', 'file': '部门.csv'}},
+            'nodes': [_node('g1', 'table.group', {'csv': 'input.csv'}, group='部门', value='实收'),
+                      _node('g2', 'table.group', {'csv': 'input.csv'}, group='部门', value='预算'),
+                      _node('c1', 'chart.bar', {'groups': first + '.groups'}),
+                      _node('c2', 'chart.bar', {'groups': second + '.groups'})],
+            'outputs': {'actual': 'c1.svg', 'budget': 'c2.svg'}}
+
+    with httpx.Client(base_url=owner.base_url, trust_env=False, timeout=15) as web:
+        login = web.post('/api/auth/login', json={'account': 'alice', 'password': 'Alice-Test-12345'})
+        web.headers['Authorization'] = 'Bearer ' + login.raise_for_status().json()['token']
+
+        def api(verb, **args):
+            command = {'command': 'analysis.' + verb, 'args': args}
+            return web.post('/api/execute', json=command).raise_for_status().json()['result']
+
+        saved = api('save', graph=_json(graph('g2', 'g1')))
+        rev = saved['revision']
+        cap = api('build', revision=rev, inputs=_json({'csv': CSV}))['capsule_id']
+        original = api('run', capsule=cap)
+        current = api('save', graph=_json(graph('g1', 'g2')), base_revision=rev)
+        history = api('list')
+        assert current['revision'] != rev and current['graph'] == graph('g1', 'g2')
+        assert [g['revision'] for g in history['graphs'] if g['current']] == [current['revision']]
+        assert history['capsules'] == [dict(capsule_id=cap, revision=rev, runs=[original['run_id']])]
+
+    reviews = {}
+    for access in ('results', 'with_show'):
+        expected = {'analysis__list', 'analysis__result', 'analysis__export'}
+        if access == 'with_show':
+            config, key = _select(cli, owner, 'analysis.list,analysis.result,analysis.export,analysis.show')
+            expected.add('analysis__show')
+        with _codex(config, tmp_path / access) as (tools, call):
+            assert set(tools) == expected
+            searches = {}
+            match = dict(capsule_id=cap, revision=rev, run_id=original['run_id'], status='succeeded')
+            for column, group in [('实收', 'g1'), ('预算', 'g2')]:
+                found = _payload(call('list', group='部门', value=column))
+                assert found == dict(group='部门', value=column, matches=[dict(match, matched_steps=[group])])
+                searches[column], = found['matches']
+            selected = searches[intended['actual']]
+            ids = dict(capsule=selected['capsule_id'], run=selected['run_id'])
+            record = _payload(call('result', **ids))
+            assert record == original and {k: record[k] for k in match} == match
+            bundle = _payload(call('export', **ids, format='json'))
+            _verify(record, bundle)
+            if access == 'results':
+                assert 'graph' not in record and all(not {'inputs', 'params'} & s.keys() for s in record['steps'])
+                _denied(call, 'show', revision=record['revision'])
+            else:
+                shown = _payload(call('show', revision=record['revision']))
+                assert shown == saved and shown['graph'] == graph('g2', 'g1')
+            assert _payload(call('list')) == history
+            reviews[access] = dict(tools=sorted(tools), matches=searches, show_available=access == 'with_show',
+                                   export_sha256=bundle['files']['outputs.json']['sha256'])
+        cli('mcp-token', 'revoke', key)
+        assert owner.post('/mcp', headers=config['headers'], json={}).status_code == 401
+
+    frozen = shown['graph']
+    nodes = {n['id']: n for n in frozen['nodes']}
+    steps = {s['id']: s for s in record['steps']}
+    assert list(steps) == list(nodes) and len(record['steps']) == len(nodes)
+    for name, step in steps.items():
+        assert step['status'] == 'succeeded' and step['operator'] == nodes[name]['operator']
+        assert step['outputs_sha256'] == _sha(_json(step['outputs']))
+    assert record['result'].keys() == intended.keys()
+    traced = {}
+    for alias, ref in frozen['outputs'].items():
+        chart, port = ref.split('.')
+        group, output = nodes[chart]['inputs']['groups'].split('.')
+        column = nodes[group]['params']['value']
+        assert searches[column]['matched_steps'] == [group]
+        assert nodes[group]['inputs']['csv'] == 'input.csv'
+        assert steps[group]['outputs'][output] == _expected(column)
+        assert steps[chart]['outputs'][port] == record['result'][alias]
+        traced[alias] = column
+    assert traced == {'actual': '预算', 'budget': '实收'}
+    assert steps['g1']['outputs_sha256'] != steps['g2']['outputs_sha256']
+    svg = record['result']['actual']
+    assert svg == record['result']['budget'] and {'A: 4', 'B: 4'} <= set(ElementTree.fromstring(svg).itertext())
+
+    # Check the fixture independently of what the read-only sessions could retrieve.
+    path, = (tmp_path / 'data/analysis').glob('*/capsules/' + cap + '/plan.json')
+    plan = json.loads(path.read_bytes())
+    assert plan['files']['graph.json'] == _json(frozen)
+    assert plan['manifest']['graph.json'] == rev == _sha(_json(frozen))
+    source = 'inputs/' + _sha('csv') + '.txt'
+    assert plan['files'][source] == CSV and plan['manifest'][source] == _sha(CSV)
+    cli('logout')
+    cli('login', '--user', 'alice', '--password-stdin', stdin='Alice-Test-12345\n')
+    assert cli('analysis', 'result', '--capsule', cap, '--run', ids['run']) == record
+    assert cli('analysis', 'show', '--revision', rev) == shown
+    assert cli('analysis', 'list') == history
+    record_property('native_crossed_figures', _json(dict(
+        intended=intended, traced=traced, reviews=reviews, old=shown, current=current, record=record,
+        fixture_csv=CSV, manifest=plan['manifest'], svg_sha256=_sha(svg), history_unchanged=True,
+        synthetic=True, model_judgement=False, acceptance=False)))
+
+
+@pytest.mark.parametrize('gateway', [('@results', False)], indirect=True)
+def test_results_client_gets_named_output_guidance(gateway, record_property):
+    import asyncio
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    config, _, _, _ = gateway
+
+    async def inspect():
+        async with httpx.AsyncClient(headers=config['headers'], trust_env=False) as client:
+            async with streamable_http_client(config['url'], http_client=client) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    hello = await session.initialize()
+                    tools = {t.name: t.description for t in (await session.list_tools()).tools}
+                    return hello.instructions, tools
+
+    instructions, tools = asyncio.run(asyncio.wait_for(inspect(), timeout=20))
+    assert set(tools) == {'analysis__list', 'analysis__result', 'analysis__export'}
+    listing = tools['analysis__list']
+    record_property('named_output_guidance', _json(dict(instructions=instructions, listing=listing,
+                                                       tools=sorted(tools), acceptance=False)))
+    assert 'graph.outputs' in instructions and 'analysis__show' in instructions
+    assert 'source is unverified' in instructions
+    assert 'matched_steps' in listing and '来源未核实' in listing
