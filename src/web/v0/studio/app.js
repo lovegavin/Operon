@@ -2517,8 +2517,8 @@ function syncTokenOwnerGate() {
     if (status) {
       status.hidden = false;
       status.textContent = L(
-        "仅根所有者（owner）可以查看、签发或撤销 MCP 令牌；当前账户只能查看自己的个人资料。",
-        "Only the root owner can view, issue, or revoke MCP tokens; this account can only view its profile."
+        "在 Studio 的个人资料页，仅根所有者可以管理 MCP 令牌。",
+        "Only the root owner can manage MCP tokens on the Studio profile page."
       );
       status.dataset.ownerGate = "1";
     }

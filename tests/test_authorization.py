@@ -19,6 +19,8 @@ from operon.authorization import (
     action_capability,
     cli_capability,
     is_admin,
+    is_owner,
+    role_allows,
     plan_capability,
     require_admin,
 )
@@ -209,6 +211,22 @@ def test_admin_only_vocabulary_is_consistent():
         action_capability("assets.plan_publish"),
     ):
         assert value in ADMIN_ONLY
+
+
+@pytest.mark.parametrize("username,role,maintenance,owner", [
+    ("admin", "owner", True, True),
+    ("curator", "admin", True, False),
+    ("owner", "agent", False, False),
+])
+def test_account_access_uses_role_independently_of_username(username, role, maintenance, owner):
+    record = {"username": username, "role": role, "status": "active"}
+    assert is_admin(record) is maintenance
+    assert is_owner(record) is owner
+    for command, expected in [("account.create", owner), ("account.unlock", maintenance),
+                              ("account.set-compute-limits", owner), ("analysis.save", True)]:
+        roles = root_cli._command_roles(command)
+        assert role_allows(record, roles) is expected
+        assert not role_allows({**record, "status": "disabled"}, roles)
 
 
 def test_is_admin_and_require_admin():

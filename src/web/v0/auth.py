@@ -1,9 +1,7 @@
 """Bearer-token authentication and role gates for the v0 HTTP API.
 
-The v0 API reuses the root's own account store and sessions; it never invents
-a second identity system. Roles follow the model: ``admin`` (and the legacy
-``owner`` bootstrap profile) may invoke everything, ``user`` is treated as the
-read-only ``agent`` profile, ``anonymous`` only sees ``/api/bootstrap``.
+The HTTP adapter uses the root's account store and sessions. It checks
+command roles through operon.authorization.role_allows, as do CLI and MCP.
 """
 
 from __future__ import annotations

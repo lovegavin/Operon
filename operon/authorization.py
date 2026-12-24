@@ -1,11 +1,9 @@
 """Application-level authorization for administrator-only operations.
 
-The 1.0.0 account model has two roles, ``admin`` and ``user``
-(:data:`operon.accounts.ROLES`).  Authentication alone (a valid session or MCP
-key) is not enough for the operations in :data:`ADMIN_ONLY`: changing the
-account table, installing or removing code under the fixed root, publishing
-assets, editing remote roots, purging logs and changing the
-service port all alter the installation or who may use it.
+Use the account role from operon.accounts.ROLES, regardless of username.
+The owner and delegated administrators pass the shared maintenance check.
+Command roles can restrict individual operations to the owner. Ticket and
+scope checks still apply.
 
 This module is the one place that names those capabilities.  Adapters stay
 thin: the root loop asks :func:`plan_capability`, the root CLI asks
@@ -45,7 +43,7 @@ __all__ = [
     "HISTORY_MODULES",
 ]
 
-#: Capabilities reserved for ``role == "admin"``.
+#: Operations that require the shared maintenance check.
 #:
 #: The dotted spelling is the public contract; the CLI/MCP/plan maps below
 #: translate their own names onto these values.
@@ -111,7 +109,7 @@ class AuthorizationError(PermissionError):
 
 
 def is_admin(record: Any) -> bool:
-    """True when ``record`` is an active account with ``role == "admin"``.
+    """True for an active owner or administrator.
 
     A missing or unknown role is never an administrator.  A disabled account
     is not one either, even if its stored role says admin, so a disable takes
