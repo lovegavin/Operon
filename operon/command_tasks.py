@@ -9,15 +9,18 @@ progress without parsing transcripts.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 import threading
 import time
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -45,16 +48,23 @@ PUBLIC_FIELDS = (
 
 
 _current_task = ContextVar("operon_command_task_id", default=None)
+_current_deployment = ContextVar("operon_deployment", default=None)
 
 
 @contextmanager
-def task_scope(task_id: str):
+def task_scope(task_id: str, *, deployment=None):
     """Keep the task's console and progress callbacks local to its worker."""
     marker = _current_task.set(task_id)
+    approved = _current_deployment.set(deployment)
     try:
         yield
     finally:
+        _current_deployment.reset(approved)
         _current_task.reset(marker)
+
+
+def current_deployment():
+    return _current_deployment.get()
 
 
 def current_task_id() -> str:
@@ -81,6 +91,13 @@ def _file(data: str | Path, task_id: str) -> Path:
 
 
 def _atomic_write(path: Path, document: dict[str, Any]) -> None:
+    if "request_sha256" in document:
+        # Persist the claim before dispatch. A concurrent Windows reader may
+        # briefly deny replacement even after our in-process lock is acquired.
+        from .engine.fs import atomic_json
+
+        atomic_json(path, document)
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=path.parent)
     try:
@@ -96,6 +113,31 @@ def _atomic_write(path: Path, document: dict[str, Any]) -> None:
         raise
 
 
+def _new_task(task_id, command, kind, target, account, correlation, account_created_at):
+    document = {
+        "schema": SCHEMA,
+        "task_id": task_id,
+        "command": str(command),
+        "kind": str(kind),
+        "target": str(target or "local"),
+        "account": str(account or ""),
+        "correlation": str(correlation or ""),
+        "state": "queued",
+        "created_at": now(),
+        "started_at": None,
+        "finished_at": None,
+        "exit_code": None,
+        "receipt_id": None,
+        "error": None,
+        "result": None,
+        "console": None,
+        "steps": [],
+    }
+    if account_created_at:
+        document["account_created_at"] = account_created_at
+    return document
+
+
 def create(
     data: str | Path,
     *,
@@ -109,29 +151,94 @@ def create(
     """Create a queued record and return it."""
 
     with _LOCK:
-        document = {
-            "schema": SCHEMA,
-            "task_id": "task1_" + uuid.uuid4().hex[:16],
-            "command": str(command),
-            "kind": str(kind),
-            "target": str(target or "local"),
-            "account": str(account or ""),
-            "correlation": str(correlation or ""),
-            "state": "queued",
-            "created_at": now(),
-            "started_at": None,
-            "finished_at": None,
-            "exit_code": None,
-            "receipt_id": None,
-            "error": None,
-            "result": None,
-            "console": None,
-            "steps": [],
-        }
-        if account_created_at:
-            document["account_created_at"] = account_created_at
+        document = _new_task("task1_" + uuid.uuid4().hex[:16], command, kind, target, account,
+                             correlation, account_created_at)
         _atomic_write(_file(data, document["task_id"]), document)
         return document
+
+
+class DeploymentConflict(Exception):
+    """A submitted request cannot be safely matched to one durable task."""
+
+
+def _fingerprint(*values) -> str:
+    encoded = json.dumps(values, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def valid_plan_ref(value) -> bool:
+    return (isinstance(value, dict) and set(value) == {"plan_id", "content_sha256"}
+            and isinstance(value["plan_id"], str)
+            and re.fullmatch(r"[0-9a-f]{64}|asp1_[0-9a-f]{32}", value["plan_id"]) is not None
+            and isinstance(value["content_sha256"], str)
+            and re.fullmatch(r"[0-9a-f]{64}", value["content_sha256"]) is not None)
+
+
+@dataclass(frozen=True)
+class DeploymentRequest:
+    account: str
+    account_created_at: str
+    request_id: str
+
+    def __post_init__(self):
+        if (not self.account or not self.account_created_at or not isinstance(self.request_id, str)
+                or not re.fullmatch(r"[0-9a-f]{32}", self.request_id)):
+            raise ValueError("Invalid deployment request")
+
+    @property
+    def task_id(self) -> str:
+        from .accounts import DEPLOY_ASSETS
+
+        return "task1_" + _fingerprint(DEPLOY_ASSETS, self.account, self.account_created_at, self.request_id)[:16]
+
+    def lookup(self, data) -> dict | None:
+        from .accounts import DEPLOY_ASSETS
+
+        # The short task id locates a candidate. Check the entire identity
+        # even for an administrator who can also view other accounts' tasks.
+        path = _file(data, self.task_id)
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            return None
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise DeploymentConflict
+        record = read(data, self.task_id)
+        if (not record or record.get("task_id") != self.task_id or record.get("command") != DEPLOY_ASSETS
+                or record.get("kind") != "asset-plan" or record.get("target") != "local"
+                or record.get("account") != self.account or record.get("account_created_at") != self.account_created_at
+                or record.get("correlation") != self.request_id or not valid_plan_ref(record.get("plan_ref"))
+                or record.get("state") not in ("queued", "running", *TERMINAL)
+                or not isinstance(record.get("material_path_sha256"), str)
+                or record.get("request_sha256") != _fingerprint(
+                    self.task_id, self.request_id, record["plan_ref"], record["material_path_sha256"])):
+            raise DeploymentConflict
+        return record
+
+    def signature(self, material: str, plan_ref: dict) -> str:
+        return _fingerprint(self.task_id, self.request_id, plan_ref, _fingerprint(material))
+
+    def submit(self, data, material: str, plan_ref: dict) -> tuple[dict, bool]:
+        """Claim a request before dispatch. The same request never starts a second worker."""
+        from .accounts import DEPLOY_ASSETS
+        from .engine.fs import FileLock
+
+        if not valid_plan_ref(plan_ref):
+            raise ValueError("Invalid plan reference")
+        material_hash = _fingerprint(material)
+        signature = self.signature(material, plan_ref)
+        with FileLock(_directory(data) / ".submit.lock", timeout=5), _LOCK:
+            previous = self.lookup(data)
+            if previous is not None:
+                if previous["request_sha256"] != signature:
+                    raise DeploymentConflict
+                return previous, False
+            document = _new_task(self.task_id, DEPLOY_ASSETS, "asset-plan", "local", self.account,
+                                 self.request_id, self.account_created_at)
+            document.update(plan_ref=dict(plan_ref), material_path_sha256=material_hash, request_sha256=signature)
+            _atomic_write(_file(data, self.task_id), document)
+            return document, True
 
 
 def read(data: str | Path, task_id: str) -> dict[str, Any] | None:

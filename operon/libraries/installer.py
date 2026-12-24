@@ -787,6 +787,7 @@ def deploy_assets(
     fetched_dir: str | Path | None = None,
     account=None,
     on_progress=None,
+    expected_plan=None,
 ) -> dict:
     """Materialise one library's asset plan into the asset store.
 
@@ -804,6 +805,13 @@ def deploy_assets(
     document, name, selected, path = _find_deploy_plan(
         root, library=library, version=version, plan=plan
     )
+    # Check the validated document that will actually be used, including
+    # edits which retain a saved plan's id (docs/protocol/asset-plan.md).
+    if expected_plan is not None:
+        digest = document.get("content_sha256") or document["plan_id"]
+        if (document["plan_id"] != expected_plan["plan_id"]
+                or digest != expected_plan["content_sha256"]):
+            raise LibraryError("asset_plan_changed", "Deployment plan changed after approval", "plan")
     store_root = Path(store) if store else Path(root) / "assets"
     selected_files = isinstance(document.get("source"), dict) and "files" in document["source"]
     if selected_files:

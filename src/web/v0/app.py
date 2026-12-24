@@ -316,6 +316,10 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
             raise ApiError("invalid_argument", "'password' is required")
         if not purpose:
             raise ApiError("invalid_argument", "'purpose' is required")
+        if "deployment_sha256" in payload and (
+                purpose != DEPLOY_ASSETS or not isinstance(payload["deployment_sha256"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", payload["deployment_sha256"])):
+            raise ApiError("invalid_argument", "Expected a deployment request digest")
         if target != "local":
             if purpose.partition(":")[0] in COMPUTE_COMMANDS or purpose == DEPLOY_ASSETS:
                 raise ApiError("permission_denied", "Confirm this operation on the local root")
@@ -337,6 +341,8 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
             try:
                 accounts.verify_password(principal.username, password)
                 options = {}
+                if "deployment_sha256" in payload:
+                    options["deployment_sha256"] = payload["deployment_sha256"]
                 if purpose.partition(":")[0] == SET_COMPUTE_LIMITS:
                     from operon.root_state import root_fingerprint
 
@@ -424,10 +430,11 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         ticket: str | None,
         stdin: str | None,
         task_id: str = "",
+        deployment: dict | None = None,
     ) -> dict[str, Any]:
         # A waiting reader must not hold up the command producing its receipt.
         lock = nullcontext() if spec.id == "receipt.wait" else task_execute_lock
-        with lock, command_tasks.task_scope(task_id):
+        with lock, command_tasks.task_scope(task_id, deployment=deployment):
             return bridge.execute(root_path, spec, args, token=token, ticket=ticket, stdin=stdin)
 
     def _task_ticket_required(spec: Any) -> dict[str, Any]:
@@ -452,6 +459,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         token: str,
         ticket: str,
         stdin: str | None,
+        deployment: dict | None,
     ) -> None:
         data = data_dir(root_path)
         command_tasks.update(data, task_id, state="running")
@@ -460,7 +468,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         )
         step_index = int(step["index"]) if step else 0
         try:
-            outcome = _execute_serialized(spec, args, token, ticket or None, stdin, task_id)
+            outcome = _execute_serialized(spec, args, token, ticket or None, stdin, task_id, deployment)
         except Exception as error:  # pragma: no cover - defensive
             message = f"{type(error).__name__}: {error}"
             if step_index:
@@ -531,6 +539,18 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
             console=outcome.get("console"),
         )
 
+    def _deployment_request(principal, request_id):
+        try:
+            return command_tasks.DeploymentRequest(
+                principal.username, principal.account.get("created_at"), request_id)
+        except ValueError:
+            raise ApiError("invalid_argument", "Expected a 32-character lowercase hex request_id") from None
+
+    @app.exception_handler(command_tasks.DeploymentConflict)
+    async def _request_conflict(_request, _error):
+        error = ApiError("request_conflict", "Cannot match this request to a single deployment", status=409)
+        return JSONResponse(error.document(), status_code=409)
+
     @app.post("/api/tasks")
     async def task_submit(request: Request) -> dict[str, Any]:
         principal = _principal(request)
@@ -555,19 +575,43 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         spec = bridge.find_command(root_path, command_id)
         if not can_execute(principal, spec):
             raise ApiError("permission_denied", f"role {principal.role!r} may not run {command_id}")
+        submission = None
+        if "request_id" in payload or "plan_ref" in payload:
+            submission = _deployment_request(principal, payload.get("request_id"))
+            material = args.get("plan")
+            if (command_id != DEPLOY_ASSETS or set(args) != {"plan"} or stdin is not None
+                    or not command_tasks.valid_plan_ref(payload.get("plan_ref"))
+                    or not isinstance(material, str) or not _plan_filename(Path(material).name)
+                    or Path(material).parent != _plan_directory(principal)):
+                raise ApiError("invalid_argument", "Expected one workspace plan and its content reference")
         bridge.argv_for(spec, args)
         ticket_value = (ticket or "").strip() or None
         if str(getattr(spec, "ticket", "none") or "none").lower() in ("command", "plan") and not ticket_value:
-            return _task_ticket_required(spec)
+            challenge = _task_ticket_required(spec)
+            if submission is not None:
+                challenge["deployment_sha256"] = submission.signature(args["plan"], payload["plan_ref"])
+            return challenge
         task_data = data_dir(root_path)
-        task = command_tasks.create(
-            task_data,
-            command=command_id,
-            kind=kind,
-            target="local",
-            account=principal.username,
-            account_created_at=principal.account.get("created_at"),
-        )
+        deployment = None
+        if submission is not None:
+            try:
+                task, created = await run_in_threadpool(
+                    submission.submit, task_data, args["plan"], payload["plan_ref"])
+            except OSError:
+                raise ApiError("task_unavailable", "Could not confirm submission", status=503) from None
+            if not created:
+                return {"schema": TASKS_SCHEMA, "ok": True, "task": task}
+            deployment = {**task["plan_ref"], "request_id": task["correlation"],
+                          "task_id": task["task_id"], "request_sha256": task["request_sha256"]}
+        else:
+            task = command_tasks.create(
+                task_data,
+                command=command_id,
+                kind=kind,
+                target="local",
+                account=principal.username,
+                account_created_at=principal.account.get("created_at"),
+            )
         command_tasks.add_step(
             task_data,
             task["task_id"],
@@ -579,7 +623,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         task = command_tasks.read(task_data, task["task_id"]) or task
         worker = threading.Thread(
             target=_run_task,
-            args=(task["task_id"], spec, args, principal.token, ticket_value or "", stdin),
+            args=(task["task_id"], spec, args, principal.token, ticket_value or "", stdin, deployment),
             name="operon-task-" + task["task_id"],
             daemon=True,
         )
@@ -713,8 +757,17 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         ).start()
 
     @app.get("/api/tasks")
-    async def task_list(request: Request, limit: int = 100) -> dict[str, Any]:
+    async def task_list(request: Request, limit: int = 100, request_id: str | None = None) -> dict[str, Any]:
         principal = _principal(request)
+        if request_id is not None:
+            if len(request.query_params.getlist("request_id")) != 1:
+                raise ApiError("invalid_argument", "Expected one request_id")
+            submission = _deployment_request(principal, request_id)
+            try:
+                record = await run_in_threadpool(submission.lookup, data_dir(root_path))
+            except OSError:
+                raise ApiError("task_unavailable", "Could not read the request", status=503) from None
+            return {"schema": TASKS_SCHEMA, "ok": True, "tasks": [record] if record else []}
         access = HistoryAccess(accounts, principal.account)
         items = command_tasks.list_tasks(
             data_dir(root_path),

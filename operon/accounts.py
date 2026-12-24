@@ -1545,7 +1545,7 @@ class Accounts:
         return rows
 
     # -- elevated tokens ----------------------------------------------
-    def issue_elevated(self, username, purpose=None, *, compute_root=None):
+    def issue_elevated(self, username, purpose=None, *, compute_root=None, deployment_sha256=None):
         """Issue a single-use elevated token valid for at most ten minutes.
 
         ``purpose`` binds the token to one privileged operation. When omitted,
@@ -1566,6 +1566,11 @@ class Accounts:
         expires = now + timedelta(seconds=ELEVATED_SECONDS)
         approval = {}
         command, _, target = (purpose or "").partition(":")
+        if deployment_sha256 is not None:
+            if (purpose != DEPLOY_ASSETS or not isinstance(deployment_sha256, str)
+                    or not re.fullmatch("[0-9a-f]{64}", deployment_sha256)):
+                raise AccountsError("purpose_invalid", "Invalid deployment request digest")
+            approval["deployment_sha256"] = deployment_sha256
         if command == DEPLOY_ASSETS:
             if purpose != command or account.get("role") not in ("owner", "admin") or self._is_locked(account):
                 raise AccountsError("permission_denied", "An active local administrator must approve deployment")
@@ -1612,7 +1617,8 @@ class Accounts:
             "purpose": purpose,
         }
 
-    def consume_elevated(self, token, purpose, *, compute_owner=None, deploy_actor=None):
+    def consume_elevated(self, token, purpose, *, compute_owner=None, deploy_actor=None,
+                         deployment_sha256=None):
         """Consume an elevated token for exactly one privileged purpose."""
         if not isinstance(purpose, str) or not purpose.strip():
             raise AccountsError("purpose_invalid", "purpose must not be empty")
@@ -1652,6 +1658,7 @@ class Accounts:
             raise AccountsError("invalid_elevated", "account is not active")
         if purpose == DEPLOY_ASSETS:
             if (bound != purpose or not deploy_actor or account.get("role") not in ("owner", "admin")
+                    or record.get("deployment_sha256") != deployment_sha256
                     or self._is_locked(account) or record.get("sub") != deploy_actor.get("username")
                     or record.get("account_created_at") != account.get("created_at")
                     or deploy_actor.get("created_at") != account.get("created_at")):

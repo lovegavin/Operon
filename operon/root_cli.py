@@ -1500,7 +1500,11 @@ class RootApp:
             if command_id in COMPUTE_COMMANDS:
                 return self.accounts.consume_elevated(ticket, command_id + ":" + target, compute_owner=actor)
             if command_id == DEPLOY_ASSETS:
-                return self.accounts.consume_elevated(ticket, command_id, deploy_actor=self._receipt_account)
+                from .command_tasks import current_deployment
+
+                return self.accounts.consume_elevated(
+                    ticket, command_id, deploy_actor=self._receipt_account,
+                    deployment_sha256=(current_deployment() or {}).get("request_sha256"))
             self.accounts.consume_elevated(ticket, command_id)
         except AccountsError as error:
             raise CLIError(
@@ -3126,14 +3130,17 @@ class RootApp:
         return 0
 
     def cmd_library_installer_deploy_assets(self, args):
+        from .command_tasks import current_deployment
         from .libraries import LibraryError, deploy_assets
 
+        approval = current_deployment()
         account = self._receipt_account
         try:
             result = deploy_assets(
                 Path(self.data),
                 fetched_dir=args.fetched_dir,
                 account=account,
+                expected_plan=approval,
                 library=args.library,
                 version=args.version,
                 plan=args.plan,
@@ -3151,6 +3158,13 @@ class RootApp:
             raise CLIError("library_io_error", str(error), EXIT_TARGET) from error
         payload = {"action": "library_assets_deploy"}
         payload.update(result)
+        if approval:
+            payload["content_sha256"] = approval["content_sha256"]
+            self._deployment_artifacts = [
+                {"outcome": outcome, **{k: row[k] for k in
+                 ("id", "version", "platform", "size", "mode", "code", "sha256") if k in row}}
+                for outcome in ("installed", "skipped") for row in result.get(outcome, [])
+            ]
         installed = len(result.get("installed") or [])
         skipped = len(result.get("skipped") or [])
         text = "deployed %d assets from %s %s (%d skipped)" % (
@@ -4030,6 +4044,16 @@ class RootApp:
             if state == "succeeded":
                 remote = self._workspace_receipt
         extra = {"workspace": remote} if remote else {}
+        approval = None
+        artifacts = []
+        if command_id == DEPLOY_ASSETS:
+            from .command_tasks import current_deployment
+
+            approval = current_deployment()
+            if approval:
+                extra.update(task_id=approval["task_id"], request_id=approval["request_id"])
+                if state == "succeeded":
+                    artifacts = self._deployment_artifacts
         if account == self._receipt_account.get("username") and self._receipt_account.get("created_at"):
             extra["account_created_at"] = self._receipt_account["created_at"]
         try:
@@ -4039,10 +4063,10 @@ class RootApp:
                 run_id=remote.get("run_id"),
                 extra=extra,
                 state=state,
-                plan_id="",
-                plan_sha256="",
+                plan_id=approval["plan_id"] if approval else "",
+                plan_sha256=approval["content_sha256"] if approval else "",
                 steps=[],
-                artifacts=[],
+                artifacts=artifacts,
                 console={"path": "", "bytes": 0, "truncated": False, "tail_sha256": ""},
                 error=error,
                 executor={
