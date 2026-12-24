@@ -12,7 +12,7 @@ import zipfile
 import pytest
 
 from operon import analysis, selfcheck
-from operon.assets import blob_store, plan as asset_plan
+from operon.assets import AssetError, blob_store, plan as asset_plan
 from operon.version import APP_VERSION
 from scripts import install_server, portable_tables
 from test_install_wheels import wheels
@@ -86,7 +86,6 @@ def test_valid_empty_library_plan_is_readable(tmp_path):
         "manifest": None,
         "entries": [],
         "operators": {},
-        "environments": {},
         "bytes_total": 0,
     }
     document["plan_id"] = asset_plan._digest(
@@ -97,6 +96,20 @@ def test_valid_empty_library_plan_is_readable(tmp_path):
     finding = next(item for item in report["findings"] if item["check"] == "assets.plans")
     assert finding["status"] == "ok"
     assert "1 plans" in finding["detail"]
+
+    # Even an empty environment map is outside docs/protocol/asset-plan.md.
+    document["environments"] = {}
+    document["plan_id"] = asset_plan._digest(
+        {key: value for key, value in document.items() if key not in ("plan_id", "created_at")})
+    with pytest.raises(AssetError, match="configure an environment"):
+        asset_plan.publish_plan(assets, document)
+    invalid = assets / asset_plan.ASSET_PLAN_DIR / "invalid.json"
+    invalid.write_text(json.dumps(document), encoding="utf-8")
+    before = _snapshot(assets)
+    report = selfcheck.run(assets_root=assets, stable_root=None)
+    assert report["status"] == "broken"
+    assert "configure an environment" in _finding(report, "assets.plans")["actual"]
+    assert _snapshot(assets) == before
 
 
 def test_version_constant_mismatch_is_broken(monkeypatch):

@@ -13,6 +13,7 @@ class StudioProfile:
     profile_dir: Path | None
     workspace: Path
     data_dir: Path
+    profile_id: str | None = None
 
     def as_dict(self):
         return {"profile_dir": str(self.profile_dir) if self.profile_dir else None,
@@ -32,14 +33,15 @@ def resolve_profile(code_root, *, profile_dir=None, workspace=None, data_dir=Non
     installation = isolated_root(code_root)
     if installation is not None:
         base = home_root(installation) or home
-        profile = base / profile_namespace(installation) / 'profiles' / profile_id(installation)
+        identity = profile_id(installation)
+        profile = base / profile_namespace(installation) / 'profiles' / identity
         owned_workspace = workspace_root(installation) or (profile / 'workspace')
         data = owned_workspace / '.studio'
         if ((workspace is not None and Path(workspace).resolve() != owned_workspace.resolve()) or
                 (data_dir is not None and Path(data_dir).resolve() != data.resolve()) or
                 (profile_dir is not None and Path(profile_dir).resolve() != profile.resolve())):
             raise ValueError('This installation uses its own profile. Import workflows into the new profile instead of attaching an old registry.')
-        return StudioProfile(profile, owned_workspace, data)
+        return StudioProfile(profile, owned_workspace, data, identity)
 
     def expand(value, base):
         text = os.path.expandvars(str(value))

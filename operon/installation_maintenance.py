@@ -53,17 +53,12 @@ def installation_root(base=None):
     stops at the release directory and never finds ``versions/``. The
     installation record therefore wins over the per-release marker.
     """
-    start = Path(base) if base is not None else Path(__file__).resolve().parents[1]
-    candidates = (start, start.parent, start.parent.parent)
-    for candidate in candidates:
-        if (candidate / 'installation.json').is_file():
-            return candidate
-    for candidate in candidates:
-        if (candidate / 'data' / 'installation.json').is_file():
-            return candidate
-    for candidate in candidates:
-        if (candidate / 'operon-install.json').is_file():
-            return candidate
+    from .installation import _has_installation_record, installed_root
+
+    start = Path(base).resolve() if base is not None else Path(__file__).resolve().parents[1]
+    owner = installed_root(start)
+    if owner is not None and _has_installation_record(owner):
+        return owner
     return start
 
 
@@ -111,18 +106,30 @@ def prune_versions(root=None):
     old 5.x cleanup are removed here.
     """
     import shutil
-    base = Path(root) if root is not None else installation_root()
+    base = Path(root).resolve() if root is not None else installation_root()
     versions = base / 'versions'
-    if not versions.is_dir():
+    receipt = base / 'data/installation.json'
+    if not receipt.exists():
+        receipt = base / 'installation.json'
+    try:
+        if receipt.resolve(strict=True) != receipt or versions.resolve(strict=True) != versions:
+            return []
+        current = json.loads(receipt.read_text(encoding='utf-8'))['current']
+        if not isinstance(current, str):
+            return []
+        active = base / current
+        if (active.parent != versions or active.name.startswith(('.install-', '.prune-'))
+                or not active.is_dir() or active.resolve(strict=True) != active):
+            return []
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
         return []
-    removed, kept = [], []
+    removed = []
     for entry in sorted(versions.iterdir()):
-        if not entry.is_dir():
+        if not entry.is_dir() or entry.resolve() != entry or entry == active:
             continue
         staged = entry.name.startswith('.install-')
         leftover = entry.name.startswith('.prune-')
         if not (staged or leftover):
-            kept.append(entry.name)
             continue
         target = entry
         if staged:
@@ -131,12 +138,11 @@ def prune_versions(root=None):
                 entry.rename(scratch)
                 target = scratch
             except OSError:
-                kept.append(entry.name)
                 continue
         try:
             shutil.rmtree(target)
             removed.append(entry.name)
         except OSError:
-            kept.append(entry.name)
+            continue
     return removed
 

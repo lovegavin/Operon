@@ -23,6 +23,11 @@ def _native_library_directory(directory):
     return directory
 
 
+def _has_installation_record(root):
+    return any((root / name).is_file() for name in (
+        'operon-install.json', 'data/installation.json', 'installation.json'))
+
+
 def _layout_owner(start):
     """Return the directory that owns immutable code under ``start``, if any.
 
@@ -30,34 +35,34 @@ def _layout_owner(start):
     managed server install replaces ``<root>/managed-v1/code-<digest>``.  Both
     keep mutable state in ``data/`` next to that code.
     """
-    start = Path(start).resolve()
-    for parent in (start, *start.parents):
-        if parent.name == 'managed-v1':
-            return parent
-        if parent.name != 'versions' and (parent / 'versions').is_dir():
-            return parent
+    if ((start.name == 'managed-v1' or (start / 'versions').is_dir()) and
+            _has_installation_record(start)):
+        return start
+    for child in (start, *start.parents):
+        if child.parent.name == 'managed-v1' and re.fullmatch(r'code-.+', child.name):
+            return child.parent
+        if child.parent.name == 'versions':
+            owner = child.parent.parent
+            # Do not adopt a Python installation's own versions/<python>/lib.
+            if child == start or (child / 'operon').is_dir() or _has_installation_record(owner):
+                return owner
     return None
+
+
+def _code_directory(code_root):
+    """Use the running package only when the caller did not select a root."""
+    if code_root is None:
+        import operon
+        code_root = operon.__file__
+    start = Path(code_root).resolve()
+    if start.name == '__init__.py' and start.parent.name == 'operon':
+        return start.parent.parent
+    return start
 
 
 def installed_root(code_root=None):
-    """Return the layout root that owns ``versions``/``managed-v1`` or ``None``.
-
-    Desktop: the application root (``<app>``).  Managed server: ``managed-v1``.
-    The stable root is always ``<layout>/data``; see :func:`stable_root`.
-    """
-    candidates = []
-    if code_root is not None:
-        candidates.append(Path(code_root).resolve())
-    try:
-        import operon
-        candidates.append(Path(operon.__file__).resolve())
-    except Exception:  # pragma: no cover - import always succeeds in the app
-        pass
-    for start in candidates:
-        owner = _layout_owner(start)
-        if owner is not None:
-            return owner
-    return None
+    """Return the desktop app or managed-v1 directory owning the selected code."""
+    return _layout_owner(_code_directory(code_root))
 
 
 def _relocated_installation_root(start):
@@ -81,14 +86,7 @@ def stable_root(code_root=None):
     layout = installed_root(code_root)
     if layout is not None:
         return layout / 'data'
-    start = code_root if code_root is not None else None
-    if start is None:
-        try:
-            import operon
-            start = Path(operon.__file__).resolve()
-        except Exception:  # pragma: no cover
-            return None
-    relocated = _relocated_installation_root(start)
+    relocated = _relocated_installation_root(_code_directory(code_root))
     if relocated is not None:
         return relocated / 'data'
     return None
@@ -160,19 +158,9 @@ def library_root(code_root=None):
             if legacy is not None:
                 _migrate_library(legacy, stable_library)
         return _native_library_directory(stable_library)
-    candidates = []
-    if code_root is not None:
-        candidates.append(Path(code_root).resolve())
-    try:
-        import operon
-        candidates.append(Path(operon.__file__).resolve())
-    except Exception:  # pragma: no cover - import always succeeds in the app
-        pass
-    for start in candidates:
-        for parent in (start, *start.parents):
-            candidate = parent / 'library'
-            if (candidate / 'registry.json').is_file() or (candidate / 'libraries').is_dir():
-                return _native_library_directory(candidate)
+    candidate = _code_directory(code_root) / 'library'
+    if (candidate / 'registry.json').is_file() or (candidate / 'libraries').is_dir():
+        return _native_library_directory(candidate)
     return None
 
 
@@ -287,28 +275,20 @@ def home_root(root):
     return candidate.resolve()
 
 
-def _application_root(root):
-    layout = installed_root(root)
-    if layout is not None:
-        if layout.name == 'managed-v1':
-            return layout.parent
-        return layout
-    return _relocated_installation_root(root)
-
-
 def workspace_root(root):
     """Return the workspace that belongs to the installation, or ``None``.
 
-    The workspace is a sibling of the application root: moving it inside
-    ``data/`` would tie user data to the removable application tree (D16).
-    A legacy marker may still name a workspace inside the application root;
-    that path stays supported during migration.  Anything outside the sibling
-    location and outside the application root is rejected.
+    A versioned installation uses the sibling workspace. Standalone copies
+    without an explicit workspace keep it under their own stable directory.
+    An explicit workspace must be the sibling or inside the application.
     """
     root = Path(root).resolve()
     value = _record(root)
     raw = value.get('workspace')
-    base = _application_root(root)
+    layout = installed_root(root)
+    base = layout or _relocated_installation_root(root)
+    if layout is not None and layout.name == 'managed-v1':
+        base = layout.parent
     sibling = (base.parent / 'workspace') if base is not None else None
     if raw is not None:
         if not isinstance(raw, str) or not raw.strip():
@@ -323,8 +303,9 @@ def workspace_root(root):
             raise ValueError('Installation workspace must be the sibling of the application root '
                              'or inside the installation root; rerun Operon Setup.')
         return candidate
-    if base is not None:
+    if layout is not None:
         return sibling
+    # A standalone copy without a workspace record cannot claim a shared sibling.
     stable = stable_root(root)
     if stable is None:
         return None
