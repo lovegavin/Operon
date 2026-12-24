@@ -4,9 +4,9 @@ The root ZIP is platform neutral (pure Python entry points); this script wraps
 it into two clearly named, checksummed trial packages:
 
 * ``operon-1.0.0-<build>-windows-x86_64.zip`` - the release ZIP plus
-  ``install.cmd`` (calls the installer through ``python -m``).
+  ``install.cmd`` (runs the bundled ``install.py`` using Python on PATH).
 * ``operon-1.0.0-<build>-linux-x86_64.tar.gz`` - the release ZIP, bundled
-  portable Python runtime, Studio, documentation and ``install.sh`` for a clean
+  portable Python runtime, Studio, optional docs and ``install.sh`` for a clean
   Linux root install, with fixed tar metadata.
 
 The Linux archive is self-contained: it does not depend on the host Python
@@ -97,13 +97,32 @@ with tempfile.TemporaryDirectory(prefix="operon-install-") as work:
                                       "install", "--install-root", target, "--source", str(archive)]))
 """
 
+OWNER_GUIDANCE = (
+    "The owner manages this Operon root. The default username is admin.\n"
+    "Add an administrator only if you want to delegate maintenance.\n"
+)
+
 README_LINUX = (
-    "Run ./install.sh <INSTALL_ROOT>. The archive bundles its own Python runtime, Studio and docs, "
-    "so no system Python is required. Installation and uninstallation do not require sudo: run as an "
-    "ordinary user and the files stay user-owned; run via sudo and the program tree becomes root-owned "
-    "read-only while data and secrets are chowned to the invoking account. On a terminal the installer "
-    "asks for the first administrator id and password. <INSTALL_ROOT>/bin/operon is the CLI; open "
-    "<INSTALL_ROOT>/studio/index.html for Studio. Docs are under <INSTALL_ROOT>/docs/user/.\n"
+    'Run ./install.sh "<INSTALL_ROOT>" with a writable directory for a personal installation.\n'
+    "The installer uses the bundled Python runtime when available, otherwise python3 on PATH.\n"
+    "With sudo, root owns the program files and the invoking user owns the data and secrets.\n"
+    f"{OWNER_GUIDANCE}"
+    "In a terminal, choose the owner's username and password during installation.\n"
+    "For a fresh unattended installation, run the following command once and store the\n"
+    "one-time password and recovery secret securely.\n"
+    '  "<INSTALL_ROOT>/bin/operon" account bootstrap\n'
+    "To open Studio in a browser on this computer, run\n"
+    '  "<INSTALL_ROOT>/bin/operon" host serve --open\n'
+)
+
+README_WINDOWS = (
+    'In Command Prompt, run install.cmd "<INSTALL_ROOT>" with Python 3.12+ on PATH.\n'
+    f"{OWNER_GUIDANCE}"
+    "After a fresh install.cmd installation, run the following command once and store the\n"
+    "one-time password and recovery secret securely.\n"
+    '  "<INSTALL_ROOT>\\bin\\operon.cmd" account bootstrap\n'
+    "The separate Windows Setup wizard includes Python and lets you choose the owner's\n"
+    "username and password during installation.\n"
 )
 
 
@@ -165,7 +184,7 @@ def build_windows(release_zip: Path, out_dir: Path, build: int) -> Path:
         f"operon-1.0.0-{build}.zip": payload,
         "install.cmd": INSTALL_CMD.replace("\n", "\r\n").encode("utf-8"),
         "install.py": INSTALL_PY.replace("%BUILD%", str(build)).encode("utf-8"),
-        "README-WINDOWS.txt": b"Run install.cmd <INSTALL_ROOT>; bin\\operon.cmd is the CLI. Needs Python 3.12+ on PATH (or use the Setup exe).\n",
+        "README-WINDOWS.txt": README_WINDOWS.encode("utf-8"),
     }
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as handle:
         for name, data in members.items():

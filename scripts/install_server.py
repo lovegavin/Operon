@@ -756,7 +756,7 @@ def create_admin(install_root: Path, username: str, password: str,
     if len(password or "") < 8:
         raise InstallerError(
             "password_invalid",
-            "the administrator password needs 8 characters or more",
+            "the %s password needs 8 characters or more" % role,
             EXIT_USAGE,
         )
     sys.path.insert(0, str(release))
@@ -803,25 +803,27 @@ def _prompt_admin_credentials() -> tuple[str, str]:
     """
     import getpass
 
+    print("Set up the owner of this Operon root. The default username is admin.")
+    print("Only add an administrator later if you want to delegate maintenance.")
     while True:
         try:
-            username = input("Administrator account id [admin]: ").strip() or "admin"
+            username = input("Owner username [admin]: ").strip() or "admin"
             break
         except (EOFError, KeyboardInterrupt):
             print("", file=sys.stderr)
             raise InstallerError(
                 "interactive_admin_cancelled",
-                "administrator account setup was cancelled",
+                "owner account setup was cancelled",
                 EXIT_USAGE,
             )
 
     while True:
         try:
-            password = getpass.getpass("Administrator password (at least 8 characters): ")
+            password = getpass.getpass("Owner password (at least 8 characters): ")
             if len(password) < 8:
                 print("The password needs 8 characters or more.")
                 continue
-            confirm = getpass.getpass("Confirm administrator password: ")
+            confirm = getpass.getpass("Confirm owner password: ")
             if password != confirm:
                 print("The passwords do not match.")
                 continue
@@ -830,7 +832,7 @@ def _prompt_admin_credentials() -> tuple[str, str]:
             print("", file=sys.stderr)
             raise InstallerError(
                 "interactive_admin_cancelled",
-                "administrator account setup was cancelled",
+                "owner account setup was cancelled",
                 EXIT_USAGE,
             )
 
@@ -1207,15 +1209,16 @@ def _build_parser() -> argparse.ArgumentParser:
     install_cmd.add_argument("--docs", default=None,
                              help="bundled documentation directory (installed as <root>/docs)")
     install_cmd.add_argument("--admin-user", default=None,
-                             help="owner account id created during installation")
+                             help="owner username (default: admin) when setting a password during installation")
     install_cmd.add_argument("--admin-password-stdin", action="store_true",
                              help="read the owner password from stdin and create the owner account")
     install_cmd.add_argument("--interactive-admin", action="store_true",
-                             help="prompt on a terminal for the owner id and password")
+                             help="prompt on a terminal for the owner username and password")
 
     admin_cmd = common(sub.add_parser("create-admin"))
-    admin_cmd.add_argument("--user", default="admin")
-    admin_cmd.add_argument("--role", default="owner", choices=("owner", "admin"))
+    admin_cmd.add_argument("--user", default="admin", help="username (default: admin)")
+    admin_cmd.add_argument("--role", default="owner", choices=("owner", "admin"),
+                           help="owner (default) or admin for delegated maintenance")
     admin_cmd.add_argument(
         "--password-stdin", action="store_true", help="read the password from stdin"
     )
@@ -1257,14 +1260,14 @@ def main(argv=None) -> int:
                     return EXIT_USAGE
                 if _owner_account_exists(install_root):
                     if not silent:
-                        print("administrator account already exists; skipping account setup")
+                        print("existing account store found, skipping owner setup")
                     admin_user = None
                 else:
                     admin_user, admin_password = _prompt_admin_credentials()
             elif getattr(args, "admin_password_stdin", False):
                 admin_password = sys.stdin.readline().rstrip("\r\n")
                 if not admin_password:
-                    print("error: password_required: pass the administrator password on stdin", file=sys.stderr)
+                    print("error: password_required: pass the owner password on stdin", file=sys.stderr)
                     return EXIT_USAGE
                 admin_user = admin_user or "admin"
             elif admin_user:
@@ -1291,10 +1294,10 @@ def main(argv=None) -> int:
                 token_path = report.get("bootstrap_token")
                 if token_path and Path(token_path).exists():
                     print("bootstrap token: %s" % token_path)
-                else:
-                    print("bootstrap token: (removed; the owner account was created)")
+                elif report.get("bootstrap_token_removed"):
+                    print("bootstrap token: removed after owner setup")
                 if report.get("admin"):
-                    print("administrator account: %s (owner)" % report["admin"])
+                    print("owner account: %s" % report["admin"])
                 if report.get("studio"):
                     print("studio: build %d at %s" % (report["studio"]["build"], report["studio"]["path"]))
             return EXIT_OK

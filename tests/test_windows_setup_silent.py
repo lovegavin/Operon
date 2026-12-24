@@ -78,3 +78,47 @@ static class Probe {
     current.write_text("{")
     accounts.write_text('{"role":"owner"')
     assert read() == ["none", "False"]
+
+
+def test_setup_form_explains_the_owner_and_delegated_administrator(tmp_path):
+    # Inspect the compiled form without showing it, elevating or installing anything.
+    (tmp_path / "Probe.cs").write_text(r"""
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Windows.Forms;
+using OperonSetup;
+
+static class Probe {
+    [STAThread]
+    static int Main(string[] args) {
+        var rows = new List<string>();
+        using (var form = new SetupForm(args[0])) {
+            foreach (Control panel in form.Controls) {
+                if (!(panel is Panel)) continue;
+                foreach (Control c in panel.Controls) {
+                    if (c is Label || c is Button) rows.Add(c.Text);
+                    if (c is TextBox && c.Text == "admin") rows.Add("default=" + c.Text);
+                }
+            }
+        }
+        AccountSetup.Create(args[0], "", "", rows.Add);
+        AccountSetup.Create(args[0], "alice", "", rows.Add);
+        File.WriteAllLines("controls.txt", rows);
+        return 0;
+    }
+}
+""", encoding="utf-8")
+    program = tmp_path / "probe.exe"
+    setup._compile(tmp_path, "Setup.cs", program, *REFERENCES, "/main:Probe", "Probe.cs")
+    root = tmp_path / "未安装"
+    assert run(program, root).returncode == 0
+    assert not root.exists()
+    labels = (tmp_path / "controls.txt").read_text(encoding="utf-8-sig").splitlines()
+    assert "default=admin" in labels
+    assert any("所有者" in label and "默认用户名" in label and "admin" in label for label in labels)
+    assert any("委托" in label and "管理员" in label for label in labels)
+    assert any(label.startswith("创建所有者") for label in labels)
+    assert "所有者用户名" in labels
+    assert "invalid owner username" in labels
+    assert any(label.startswith("owner password") for label in labels)

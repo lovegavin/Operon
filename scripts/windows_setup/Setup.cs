@@ -40,7 +40,7 @@ namespace OperonSetup
                 if (code != 0) return code;
                 if (AccountSetup.HasOwner(root))
                 {
-                    sink("an administrator account already exists; skipping account setup");
+                    sink("an owner account already exists; skipping owner setup");
                     return 0;
                 }
                 if (string.IsNullOrEmpty(adminPasswordFile) || !File.Exists(adminPasswordFile)) return 20;
@@ -80,7 +80,7 @@ namespace OperonSetup
                 info.Verb = "runas";
                 Process.Start(info);
             }
-            catch { MessageBox.Show("需要管理员权限才能安装 Operon。"); }
+            catch { MessageBox.Show("安装 Operon 需要 Windows 管理员权限。"); }
         }
     }
 
@@ -333,8 +333,8 @@ namespace OperonSetup
         {
             username = (username ?? "").Trim();
             if (!System.Text.RegularExpressions.Regex.IsMatch(username, @"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z"))
-            { log("invalid admin account id"); return 21; }
-            if (password == null || password.Length < 8) { log("admin password must be at least 8 characters"); return 22; }
+            { log("invalid owner username"); return 21; }
+            if (password == null || password.Length < 8) { log("owner password must be at least 8 characters"); return 22; }
             string python = Path.Combine(root, "python", "python.exe");
             if (!File.Exists(python)) { log("bundled Python runtime is missing under " + root); return 23; }
             string release = FindCurrentRelease(root);
@@ -342,8 +342,8 @@ namespace OperonSetup
             string script = Path.Combine(release, "scripts", "install_server.py");
             string args = string.Format("-X utf8 \"{0}\" create-admin --install-root \"{1}\" --user \"{2}\" --password-stdin", script, root, username);
             int code = Installer.Run(python, args, log, password + "\n");
-            if (code != 0) { log("admin account creation failed with code " + code); return code; }
-            log("admin account '" + username + "' created; the bootstrap token was removed.");
+            if (code != 0) { log("owner account creation failed with code " + code); return code; }
+            log("owner account '" + username + "' created.");
             return 0;
         }
 
@@ -455,14 +455,14 @@ namespace OperonSetup
             Controls.Add(_accountPanel);
 
             Label accountTitle = new Label();
-            accountTitle.Text = "管理员账号（安装已完成，请设置登录密码）";
+            accountTitle.Text = "设置 Operon 所有者账户（默认用户名为 admin）";
             accountTitle.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
             accountTitle.Location = new Point(20, 0);
             accountTitle.AutoSize = true;
             _accountPanel.Controls.Add(accountTitle);
 
             Label userLabel = new Label();
-            userLabel.Text = "管理员 ID";
+            userLabel.Text = "所有者用户名";
             userLabel.Location = new Point(20, 30);
             userLabel.AutoSize = true;
             _accountPanel.Controls.Add(userLabel);
@@ -498,13 +498,19 @@ namespace OperonSetup
             _accountPanel.Controls.Add(_confirm);
 
             Label passHint = new Label();
-            passHint.Text = "至少 8 个字符。密码只保存在本机，长期有效，不会自动失效。";
+            passHint.Text = "密码至少 8 个字符。";
             passHint.Location = new Point(340, 64);
             passHint.AutoSize = true;
             _accountPanel.Controls.Add(passHint);
 
+            Label adminHint = new Label();
+            adminHint.Text = "所有者可以自行维护。需要委托他人时，再添加管理员。";
+            adminHint.Location = new Point(20, 118);
+            adminHint.AutoSize = true;
+            _accountPanel.Controls.Add(adminHint);
+
             _create = new Button();
-            _create.Text = "创建管理员并完成";
+            _create.Text = "创建所有者账户并完成";
             _create.Location = new Point(472, 110);
             _create.Width = 210;
             _create.Height = 34;
@@ -533,7 +539,7 @@ namespace OperonSetup
             string root = _path.Text.Trim();
             string user = _user.Text.Trim();
             string pass = _pass.Text;
-            if (user.Length == 0) { MessageBox.Show("请输入管理员 ID。"); _user.Focus(); return; }
+            if (user.Length == 0) { MessageBox.Show("请输入所有者用户名。"); _user.Focus(); return; }
             if (pass.Length < 8) { MessageBox.Show("密码至少 8 个字符。"); _pass.Focus(); return; }
             if (pass != _confirm.Text) { MessageBox.Show("两次输入的密码不一致。"); _confirm.Focus(); return; }
             _create.Enabled = false;
@@ -571,7 +577,7 @@ namespace OperonSetup
             _accountPanel.Visible = code == 0;
             if (code == 0)
             {
-                Append("setup complete");
+                Append("installation complete, set up the owner account to finish");
             }
             else
             {
@@ -586,7 +592,7 @@ namespace OperonSetup
             _create.Enabled = true;
             if (code != 0)
             {
-                Append("account: creation failed with code " + code);
+                Append("account: owner creation failed with code " + code);
                 return;
             }
             _progress.Value = 100;
