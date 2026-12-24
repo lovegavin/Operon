@@ -256,12 +256,10 @@ async function verify() {
   targets.find(row => row.name === "unverified").next_action = "remote.connect";
   $("#refresh-remotes").click();
   await until(() => !$("#remote-management").hidden, "admin controls");
-  const advanced = $("#remote-channel");
-  check($("[data-remote-remove=cluster]") && !advanced.checked && $("#remote-ssh").hidden &&
+  check($("[data-remote-remove=cluster]") && !$("#remote-channel, #remote-ssh, #remote-ssh-host") &&
     !$("#remote-service").hidden && $("#remote-management").innerText.includes("Service address") &&
-    $("#remote-management").innerText.includes("Advanced") && $("#page-remotes").innerText.includes("local capsules") &&
-    $("#remote-management").innerText.includes("HTTPS host") &&
-    $("#page-remotes").innerText.includes("cannot submit capsules remotely"), "default to the service address");
+    $("#remote-management").innerText.includes("HTTPS host") && !$("#remote-management").innerText.includes("SSH"),
+    "new locations use HTTPS only");
   check($("[data-remote-remove=lab]") && !$("#remote-rows a, [data-remote-workspace], #workspace-panel"),
     "only connection management for admins");
   // A background tab can wake after expiry before the timer has redrawn the account row.
@@ -277,21 +275,7 @@ async function verify() {
   await until(() => queries.some(q => q.command === "remote.use" && q.args.account === "Charlie"), "account switch");
   $("[data-remote-connect=unverified]").click();
   await until(() => queries.some(q => q.command === "remote.connect" && q.args.name === "unverified"), "verify");
-  $("#remote-name").value = "new-cluster";
-  $("#remote-url").value = "https://service.example";
-  advanced.click();
-  check(!$("#remote-ssh").hidden && $("#remote-service").hidden, "SSH fields");
-  $("#remote-ssh-host").value = "new.test";
-  $("#remote-add").click();
-  await until(() => queries.some(q => q.command === "remote.add" && q.args.name === "new-cluster" &&
-    q.args.channel === "ssh" && q.args.ssh_host === "new.test" && !("target" in q.args)), "save SSH profile");
-  await until(() => !$("#remote-name").value, "SSH saved");
-  check(!advanced.checked && !$("#remote-url").value && !$("#remote-service").hidden, "reset address form");
   $("#remote-name").value = "site";
-  advanced.click();
-  $("#remote-identity").value = "ssh-only";
-  advanced.click();
-  check($("#remote-ssh").hidden && !$("#remote-service").hidden, "HTTPS fields");
   for (const bad of ["http://lab", "https://user:secret@lab", "https://lab?secret", "https://lab/mcp", "https://lab/#secret",
     "https://127.1", "https://0x7f000001", "https://lab:080", "https://0.0.0.0", "https://[::]", "https://lab..example"]) {
     $("#remote-url").value = bad;
@@ -301,8 +285,6 @@ async function verify() {
   choose("#lang", "zh");
   check($("#remote-status").innerText.includes("HTTPS 服务地址") && $("#remote-service").innerText.includes("服务地址"), "address hint in Chinese");
   await verifyHttps();
-  advanced.click();
-  check(!$("#remote-ssh").hidden && $("#remote-service").hidden && $("#remote-status").hidden, "return to SSH");
   check(!queries.some(q => q.command.startsWith("workspace.")), "no remote files");
   location.hash = "#/capsules";
   await until(() => !$("#page-capsules").hidden && $("#run-capsule option[value=" + capsule + "]"), "capsules page");

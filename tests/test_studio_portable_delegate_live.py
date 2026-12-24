@@ -66,7 +66,7 @@ def test_studio_portable_delegate(tmp_path, request, record_property):
                              record_sha256=hashlib.sha256(record.read_bytes()).hexdigest())
     record_property("studio_installed_delegation", json.dumps({
         **proof, "source": root, "platform": source.proof["platform"], "transport": "HTTPS via SSH loopback",
-        "actor": "alice", "before_confirmation": {"outgoing": 0, "incoming": 0}, "local_before_collection": 0,
+        "actor": "alice", "picker": "verified HTTPS", "before_confirmation": {"outgoing": 0, "incoming": 0}, "local_before_collection": 0,
         "quota": access["quota"], "cost": access["cost"], "result_sha256": result["result_sha256"],
         "revision": result["revision"], "downloads": verified["files"], "signed_out": verified["signed_out"],
         "peer_operators": 0, "peer_authoring": False, "peer_workspace_files": 0,

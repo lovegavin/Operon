@@ -20,6 +20,7 @@ import paramiko
 import pytest
 
 from operon.accounts import Accounts
+from operon.root_remote import RemoteAdapter
 from operon.root_state import root_fingerprint
 from test_analysis_http_mcp import gateway
 from test_studio_analysis_live import live_studio, studio_chrome
@@ -261,6 +262,15 @@ def test_ssh_cli_and_http_signin_isolation_and_reconnect(ssh_peer, gateway, tmp_
     assert not (tmp_path / "data/analysis").exists()
 
 
+def _saved_ssh(scenario):
+    def prepare(request):
+        root = request.getfixturevalue("tmp_path")
+        RemoteAdapter(root, root / "data", actor="owner").add("lab", "ssh", ssh_host=HOST, ssh_user="tester")
+        return scenario
+
+    return prepare
+
+
 STUDIO_LOGIN = r"""
   const el = id => doc.getElementById(id);
   const signIn = () => doc.querySelector('[data-remote-login=lab]:not([data-remote-account])');
@@ -269,17 +279,8 @@ STUDIO_LOGIN = r"""
   await logout();
   await login('Owner');
   locations();
-  await wait('location management', () => !el('page-remotes').hidden && !el('remote-management').hidden);
-  el('remote-name').value = 'lab';
-  check(!el('remote-service').hidden && el('remote-ssh').hidden, 'address first');
-  el('remote-channel').click();
-  check(el('remote-service').hidden && !el('remote-ssh').hidden, 'advanced SSH settings');
-  el('remote-ssh-host').value = '127.0.0.1';
-  el('remote-ssh-user').value = 'tester';
-  el('remote-add').click();
-  await wait('verified identity', () => signIn());
+  await wait('saved location', () => !el('page-remotes').hidden && !el('remote-management').hidden && signIn());
   check(!probe() && el('remote-rows').textContent.includes('tester@127.0.0.1'), 'not auto signed in');
-  check(!el('remote-channel').checked && el('remote-ssh').hidden && !el('remote-service').hidden, 'next location');
   doc.querySelector('a[href="#/analysis"]').click();
   await wait('analysis page', () => !el('page-analysis').hidden);
   await logout();
@@ -330,7 +331,7 @@ STUDIO_CHECK = STUDIO_LOGIN + r"""
 """
 
 
-@pytest.mark.parametrize("live_studio", [STUDIO_CHECK], indirect=True, ids=["ssh"])
+@pytest.mark.parametrize("live_studio", [_saved_ssh(STUDIO_CHECK)], indirect=True, ids=["ssh"])
 def test_studio_ssh_identity_and_agent_signin(ssh_peer, live_studio, tmp_path, record_property):
     observations, _, _, url = live_studio
     result = _public(observations.get(timeout=45))
@@ -449,7 +450,7 @@ STUDIO_SIGNOUT = STUDIO_LOGIN + r"""
 """
 
 
-@pytest.mark.parametrize("live_studio", [STUDIO_SIGNOUT], indirect=True, ids=["ssh-logout"])
+@pytest.mark.parametrize("live_studio", [_saved_ssh(STUDIO_SIGNOUT)], indirect=True, ids=["ssh-logout"])
 def test_studio_ssh_agent_removes_a_single_signin_and_can_forget_it_offline(
         ssh_peer, live_studio, tmp_path, record_property):
     observations, resume, _, _ = live_studio

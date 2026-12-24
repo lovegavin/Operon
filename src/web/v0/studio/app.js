@@ -206,7 +206,6 @@ function resetSessionView() {
   state.remoteNotice = null;
   clearTimeout(state.remoteExpiryTimer);
   $("#remote-add").disabled = false;
-  setLocationChannel(false);
   state.accountDetail = null;
   state.accountListError = null;
   state.tokenDetail = null;
@@ -318,7 +317,7 @@ function resetSessionView() {
   for (const selector of [
     "#profile-current-password", "#profile-new-password",
     "#profile-new-password-repeat", "#login-password",
-    "#remote-name", "#remote-url", "#remote-ssh-host", "#remote-ssh-user", "#remote-identity", "#remote-root",
+    "#remote-name", "#remote-url",
     "#asset-saved-id", "#asset-operator-filter", "#asset-dep-filter",
     "#asset-file-path",
     "#canvas-saved-search", "#capsule-graph-search", "#asset-upload-file",
@@ -842,7 +841,9 @@ function canReviewAt(row) {
 }
 
 function canRunAt(row) {
-  return row.local === true && row.selectable === true && row.state === "local";
+  if (row.local === true) return row.selectable === true && row.state === "local";
+  return row.channel === "https" && canReviewAt(row) && !!row[locationCheck]?.runnable &&
+    row[locationCheck].runnable === $("#run-capsule").value;
 }
 
 function selectedRunTarget() {
@@ -866,7 +867,7 @@ function refreshRunTargets() {
     const option = new Option(runTargetLabel(row), row.target);
     // A reused alias or a different account requires a new choice.
     option.dataset.identity = JSON.stringify([local.root_id, local.account, row.target, row.local,
-      row.root_id, row.channel, row.display_target, row.account, row.state, row.session_expires_at]);
+      row.root_id, row.channel, row.service_address || row.display_target, row.account, row.state, row.session_expires_at]);
     select.add(option);
     if (previous === option.dataset.identity) option.selected = true;
   }
@@ -892,11 +893,17 @@ function refreshRunComputeNodes() {
   const selected = state.capsules.find(row => row.capsule_id === $("#run-capsule").value);
   $("#run-capsule-start").disabled = runCapsuleInFlight || state.capsuleGraphLoading || !root ||
     !selected || selected.run_supported === false;
+  const remote = root && !root.local;
+  $("#run-capsule-start").textContent = remote ? L("核对并确认", "Review before sending") : L("运行胶囊", "Run capsule");
   const note = $("#run-hint");
   note.hidden = false;
   note.textContent = selected?.run_supported === false ? executionUnavailable()
     : state.targetsError ? b80ErrorBrief(state.targetsError)
-    : !root ? L("请选择本地工作空间。", "Choose the local workspace.")
+    : !selected ? L("请选择胶囊。", "Choose a capsule.")
+    : remote ? L("在本地核对目的根、数据范围和额度后再确认递交。", "Review the destination, data and quota here before confirming.")
+    : !root && state.rootTargets.some(row => row[locationCheck]?.busy) ?
+      L("正在核对远端账号和可用额度，未发送胶囊。", "Checking remote access and quota. No capsule sent.")
+    : !root ? L("请选择计算位置。", "Choose a compute location.")
     : L("在本根运行。结果和后台任务可在分析页查看。", "Run on this root. View results and background jobs in analysis.");
 }
 
@@ -1080,6 +1087,8 @@ function renderLocations() {
   if (Number.isFinite(nextExpiry)) {
     state.remoteExpiryTimer = setTimeout(() => {
       renderLocations();
+      refreshRunTargets();
+      refreshRunComputeNodes();
       analysisPage.refreshTargets();
     }, Math.min(nextExpiry - now, 2147483647));
   }
@@ -1179,7 +1188,6 @@ async function changeLocation(command, args, stdin, selected) {
     if (!outcome.ok) throw outcome.error || new Error(command);
     if (command === "remote.add") {
       for (const input of document.querySelectorAll("#remote-management input:not([type=checkbox])")) input.value = "";
-      setLocationChannel(false);
       if (args.channel === "https" && outcome.result?.transport_supported === true) {
         verifying = true;
         const saved = outcome.result;
@@ -1221,40 +1229,17 @@ async function changeLocation(command, args, stdin, selected) {
   }
 }
 
-function setLocationChannel(ssh) {
-  $("#remote-channel").checked = ssh;
-  $("#remote-service").hidden = ssh;
-  $("#remote-address-hint").hidden = ssh;
-  $("#remote-ssh").hidden = !ssh;
-}
-
 async function addRemote() {
   if (!localRootRow()?.admin || $("#remote-add").disabled) return;
-  const args = { name: $("#remote-name").value.trim(), channel: $("#remote-channel").checked ? "ssh" : "https" };
-  if (args.channel === "https") {
-    args.target = $("#remote-url").value.trim();
-    if (args.name && serviceAddress(args.target)) {
-      const epoch = state.sessionEpoch;
-      $("#remote-add").disabled = true;
-      try { await changeLocation("remote.add", args); }
-      finally { if (epoch === state.sessionEpoch) $("#remote-add").disabled = false; }
-      return;
-    }
+  const args = {name: $("#remote-name").value.trim(), channel:"https", target: $("#remote-url").value.trim()};
+  if (!args.name || !serviceAddress(args.target)) {
     setRemoteNotice({key: "remote.httpsRequired"});
     return;
   }
-  for (const [field, selector] of [
-    ["ssh_host", "#remote-ssh-host"], ["ssh_user", "#remote-ssh-user"],
-    ["identity", "#remote-identity"], ["remote_root", "#remote-root"],
-  ]) {
-    const value = $(selector).value.trim();
-    if (value) args[field] = value;
-  }
-  if (!args.name || !args.ssh_host) {
-    setRemoteNotice({key: "remote.sshRequired"});
-    return;
-  }
-  await changeLocation("remote.add", args);
+  const epoch = state.sessionEpoch;
+  $("#remote-add").disabled = true;
+  try { await changeLocation("remote.add", args); }
+  finally { if (epoch === state.sessionEpoch) $("#remote-add").disabled = false; }
 }
 
 function accessSnapshot({compute_granted, analysis_submission, quota, cost}) {
@@ -1622,7 +1607,7 @@ async function buildCapsule() {
     if (!active()) return;
     if (state.capsules.some(row => row.capsule_id === capsule)) {
       $("#run-capsule").value = capsule;
-      refreshRunComputeNodes();
+      analysisPage.checkRunTargets();
     }
   } catch (error) {
     if (active()) output.textContent = b80ErrorBrief(error);
@@ -1762,7 +1747,7 @@ async function loadCapsules() {
       renderCapsuleGraphPicker();
       renderCapsulePool();
       refreshRunCapsules();
-      refreshRunComputeNodes();
+      analysisPage.checkRunTargets();
     }
   }
 }
@@ -1778,10 +1763,10 @@ async function loadCapsulesPage() {
   }
 }
 
-function openCapsuleAnalysis(id, start = false) {
+function openCapsuleAnalysis(id, start = false, destination = null) {
   const status = $("#run-status");
   if (!state.capsules.some(row => row.capsule_id === id)) return;
-  status.hidden = analysisPage.useCapsule(id, start);
+  status.hidden = analysisPage.useCapsule(id, start, destination);
   status.textContent = status.hidden ? "" : L("请先在分析页处理待确认的请求。", "Resolve the pending request in analysis first.");
 }
 
@@ -1795,6 +1780,12 @@ async function runCapsule() {
   const target = $("#run-target").selectedOptions[0]?.dataset.identity;
   const id = $("#run-capsule").value;
   try {
+    const destination = selectedRunTarget();
+    if (destination && !destination.local) {
+      // The review rechecks the bound root and account. It cannot send a plan.
+      if (!state.capsuleGraphLoading && !$("#page-capsules").hidden) openCapsuleAnalysis(id, true, destination);
+      return;
+    }
     const snapshot = await loadRootTargets();
     if (epoch !== state.sessionEpoch) return;
     if (!snapshot || !target || !selectedRunTarget()?.local || target !== $("#run-target").selectedOptions[0]?.dataset.identity ||
@@ -1921,7 +1912,6 @@ function noticeText(spec) {
     case "remote.verifying": return L("正在验证目标根身份…", "Verifying the destination…");
     case "remote.verifyFailed": return L("无法验证目标根。请核对服务地址后重新验证，未发送密码。", "Could not verify the destination. Check the address and try again. No password was sent.");
     case "remote.loginFailed": return L("登录失败，请核对目标根和账户后重试。", "Sign-in failed. Check the destination and account, then retry.");
-    case "remote.sshRequired": return L("请填写位置名称和 SSH 主机。", "Enter a location name and SSH host.");
     case "remote.signedOut": return L(`已退出 ${p.name} 的 ${p.account}，远端已撤销这次登录。`, `Signed out of ${p.account} on ${p.name}. The remote session was revoked.`);
     case "remote.forgot": return L(`已在本机移除 ${p.name} 的 ${p.account} 登录记录。远端会话仍可能有效。`, `Forgot ${p.account} on ${p.name} here only. The remote session may still be active.`);
     case "remote.signOutFailed": return L(`未能确认 ${p.name} 的 ${p.account} 已退出。请核对位置与账户后重试。`, `Could not confirm sign-out for ${p.account} on ${p.name}. Check the location and account, then retry.`);
@@ -4447,10 +4437,9 @@ Object.assign(I18N_ZH, {
   "Choose where to run and track progress": "选择计算位置并查看进度",
   "Manage connections and check compute access": "管理连接并检查计算授权",
   "Choose compute location": "选择计算位置",
-  "This page runs capsules locally. To review a remote run, open CSV analysis.": "此页仅在本根运行胶囊。如需核对远端运行，请打开 CSV 分组分析。",
-  "Check access here. This page cannot submit capsules remotely. To send local capsules, review the destination in CSV analysis.": "在此检查连接和授权。发送本地胶囊前，请在 CSV 分组分析页核对目的地。",
+  "Choose a capsule to check which signed-in locations can run it. Nothing is sent until you confirm.": "选择胶囊后，将核对哪些已登录的计算位置可以运行它。确认前不会发送胶囊。",
+  "Sign in with your account on the computing root. Choose where to run on the Capsules page.": "请使用计算根的账号登录。在胶囊页选择运行位置。",
   "Enter an HTTPS host and optional port. Studio verifies the destination before asking you to sign in.": "请填写 HTTPS 主机名和可选端口。验证目标根后，再登录该根的 Operon 账户。",
-  "Advanced · Use SSH": "高级选项 · 使用 SSH",
   "Refresh files": "刷新文件", "Folder": "文件夹",
   "Folders and CSV files": "文件夹与 CSV 文件", "Up one folder": "上一级", "Check CSV": "核验 CSV",
   "Add a shared location": "添加共享位置",
@@ -4459,8 +4448,6 @@ Object.assign(I18N_ZH, {
   "Store the recovery secret securely. Sign in as admin with the one-time password. Here admin is the owner’s default username.": "请妥善保存恢复密钥，用一次性初始密码登录。admin 是所有者的默认账户名。",
   "If operon is not on PATH, run the commands from the extracted folder using .\\operon.cmd in PowerShell or ./operon on Linux.": "如果 operon 不在 PATH 中，请进入解压目录执行命令。在 PowerShell 中将 operon 换成 .\\operon.cmd，在 Linux 中换成 ./operon。",
   "Service address": "服务地址",
-  "SSH identity file path": "SSH 身份文件路径",
-  "Operon root on SSH host": "SSH 主机上的 Operon 根目录",
   "Add and connect": "添加并连接",
   "Run on": "计算位置",
   "Build a capsule from a saved graph in this workspace.": "从本工作空间已保存的图构建胶囊。"
@@ -5379,15 +5366,56 @@ const analysisPage = (() => {
       preview?.capsule_id === value("capsule") && reviewed.identity === locationIdentity(row);
   }
 
-  function canDelegate(row) {
-    if (!currentReview(row) || row.channel !== "https" || preview.analysis_submission !== true ||
-        !freeCompute(preview) || cannotRun(value("capsule")) ||
-        !Number.isSafeInteger(preview.steps) || preview.steps < 1 ||
-        typeof preview.confirmation !== "string" || !/^[0-9a-f]{64}$/.test(preview.confirmation)) return false;
-    const {limits, usage} = preview.quota;
-    return preview.plan_bytes <= limits.max_plan_bytes && usage.stored_plan_bytes <= limits.max_plan_bytes &&
+  function validReview(data, row, capsule) {
+    return data?.capsule_id === capsule && data.sent === false && data.target?.name === row.name &&
+      data.target.root_id === row.root_id && data.target.account === row.account && data.signed_in === true &&
+      validAccess(row, data) && Array.isArray(data.inputs) && Array.isArray(data.operators) && validPreview(data);
+  }
+
+  function fitsQuota(data) {
+    if (data.analysis_submission !== true || !freeCompute(data) || data.unsupported_operators?.length ||
+        !Number.isSafeInteger(data.steps) || data.steps < 1 ||
+        typeof data.confirmation !== "string" || !/^[0-9a-f]{64}$/.test(data.confirmation)) return false;
+    const {limits, usage} = data.quota;
+    return data.plan_bytes <= limits.max_plan_bytes && usage.stored_plan_bytes <= limits.max_plan_bytes &&
       usage.accepted_runs < limits.max_runs && usage.running + usage.queued < limits.max_running &&
-      usage.reserved_steps + usage.interrupted_steps + usage.recorded_steps + preview.steps <= limits.step_budget;
+      usage.reserved_steps + usage.interrupted_steps + usage.recorded_steps + data.steps <= limits.step_budget;
+  }
+
+  function canDelegate(row) {
+    return currentReview(row) && row.channel === "https" && !cannotRun(value("capsule")) && fitsQuota(preview);
+  }
+
+  function checkRunTargets() {
+    const capsule = $("#run-capsule").value;
+    const local = localRootRow();
+    const ready = state.token && local && canRunAt(local) && !$("#page-capsules").hidden &&
+      state.capsules.some(item => item.capsule_id === capsule && item.run_supported !== false);
+    for (const row of state.rootTargets) {
+      if (row.channel !== "https" || !canReviewAt(row)) continue;
+      if (ready) checkRunTarget(row, capsule);
+      else delete row[locationCheck];
+    }
+    refreshRunTargets();
+    refreshRunComputeNodes();
+  }
+
+  async function checkRunTarget(row, capsule) {
+    const check = {busy:true};
+    row[locationCheck] = check;
+    const current = () => state.rootTargets.includes(row) && row[locationCheck] === check &&
+      $("#run-capsule").value === capsule && !$("#page-capsules").hidden && currentRemoteSession(row);
+    try {
+      const data = await request("review", {capsule, target:row.name, expected_root_id:row.root_id, expected_account:row.account});
+      if (!current()) return;
+      if (!validReview(data, row, capsule)) throw new Error("Invalid review");
+      row[locationCheck] = {...accessSnapshot(data), runnable:fitsQuota(data) ? capsule : null};
+    } catch (error) {
+      if (!current()) return;
+      row[locationCheck] = locationFailure(error.code);
+    }
+    refreshRunTargets();
+    refreshRunComputeNodes();
   }
 
   function canCollect(row) {
@@ -5409,7 +5437,8 @@ const analysisPage = (() => {
     updateRuns();
     const send = field("delegate"), collect = field("collect"), cancel = field("cancel-remote");
     send.hidden = send.disabled = !canDelegate(row) || Boolean(pending);
-    send.textContent = retryRemote ? L("用原请求号重试", "Retry with the same ID") :
+    send.textContent = waiting?.includes(value("run-id")) ? L("按原运行号重试", "Retry this pending run") :
+      retryRemote ? L("用原请求号重试", "Retry with the same ID") :
       waiting?.length ? L("确认并另发一次", "Confirm a new run") : L("确认并发送到远端", "Confirm and send to remote");
     collect.hidden = collect.disabled = !canCollect(row);
     cancel.hidden = cancel.disabled = collect.hidden || Boolean(receipt && !["queued", "started"].includes(receipt.state));
@@ -5444,11 +5473,17 @@ const analysisPage = (() => {
     const who = `${row.name} · ${row.service_address}\n${row.root_id} · ${row.account}`;
     let args = {...target, run};
     if (send) {
+      const resume = preview.pending_runs?.includes(run);
+      const detail = resume ? "\n" + L("按原运行号重试 ", "Retry pending run ") + run : "";
       const question = L("确认免费发送以下冻结胶囊并运行？包含全部原始输入、图和算子源码。",
         "Send this frozen capsule and run it for free? Includes all raw inputs, the graph and operator source.");
-      if (!window.confirm(`${question}\n${who}\n${capsule}\n${preview.plan_bytes} B`) || !current() || !canDelegate(row)) return;
-      retryRemote = {identity, capsule, id:retryRemote?.id || newRequestId()};
-      args = {...target, capsule, confirmation:preview.confirmation, request_id:retryRemote.id};
+      if (!window.confirm(`${question}\n${who}\n${capsule}\n${preview.plan_bytes} B` + detail) || !current() || !canDelegate(row)) return;
+      args = {...target, capsule, confirmation:preview.confirmation};
+      if (resume) args.run = run;
+      else {
+        retryRemote = {identity, capsule, id:retryRemote?.id || newRequestId()};
+        args.request_id = retryRemote.id;
+      }
     } else if (cancel && (!window.confirm(L("请求取消这次远端运行？", "Request cancellation of this remote run?") +
         "\n" + who + "\n" + run) || !current())) return;
     try {
@@ -5456,7 +5491,7 @@ const analysisPage = (() => {
       if (!current()) return;
       const terminal = ["succeeded", "failed", "cancelled"].includes(reply?.state);
       if (!validJob(reply) || reply.target?.name !== row.name || reply.target.root_id !== row.root_id ||
-          reply.target.account !== row.account || reply.capsule_id !== capsule || (!send && reply.run_id !== run) ||
+          reply.target.account !== row.account || reply.capsule_id !== capsule || (args.run && reply.run_id !== args.run) ||
           (action === "collect" && reply.collected !== terminal)) throw new Error("Invalid run receipt");
       if (send) {
         retryRemote = null;
@@ -5478,6 +5513,12 @@ const analysisPage = (() => {
       if (send && (error instanceof TypeError || error.code === "request_in_progress" ||
           ["remote_timeout", "remote_unreachable", "analysis_io_error", "storage_error"].includes(error.code) ||
           error.status === 408 || error.status >= 500)) return;
+      if (!send && error.code === "not_found" && preview?.pending_runs?.includes(run)) {
+        notice = canDelegate(row)
+          ? ["远端没有这条运行记录。确认后可按原运行号重试。", "No record on the remote root. Confirm to retry this pending run."]
+          : ["远端没有这条运行记录。请重新核对计算授权和额度。", "No record on the remote root. Check access and quota again."];
+        return;
+      }
       preview = null;
       const failure = locationFailure(error.code === "target_changed" ? "remote_target_changed" : error.code);
       setLocationCheck(row, failure);
@@ -6357,12 +6398,10 @@ const analysisPage = (() => {
           notice = ["位置已变更，请重新选择。", "Location changed. Select again."];
           return;
         }
-        const matches = action === "preview" ? data.target === null :
-          data.target?.name === args.target && data.target.root_id === args.expected_root_id &&
-          data.target.account === args.expected_account && data.signed_in === true &&
-          validAccess(reviewing, data);
-        if (!matches || data.capsule_id !== capsule || data.sent !== false || (!reviewing && data.cost !== null) ||
-            !Array.isArray(data.inputs) || !Array.isArray(data.operators) || !validPreview(data)) {
+        const matches = reviewing ? validReview(data, reviewing, capsule) :
+          data?.target === null && data.capsule_id === capsule && data.sent === false && data.cost === null &&
+          Array.isArray(data.inputs) && Array.isArray(data.operators) && validPreview(data);
+        if (!matches) {
           throw new Error(L("预览与所选计划不匹配。", "Preview does not match the selected plan."));
         }
         if (reviewing) {
@@ -6620,19 +6659,28 @@ const analysisPage = (() => {
       };
     }
   }
-  function useCapsule(id, start = false) {
+  function useCapsule(id, start = false, destination = null) {
     if (!id || busy || pending) return false;
+    if (destination) {
+      refreshTargets();
+      field("target").value = destination.name;
+      if (selectedLocation() !== destination || !canRunAt(destination)) return false;
+      field("transfer").open = true;
+      capsules = state.capsules;
+      field("capsules").replaceChildren(...capsules.map(item => new Option(item.revision, item.capsule_id)));
+    }
     clearMatches();
     selectCapsule(id);
     notice = null;
     update();
     if (start && !cannotRun(id)) {
       history.pushState(null, "", "#/analysis");
-      route(() => perform("run"));
+      route(() => perform(destination ? "review" : "run"));
+      if (destination) field("transfer").scrollIntoView({block:"start"});
     } else location.hash = "#/analysis";
     return true;
   }
-  return {bind, reset, renderStatus, refreshTargets, useCapsule, load: () => perform("load")};
+  return {bind, reset, renderStatus, refreshTargets, checkRunTargets, useCapsule, load: () => perform("load")};
 })();
 
 function route(onAnalysis) {
@@ -6872,10 +6920,6 @@ function bind() {
       renderAssetOperatorCount();
     }
   });
-  $("#remote-channel").addEventListener("change", (event) => {
-    setLocationChannel(event.target.checked);
-    setRemoteNotice(null);
-  });
   $("#remote-add").addEventListener("click", () => addRemote());
   $("#refresh-remotes").addEventListener("click", () => loadRemotes().catch((error) => setRemoteNotice(errorNotice(error))));
   $("#remote-rows").addEventListener("click", (event) => {
@@ -7030,7 +7074,7 @@ function bind() {
 
 
   $("#run-target").addEventListener("change", refreshRunComputeNodes);
-  if ($("#run-capsule")) $("#run-capsule").addEventListener("change", () => refreshRunComputeNodes());
+  if ($("#run-capsule")) $("#run-capsule").addEventListener("change", analysisPage.checkRunTargets);
   if ($("#run-capsule-start")) $("#run-capsule-start").addEventListener("click", () => runCapsule());
   if ($("#refresh-runs")) $("#refresh-runs").addEventListener("click", () => {
     loadCapsulesPage().catch((error) => {

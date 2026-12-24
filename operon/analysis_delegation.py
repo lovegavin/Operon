@@ -90,6 +90,8 @@ class Outbox:
     def transfer(self, adapter, action, *, target, expected_root_id, expected_account,
                  capsule=None, run=None, request_id=None, confirmation=None):
         """Review locally first. Only an explicit, matching delegation can send a frozen plan."""
+        if action == 'delegate' and (request_id is None) == (run is None):
+            raise AnalysisError('invalid_argument', 'Provide a request_id or a pending run, but not both')
         if action in ('review', 'delegate'):
             review = self.workspace.preview(capsule, require_approved=True)
         else:
@@ -122,14 +124,25 @@ class Outbox:
                 if available:
                     review['confirmation'] = approval
                 return review
-            if confirmation != approval or not request_id:
+            if confirmation != approval:
                 raise AnalysisError('confirmation_required', 'Review this capsule and compute account again')
-            run = self.prepare(capsule, peer, request_id, allow_new=available)
+            if run is None:
+                run = self.prepare(capsule, peer, request_id, allow_new=available)
+            elif _id(_RUN, run) not in self._pending(capsule, peer):
+                raise AnalysisError('not_found', 'No pending run for this capsule and compute account')
             request, plan = self.submission(run, peer)
             status = adapter.compute(target, 'submit', request, plan, expected_limits=quota['limits'])
         else:
             _check_request(previous, peer)
-            status = adapter.compute(target, 'cancel' if action == 'cancel-remote' else 'status', previous)
+            from .root_remote import RemoteError
+
+            try:
+                status = adapter.compute(target, 'cancel' if action == 'cancel-remote' else 'status', previous)
+            except RemoteError as error:
+                if error.code != 'not_found':
+                    raise
+                raise AnalysisError('not_found', 'The remote root has no record of this run. Review the capsule '
+                                     'and confirm a retry using the same pending run ID.') from None
         result = {**status, 'target': selected}
         if action == 'collect':
             result['collected'] = status['state'] in ('succeeded', 'failed', 'cancelled')

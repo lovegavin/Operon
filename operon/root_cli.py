@@ -518,7 +518,7 @@ COMMAND_TREE = """Operon root commands:
   analysis build --revision REVISION (--inputs JSON | --inputs-stdin | --csv-stdin)
   analysis preview --capsule ID
   analysis review --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT
-  analysis delegate --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT --confirmation DIGEST --request-id ID
+  analysis delegate --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT --confirmation DIGEST (--request-id ID | --run PENDING_ID)
   analysis collect --run ID --target NAME --expected-root-id ID --expected-account ACCOUNT
   analysis cancel-remote --run ID --target NAME --expected-root-id ID --expected-account ACCOUNT
   analysis run --capsule ID [--request-id ID]
@@ -719,11 +719,11 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
             elif field == "format":
                 action.add_argument("--format", help="use json for all named outputs in outputs.json")
             elif field == "request_id":
-                action.add_argument("--request-id", required=verb in ("submit", "delegate"),
+                action.add_argument("--request-id", required=verb == "submit",
                                     help="reuse on retry only, choose a new ID to rerun")
             else:
                 required = (verb not in ("list", "discover", "assets", "files")
-                            and (verb, field) not in (("link", "capsule"), ("save", "base_revision")))
+                            and (verb, field) not in (("link", "capsule"), ("save", "base_revision"), ("delegate", "run")))
                 action.add_argument("--" + field.replace("_", "-"), required=required)
 
     workspace = subparsers.add_parser("workspace", help="work with files already in an SSH workspace")
@@ -1209,7 +1209,7 @@ _ANALYSIS_ARGS = {
     "build": ("revision", "inputs"),
     "preview": ("capsule",),
     "review": ("capsule", "target", "expected_root_id", "expected_account"),
-    "delegate": ("capsule", "target", "expected_root_id", "expected_account", "confirmation", "request_id"),
+    "delegate": ("capsule", "target", "expected_root_id", "expected_account", "confirmation", "request_id", "run"),
     "collect": ("run", "target", "expected_root_id", "expected_account"),
     "cancel-remote": ("run", "target", "expected_root_id", "expected_account"),
     "run": ("capsule", "request_id"),

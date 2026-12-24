@@ -28,7 +28,7 @@ SOURCE = Path(__file__).resolve().parents[1]
 
 @contextmanager
 def _lose_receipt(origin, data, phase):
-    """Forward to the temporary TLS peer. Discard its first durable submission receipt."""
+    """Forward to the temporary TLS peer. Interrupt the first submission or its receipt."""
     assert origin.startswith("https://127.0.0.1:")
     tls = data / "tls"
     server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -43,9 +43,12 @@ def _lose_receipt(origin, data, phase):
         def do_POST(self):
             assert self.path in ("/api/compute/access", "/api/compute/run")
             content = self.rfile.read(int(self.headers["Content-Length"]))
-            response = peer.post(self.path, content=content, headers={"Content-Type": "application/json"})
             body = json.loads(content)
             lose = not dropped and body["method"] == "submit"
+            if lose and phase == "before":
+                dropped.append(body["request"]["run_id"])
+                return
+            response = peer.post(self.path, content=content, headers={"Content-Type": "application/json"})
             if lose:
                 request = body["request"]
                 job = data / "incoming" / request["target"]["binding"] / "jobs" / request["run_id"]
@@ -101,7 +104,7 @@ def _source(base, env, tls):
                     assert reply["ok"] is (error is None)
                     if error:
                         assert reply["result"] is None and reply["error"]["code"] == error
-                        return reply["error"]["code"]
+                        return {field: reply["error"][field] for field in ("code", "message")}
                     return reply["result"]
 
                 yield execute, process.pid
@@ -115,7 +118,8 @@ def _source(base, env, tls):
                 pytest.fail("Source service did not stop")
 
 
-@pytest.mark.parametrize("phase, error", [("disconnect", "remote_unreachable"), ("truncate", "remote_protocol_error")])
+@pytest.mark.parametrize("phase, error", [
+    ("before", "remote_unreachable"), ("disconnect", "remote_unreachable"), ("truncate", "remote_protocol_error")])
 def test_recover_first_delegation_receipt_after_source_restart(
         tmp_path, service, phase, error, monkeypatch, record_property):
     peer, pin, wire = service
@@ -171,23 +175,40 @@ def test_recover_first_delegation_receipt_after_source_restart(
             args = dict(dest, capsule=capsule, request_id="lost-first", confirmation=reviewed["confirmation"])
             failure = send("delegate", error=error, **args)
             assert len(dropped) == 1 and not list((plan.parent / "runs").glob("*.json"))
-        assert started.wait(20)
+        if phase != "before":
+            assert started.wait(20)
 
         # Discover the run from public commands alone, while the first source process is gone.
         review = cli("analysis", "review", "--capsule", capsule, "--target", "worker",
                      "--expected-root-id", pin, "--expected-account", "worker")
         run, = review["pending_runs"]
-        assert dropped == [run] and not review["analysis_submission"]
+        assert dropped == [run] and review["analysis_submission"] is (phase == "before")
+        outgoing = plan.parents[2] / "outgoing" / (run + ".json")
+        request = outgoing.read_bytes()
+        missing = usage_before_retry = None
         assert not list((plan.parent / "runs").glob("*.json"))
         with _source(base, env, local.data_root / "tls") as (resume, second_pid):
             assert root_fingerprint(tmp_path) == source
             after_restart = resume("review", capsule=capsule, **dest)
             assert after_restart["pending_runs"] == [run]
+            if phase == "before":
+                missing = resume("collect", run=run, error="not_found", **dest)
+                assert "same pending run ID" in missing["message"]
+                assert [op for op, _ in wire if op in ("submit", "status", "fetch")] == ["status"]
+                assert not started.is_set() and not (incoming / "jobs" / run).exists()
+                checked = resume("review", capsule=capsule, **dest)
+                usage_before_retry = checked["quota"]["usage"]
+                assert checked["pending_runs"] == [run] and not any(usage_before_retry.values())
+                assert checked["confirmation"] == args["confirmation"]
+                args = dict(dest, capsule=capsule, run=run, confirmation=checked["confirmation"])
+                assert outgoing.read_bytes() == request and not list((plan.parent / "runs").glob("*.json"))
             before_retry = len(wire)
             retry = resume("delegate", **args)
-            assert [op for op, _ in wire[before_retry:] if op in ("submit", "status", "fetch")] == ["status"]
+            retry_ops = [op for op, _ in wire[before_retry:] if op in ("submit", "status", "fetch")]
+            assert retry_ops == (["submit"] if phase == "before" else ["status"])
             assert retry["run_id"] == run and retry["capsule_id"] == capsule
-            assert retry["state"] in ("started", "succeeded")
+            states = ("queued",) if phase == "before" else ("started", "succeeded")
+            assert retry["state"] in states
             result = _collect(resume, dest, run)
             assert result["state"] == "succeeded" and result["capsule_id"] == capsule
             final = resume("review", capsule=capsule, **dest)
@@ -203,6 +224,7 @@ def test_recover_first_delegation_receipt_after_source_restart(
     actions = [method for method, _ in wire if method in ("submit", "status", "fetch", "cancel")]
     assert actions.count("fetch") == 1 and actions[-1] == "fetch"
     assert [path.name for path in (incoming / "jobs").iterdir()] == [run]
+    assert request == outgoing.read_bytes() == (incoming / "jobs" / run / "request.json").read_bytes()
     replica = incoming / "capsules" / capsule
     assert plan.read_bytes() == frozen == (replica / "plan.json").read_bytes()
     local_record, = (plan.parent / "runs").glob("*.json")
@@ -212,7 +234,9 @@ def test_recover_first_delegation_receipt_after_source_restart(
     cache_removed = not list((incoming / "cache").glob("*"))
     assert cache_removed
     record_property("receipt_loss", json.dumps(dict(
-        phase=phase, error=failure, source=source, peer=pin, revision=rev, capsule=capsule,
+        phase=phase, error=failure["code"], source=source, peer=pin, revision=rev, capsule=capsule,
+        first_collect=missing, retry_actions=retry_ops, request_sha256=_sha(request),
+        usage_before_retry=usage_before_retry,
         source_processes=[first_pid, second_pid], pending_cli=review["pending_runs"],
         pending_https=after_restart["pending_runs"], pending_final=final.get("pending_runs", []),
         dropped=dropped, recovered=run, retry=retry["state"], collected=result["state"], actions=actions,

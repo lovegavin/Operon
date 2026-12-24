@@ -889,9 +889,10 @@ async function exercise() {
     };
     locations();
     await wait('owner management', () => !doc.querySelector('#page-remotes').hidden && !remote('management').hidden);
-    check(!remote('channel').checked && remote('ssh').hidden && remote('url').getClientRects().length &&
-          remote('management').innerText.includes('高级') && remote('management').innerText.includes('HTTPS 主机名') &&
-          doc.querySelector('#page-remotes').innerText.includes('请在 CSV 分组分析页核对目的地'), 'service address first');
+    check(!remote('channel') && !remote('ssh') && remote('url').getClientRects().length &&
+          remote('management').innerText.includes('HTTPS 主机名') &&
+          doc.querySelector('#page-remotes').innerText.includes('请使用计算根的账号登录。在胶囊页选择运行位置。') &&
+          doc.querySelector('#page-remotes a[href="#/capsules"]').getClientRects().length, 'HTTPS location only');
     remote('name').value = 'lab';
     remote('url').value = origin;
     remote('add').click();
@@ -899,8 +900,8 @@ async function exercise() {
     checkOnly();
     check(doc.querySelector('[data-remote-remove=lab]') && doc.querySelector('[data-remote-connect=lab]') &&
           remote('status').innerText.includes('未发送密码'), 'owner can retry or remove the address');
-    remote('channel').click();
-    remote('ssh-host').value = 'draft';
+    remote('name').value = 'draft';
+    remote('url').value = 'https://draft.invalid';
     doc.querySelector('a[href="#/analysis"]').click();
     await wait('analysis', () => !doc.querySelector('#page-analysis').hidden && !field('save').disabled);
     await logout();
@@ -908,7 +909,7 @@ async function exercise() {
     locations();
     await wait('shared address', () => !doc.querySelector('#page-remotes').hidden && address());
     check(remote('management').hidden && !doc.querySelector('[data-remote-remove=lab], [data-remote-connect=lab]'), 'agent controls');
-    check(!remote('channel').checked && !remote('ssh-host').value && remote('ssh').hidden, 'reset on account change');
+    check(!remote('name').value && !remote('url').value, 'reset on account change');
     checkOnly();
     await observe({account:doc.querySelector('#whoami').textContent, origin:doc.location.origin, address:address().innerText});
   }

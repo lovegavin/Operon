@@ -116,6 +116,11 @@ def test_review_missing_asset_then_seven_steps_and_exact_receipts(analysts, serv
     assert all(method in ("root.info", "auth.login", "compute.access") for method, _ in wire)
     assert not (remote.data_root / "incoming").exists()
     send = dict(**preview, confirmation=current["confirmation"])
+    unknown = "run_" + "9" * 32
+    alice.cli("delegate", **send, error="invalid_argument")
+    alice.http("delegate", **send, run=unknown, request_id="one", error="invalid_argument")
+    alice.mcp("delegate", **send, run=unknown, error="not_found")
+    assert not any(method == "submit" for method, _ in wire)
     failed = alice.http("delegate", **send, request_id="one")
     assert failed["state"] == "queued"
     first = failed["run_id"]
@@ -125,6 +130,7 @@ def test_review_missing_asset_then_seven_steps_and_exact_receipts(analysts, serv
     assert done["state"] == "failed" and done["capsule_id"] == capsule
     alice.cli("result", capsule=capsule, run=first, error="environment_failed")
     assert "pending_runs" not in alice.http("review", **preview)
+    alice.cli("delegate", **send, run=first, error="not_found")
     local = plan.parent / "runs"
     failure = json.loads((local / (first + ".json")).read_bytes())["record"]
     assert failure["steps"] == [] and failure["error"]["code"] == "environment_failed"

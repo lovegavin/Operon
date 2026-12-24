@@ -33,7 +33,7 @@ function send(method, params = {}) {
 }
 
 async function exercise({phase, password, account = "alice", capsule, run, revision, portable, launcher, wheel,
-                         host, remote, remotePassword, executor, local, interrupted = []}) {
+                         remotePassword, executor, local, interrupted = []}) {
   const el = id => document.getElementById(id);
   const field = name => el("analysis-" + name);
   const check = (ok, label) => { if (!ok) throw Error(label); };
@@ -116,13 +116,8 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     };
     if (phase === "connect") {
       await wait("manage locations", () => !el("remote-management").hidden);
-      el("remote-name").value = "lab";
-      el("remote-channel").click();
-      check(!el("remote-ssh").hidden && el("remote-service").hidden, "SSH not selected");
-      el("remote-ssh-host").value = host;
-      el("remote-root").value = remote;
-      el("remote-add").click();
       await wait("verified location", location);
+      check(el("remote-rows").textContent.includes(executor), "unexpected saved peer");
       check(!probe() && !action() && !el("credential-dialog").open, "unexpected sign-in");
       boundary();
       return {verified:true};
@@ -176,10 +171,19 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     await click("build");
     capsule = field("capsule").value;
     check(capsule && !field("target").value && field("delegate").hidden, "unexpected default destination");
-    field("transfer").querySelector("summary").click();
-    field("target").value = "lab";
-    field("target").dispatchEvent(new Event("change", {bubbles:true}));
-    await click("review");
+    document.querySelector('a[href="#/capsules"]').click();
+    const picker = el("run-capsule"), locations = el("run-target");
+    await wait("frozen capsule", () => !el("page-capsules").hidden &&
+      Array.from(picker.options).some(o => o.value === capsule));
+    check(!locations.value && !locations.querySelector("option[value=lab]"), "implicit destination");
+    picker.value = capsule;
+    picker.dispatchEvent(new Event("change", {bubbles:true}));
+    await wait("eligible worker", () => locations.querySelector("option[value=lab]")?.text.includes("worker"));
+    locations.value = "lab";
+    locations.dispatchEvent(new Event("change", {bubbles:true}));
+    el("run-capsule-start").click();
+    await wait("review on this root", () => !el("page-analysis").hidden &&
+      field("transfer").open && field("target").value === "lab" && !field("delegate").hidden);
     check([capsule, executor, "worker", "Free", "0/1", "0/3", "All raw inputs"].every(
       text => field("scope").textContent.includes(text)), "review identity or quota");
   }

@@ -703,7 +703,7 @@ operon account bootstrap</pre>
         <span class="flow-step">Choose compute location</span><span class="flow-arrow">→</span>
         <span class="flow-step">Run</span>
       </div>
-      <p class="muted">This page runs capsules locally. To review a remote run, open CSV analysis.</p>
+      <p class="muted">Choose a capsule to check which signed-in locations can run it. Nothing is sent until you confirm.</p>
       <div class="row">
         <label>Capsule <select id="run-capsule"><option value="">No capsule available</option></select></label>
         <label>Run on <select id="run-target" data-no-i18n></select></label>
@@ -721,7 +721,7 @@ operon account bootstrap</pre>
     <section id="page-remotes" class="card" hidden>
       <h2>Compute locations</h2>
       <p id="remote-workspace" data-no-i18n></p>
-      <p>Check access here. This page cannot submit capsules remotely. To send local capsules, review the destination in CSV analysis.</p>
+      <p>Sign in with your account on the computing root. Choose where to run on the Capsules page.</p>
       <div id="remote-management" hidden>
         <h3>Add a shared location</h3>
         <div class="row">
@@ -729,13 +729,6 @@ operon account bootstrap</pre>
           <label id="remote-service">Service address <input id="remote-url" type="url" placeholder="https://lab.example:8443" autocomplete="off" spellcheck="false" aria-describedby="remote-address-hint"></label>
         </div>
         <p id="remote-address-hint" class="muted small">Enter an HTTPS host and optional port. Studio verifies the destination before asking you to sign in.</p>
-        <label class="check"><input type="checkbox" id="remote-channel" aria-controls="remote-ssh" autocomplete="off"> Advanced · Use SSH</label>
-        <div class="row" id="remote-ssh" hidden>
-          <label>SSH host <input id="remote-ssh-host" placeholder="host"></label>
-          <label>SSH user <input id="remote-ssh-user" placeholder="user"></label>
-          <label>SSH identity file path <input id="remote-identity" placeholder="~/.ssh/id_ed25519" autocomplete="off"></label>
-          <label>Operon root on SSH host <input id="remote-root" placeholder="~/.operon"></label>
-        </div>
         <div class="row">
           <button id="remote-add" type="button">Add and connect</button>
         </div>

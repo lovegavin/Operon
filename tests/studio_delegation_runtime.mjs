@@ -51,7 +51,7 @@ const capsule = "cap_" + "a".repeat(64), run = "run_" + "b".repeat(32);
 const local = {local:true, state:"local", target:"local", root_id:"here", account:"author", selectable:true};
 const target = {name:"lab", account:"worker", root_id:"there"};
 const expires = new Date(Date.now() + 3600000).toISOString();
-const profile = {...target, channel:"https", logged_in:true, identity_verified:true, state:"saved",
+const profile = {...target, target:"lab", channel:"https", logged_in:true, identity_verified:true, state:"saved",
   session_expires_at:expires, accounts:{worker:{expires_at:expires}},
   service_address:"https://lab.example/", transport_supported:true};
 const plan = {capsule_id:capsule, revision:"d".repeat(64), plan_bytes:5200, input_bytes:7,
@@ -211,8 +211,55 @@ blocked();
 assert.equal(sendCount(),2);
 evaluate("Date.now = () => " + (saved-20000));
 select();
+input("run-id","");
+await action("review",{...offer,pending_runs:[run]});
+await action("collect",() => ({ok:false,error:{code:"not_found"}}));
+assert.match(field("status").textContent,/No record on the remote root/);
+assert.match(field("delegate").textContent,/Retry this pending run/);
+confirm = false;
+await action("delegate");
+assert.equal(sendCount(),2);
+assert.ok(questions.at(-1).includes(run));
+confirm = true;
+await action("delegate",receipt);
+assert.deepEqual(calls.at(-1),{command:"analysis.delegate",args:{...args,capsule,confirmation:offer.confirmation,run}});
+assert.equal(field("run-id").value,run);
+select();
 let finish;
 const delayed = () => new Promise(resolve => {finish = result => resolve({ok:true,result});});
+// Changing the selected plan must discard delayed checks, including a change back to the same plan.
+const picker = el("#run-capsule"), destinations = el("#run-target");
+state.capsules = [{capsule_id:capsule, runs:[]}];
+picker.value = capsule;
+reply = delayed;
+analysis.checkRunTargets();
+const firstCheck = finish;
+picker.value = "";
+analysis.checkRunTargets();
+picker.value = capsule;
+analysis.checkRunTargets();
+firstCheck(offer);
+await new Promise(resolve => setImmediate(resolve));
+assert.deepEqual(destinations.options.map(o => o.value),["","local"]);
+finish(offer);
+await new Promise(resolve => setImmediate(resolve));
+assert.deepEqual(destinations.options.map(o => o.value),["","local","lab"]);
+destinations.value = "lab";
+assert.equal(evaluate("selectedRunTarget().account"),"worker");
+evaluate("Date.now = () => " + saved);
+evaluate("refreshRunTargets()");
+assert.deepEqual(destinations.options.map(o => o.value),["","local"]);
+assert.equal(destinations.value,"");
+evaluate("Date.now = () => " + (saved-20000));
+for (const invalid of [{...offer,compute_granted:false},{...offer,steps:6},diagnostics,
+                      {...offer,target:{...target,root_id:"wrong"}},{...offer,cost:null}]) {
+  select();
+  reply = invalid;
+  analysis.checkRunTargets();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(destinations.options.map(o => o.value),["","local"]);
+}
+select();
 const late = action("review",delayed);
 select({...profile,account:"different",accounts:{different:{expires_at:expires}}});
 finish(offer);
@@ -232,5 +279,5 @@ for (const name of ["scope","remote-status"]) assert.equal(field(name).textConte
 assert.equal(field("run-id").value,"");
 assert.equal(calls.some(c => ["analysis.submit","analysis.run","analysis.group"].includes(c.command)),false);
 console.log(JSON.stringify({status:"passed",network:false,acceptance:false,invalid_offers:invalid.length,
-  confirmed_retry_same_id:true,pending_recovered:true,multiple_pending:true,mismatched_receipt_blocked:true,legacy_check:true,local_only_picker:true,manual_cancel:true,
+  confirmed_retry_same_id:true,pending_recovered:true,multiple_pending:true,mismatched_receipt_blocked:true,legacy_check:true,local_before_review:true,late_picker_reply_ignored:true,eligible_https_picker:true,pending_retry_confirmed:true,manual_cancel:true,
   collected:["succeeded","failed","cancelled"],revocation:true,expiry:true,account_change:true,late_receipt_ignored:true}));

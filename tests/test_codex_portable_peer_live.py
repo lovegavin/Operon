@@ -1199,15 +1199,21 @@ def test_studio_ssh_installed_workspace(tmp_path, record_property, request):
     peer, password, remote, initiator = _workspace_pair(tmp_path, request, record_property, grant_worker=True)
     root = initiator.root
     browser = os.environ["OPERON_TEST_SSH_BROWSER"]
+    initiator.login("owner", initiator.owner)
+    try:
+        profile = initiator.call("remote", "add", "--channel", "ssh", "--name", "lab",
+                                 "--ssh-host", HOST, "--remote-root", remote)
+    finally:
+        initiator.call("logout")
     with initiator.serve() as web:
         with _browser(web, tmp_path / "owner", browser) as studio:
             assert studio("connect", account="owner", password=initiator.owner,
-                          host=HOST, remote=remote) == {"verified": True}
+                          executor=profile["root_id"]) == {"verified": True}
             assert studio("signout") == {"signedOut": True}
         with _browser(web, tmp_path / "analyst", browser) as studio:
             saved = studio("access", password=initiator.analyst, remotePassword=password)
             assert saved["local"] == f"Current workspace · {root_fingerprint(root)} · alice"
-            assert saved["peer"] and saved["peer"] != root_fingerprint(root)
+            assert saved["peer"] == profile["root_id"] != root_fingerprint(root)
             assert studio("signout") == {"signedOut": True}
 
     # A fresh browser and initiating service must find the same actor's sign-in.

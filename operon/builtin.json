@@ -453,7 +453,7 @@
     {
       "name": "analysis.delegate",
       "kind": "invoke",
-      "description": "Only after the user explicitly approves the reviewed destination, all frozen inputs, operator source and quota. Send this single plan over HTTPS to the verified free compute root. Requires explicit analysis.delegate and remote.check scopes. Retry with the same request_id after a lost reply. Never substitute local execution.",
+      "description": "Only after the user explicitly approves the reviewed destination, all frozen inputs, operator source and quota. Send this single plan over HTTPS to the verified free compute root. Requires explicit analysis.delegate and remote.check scopes. Supply exactly one of request_id or run. After a lost reply, use the same request_id or recover the pending run from analysis.review. Never substitute local execution.",
       "args": [
         {
           "name": "capsule",
@@ -494,8 +494,15 @@
           "name": "request_id",
           "flag": "--request-id",
           "type": "string",
-          "required": true,
+          "required": false,
           "description": "Stable request ID for retries. Use a new ID only for an explicitly requested rerun."
+        },
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": false,
+          "description": "Retry a pending run_id returned by analysis.review for the same capsule, root and account. Omit request_id."
         }
       ],
       "roles": [

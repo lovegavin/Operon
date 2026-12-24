@@ -123,7 +123,7 @@ CONNECT = r"""
   check(capsule && !options('runs').length, 'local capsule');
   locations();
   await wait('owner management', () => !el('page-remotes').hidden && !el('remote-management').hidden);
-  check(!el('remote-channel').checked && el('remote-ssh').hidden && !signIn(), 'address first');
+  check(!el('remote-channel') && !el('remote-ssh') && !signIn(), 'address first');
   el('remote-name').value = 'lab';
   el('remote-url').value = service;
   el('remote-add').click();

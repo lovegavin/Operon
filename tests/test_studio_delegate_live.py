@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from operon import root_remote
 from operon.accounts import Accounts
 from operon.analysis_delegation import compute_usage
 from operon.root_maintenance import tls_rotate
@@ -57,7 +58,8 @@ def receiver(tmp_path, monkeypatch):
 
 def _delegate(request):
     peer = request.getfixturevalue("receiver")
-    return f"const executor = {json.dumps(peer.root_id)};\n" + DELEGATE
+    retry = request.getfixturevalue("retry")
+    return f"const executor = {json.dumps(peer.root_id)}, retry = {json.dumps(retry)};\n" + DELEGATE
 
 
 DELEGATE = r"""
@@ -88,9 +90,42 @@ DELEGATE = r"""
   await save(); await click('build');
   const capsule = field('capsule').value;
   check(capsule && !options('runs').length && field('delegate').hidden, 'no automatic run');
-  field('target').value = 'lab';
-  field('target').dispatchEvent(new Event('change', {bubbles:true}));
-  await click('review');
+  const picker = el('run-capsule'), target = el('run-target'), start = el('run-capsule-start');
+  let reviews = 0;
+  const win = doc.defaultView, fetch = win.fetch;
+  win.fetch = async (url, init) => {
+    const reply = await fetch.call(win, url, init);
+    if (url === '/api/execute' && JSON.parse(init.body).command === 'analysis.review') {
+      const data = (await reply.clone().json()).result;
+      check(data.capsule_id === capsule && !data.sent && data.steps === 3, 'check plan locally');
+      if (++reviews === 2) check(!data.analysis_submission && data.quota.limits.step_budget === 1, 'step limit');
+    }
+    return reply;
+  };
+  const choices = () => Array.from(target.options, o => o.value).filter(Boolean);
+  const select = (element, value) => {
+    element.value = value;
+    element.dispatchEvent(new Event('change', {bubbles:true}));
+  };
+  doc.querySelector('a[href="#/capsules"]').click();
+  await wait('capsules', () => !el('page-capsules').hidden && picker.querySelector('option[value=' + capsule + ']'));
+  check(choices().join() === 'local' && !target.value && start.disabled, 'no remote without a plan');
+  select(picker, capsule);
+  await wait('eligible', () => choices().includes('lab'));
+  check(!target.value && start.disabled && target.options[2].textContent.includes('worker'), 'explicit choice');
+  await observe({probe:'eligible', capsule, choices:choices()});
+  el('refresh-runs').click();
+  await wait('insufficient steps', () => reviews === 2 && start.disabled);
+  win.fetch = fetch;
+  check(choices().join() === 'local' && !target.value, 'ineligible after quota change');
+  await observe({probe:'limited', choices:choices()});
+  el('refresh-runs').click();
+  await wait('eligible after refresh', () => choices().includes('lab'));
+  select(target, 'lab');
+  check(!start.disabled && start.textContent.includes('Review'), 'approval required');
+  start.click();
+  await wait('review here', () => !el('page-analysis').hidden && field('target').value === 'lab' &&
+    field('transfer').open && !field('delegate').hidden);
   check(['Free', 'worker', '0/1', '0/3', capsule, executor, 'All raw inputs'].every(
     item => field('scope').textContent.includes(item)) && field('delegate').getClientRects().length, 'review scope');
   let accept = false, prompts = 0;
@@ -104,17 +139,32 @@ DELEGATE = r"""
   await observe({probe:'declined', capsule});
   accept = true;
   await click('delegate');
+  async function reopen() {
+    await logout();
+    await login('Alice');
+    await wait('reload', () => options('capsules').includes(capsule) && options('target').includes('lab'));
+    check(!field('run-id').value && !options('runs').length, 'no run collected automatically');
+    input('capsule', capsule);
+    field('target').value = 'lab';
+    field('target').dispatchEvent(new Event('change', {bubbles:true}));
+    await click('review');
+  }
+  if (retry) {
+    check(!field('run-id').value && field('delegate').textContent.includes('Retry'), 'no receipt');
+    await reopen();
+    const recovered = field('run-id').value;
+    check(recovered && !field('collect').hidden, 'saved run');
+    await click('collect');
+    check(field('status').textContent.includes('No record on the remote root') &&
+      field('delegate').textContent.includes('Retry this pending run'), 'retry with saved run');
+    await observe({probe:'missing', run:recovered});
+    await click('delegate');
+    check(field('run-id').value === recovered, 'retried original run');
+  }
   const run = field('run-id').value;
-  check(prompts === 2 && run && !field('collect').hidden && field('delegate').hidden, 'receipt');
+  check(prompts === (retry ? 3 : 2) && run && !field('collect').hidden && field('delegate').hidden, 'receipt');
   await observe({probe:'submitted', run});
-  await logout();
-  await login('Alice');
-  await wait('reload', () => options('capsules').includes(capsule) && options('target').includes('lab'));
-  check(!field('run-id').value && !options('runs').length, 'no run collected automatically');
-  input('capsule', options('capsules')[0]);
-  field('target').value = 'lab';
-  field('target').dispatchEvent(new Event('change', {bubbles:true}));
-  await click('review');
+  await reopen();
   check(field('run-id').value === run && !field('collect').hidden && field('delegate').hidden &&
         field('scope').textContent.includes('1/1'), 'pending run available at quota');
   for (let attempt = 0; attempt < 15 && !field('collect').hidden; attempt++) {
@@ -133,20 +183,53 @@ DELEGATE = r"""
 
 
 @pytest.mark.parametrize("live_studio", [_delegate], indirect=True, ids=["free-https"])
-def test_studio_review_delegate_collect_and_revoke(live_studio, receiver, tmp_path, record_property):
+@pytest.mark.parametrize("retry", [False, True], ids=["direct", "before-delivery"])
+def test_studio_review_delegate_collect_and_revoke(live_studio, receiver, tmp_path, record_property, retry, monkeypatch):
     observations, resume, _, _ = live_studio
     peer = receiver
     incoming = peer.accounts.data_root / "incoming"
-    review = observations.get(timeout=45)
+    eligible = observations.get(timeout=45)
+    assert eligible.get("probe") == "eligible" and eligible["choices"] == ["local", "lab"], eligible
+    binding = peer.accounts.compute_binding("worker", peer.root_id)
+
+    def steps(budget):
+        assert "submit" not in peer.calls and not incoming.exists()
+        peer.accounts.set_compute_limits("worker", peer.root_id, actor="supervisor", binding=binding,
+                                         limits=dict(max_plan_bytes=131072, max_runs=1, max_running=1, step_budget=budget))
+        resume.set()
+
+    steps(1)
+    limited = observations.get(timeout=35)
+    assert limited == {"probe": "limited", "choices": ["local"]}, limited
+    steps(3)
+    review = observations.get(timeout=35)
     assert review.get("probe") == "declined", review
     capsule = review["capsule"]
-    assert peer.calls.count("auth.login") == 1 and peer.calls.count("compute.access") == 2
+    assert peer.calls.count("auth.login") == 1 and peer.calls.count("compute.access") == 5 and capsule == eligible["capsule"]
     assert "submit" not in peer.calls and not incoming.exists()
+    dropped = []
+    if retry:
+        post = root_remote._https_post
+
+        def interrupt(address, path, request, *args):
+            body = json.loads(request)
+            if body["method"] == "submit" and not dropped:
+                dropped.append(body["request"]["run_id"])
+                raise root_remote.RemoteError("remote_unreachable", "Delivery interrupted")
+            return post(address, path, request, *args)
+
+        monkeypatch.setattr(root_remote, "_https_post", interrupt)
     resume.set()
+    if retry:
+        missing = observations.get(timeout=35)
+        assert missing.get("probe") == "missing" and dropped == [missing["run"]], missing
+        assert peer.calls.count("status") == 1 and not incoming.exists() and "submit" not in peer.calls
+        resume.set()
     receipt = observations.get(timeout=35)
     assert receipt.get("probe") == "submitted", receipt
     run = receipt["run"]
-    assert peer.calls.count("submit") == 1 and "status" not in peer.calls and "fetch" not in peer.calls
+    assert peer.calls.count("submit") == 1 and peer.calls.count("status") == int(retry) and "fetch" not in peer.calls
+    assert dropped == ([run] if retry else [])
     assert not list((tmp_path / "data/analysis").glob("*/capsules/*/runs/*.json"))
     resume.set()
     assert (stage := observations.get(timeout=35)) == {"probe": "collected"}, stage
@@ -164,7 +247,8 @@ def test_studio_review_delegate_collect_and_revoke(live_studio, receiver, tmp_pa
     record_property("studio_delegation", json.dumps({
         **done, "source": root_fingerprint(tmp_path), "destination": peer.root_id, "receiver": "worker",
         "requests": peer.calls, "usage": usage, "declined_before_submit": True, "revoked_before_lookup": True,
-        "recovered_at_quota": True,
+        "interrupted_before_transport": dropped,
+        "recovered_at_quota": True, "eligible": eligible["choices"], "insufficient_steps": limited["choices"],
         "record_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
     }))
 
