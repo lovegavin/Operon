@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import os
 import uuid
 
 from .accounts import AccountsError
 from .assets.plan import _exclusive as _asset_writer
+from .engine.fs import FileLock
 from .analysis import (AnalysisError, Workspace, _CAPSULE, _RUN, _RunStorage, _create, _digest,
-                       _encode, _id, _local_paths, _publish, _read, _retire_cache, _run_cache, _worker_lease)
+                       _encode, _id, _local_paths, _publish, _read, _regular_file, _retire_cache,
+                       _run_cache, _worker_lease)
 
 
 def _entries(directory):
@@ -95,15 +98,60 @@ class Outbox:
         obj = reply['envelope']
         try:
             record = self.workspace._verify_record(capsule, run, graph, operators, obj)
+            data = _encode(obj)
         except (ValueError, TypeError, RecursionError) as exc:
             raise AnalysisError('integrity_error', 'Invalid delegated outcome') from exc
-        # A locally staged record belongs to a different execution, even for the same capsule.
-        if self.workspace._staging(run).exists():
-            raise AnalysisError('integrity_error', 'Run already has a local pending record')
         path = self.workspace.capsules / capsule / 'runs' / (run + '.json')
-        _local_paths(path.parent, path)
-        _publish(path, obj)
+        lock = self.directory / 'collect.lock'
+        _local_paths(self.directory, lock)
+        with FileLock(lock, timeout=15):
+            # A locally staged record belongs to a different execution.
+            if self.workspace._staging(run).exists():
+                raise AnalysisError('integrity_error', 'Run already has a local pending record')
+            self._receive(path, data)
         return self.workspace._outcome(record)
+
+    @staticmethod
+    def _receive(path, data):
+        # Stage beside the destination so a retry can finish the same atomic link.
+        staged = path.with_suffix('.receiving')
+        _local_paths(path.parent, path, staged)
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+
+        def matches(file):
+            _regular_file(file)
+            if file.read_bytes() != data:
+                raise AnalysisError('integrity_error', 'Conflicting delegated run record')
+
+        resuming = staged.exists()
+        if resuming:
+            matches(staged)
+        if path.exists():
+            matches(path)
+            if resuming:
+                staged.unlink()
+            return
+        if not resuming:
+            fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_BINARY', 0), 0o600)
+            try:
+                with os.fdopen(fd, 'wb') as stream:
+                    stream.write(data)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            except OSError:
+                staged.unlink(missing_ok=True)
+                raise
+        try:
+            os.link(staged, path)
+        except FileExistsError:
+            matches(path)
+        except OSError:
+            # Leave a previous interrupted attempt intact if its retry also fails.
+            if not resuming:
+                matches(staged)
+                staged.unlink()
+            raise
+        staged.unlink()
 
 
 class Inbox:

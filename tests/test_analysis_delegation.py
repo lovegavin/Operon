@@ -636,3 +636,124 @@ def test_cancellation_can_win_while_destination_is_checked(pair, monkeypatch):
     assert peer.execute(req)['state'] == 'cancelled'
     assert peer.fetch(req)['envelope']['record']['steps'] == []
     assert peer.usage()['usage']['recorded_steps'] == 0
+
+
+_COLLECTOR = r"""
+import json, os, sys
+from pathlib import Path
+from operon.analysis import Workspace
+from operon.analysis_delegation import Outbox
+
+data, reply, when = json.load(sys.stdin)
+out = Outbox(Workspace(Path(data), {'username': 'alice', 'created_at': 'test'}))
+req = reply['request']
+link = os.link
+
+def stop(source, target, *args, **kwargs):
+    if Path(target).name == req['run_id'] + '.json':
+        print(json.dumps(str(source)), flush=True)
+        if when == 'after':
+            link(source, target, *args, **kwargs)
+        os._exit(79)
+    return link(source, target, *args, **kwargs)
+
+os.link = stop
+out.collect(req['run_id'], req['target'], reply)
+"""
+
+
+@pytest.mark.parametrize('when', ['before', 'after'])
+@pytest.mark.parametrize('cancelled', [False, True])
+def test_collect_after_process_exit_keeps_only_verified_result(pair, when, cancelled, monkeypatch, record_property):
+    from pathlib import Path
+
+    out, peer, (req, plan) = pair
+    run, cid = req['run_id'], req['capsule_id']
+    peer.submit(req, plan)
+    (peer.cancel if cancelled else peer.execute)(req)
+    reply = peer.fetch(req)
+    blob = analysis._encode(reply['envelope'])
+    path = out.workspace.capsules / cid / 'runs' / (run + '.json')
+    path.parent.mkdir(exist_ok=True)
+    neighbor = path.with_name('tmp-unrelated')
+    neighbor.write_bytes(blob)
+    proc = subprocess.run([sys.executable, '-B', '-c', _COLLECTOR], capture_output=True,
+                          input=json.dumps([str(out.workspace.data), reply, when]), text=True, timeout=20)
+    assert proc.returncode == 79, proc.stderr
+    stage = Path(json.loads(proc.stdout))
+    assert stage != path and stage != neighbor and stage.read_bytes() == blob
+    assert path.exists() == (when == 'after')
+    assert out.workspace.list()['capsules'][0]['runs'] == ([run] if when == 'after' else [])
+    monkeypatch.setattr(interpreter, 'execute', lambda *a, **kw: pytest.fail('unexpected replay'))
+
+    def collect(_):
+        again = Outbox(out.workspace)
+        if cancelled:
+            check('cancelled', again.collect, run, peer.target, reply)
+        else:
+            assert again.collect(run, peer.target, reply) == reply['envelope']['record']
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(collect, range(4)))
+    assert not stage.exists() and neighbor.read_bytes() == path.read_bytes() == blob
+    assert out.workspace.list()['capsules'][0]['runs'] == [run]
+    assert out.workspace._plan(cid)[0] == plan and peer.fetch(req) == reply
+    record_property('collection_recovery', json.dumps(dict(
+        when=when, cancelled=cancelled, run=run, capsule=cid, exit_code=proc.returncode,
+        concurrent_retries=4, plan_sha256=analysis._digest(plan), envelope_sha256=analysis._digest(reply['envelope']),
+        staging_retired=not stage.exists(), unrelated_preserved=neighbor.read_bytes() == blob)))
+
+
+def test_collect_preserves_incomplete_and_conflicting_staging(pair):
+    out, peer, (req, plan) = pair
+    run, cid = req['run_id'], req['capsule_id']
+    peer.submit(req, plan)
+    peer.execute(req)
+    reply = peer.fetch(req)
+    blob = analysis._encode(reply['envelope'])
+    dest = out.workspace.capsules / cid / 'runs' / (run + '.json')
+    stage = dest.with_suffix('.receiving')
+    stage.parent.mkdir(exist_ok=True)
+    for content in (blob[:91], b'{}'):
+        stage.write_bytes(content)
+        check('integrity_error', out.collect, run, peer.target, reply)
+        assert stage.read_bytes() == content and not dest.exists()
+    stage.write_bytes(blob)
+    dest.write_bytes(b'{}')
+    check('integrity_error', out.collect, run, peer.target, reply)
+    assert stage.read_bytes() == blob and dest.read_bytes() == b'{}'
+    dest.unlink()
+    out.collect(run, peer.target, reply)
+    assert dest.read_bytes() == blob and not stage.exists()
+
+
+@pytest.mark.parametrize('when', ['fsync', 'before', 'after', 'resume'])
+def test_collect_io_error_preserves_only_the_previous_attempt(pair, monkeypatch, when):
+    out, peer, (req, plan) = pair
+    run, cid = req['run_id'], req['capsule_id']
+    peer.submit(req, plan)
+    peer.execute(req)
+    reply = peer.fetch(req)
+    blob = analysis._encode(reply['envelope'])
+    dest = out.workspace.capsules / cid / 'runs' / (run + '.json')
+    stage = dest.with_suffix('.receiving')
+    if when == 'resume':
+        stage.parent.mkdir(exist_ok=True)
+        stage.write_bytes(blob)
+    link = analysis.os.link
+
+    def unavailable(*args):
+        if when == 'after':
+            link(*args)
+        raise OSError('write failed')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis.os, 'fsync' if when == 'fsync' else 'link', unavailable)
+        with pytest.raises(OSError, match='write failed'):
+            out.collect(run, peer.target, reply)
+    assert dest.exists() == (when == 'after')
+    assert stage.exists() == (when == 'resume')
+    if stage.exists():
+        assert stage.read_bytes() == blob
+    out.collect(run, peer.target, reply)
+    assert dest.read_bytes() == blob and not stage.exists()
