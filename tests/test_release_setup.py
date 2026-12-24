@@ -173,6 +173,8 @@ def test_release_coordinator_reports_missing_inputs_before_writing_archives(tmp_
                             text=True, timeout=15)
     assert result.returncode == 1
     for name in ("build/python-runtime-linux/bin/python3", "build/python-runtime/python.exe",
-                 "build/desktop/Operon Studio.exe", "library/tables/pyproject.toml"):
+                 "build/desktop/Operon Studio.exe", "library/tables/pyproject.toml", "assets/tables/m49-regions.csv"):
         assert name in result.stderr
     assert not list((tmp_path / "out").iterdir())
+    checksums = script.read_text(encoding="utf-8").split("=== SHA256SUMS ===", 1)[1].split("> SHA256SUMS", 1)[0]
+    assert {WHEEL.name, "m49-regions.csv"} <= set(checksums.split())

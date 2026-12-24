@@ -1,13 +1,16 @@
 """Read-only validation of the separate table wheel (docs/protocol/operator-library.md)."""
 
 from email.parser import BytesParser
+import io
 import json
+import os
 from pathlib import Path
 import re
 import stat
 import zipfile
 import zlib
 
+from . import analysis_files as files
 from .analysis import _unique
 from .capsules.interpreter import check_trusted
 
@@ -30,6 +33,39 @@ def verified(wheel: Path) -> dict[str, bytes]:
             return _contents(archive)
     except (RuntimeError, EOFError, zipfile.BadZipFile, zlib.error) as error:
         raise ValueError("unreadable table wheel") from error
+
+
+def release_bytes(wheel: Path, *, require_region=False) -> bytes:
+    """Validate the exact bytes served or published, including the distribution filename."""
+    if len(wheel.name) > 128 or not re.fullmatch(
+            r"operon_table_library-[0-9]+\.[0-9]+\.[0-9]+-py3-none-any\.whl", wheel.name):
+        raise ValueError("invalid table wheel filename")
+    before = files._lstat(wheel, None)
+    limit = 2 * 1024 * 1024
+    if not files._regular(before) or not 0 < before.st_size <= limit:
+        raise ValueError("invalid table wheel file")
+    with os.fdopen(files._open(wheel, None, folder=False), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not files._regular(info) or not os.path.samestat(before, info):
+            raise ValueError("table wheel changed")
+        payload = stream.read(limit + 1)
+        after = os.fstat(stream.fileno())
+        if (not files._regular(after) or not os.path.samestat(after, files._lstat(wheel, None))
+                or len(payload) != info.st_size or len(payload) > limit
+                or info.st_mtime_ns != after.st_mtime_ns or info.st_ctime_ns != after.st_ctime_ns):
+            raise ValueError("table wheel changed")
+    info = wheel.name.removesuffix("-py3-none-any.whl") + ".dist-info"
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            if not all(any(item.filename == info + "/" + key and item.file_size for item in archive.infolist())
+                       for key in ("METADATA", "WHEEL", "RECORD")):
+                raise ValueError("missing or mismatched table wheel metadata")
+            content = _contents(archive)
+            if require_region and set(content) != layout(ALL):
+                raise ValueError("the release needs the complete table library")
+    except (RuntimeError, EOFError, zipfile.BadZipFile, zlib.error) as error:
+        raise ValueError("unreadable table wheel") from error
+    return payload
 
 
 def _contents(archive: zipfile.ZipFile) -> dict[str, bytes]:

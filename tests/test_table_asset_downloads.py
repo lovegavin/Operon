@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from operon import analysis
 from operon.serve import create_gateway
+from test_release_setup import WHEEL, inputs
 from test_studio_analysis_live import live_studio, studio_chrome
 
 
@@ -31,7 +32,7 @@ def listing(client):
     return client.get('/api/downloads').raise_for_status().json()['files']
 
 
-def test_index_separates_the_declared_reference_from_the_two_packages(release, monkeypatch):
+def test_index_separates_the_declared_reference_from_the_two_packages(release, monkeypatch, inputs):
     client, folder = release
     operator, = analysis.discover(name='table.m49_region')['operators']
     item, = operator['assets']
@@ -41,8 +42,8 @@ def test_index_separates_the_declared_reference_from_the_two_packages(release, m
     assert selector['min_bytes'] == selector['max_bytes'] == len(content)
     assert selector['sha256'] == hashlib.sha256(content).hexdigest()
     packages = ['operon-1.0.0-portable-linux-x86_64.tar.gz', 'operon_table_library-1.0.0-py3-none-any.whl']
-    for name in packages:
-        (folder / name).write_bytes(name.encode())
+    (folder / packages[0]).write_bytes(packages[0].encode())
+    (folder / packages[1]).write_bytes((inputs / WHEEL).read_bytes())
     assert [row['name'] for row in listing(client)] == packages
     assert client.get('/downloads/' + NAME).status_code == 404
     (folder / NAME).write_bytes(content)

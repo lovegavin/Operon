@@ -1,0 +1,160 @@
+"""Separate, checked downloads per docs/protocol/{operator-library,asset-library,asset-plan}.md."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import zipfile
+
+from fastapi.testclient import TestClient
+import pytest
+
+from operon.serve import create_gateway
+from operon.table_data import REGION_DIGEST, REGION_FILE, REGION_SIZE
+from operon.table_wheel import ALL, layout, verified
+from scripts import build_portable, install_server
+from test_release_setup import APP, WHEEL, inputs
+from test_release_tables import _cli, _launcher
+
+
+def test_release_and_portable_outputs_feed_a_clean_install_without_manual_restaging(
+        inputs, tmp_path, capsys, record_property):
+    release = tmp_path / "下载"
+    release.mkdir()
+    report = build_portable.publish_table_files(release, inputs / WHEEL)
+    wheel = report["table_library"]
+    csv = report["table_data"]
+    assert csv == {"name": REGION_FILE, "bytes": REGION_SIZE, "sha256": REGION_DIGEST}
+    assert wheel["name"] == WHEEL.name
+    assert build_portable.publish_table_files(release, inputs / WHEEL) == report
+    assert {p.name for p in release.iterdir()} == {WHEEL.name, REGION_FILE}
+    with TestClient(create_gateway(tmp_path / "host", releases_dir=release)) as web:
+        listing = web.get("/api/downloads").raise_for_status().json()["files"]
+        expected = {row["name"]: row for row in (wheel, csv)}
+        assert {row["name"] for row in listing} == set(expected)
+        for row in listing:
+            name = row["name"]
+            data = web.get("/downloads/" + name).raise_for_status().content
+            assert row == {**expected[name], "platform": "any", "build": 0}
+            assert row["sha256"] == hashlib.sha256(data).hexdigest() and row["bytes"] == len(data)
+            (tmp_path / name).write_bytes(data)
+    assert set(verified(tmp_path / WHEEL.name)) == layout(ALL)
+    root = tmp_path / "安装"
+    assert install_server.main(["install", "--source", str(inputs / APP), "--install-root", str(root)]) == 0
+    installer = capsys.readouterr().out
+    assert "tables" in installer and REGION_FILE in installer
+    assert not list(root.rglob(REGION_FILE)) and not list(root.rglob("table.m49_region"))
+    manager = root / "bin" / ("tables.cmd" if os.name == "nt" else "tables")
+    result = subprocess.run([manager, "install", WHEEL.name], cwd=tmp_path, capture_output=True,
+                            text=True, timeout=40, check=True)
+    assert REGION_FILE in result.stdout and REGION_DIGEST in result.stdout
+    assert len(list(root.rglob("table.m49_region"))) == 1
+    assert not list(root.rglob(REGION_FILE)) and not (root / "data/assets/blobs").exists()
+    password = "Offline-Test-8675309"
+    install_server.create_admin(root, "alice", password)
+    assert _cli(root, "login", "--user", "alice", "--password-stdin", stdin=password + "\n")["logged_in"]
+    example = _cli(root, "analysis", "discover", "--name", "table.m49_region")["example"]
+    saved = _cli(root, "analysis", "save", "--graph", json.dumps(example["graph"]))
+    built = _cli(root, "analysis", "build", "--revision", saved["revision"], "--inputs",
+                 json.dumps(example["inputs"]))
+    capsule = built["capsule_id"]
+    plan, = (root / "data/analysis").glob("*/capsules/*/plan.json")
+    frozen = plan.read_bytes()
+    files = json.loads(frozen)["files"]
+    assert all(Path(name).name != REGION_FILE and REGION_DIGEST != hashlib.sha256(data.encode()).hexdigest()
+               for name, data in files.items())
+    assert not _cli(root, "analysis", "assets", "--capsule", capsule)["files"][0]["verified"]
+    with (tmp_path / REGION_FILE).open("rb") as source:
+        result = subprocess.run([_launcher(root, "operon"), "--json", "analysis", "stage-file",
+                                 "--path", REGION_FILE, "--sha256", REGION_DIGEST, "--csv-stdin"],
+                                stdin=source, cwd=tmp_path, capture_output=True, timeout=40, check=True)
+    assert json.loads(result.stdout)["created"] and not (root / "data/assets/blobs").exists()
+    staged, = _cli(root, "analysis", "assets", "--capsule", capsule)["files"]
+    assert staged["verified"] is False
+    linked = _cli(root, "analysis", "link", "--capsule", capsule,
+                  "--sources", json.dumps({REGION_DIGEST: REGION_FILE}))
+    assert linked["files"][0]["sha256"] == REGION_DIGEST
+    installed, = _cli(root, "analysis", "assets", "--capsule", capsule)["files"]
+    assert installed["verified"] is True
+    subprocess.run([manager, "remove"], cwd=tmp_path, capture_output=True, timeout=40, check=True)
+    run = _cli(root, "analysis", "run", "--capsule", capsule)
+    assert [item["group"] for item in run["result"]["groups"]] == ["Africa", "Asia"]
+    assert plan.read_bytes() == frozen
+    record_property("separate_installer_inputs", json.dumps({
+        **report, "revision": saved["revision"], "capsule": capsule, "plan_sha256": hashlib.sha256(frozen).hexdigest(),
+        "staged_only_verified": staged["verified"], "linked_verified": installed["verified"],
+        "run_without_wheel": run["run_id"],
+        "result_sha256": run["result_sha256"],
+    }))
+
+
+@pytest.mark.parametrize("damage", ["not-wheel", "identity", "source", "linked", "empty-metadata"])
+def test_invalid_wheel_never_masks_or_substitutes_for_a_valid_download(inputs, tmp_path, damage):
+    release = tmp_path / "release"
+    release.mkdir()
+    good = shutil.copyfile(inputs / WHEEL, release / WHEEL.name)
+    bad = good.with_name(good.name.replace("1.0.0", "9.0.0")) if damage == "identity" else good
+    with TestClient(create_gateway(tmp_path / "host", releases_dir=release)) as web:
+        def names():
+            return [f["name"] for f in web.get("/api/downloads").raise_for_status().json()["files"]]
+
+        assert names() == [good.name]
+        if damage == "not-wheel":
+            bad.write_bytes(b"not a table library")
+        elif damage == "identity":
+            shutil.copyfile(good, bad)
+        elif damage == "linked":
+            os.link(good, tmp_path / "hardlink.whl")
+        else:
+            with zipfile.ZipFile(inputs / WHEEL) as source, zipfile.ZipFile(bad, "w") as target:
+                for name in source.namelist():
+                    payload = source.read(name)
+                    if damage == "empty-metadata" and name.endswith("/WHEEL"):
+                        payload = b""
+                    if damage == "source" and name.endswith("operator.py"):
+                        payload += b"\n"
+                    target.writestr(name, payload)
+        assert names() == ([good.name] if damage == "identity" else [])
+        assert web.get("/downloads/" + bad.name).status_code == 404
+
+
+@pytest.mark.parametrize("conflict", [WHEEL.name, REGION_FILE])
+def test_conflicting_output_is_never_overwritten_or_partially_published(inputs, tmp_path, conflict):
+    existing = tmp_path / conflict
+    existing.write_bytes(b"original")
+    with pytest.raises(FileExistsError):
+        build_portable.publish_table_files(tmp_path, inputs / WHEEL)
+    assert list(tmp_path.iterdir()) == [existing] and existing.read_bytes() == b"original"
+
+
+def test_replaced_csv_and_declaration_cannot_override_the_pinned_reference(tmp_path, monkeypatch):
+    base = tmp_path / "source"
+    csv = base / "assets/tables" / REGION_FILE
+    csv.parent.mkdir(parents=True)
+    csv.write_bytes(b"x" * REGION_SIZE)
+    manifest = Path("library/tables/table.m49_region/operator.json")
+    operator = json.loads((build_portable.ROOT / manifest).read_bytes())
+    operator["assets"][0]["selector"]["sha256"] = hashlib.sha256(csv.read_bytes()).hexdigest()
+    (base / manifest).parent.mkdir(parents=True)
+    (base / manifest).write_text(json.dumps(operator), encoding="utf-8")
+    monkeypatch.setattr(build_portable, "ROOT", base)
+    with pytest.raises(ValueError):
+        build_portable.publish_table_data(tmp_path)
+    assert not (tmp_path / REGION_FILE).exists()
+
+
+def test_second_output_collision_preserves_the_other_writers_bytes(inputs, tmp_path, monkeypatch):
+    link = os.link
+
+    def publish(source, destination):
+        if destination.name == REGION_FILE:
+            destination.write_bytes(b"other writer")
+        return link(source, destination)
+
+    monkeypatch.setattr(os, "link", publish)
+    with pytest.raises(FileExistsError):
+        build_portable.publish_table_files(tmp_path, inputs / WHEEL)
+    assert (tmp_path / REGION_FILE).read_bytes() == b"other writer"
+    assert not (tmp_path / WHEEL.name).exists()

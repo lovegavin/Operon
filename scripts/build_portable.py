@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 import platform
 import shutil
-import stat
 import subprocess
 import sys
 import tarfile
@@ -18,6 +17,11 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from operon.table_data import REGION_FILE, read_reference
+from operon.table_wheel import present, release_bytes
 
 
 def digest(path: Path) -> str:
@@ -25,35 +29,54 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def publish_table_data(out: Path) -> dict:
-    """Publish the independent file for docs/protocol/asset-library.md beside the application."""
+def _table_data() -> bytes:
     operator = ROOT / "library/tables/table.m49_region/operator.json"
     asset, = json.loads(operator.read_bytes())["assets"]
-    name, selector = "m49-regions.csv", asset["selector"]
-    path = ROOT / "assets/tables" / name
-
-    def ordinary(path):
-        info = path.lstat()
-        return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
-                and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
-
-    if name != asset["mount"] or not ordinary(path):
-        raise ValueError("expected an independent table data file")
-    with path.open("rb") as stream:
-        payload = stream.read(selector["max_bytes"] + 1)
-    sha = hashlib.sha256(payload).hexdigest()
-    if sha != selector["sha256"] or not selector["min_bytes"] <= len(payload) <= selector["max_bytes"]:
+    selector = asset["selector"]
+    payload = read_reference(ROOT / "assets/tables" / REGION_FILE)
+    if (asset["mount"] != REGION_FILE or payload is None
+            or hashlib.sha256(payload).hexdigest() != selector["sha256"]
+            or not selector["min_bytes"] <= len(payload) <= selector["max_bytes"]):
         raise ValueError("table data does not match the operator declaration")
-    dest = out / name
+    return payload
+
+
+def _publish(out: Path, entries: dict[str, bytes]) -> dict:
+    metadata = {}
     with tempfile.TemporaryDirectory(dir=out) as stage:
-        candidate = Path(stage) / name
-        candidate.write_bytes(payload)
+        pending = []
+        for name, payload in entries.items():
+            dest = out / name
+            if os.path.lexists(dest):
+                if not present(dest) or dest.stat().st_size != len(payload) or dest.read_bytes() != payload:
+                    raise FileExistsError(dest)
+            else:
+                candidate = Path(stage) / name
+                candidate.write_bytes(payload)
+                pending.append((candidate, dest))
+            metadata[name] = {"name": name, "bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+        created = []
         try:
-            os.link(candidate, dest)
-        except FileExistsError:
-            if not ordinary(dest) or dest.stat().st_size != len(payload) or dest.read_bytes() != payload:
-                raise
-    return {"name": name, "bytes": len(payload), "sha256": sha}
+            for candidate, dest in pending:
+                os.link(candidate, dest)
+                created.append((candidate, dest))
+        except OSError:
+            for candidate, dest in created:
+                if os.path.lexists(dest) and os.path.samestat(candidate.stat(), dest.lstat()):
+                    dest.unlink()
+            raise
+    return metadata
+
+
+def publish_table_data(out: Path) -> dict:
+    """Publish the independent file for docs/protocol/asset-library.md beside the application."""
+    return _publish(out, {REGION_FILE: _table_data()})[REGION_FILE]
+
+
+def publish_table_files(out: Path, wheel: Path) -> dict:
+    """Publish two separate, verified downloads. Neither is installed into the application."""
+    rows = _publish(out, {wheel.name: release_bytes(wheel, require_region=True), REGION_FILE: _table_data()})
+    return {"table_library": rows[wheel.name], "table_data": rows[REGION_FILE]}
 
 
 def launcher(directory: Path, name: str, command: str) -> None:
@@ -99,12 +122,17 @@ def verify_runtime(command, directory: Path, target: str) -> None:
 
 
 def build(runtime: Path, sha256: str, wheel: Path, out: Path, wheelhouse: Path | None = None,
-          *, include_table_data: bool = False) -> dict:
+          *, include_table_data: bool = False, table_wheel: Path | None = None) -> dict:
     target = archive_target(sys.platform, platform.machine())
     if digest(runtime) != sha256:
         raise ValueError("standalone CPython archive SHA256 mismatch")
     if not wheel.match("operon_studio-*-py3-none-any.whl") or not wheel.is_file():
         raise ValueError("expected the Operon Studio application wheel")
+    if include_table_data and table_wheel is None:
+        candidates = list(wheel.parent.glob("operon_table_library-*-py3-none-any.whl"))
+        if len(candidates) != 1:
+            raise ValueError("specify --table-wheel or supply one table wheel beside the application wheel")
+        table_wheel, = candidates
     out.mkdir(parents=True, exist_ok=True)
     windows = os.name == "nt"
     version = wheel.name.split("-")[1]
@@ -175,7 +203,7 @@ assert all(Path(p).resolve().is_relative_to(Path.cwd()) for p in sys.path)
             with tarfile.open(temp_archive, "w:gz", compresslevel=3) as bundle:
                 bundle.add(directory, arcname="Operon",
                            filter=lambda info: None if Path(info.name).name == "__pycache__" else info)
-        extra = {"table_data": publish_table_data(out)} if include_table_data else {}
+        extra = publish_table_files(out, table_wheel) if table_wheel is not None else {}
         temp_archive.replace(archive)
     return {"target": target, "archive": str(archive), "sha256": digest(archive), "bytes": archive.stat().st_size,
             "runtime_sha256": sha256, "app_sha256": digest(wheel), **extra}
@@ -188,6 +216,7 @@ if __name__ == "__main__":
     parser.add_argument("--wheel", type=Path, required=True)
     parser.add_argument("--wheelhouse", type=Path, help="resolve dependencies offline from this directory")
     parser.add_argument("--include-table-data", action="store_true",
-                        help="publish the verified M49 file separately beside the archive")
+                        help="publish the sibling table wheel and M49 file separately beside the archive")
+    parser.add_argument("--table-wheel", type=Path, help="publish this table wheel and the separate M49 file")
     parser.add_argument("--out", type=Path, required=True)
     print(json.dumps(build(**vars(parser.parse_args()))))

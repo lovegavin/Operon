@@ -143,5 +143,10 @@ if __name__ == "__main__":
         else:
             remove(TABLES)
             print("Removed table library")
+        if args.action != "remove" and (TABLES / "table.m49_region").is_dir():
+            from operon.table_data import REGION_DIGEST, REGION_FILE
+
+            print(f"For table.m49_region, verify {REGION_FILE} separately (SHA-256 {REGION_DIGEST}). "
+                  "An administrator must deploy it through an asset plan on the execution host.")
     except (ValueError, TypeError, KeyError, OSError, RecursionError, zipfile.BadZipFile) as error:
         parser.error(str(error))

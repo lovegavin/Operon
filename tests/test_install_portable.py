@@ -273,7 +273,7 @@ def _download_installers(tmp_path, archive, library, reference, record_property)
     from test_studio_analysis_live import _serve_studio
 
     release = archive.parent
-    shutil.copy2(library, release / library.name)
+    assert (release / library.name).read_bytes() == library.read_bytes()
     out = tmp_path / "下载"
     out.mkdir()
     root = tmp_path / "发布根"
@@ -320,6 +320,8 @@ def test_unpacked_studio_without_host_python(wheels, tmp_path, record_property):
                                   include_table_data=True)
     for key in ("runtime_sha256", "app_sha256", "sha256", "bytes"):
         record_property(key, report[key])
+    assert report["table_library"] == {"name": library.name, "bytes": library.stat().st_size,
+                                       "sha256": build_portable.digest(library)}
     archive = Path(report["archive"])
     import platform
     target = build_portable.archive_target(sys.platform, platform.machine())

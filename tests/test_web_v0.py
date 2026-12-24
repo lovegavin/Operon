@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from operon.accounts import Accounts
 from src.web.v0 import create_app
+from test_release_setup import WHEEL, inputs
 
 
 def _accounts(root):
@@ -867,7 +868,7 @@ def test_trial_downloads(env, tmp_path, monkeypatch):
     assert client.get("/downloads/..%2Fsecret").status_code >= 400
 
 
-def test_portable_downloads_list_each_available_cpu_and_stream_the_indexed_bytes(tmp_path, monkeypatch):
+def test_portable_downloads_list_each_available_cpu_and_stream_the_indexed_bytes(tmp_path, monkeypatch, inputs):
     import hashlib
     from operon.serve import create_gateway
 
@@ -877,10 +878,10 @@ def test_portable_downloads_list_each_available_cpu_and_stream_the_indexed_bytes
     names = {"operon-1.0.0-portable-" + suffix: platform for suffix, platform in [
         ("windows-x86_64.zip", "windows"), ("linux-x86_64.tar.gz", "linux"),
         ("macos-x86_64.tar.gz", "macos"), ("macos-arm64.tar.gz", "macos")]}
-    names["operon_table_library-1.0.0-py3-none-any.whl"] = "any"
+    names[WHEEL.name] = "any"
     names["operon_studio-1.1.0-py3-none-any.whl"] = "any"
     for name in names:
-        (releases / name).write_bytes(name.encode("ascii"))
+        (releases / name).write_bytes((inputs / WHEEL).read_bytes() if name == WHEEL.name else name.encode("ascii"))
     (releases / "operon-0.0.0-99-windows-x86_64.zip").write_bytes(b"old")
     (releases / "unrelated.zip").write_bytes(b"other")
     with TestClient(create_gateway(tmp_path / "one", releases_dir=releases)) as first:
@@ -891,7 +892,7 @@ def test_portable_downloads_list_each_available_cpu_and_stream_the_indexed_bytes
             name = row["name"]
             assert f'href="/downloads/{name}"' in html
             response = first.get("/downloads/" + name).raise_for_status()
-            assert response.content == name.encode("ascii")
+            assert response.content == (releases / name).read_bytes()
             assert row["bytes"] == len(response.content)
             assert row["sha256"] == hashlib.sha256(response.content).hexdigest()
         assert first.get("/downloads/unrelated.zip").status_code == 404

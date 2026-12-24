@@ -38,7 +38,7 @@ fi
 # Check the inputs before producing any archives or checksum files.
 missing=0
 for required in build/python-runtime-linux/bin/python3 build/python-runtime/python.exe \
-                "build/desktop/Operon Studio.exe" library/tables/pyproject.toml; do
+                "build/desktop/Operon Studio.exe" library/tables/pyproject.toml assets/tables/m49-regions.csv; do
   if [[ ! -f "$required" || ! -s "$required" ]]; then
     echo "error: missing or empty build input: $required" >&2
     missing=1
@@ -120,6 +120,17 @@ echo "=== build_windows_setup (Windows Python via WSL interop) ==="
 python.exe scripts/build_windows_setup.py \
   --release "$REL_OUT/operon-1.0.0-$BUILD.zip" --build "$BUILD" --out "$REL_OUT"
 
+echo "=== checked independent table downloads ==="
+python3 - "$OUT" <<'PYTHON'
+from pathlib import Path
+import sys
+from scripts.build_portable import publish_table_files
+from scripts.build_windows_setup import TABLE_WHEEL
+
+out = Path(sys.argv[1])
+print(publish_table_files(out, out / "packages" / TABLE_WHEEL))
+PYTHON
+
 echo "=== SHA256SUMS ==="
 (
   cd "$OUT"
@@ -129,6 +140,8 @@ echo "=== SHA256SUMS ==="
     "operon-1.0.0-$BUILD-windows-x86_64.zip" \
     "operon-1.0.0-$BUILD.zip" \
     packages/operon_table_library-1.0.0-py3-none-any.whl \
+    operon_table_library-1.0.0-py3-none-any.whl \
+    m49-regions.csv \
     "studio-1.0.0-$BUILD.zip" > SHA256SUMS
   sha256sum -c SHA256SUMS
 ) | tee "$LOG_DIR/sha256sum-check.log"

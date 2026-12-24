@@ -1426,8 +1426,11 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
     async def download_file(name: str) -> Response:
         directory = _releases_dir()
         if directory is not None and Path(name).name == name:
-            if name == release_downloads.REGION_FILE:
-                content = await run_in_threadpool(release_downloads.region_file, directory)
+            if name == release_downloads.REGION_FILE or name.startswith("operon_table_library-"):
+                if name == release_downloads.REGION_FILE:
+                    content = await run_in_threadpool(release_downloads.region_file, directory)
+                else:
+                    content = await run_in_threadpool(release_downloads.table_library, directory / name)
                 if content is not None:
                     return Response(content, media_type="application/octet-stream", headers={
                         "Content-Disposition": f'attachment; filename="{name}"',

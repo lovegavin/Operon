@@ -9,6 +9,7 @@ import stat
 from typing import Any
 
 from operon.table_data import REGION_DIGEST, REGION_FILE, REGION_SIZE, read_reference
+from operon.table_wheel import release_bytes
 
 _DOWNLOAD_NAME = re.compile(
     r"operon-(?P<version>[0-9]+\.[0-9]+\.[0-9]+)-(?:(?P<portable>portable)-|(?P<build>[0-9]+)-)?"
@@ -24,6 +25,13 @@ def region_file(directory: Path) -> bytes | None:
     try:
         return read_reference(directory / REGION_FILE)
     except OSError:
+        return None
+
+
+def table_library(path: Path) -> bytes | None:
+    try:
+        return release_bytes(path)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
         return None
 
 
@@ -48,7 +56,17 @@ def package(path: Path):
 
 
 def index(directory: Path) -> list[dict[str, Any]]:
-    packages = [(path, meta) for path in sorted(directory.iterdir()) if (meta := package(path))]
+    packages, checked = [], {}
+    for path in sorted(directory.iterdir()):
+        meta = package(path)
+        if meta is None:
+            continue
+        if meta[3] == "table_library":
+            payload = table_library(path)
+            if payload is None:
+                continue
+            checked[path] = hashlib.sha256(payload).hexdigest(), len(payload)
+        packages.append((path, meta))
     latest_version = {}
     latest_build = {}
     for _, (version, build, _platform, family, portable) in packages:
@@ -60,12 +78,15 @@ def index(directory: Path) -> list[dict[str, Any]]:
     for path, (version, build, platform, family, portable) in packages:
         if version != latest_version[family] or build != latest_build[family, version, portable]:
             continue
-        try:
-            with path.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                size = os.fstat(stream.fileno()).st_size
-        except FileNotFoundError:
-            continue
+        if path in checked:
+            digest, size = checked[path]
+        else:
+            try:
+                with path.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                    size = os.fstat(stream.fileno()).st_size
+            except FileNotFoundError:
+                continue
         rows.append({"name": path.name, "platform": platform, "sha256": digest,
                      "bytes": size, "build": build})
     if region_file(directory) is not None:
