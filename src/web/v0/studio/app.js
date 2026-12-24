@@ -366,6 +366,7 @@ function resetSessionView() {
 
 function showLogin() {
   resetSessionView();
+  document.body.classList.remove("canvas-mode");
   $("#login-view").hidden = false;
   $("#app-view").hidden = true;
   $("#whoami").textContent = "";
@@ -6830,7 +6831,7 @@ function route(onAnalysis) {
     name = "assets";
     try { history.replaceState(null, "", "#/assets"); } catch (_) { location.hash = "#/assets"; }
   }
-  document.body.classList.toggle("canvas-mode", name === "canvas");
+  document.body.classList.toggle("canvas-mode", name === "canvas" && !$("#app-view").hidden);
   if (name === "accounts" && !state.account) {
     name = "overview";
     if ((location.hash || "") === "#/accounts") location.hash = "#/overview";

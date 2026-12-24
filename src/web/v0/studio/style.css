@@ -1205,6 +1205,10 @@ nav#nav a.active { color: var(--accent); background: var(--accent-soft); border-
   .login-brand { flex-wrap: wrap; }
   #login-view { margin: 22px auto; }
 }
+@media (max-height: 520px) {
+  main:has(> #login-view:not([hidden])) { padding-block: 8px; }
+  #login-view { margin-block: 0; }
+}
 .profile-head {
   display: flex;
   align-items: flex-start;

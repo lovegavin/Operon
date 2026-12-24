@@ -253,6 +253,26 @@ def test_studio_first_owner_follows_setup_commands_and_signs_in(live_studio, fir
     assert httpx.get(url + '/api/bootstrap', trust_env=False).json()['bootstrap_required'] is False
 
 
+@pytest.mark.parametrize('live_studio', [
+    pytest.param(f"await loginLayout('{page}', {width}, {height})", id=f'{page}-{width}x{height}')
+    for page in ('analysis', 'canvas') for width, height in ((758, 426), (758, 480), (1280, 980))
+], indirect=True)
+def test_login_visible_after_scrolled_sign_out(live_studio, record_property):
+    observations, _, _, _ = live_studio
+    seen = observations.get(timeout=45)
+    assert 'error' not in seen, seen
+    record_property('login_layout', json.dumps(seen))
+    assert seen['before'] == seen['maxScroll']
+    if seen['height'] < 500:
+        assert seen['before'] > 0
+    for screen in seen['screens']:
+        assert not screen['canvas'] and screen['appHidden'], screen
+        assert screen['heading'] == screen['action'] == ('登录' if screen['lang'] == 'zh-CN' else 'Sign in')
+        assert screen['header'] <= screen['brand'] < screen['title'] < screen['account'] < screen['password'], screen
+        assert screen['password'] < screen['button'] <= seen['height'], screen
+    assert {s['lang'] for s in seen['screens']} == {'zh-CN', 'en'}
+
+
 @pytest.mark.parametrize('live_studio', ['await handoff()'], indirect=True, ids=['cli'])
 def test_studio_save_cli_run_studio_lookup(live_studio, tmp_path, record_property):
     observations, resume, _, _ = live_studio
@@ -1652,6 +1672,45 @@ async function exercise() {
     await logout();
     check(field('conflict').hidden && !field('comparison').textContent && !field('newer').textContent, 'clear on logout');
     await observe({kept});
+  }
+  async function loginLayout(page, width, height) {
+    const win = doc.defaultView, frame = win.frameElement, q = sel => doc.querySelector(sel);
+    frame.width = width; frame.height = height;
+    const canvas = () => doc.body.classList.contains('canvas-mode');
+    const ready = () => !q('#app-view').hidden && !q('#page-canvas').hidden && canvas() &&
+      q('#canvas-palette [data-operator="table.group"]');
+    if (page === 'canvas') {
+      q('#nav a[href="#/canvas"]').click();
+      await wait('open canvas', ready);
+    }
+    const maxScroll = doc.documentElement.scrollHeight - win.innerHeight;
+    win.scrollTo(0, maxScroll);
+    const before = win.scrollY, screens = [];
+    await logout();
+    const bounds = sel => q(sel).getBoundingClientRect();
+    function measure() {
+      screens.push({lang:doc.documentElement.lang, canvas:canvas(), appHidden:q('#app-view').hidden,
+        heading:q('#login-view h1').innerText, action:q('#login-form button').innerText,
+        header:bounds('.topbar').bottom, brand:bounds('.login-brand').top, title:bounds('#login-view h1').top,
+        account:bounds('#login-account').top, password:bounds('#login-password').top,
+        button:bounds('#login-form button').bottom, scroll:win.scrollY});
+    }
+    measure();
+    q('#login-lang').value = 'en';
+    q('#login-lang').dispatchEvent(new Event('change', {bubbles:true}));
+    measure();
+    if (page === 'canvas') {
+      win.history.back();
+      await wait('back while signed out', () => !q('#page-analysis').hidden);
+      win.history.forward();
+      await wait('forward while signed out', () => !q('#page-canvas').hidden);
+      measure();
+      q('#login-account').value = 'alice';
+      q('#login-password').value = 'Alice-Test-12345';
+      q('#login-form').requestSubmit();
+      await wait('reopen canvas', ready);
+    }
+    await observe({page, width:win.innerWidth, height:win.innerHeight, maxScroll, before, screens});
   }
   async function handoff() {
     input('group', 'team'); input('value', 'cost');
