@@ -832,8 +832,11 @@ function localRootRow() {
   return state.rootTargets.find((row) => row.local === true) || null;
 }
 
+// This view belongs only to the loaded account snapshot, including during language changes.
+const locationCheck = Symbol("locationCheck");
+
 function canReviewAt(row) {
-  return !row.local && currentRemoteSession(row) && (row.channel === "ssh" || row.channel === "loopback" ||
+  return !row.local && !row[locationCheck]?.invalid && currentRemoteSession(row) && (row.channel === "ssh" || row.channel === "loopback" ||
     (row.channel === "https" && row.transport_supported === true && !!serviceAddress(row.service_address)));
 }
 
@@ -987,7 +990,12 @@ async function taskWithTicket(command, args) {
 
 function currentRemoteSession(row) {
   return row.identity_verified === true && row.state === "saved" && row.logged_in === true &&
-    row.root_id && row.account && Date.parse(row.session_expires_at) > Date.now();
+    row.root_id && row.account && row.accounts?.[row.account]?.expires_at === row.session_expires_at &&
+    Date.parse(row.session_expires_at) > Date.now();
+}
+
+function canSwitchAccount(row, user) {
+  return user !== row.account && Date.parse(row.accounts?.[user]?.expires_at) > Date.now();
 }
 
 function locationStateText(row) {
@@ -999,7 +1007,12 @@ function locationStateText(row) {
       : L("尚未验证执行方身份，请联系本地管理员。", "Identity unverified. Ask a local administrator to verify it.");
     case "sign_in_required": return L("需要登录执行方的 Operon 账户。", "Sign in to an Operon account on the executor.");
     case "expired": return L("登录已过期或失效，请重新登录。", "Sign-in expired or invalid. Sign in again.");
-    case "saved": return L("已保存登录。请检查连接和计算授权。", "Sign-in saved. Connectivity not checked. Check access before proceeding.");
+    case "saved": {
+      const check = row[locationCheck];
+      if (check?.message) return L(...check.message);
+      if (typeof check?.compute_granted === "boolean") return accessSummary(row.account, check);
+      return L("已保存登录。请检查连接和计算授权。", "Sign-in saved. Connectivity not checked. Check access before proceeding.");
+    }
     default: return L("状态未知，请刷新。", "Unknown state. Refresh to check again.");
   }
 }
@@ -1056,8 +1069,13 @@ function renderLocations() {
     return;
   }
   const now = Date.now();
-  const nextExpiry = peers.reduce((next, row) =>
-    currentRemoteSession(row) ? Math.min(next, Date.parse(row.session_expires_at)) : next, Infinity);
+  let nextExpiry = Infinity;
+  for (const row of peers) {
+    for (const session of Object.values(row.accounts || {})) {
+      const expiry = Date.parse(session.expires_at);
+      if (expiry > now) nextExpiry = Math.min(nextExpiry, expiry);
+    }
+  }
   if (Number.isFinite(nextExpiry)) {
     state.remoteExpiryTimer = setTimeout(() => {
       renderLocations();
@@ -1081,7 +1099,7 @@ function renderLocations() {
     const accountRows = accounts.map(([user, session]) => {
       const active = user === row.account;
       const expires = session.expires_at;
-      const canSwitch = !active && Date.parse(expires) > Date.now();
+      const canSwitch = canSwitchAccount(row, user);
       const signIn = `data-remote-account="${esc(user)}" data-remote-root="${esc(row.root_id)}" data-remote-expiry="${esc(expires)}"`;
       return `<li class="remote-account${active ? " active" : ""}">
         <span class="remote-account-name">${esc(user)}</span>
@@ -1104,7 +1122,7 @@ function renderLocations() {
         <span role="status" data-remote-status="${name}">${esc(locationStateText(row))}</span>
         <span class="remote-root-actions">
           ${admin && row.next_action === "remote.connect" ? `<button type="button" data-remote-connect="${name}">${esc(L("验证身份", "Verify identity"))}</button>` : ""}
-          ${currentRemoteSession(row) ? `<button type="button" data-remote-check="${name}">${esc(L("检查连接", "Check connection"))}</button>` : ""}
+          ${currentRemoteSession(row) ? `<button type="button" data-remote-check="${name}" ${row[locationCheck]?.busy ? "disabled" : ""}>${esc(L("检查连接", "Check connection"))}</button>` : ""}
           ${verified ? `<button type="button" data-remote-login="${name}">${esc(accounts.length ? L("登录其他账户", "Sign in to another account") : L("登录", "Sign in"))}</button>` : ""}
           ${remove}
         </span>
@@ -1134,9 +1152,20 @@ function showLoginAccess(row, selected, args, result) {
       result?.name !== args.name || result.root_id !== row.root_id || result.account !== args.username ||
       result.account !== row.account || result.expires_at !== row.session_expires_at ||
       typeof result.compute_granted !== "boolean" || result.analysis_submission !== false) return;
+  setLocationCheck(row, {compute_granted:result.compute_granted});
+}
+
+function setLocationCheck(row, check) {
+  const previous = row[locationCheck];
+  row[locationCheck] = check;
   const status = Array.from(document.querySelectorAll("#remote-rows [data-remote-status]"))
     .find(item => item.dataset.remoteStatus === row.name);
-  if (status) status.textContent = accessSummary(row.account, result);
+  if (status) {
+    status.textContent = locationStateText(row);
+    const button = status.parentElement.querySelector("[data-remote-check]");
+    if (button) button.disabled = !!check.busy;
+  }
+  if (check.invalid || previous?.invalid) analysisPage.refreshTargets();
 }
 
 async function changeLocation(command, args, stdin, selected) {
@@ -1235,29 +1264,33 @@ function accessSummary(account, result) {
     L("暂不支持委托本地分析。额度和费用未知，未发送计划。", "Delegated analysis submission unavailable. Quota and cost unknown. No plan sent.")].join(" ");
 }
 
-async function checkLocation(row, button) {
-  const status = button.closest(".remote-root-row").querySelector("[data-remote-status]");
+function locationFailure(code) {
+  if (code === "remote_target_changed") return {invalid:true,
+    message:["位置或账户已变更，请刷新后重新检查。", "Location or account changed. Refresh and check again."]};
+  if (["remote_session_invalid", "remote_session_expired", "remote_session_revoked", "remote_login_required"].includes(code)) {
+    return {invalid:true, message:["登录失效，请重新登录。", "Sign-in no longer valid. Sign in again."]};
+  }
+  return {message:["无法核实授权，请检查地址、对端身份和服务支持后重试。", "Access not verified. Check the address, peer identity and service support, then retry."]};
+}
+
+async function checkLocation(row) {
   const epoch = state.sessionEpoch;
-  const current = () => epoch === state.sessionEpoch && state.rootTargets.includes(row) && button.isConnected;
-  button.disabled = true;
-  status.textContent = L("正在检查登录和计算授权，不发送计划…", "Checking sign-in and compute access without sending a plan…");
+  const pending = {busy:true, invalid:row[locationCheck]?.invalid,
+    message:["正在检查登录和计算授权，不发送计划…", "Checking sign-in and compute access without sending a plan…"]};
+  const current = () => epoch === state.sessionEpoch && state.rootTargets.includes(row) && row[locationCheck] === pending;
+  setLocationCheck(row, pending);
   try {
     const result = await runQuery("remote.check", { name: row.name });
     if (!current()) return;
     if (result.name !== row.name || result.root_id !== row.root_id || result.account !== row.account) {
-      status.textContent = L("位置或账户已变更，请刷新后重新检查。", "Location or account changed. Refresh and check again.");
+      setLocationCheck(row, locationFailure("remote_target_changed"));
       return;
     }
     if (result.signed_in !== true || typeof result.compute_granted !== "boolean" ||
         result.analysis_submission !== false || result.plan_sent !== false) throw new Error("remote_protocol_error");
-    status.textContent = accessSummary(row.account, result);
+    setLocationCheck(row, {compute_granted:result.compute_granted});
   } catch (error) {
-    if (!current()) return;
-    status.textContent = ["remote_session_invalid", "remote_session_expired", "remote_session_revoked", "remote_login_required"].includes(error.code)
-      ? L("登录失效，请重新登录。", "Sign-in no longer valid. Sign in again.")
-      : L("无法核实授权，请检查地址、对端身份和服务支持后重试。", "Access not verified. Check the address, peer identity and service support, then retry.");
-  } finally {
-    if (current()) button.disabled = false;
+    if (current()) setLocationCheck(row, {invalid:pending.invalid, ...locationFailure(error.code)});
   }
 }
 
@@ -1281,6 +1314,9 @@ async function signOutRemote(button, localOnly) {
   controls.inert = true;
   button.disabled = true;
   setRemoteNotice({key:"remote.updating"});
+  if (row.account === account) {
+    setLocationCheck(row, {busy:true, invalid:true, message:["正在更新位置…", "Updating location…"]});
+  }
   try {
     const outcome = await executeCommand("remote.logout", args);
     if (epoch !== state.sessionEpoch) return;
@@ -1327,7 +1363,13 @@ async function remoteAction(action, name, account) {
       args.expected_service_address = row.service_address;
     }
   }
-  if (action === "use") args.account = account;
+  if (action === "use") {
+    if (!canSwitchAccount(row, account)) {
+      renderLocations();
+      return;
+    }
+    args.account = account;
+  }
   await changeLocation(`remote.${action}`, args, stdin, row);
 }
 
@@ -5958,6 +6000,8 @@ const analysisPage = (() => {
     if (action === "build" && field("build").disabled) return;
     if (action === "save-plan" && (!canSaveCapsulePlan() || savedPlanId)) return;
     if (["run", "submit", "review"].includes(action) && cannotRun(value("capsule"))) return;
+    const reviewing = action === "review" && state.rootTargets.find(row => row.name === value("target") && canReviewAt(row));
+    if (action === "review" && !reviewing) return refreshTargets();
     const inputAction = ["import-csv", "files", "inspect", "up"].includes(action);
     if (inputAction && (action === "import-csv" ? field(action).disabled : !fromStorage())) return;
     if (action === "keep" && !conflict?.graph) return;
@@ -6242,6 +6286,8 @@ const analysisPage = (() => {
         return;
       }
       if (action === "review" && error.code?.startsWith("remote_")) {
+        const check = locationFailure(error.code);
+        if (check.invalid && state.rootTargets.includes(reviewing)) setLocationCheck(reviewing, check);
         notice = error.code === "remote_target_changed" ? ["位置或账户已变更，请刷新后重新选择。", "Location or account changed. Refresh and select again."]
           : ["无法核实授权，请到计算位置检查登录及连接。", "Access not verified. Check sign-in and connection at Compute locations."];
         return;
@@ -6647,7 +6693,7 @@ function bind() {
     }
     if (target.dataset.remoteCheck) {
       const row = state.rootTargets.find(item => !item.local && item.name === target.dataset.remoteCheck);
-      if (row && currentRemoteSession(row) && !target.disabled) checkLocation(row, target);
+      if (row && currentRemoteSession(row) && !target.disabled) checkLocation(row);
       return;
     }
     for (const action of ["connect", "login", "use", "remove"]) {

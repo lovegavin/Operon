@@ -74,12 +74,15 @@ function choose(selector, value) {
 async function verifyHttps() {
   const target = {...service, name:"site", target:"site", display_target:"lab.example:8443",
     transport_supported:true, next_action:"remote.connect", accounts:{}};
-  let attempts = 0, mode = "denied";
+  let attempts = 0, mode = "denied", releaseCheck, releaseLogout;
   const transport = window.fetch;
   const calls = [];
   const reply = data => ({ok:true, json:async () => structuredClone(data)});
   window.fetch = async (url, options) => {
     const body = JSON.parse(options.body || "{}");
+    if (body.command === "analysis.review" && body.args?.target === target.name) {
+      return reply({ok:false, error:{code:"remote_session_expired"}});
+    }
     if (url !== "/api/execute" || body.args?.name !== target.name) return transport(url, options);
     calls.push(body);
     if (body.command === "remote.add") targets.push(target);
@@ -91,8 +94,19 @@ async function verifyHttps() {
       const expires = new Date(Date.now() + (mode === "brief" ? 300 : 60000)).toISOString();
       Object.assign(target, {state:"saved", account:"worker", session_expires_at:expires,
         logged_in:true, accounts:{worker:{expires_at:expires}}, next_action:"remote.check"});
+      if (mode === "granted") target.accounts.spare = {expires_at:new Date(Date.now() + 250).toISOString()};
       return reply({ok:true, result:{name:"site", root_id:mode === "changed" ? "other" : target.root_id,
         account:target.account, expires_at:expires, compute_granted:mode !== "denied", analysis_submission:false}});
+    }
+    if (body.command === "remote.check" && mode === "logout") {
+      await new Promise(resolve => { releaseCheck = resolve; });
+      return reply({ok:true, result:{name:"site", root_id:target.root_id, account:"worker", signed_in:true,
+        compute_granted:true, analysis_submission:false, plan_sent:false}});
+    }
+    if (body.command === "remote.logout") {
+      await new Promise(resolve => { releaseLogout = resolve; });
+      Object.assign(target, {state:"sign_in_required", logged_in:false, account:"", accounts:{}, session_expires_at:""});
+      return reply({ok:true, result:{name:"site", account:"worker", root_id:target.root_id, local_removed:true, remote_revoked:true}});
     }
     if (body.command === "remote.check") return reply({ok:false, error:{code:"remote_session_revoked"}});
     return reply({ok:true, result:target});
@@ -139,9 +153,41 @@ async function verifyHttps() {
   };
   await login("changed", "Connectivity not checked");
   await login("granted", "Compute access granted");
+  const spare = () => $("[data-remote-use=site][data-remote-account=spare]");
+  const cleared = () => !$("#analysis-target option[value=site]") && !$("#analysis-target").value &&
+    $("#analysis-review").disabled;
+  choose("#analysis-target", "site");
+  choose("#lang", "zh");
+  check(spare() && status().includes("已获计算授权"), "translated grant");
+  await until(() => !spare(), "inactive account expired");
+  check(status().includes("已获计算授权") && $("#analysis-target").value === "site" &&
+    $("[data-remote-login=site][data-remote-account=spare]"), "keep active grant and allow spare sign-in");
   probe().click();
+  choose("#lang", "en");
+  check(probe().disabled && status().includes("Checking sign-in"), "pending check survives redraw");
   await until(() => status().includes("Sign-in no longer valid"), "revoked");
-  check(!status().includes("Compute access granted"), "stale grant");
+  check(cleared() && !status().includes("Compute access granted"), "clear revoked account and grant");
+  choose("#lang", "zh");
+  check(cleared() && status().includes("登录失效"), "translate revoked sign-in");
+  choose("#lang", "en");
+  await login("review", "Compute access granted");
+  $("#analysis-capsule").value = capsule;
+  choose("#analysis-target", "site");
+  $("#analysis-review").click();
+  await until(() => cleared() && status().includes("Sign-in no longer valid"), "expired while reviewing");
+  check($("#analysis-capsule").value === capsule && !tasks.length, "retain local capsule");
+  await login("logout", "Compute access granted");
+  choose("#analysis-target", "site");
+  probe().click();
+  allow = true;
+  $("[data-remote-logout=site][data-remote-account=worker]").click();
+  allow = false;
+  check(confirmations.pop()?.includes("worker") && cleared() && releaseLogout, "clear selection during sign-out");
+  releaseCheck();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  check(cleared() && !status().includes("Compute access granted"), "late access after sign-out");
+  releaseLogout();
+  await until(() => !probe() && $("#remote-status").innerText.includes("Signed out"), "completed sign-out");
   await login("brief", "Compute access granted");
   choose("#analysis-target", "site");
   check($("#analysis-target").value === "site" && !$("#run-target option[value=site]"), "review only");
@@ -218,6 +264,15 @@ async function verify() {
     $("#page-remotes").innerText.includes("cannot submit capsules remotely"), "default to the service address");
   check($("[data-remote-remove=lab]") && !$("#remote-rows a, [data-remote-workspace], #workspace-panel"),
     "only connection management for admins");
+  // A background tab can wake after expiry before the timer has redrawn the account row.
+  const now = Date.now;
+  try {
+    Date.now = () => Date.parse(peer.accounts.Charlie.expires_at) + 1;
+    $("[data-remote-use=cluster]").click();
+    check(!$("[data-remote-use=cluster]") && !queries.some(q => q.command === "remote.use"), "late click on expired account");
+  } finally { Date.now = now; }
+  $("#refresh-remotes").click();
+  await until(() => $("[data-remote-use=cluster]"), "refresh saved accounts");
   $("[data-remote-use=cluster]").click();
   await until(() => queries.some(q => q.command === "remote.use" && q.args.account === "Charlie"), "account switch");
   $("[data-remote-connect=unverified]").click();

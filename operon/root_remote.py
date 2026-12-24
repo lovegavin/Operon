@@ -926,7 +926,8 @@ class RemoteAdapter:
             profile = self.require_transport(self._require(name))
             bucket = self._actor_bucket(profile)
             saved = bucket.get("accounts", {}).get(account)
-            if not saved or not self._credentials.read(profile, self.actor, bucket, saved):
+            if (not saved or not _session_current(saved["expires_at"])
+                    or not self._credentials.read(profile, self.actor, bucket, saved)):
                 raise RemoteError("remote_account_not_signed_in", "Sign in to this account with remote.login",
                                   exit_code=EXIT_STATE)
             bucket["account"] = account

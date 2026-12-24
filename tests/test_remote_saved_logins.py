@@ -131,6 +131,31 @@ def _observe(monkeypatch):
     return calls
 
 
+def test_expired_inactive_login_cannot_replace_the_selected_account(pair, monkeypatch):
+    from datetime import datetime
+    from operon import root_remote
+
+    pair.login("alice", "red")
+    session = pair.raw()["actor_sessions"]["alice"]["accounts"]["red"]
+    expiry = datetime.fromisoformat(session["expires_at"].replace("Z", "+00:00"))
+    pair.login("alice", "blue")
+    adapter = pair.adapter("alice")
+    previous = pair.profile.read_bytes()
+    calls = _observe(monkeypatch)
+
+    class AtExpiry(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return expiry.astimezone(tz)
+
+    monkeypatch.setattr(root_remote, "datetime", AtExpiry)
+    with pytest.raises(RemoteError) as denied:
+        adapter.use_account("lab", "red")
+    assert denied.value.code == "remote_account_not_signed_in"
+    assert not calls and pair.profile.read_bytes() == previous
+    assert adapter.get("lab")["account"] == "blue"
+
+
 def test_switch_restart_and_remove_clear_every_actors_private_files(pair):
     red = pair.login("alice", "red")
     blue = pair.login("alice", "blue")

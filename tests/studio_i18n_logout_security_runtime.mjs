@@ -49,12 +49,14 @@ class FakeElement {
     const list = this.listeners.get(type) || [];
     this.listeners.set(type, list.filter((item) => item !== fn));
   }
+  hasAttribute(name) { return this.attributes.has(name); }
   getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; }
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
   removeAttribute(name) { this.attributes.delete(name); }
   querySelector() { return null; }
   querySelectorAll() { return []; }
   closest() { return null; }
+  contains(node) { return this === node || this.children.some(child => child === node || child.contains?.(node)); }
   appendChild(child) { this.children.push(child); return child; }
   replaceChildren(...children) { this.children = children; }
   get selectedOptions() { return this.children.filter(child => child.selected); }
