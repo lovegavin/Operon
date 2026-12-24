@@ -170,10 +170,17 @@ def _studio_root(root_path: Path) -> Path:
 
 
 
+def _recover_local_commands(data):
+    from operon.mailbox_recovery import recover_mailbox
+    from operon.deployment_recovery import recover_deployments
+
+    recover_mailbox(data)
+    recover_deployments(data)
+
+
 def _run_local_queue(accounts, stopping):
     """Only the serving root dispatches background work, outside HTTP request handlers."""
     from operon.analysis_queue import work_once
-    from operon.deployment_recovery import recover_deployments
 
     previous_error = None
     next_probe = time.monotonic() + 5
@@ -181,7 +188,7 @@ def _run_local_queue(accounts, stopping):
         try:
             if time.monotonic() >= next_probe:
                 next_probe = time.monotonic() + 5
-                recover_deployments(accounts.data_root)
+                _recover_local_commands(accounts.data_root)
             if (accounts.data_root / "analysis").is_dir() and work_once(accounts):
                 previous_error = None
                 continue
@@ -201,9 +208,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
 
     @asynccontextmanager
     async def lifespan(_app):
-        from operon.deployment_recovery import recover_deployments
-
-        await run_in_threadpool(recover_deployments, accounts.data_root)
+        await run_in_threadpool(_recover_local_commands, accounts.data_root)
         stopping = threading.Event()
         worker = threading.Thread(target=_run_local_queue, args=(accounts, stopping), name="operon-analysis")
         worker.start()
@@ -812,7 +817,10 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
     async def task_show(request: Request, task_id: str) -> dict[str, Any]:
         principal = _principal(request)
         access = HistoryAccess(accounts, principal.account)
-        record = command_tasks.read(data_dir(root_path), task_id)
+        try:
+            record = await run_in_threadpool(command_tasks.read, data_dir(root_path), task_id, strict_io=True)
+        except OSError:
+            raise ApiError("task_unavailable", "Could not read the task", status=503) from None
         if record is None:
             raise ApiError("task_unknown", "task not found", status=404)
         if not access.task(record):

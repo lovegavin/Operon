@@ -22,6 +22,7 @@ import os
 import re
 import threading
 import uuid
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -356,7 +357,7 @@ class Mailbox:
         account_created_at = actor.get("account_created_at") if isinstance(actor, dict) else None
         actor = _check_actor(actor)
 
-        with self._lock:
+        with self._mutation():
             if self._find_entry(module, version, plan_id) is not None:
                 raise MailboxError("plan_id_exists", f"plan_id already submitted: {plan_id}")
             now = self._now()
@@ -382,6 +383,19 @@ class Mailbox:
             entry = inbox / self._entry_name(stamp, plan_id)
             self._write_json(entry, envelope)
             return copy.deepcopy(envelope)
+
+    @contextmanager
+    def _mutation(self):
+        from .engine.fs import FileLock
+        from .mailbox_recovery import _identity
+
+        with self._lock:
+            _identity(self._ensure_dir(self.root), directory=True)
+            lock = self.root / ".claim.lock"
+            if os.path.lexists(lock):
+                _identity(lock)
+            with FileLock(lock):
+                yield
 
     def _find_entry(self, module, version, plan_id):
         for state in STATES:
@@ -419,7 +433,14 @@ class Mailbox:
         envelopes.sort(key=lambda item: str(item.get("submitted_at") or ""))
         return envelopes
 
-    def claim(self, module, version, plan_id=None):
+    @contextmanager
+    def executing(self, module, version, plan_id=None):
+        """Keep the OS lease while a host or polling loop processes this entry."""
+        with ExitStack() as stack:
+            result = self.claim(module, version, plan_id=plan_id, _stack=stack)
+            yield result if result is not None else (None, None)
+
+    def claim(self, module, version, plan_id=None, *, _stack=None):
         # Claim the oldest pending envelope, or exactly ``plan_id``.  The
         # polling loop takes whatever is oldest; a synchronous executor claims
         # the one plan it just submitted so two executors cannot answer the
@@ -428,13 +449,19 @@ class Mailbox:
         version = _check_name(version, "version")
         if plan_id is not None:
             plan_id = _check_name(plan_id, "plan_id")
-        with self._lock:
+        from .mailbox_recovery import _identity, hold_claim, marker_for
+
+        with self._mutation():
             inbox = self._state_dir(module, version, "inbox")
             names = self._entry_names(inbox)
             if not names:
                 return None
+            _identity(inbox, directory=True)
             running = self._ensure_dir(self._state_dir(module, version, "running"))
+            _identity(running, directory=True)
             done = self._state_dir(module, version, "done")
+            if os.path.lexists(done):
+                _identity(done, directory=True)
             running_ids = {
                 _plan_id_from_name(name) for name in self._entry_names(running)
             }
@@ -445,15 +472,35 @@ class Mailbox:
                     continue
                 if plan_id is not None and candidate != plan_id:
                     continue
-                target = running / name
+                source, target = inbox / name, running / name
+                # Only recovery may release a prior reservation, after checking
+                # the original command. Don't block other valid inbox entries.
+                if os.path.lexists(target) or os.path.lexists(marker_for(self, module, version, name)):
+                    continue
+                worker = None
+                if _stack is not None:
+                    worker = _stack.enter_context(hold_claim(self, source, module, version))
                 try:
-                    os.replace(inbox / name, target)
+                    os.replace(source, target)
                 except FileNotFoundError:
                     continue
-                return self._read_envelope(target)
+                item = self._read_envelope(target)
+                if worker is not None:
+                    from .mailbox_recovery import verify_running
+
+                    verify_running(self, target, worker, item)
+                    return item, worker
+                return item
             return None
 
     # -- finishing
+    def _archive(self, module, version, name):
+        source = self._state_dir(module, version, "running") / name
+        done = self._ensure_dir(self._state_dir(module, version, "done"))
+        if (done.resolve() != Path(os.path.abspath(done)) or os.path.lexists(done / name)):
+            raise MailboxError("claim_conflict", "Cannot archive this mailbox command")
+        os.replace(source, done / name)
+
     def finish(
         self,
         module,
@@ -464,10 +511,17 @@ class Mailbox:
         detail=None,
         console_sha256=None,
         duration_ms=None,
+        worker=None,
     ):
+        # Manual clients can race to finish a raw claim without a worker lease.
+        with self._mutation():
+            return self._finish(module, version, envelope, status, detail,
+                                console_sha256, duration_ms, worker)
+
+    def _finish(self, module, version, envelope, status, detail, console_sha256, duration_ms, worker):
         module = _check_name(module, "module")
         version = _check_name(version, "version")
-        if status not in ("ok", "failed"):
+        if status not in ("ok", "failed") and not (worker and status == "interrupted"):
             raise MailboxError("invalid_status", f"status must be 'ok' or 'failed': {status!r}")
         if isinstance(envelope, dict):
             plan_id = envelope.get("plan_id")
@@ -488,26 +542,22 @@ class Mailbox:
             raise MailboxError("invalid_duration", "duration_ms must be a number or None")
 
         running = self._state_dir(module, version, "running")
-        done = self._ensure_dir(self._state_dir(module, version, "done"))
         name = self._entry_named_plan(running, plan_id)
-        if name is not None:
-            try:
-                os.replace(running / name, done / name)
-            except FileNotFoundError:
-                # Another finisher moved the same envelope first.
-                name = self._entry_named_plan(done, plan_id)
-                if name is None:
-                    raise MailboxError("envelope_not_found", f"no running envelope: {plan_id}")
-        else:
-            name = self._entry_named_plan(done, plan_id)
-            if name is None:
-                raise MailboxError("envelope_not_found", f"no running or done envelope: {plan_id}")
-            existing = self._find_receipt_for_plan(plan_id)
-            if existing is not None:
-                return existing
-        document = self._read_envelope(done / name)
+        if name is None:
+            done = self._state_dir(module, version, "done")
+            if self._entry_named_plan(done, plan_id) is not None:
+                existing = self._find_receipt_for_plan(plan_id)
+                if existing is not None:
+                    return existing
+            raise MailboxError("envelope_not_found", f"no running envelope: {plan_id}")
+        from .mailbox_recovery import marker_for, verify_running
 
-        receipt_id = "rcp1_" + uuid.uuid4().hex
+        if worker is not None:
+            verify_running(self, running / name, worker, envelope)
+        elif os.path.lexists(marker_for(self, module, version, name)):
+            raise MailboxError("claim_conflict", "The command belongs to an executor")
+        document = self._read_envelope(running / name)
+        receipt_id = worker["receipt_id"] if worker else "rcp1_" + uuid.uuid4().hex
         started_at = _receipt_iso_utc(self._now())
         plan_type = document["plan_type"]
         actor = document.get("actor") or {}
@@ -539,10 +589,12 @@ class Mailbox:
         }
         if "account_created_at" in document:
             legacy["account_created_at"] = document["account_created_at"]
-        return self.receipts_store.write(
+        fields = dict(
             command=plan_type,
             target="local",
-            state="succeeded" if status == "ok" else "failed",
+            state="succeeded" if status == "ok" else status,
+            error=({"code": detail["code"], "message": detail["message"]}
+                   if status == "interrupted" else None),
             plan_id=plan_id,
             plan_sha256=str(document.get("payload_sha256", "") or ""),
             steps=[],
@@ -559,6 +611,34 @@ class Mailbox:
             receipt_id=receipt_id,
             extra=legacy,
         )
+        try:
+            receipt = self.receipts_store.write(**fields)
+        except (OSError, ReceiptError):
+            if worker is None:
+                raise
+            from .mailbox_recovery import confirmed_receipt
+
+            # Retry only the append, never the handler. A record may have
+            # reached disk even if updating the index raised an exception.
+            verify_running(self, running / name, worker, envelope)
+            self.receipts_store.recover_publication()
+            receipt = confirmed_receipt(self.receipts_store, worker, document)
+            if receipt is None:
+                receipt = self.receipts_store.write(**fields)
+            elif receipt["state"] == fields["state"] and receipt.get("detail") == detail:
+                self.receipts_store.capture_id(receipt_id)
+            else:
+                raise
+        if worker is not None:
+            verify_running(self, running / name, worker, envelope)
+        try:
+            self._archive(module, version, name)
+        except OSError:
+            # A later scan can retry the rename without executing the command again.
+            if worker is None:
+                raise
+            verify_running(self, running / name, worker, envelope)
+        return receipt
 
     def _entry_named_plan(self, directory, plan_id):
         for name in self._entry_names(directory):

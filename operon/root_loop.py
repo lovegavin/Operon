@@ -28,6 +28,7 @@ from typing import Any, Callable, Mapping
 
 from .accounts import Accounts, AccountsError
 from .mailbox import Mailbox, MailboxError
+from .receipts import ReceiptError
 from .paths import data_dir, secrets_dir
 from .authorization import (
     AuthorizationError, plan_capability, require_admin, retired_history_request, retired_slot_request,
@@ -202,7 +203,7 @@ class RootLoop:
     # -- one plan ---------------------------------------------------------
 
     def process_plan(
-        self, module: str, version: str, envelope: Mapping[str, Any]
+        self, module: str, version: str, envelope: Mapping[str, Any], *, worker=None
     ) -> str:
         """Execute one claimed envelope, finish it, and return ``ok``/``failed``."""
 
@@ -264,12 +265,19 @@ class RootLoop:
                 detail=detail,
                 console_sha256=console_sha256,
                 duration_ms=duration_ms,
+                worker=worker,
             )
+        except (ReceiptError, OSError) as error:
+            raise MailboxError(
+                "receipt_unavailable",
+                f"Could not confirm the receipt for {plan_id}. Check this command before retrying.",
+            ) from error
         except MailboxError as error:
             print(
                 "root loop: could not finish " + plan_id + ": " + str(error),
                 file=sys.stderr,
             )
+            return "failed"
         return status
 
     def _write_console(
@@ -315,17 +323,20 @@ class RootLoop:
     def run_once(self) -> int:
         """Drain one round of pending plans; return how many were processed."""
 
+        from .mailbox_recovery import recover_mailbox
+
+        recover_mailbox(self.data)
         processed = 0
         for module, version in self.pending():
             while not self._stop.is_set():
                 try:
-                    envelope = self.mailbox.claim(module, version)
+                    with self.mailbox.executing(module, version) as (envelope, worker):
+                        if envelope is None:
+                            break
+                        self.process_plan(module, version, envelope, worker=worker)
+                        processed += 1
                 except MailboxError:
                     break
-                if envelope is None:
-                    break
-                self.process_plan(module, version, envelope)
-                processed += 1
         return processed
 
     def run_forever(self) -> int:

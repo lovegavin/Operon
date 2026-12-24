@@ -4369,48 +4369,26 @@ def _run_family(root, token, rest, ticket=None, json_output=False, *, stdout=Non
         return _read_module_history(app, module, verb, rest[2:])
     app._consume_command_ticket(app._command_ticket(), command_id)
     started_at = _receipt_timestamp()
-    # Module interpreters seal their own receipt for the operation.  Record
-    # the ids that already exist so this shell adapter does not add a second,
-    # empty receipt when the interpreter has already produced the real one.
-    try:
-        known_receipts = {
-            str(item.get("receipt_id") or item.get("id") or "")
-            for item in app.receipts_store.list()
-        }
-    except Exception:
-        known_receipts = set()
-
-    def module_recorded_receipt():
+    # The command name can differ from the module's receipt kind. Only
+    # receipts from this invocation count, including for concurrent callers.
+    with app.receipts_store.capture_ids(forward=True) as published:
         try:
-            wanted = command_id.replace(".", "-")
-            for item in app.receipts_store.list():
-                identifier = str(item.get("receipt_id") or item.get("id") or "")
-                if identifier in known_receipts:
-                    continue
-                command = str(item.get("command") or item.get("kind") or "")
-                if command.replace(".", "-") == wanted:
-                    return True
-        except Exception:
-            pass
-        return False
-
-    try:
-        code = module_cli.dispatch(
-            app.root, [module] + rest[1:], session=app.load_session(), stdout=app.stdout, stderr=app.stderr
-        )
-    except Exception:
-        if not module_recorded_receipt():
-            app._record_command_receipt(
-                command_id, state="failed", started_at=started_at,
-                error={"code": "command_failed", "message": "command raised"},
+            code = module_cli.dispatch(
+                app.root, [module] + rest[1:], session=app.load_session(), stdout=app.stdout, stderr=app.stderr
             )
-        raise
-    if not module_recorded_receipt():
-        app._record_command_receipt(
-            command_id,
-            state="succeeded" if code == EXIT_OK else "failed",
-            started_at=started_at,
-        )
+        except Exception:
+            if not published and not published.claimed:
+                app._record_command_receipt(
+                    command_id, state="failed", started_at=started_at,
+                    error={"code": "command_failed", "message": "command raised"},
+                )
+            raise
+        if not published and not published.claimed:
+            app._record_command_receipt(
+                command_id,
+                state="succeeded" if code == EXIT_OK else "failed",
+                started_at=started_at,
+            )
     return code
 
 

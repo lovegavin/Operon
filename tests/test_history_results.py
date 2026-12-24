@@ -1,21 +1,48 @@
 """Historical SSH jobs use the same result UI endpoints as local/coordinated jobs."""
-from copy import deepcopy
 import io
+import json
 from pathlib import Path
-import time
 
 from fastapi.testclient import TestClient
 import numpy as np
 
 from operon.remote.server import RemoteService
 from src.web.api import create_app
-from src.web.models import Graph
 from src.web.service import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_remote_history_previews_reports_figures_downloads_and_reconnect(tmp_path, monkeypatch):
+def _history(service):
+    """Seed synthetic saved files without running a retired graph."""
+    from matplotlib.figure import Figure
+
+    job = {"id": "prior-results", "status": "complete", "order": ["figure"],
+           "created_at": "2026-01-01T00:00:00+00:00", "name": "Synthetic results", "graph": {}}
+    folder = service.jobs_dir / job["id"]
+    output = folder / "output"
+    matrix = output / "matrix"
+    matrix.mkdir(parents=True)
+    values = np.arange(256).reshape(128, 2)
+    np.save(matrix / "data.npy", values, allow_pickle=False)
+    plot = Figure(figsize=(3, 2))
+    plot.subplots().imshow(values[:8], aspect="auto")
+    figures = []
+    for fmt in ("png", "pdf", "svg"):
+        path = output / ("history." + fmt)
+        plot.savefig(path, format=fmt)
+        figures.append({"id": fmt, "format": fmt, "path": str(path)})
+    record = {"filename": "history.png", "path": figures[0]["path"], "figures": figures}
+    report = {"artifacts": [{"artifact_id": "saved-matrix", "name": "pcs", "disk_uri": "matrix"}]}
+    summary = {"memory_report": "report.json", "task_dir": str(output),
+               "steps": [{"name": "heatmap", "export_path": "step.json", "figures": figures}]}
+    for path, obj in ((output / "step.json", record), (output / "report.json", report),
+                      (output / "run_summary.json", summary), (folder / "job.json", job)):
+        path.write_text(json.dumps(obj), encoding="utf-8")
+    return job, values
+
+
+def test_remote_history_previews_reports_figures_downloads_and_reconnect(tmp_path, monkeypatch, record_property):
     monkeypatch.setenv('OPERON_ADMISSION_DIR', str(tmp_path/'remote-admission'))
     remote = RemoteService(tmp_path/'server', input_roots=[tmp_path/'server'])
     app = create_app(Settings(tmp_path/'desktop', tmp_path/'desktop'/'s', ROOT/'frontend/dist',
@@ -41,20 +68,9 @@ def test_remote_history_previews_reports_figures_downloads_and_reconnect(tmp_pat
     profile = manager.save({'name':'Results server', 'host':'example.org', 'username':'test',
                             'app_dir':'/app', 'workspace':'/work'})
     try:
-        graph = deepcopy(remote.service.demo)
-        graph['memory'].update(budget_mb=64, process_limit_mb=768, keep=['clean', 'pcs'])
-        graph['nodes'].append({'id':'figure', 'kind':'operator', 'operator':'heatmap',
-            'position':{'x':10,'y':10}, 'params':{'dim':'sample','other_dim':'feature',
-                'select':'all','cluster_rows':False,'cluster_cols':False,'filename':'history.png'}})
-        graph['edges'].append({'id':'figure-edge', 'source':'quality', 'target':'figure'})
-        graph = remote.dispatch('prepare', {'graph':graph})
-        job = remote.service.launch(Graph.model_validate(graph))
-        deadline = time.monotonic()+60
-        while time.monotonic()<deadline:
-            result = remote.service.details(job['id'])
-            if result['status'] not in ('queued','preparing','running'): break
-            time.sleep(.05)
-        assert result['status']=='complete', result.get('error')
+        job, values = _history(remote.service)
+        result = remote.service.details(job["id"])
+        assert result["status"] == "complete"
         manager.connect(profile['id'], {})
         wrapped = manager.wrap_job(profile['id'], result)
         manager.persist()
@@ -68,11 +84,16 @@ def test_remote_history_previews_reports_figures_downloads_and_reconnect(tmp_pat
             calls.clear()
             preview = client.get(url+'/preview')
             assert preview.status_code==200 and len(preview.json()['rows'])==20
-            assert calls==['preview']  # No raw-array download for a thumbnail/table.
+            # The capacity monitor polls the host independently. Keep a snapshot
+            # and require that the only history operation is the small preview.
+            during_preview = calls.copy()
+            record_property("preview_requests", json.dumps(during_preview))
+            assert [m for m in during_preview if m != "host_capacity"] == ["preview"]
+            assert "transfer_read" not in during_preview
             download = client.get(url+'/download')
             assert download.status_code==200, download.text
             array = np.load(io.BytesIO(download.content), allow_pickle=False)
-            assert array.shape==(128,2)
+            np.testing.assert_array_equal(array, values)
             assert 'transfer_read' in calls
             calls.clear()
             assert client.get(url+'/download').content==download.content
@@ -94,7 +115,6 @@ def test_remote_history_previews_reports_figures_downloads_and_reconnect(tmp_pat
                 assert client.get(export+'/figure', params={'format':fmt}).content == opened.content
                 assert 'transfer_read' not in calls
             # Two PDFs from the same remote step must resolve and cache separately.
-            import json
             step_report = remote.service.export_file(job['id'], index)
             record = json.loads(step_report.read_text(encoding='utf-8'))
             first = next(f for f in record['figures'] if f['format'] == 'pdf')

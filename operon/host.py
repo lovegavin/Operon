@@ -77,11 +77,13 @@ class Host:
         )
 
     def execute_claimed(
-        self, module: str, version: str, envelope: Mapping[str, Any]
+        self, module: str, version: str, envelope: Mapping[str, Any], *, worker=None
     ) -> tuple[str, dict | None]:
         """Run one already claimed envelope and return ``(status, receipt)``."""
 
-        status = self.loop.process_plan(module, version, envelope)
+        status = self.loop.process_plan(module, version, envelope, worker=worker)
+        if worker is not None:
+            return status, self.mailbox.receipt(worker["receipt_id"])
         return status, self.receipt_for(str(envelope.get("plan_id") or ""))
 
     def receipt_for(self, plan_id: str) -> dict | None:
@@ -113,6 +115,9 @@ class Host:
         receipt from a different plan.
         """
 
+        from .mailbox_recovery import recover_mailbox
+
+        recover_mailbox(self.data)
         envelope = self.submit(
             module,
             version,
@@ -123,11 +128,12 @@ class Host:
             origin_extra=origin_extra,
         )
         plan_id = str(envelope.get("plan_id") or "")
-        claimed = self.mailbox.claim(module, version, plan_id=plan_id)
-        if claimed is None or str(claimed.get("plan_id") or "") != plan_id:
-            raise HostError(
-                "plan_not_claimed",
-                "the plan %s was consumed by another executor" % plan_id,
-            )
-        status, receipt = self.execute_claimed(module, version, claimed)
-        return envelope, status, receipt
+        self.mailbox.receipts_store.claim_outcome()
+        with self.mailbox.executing(module, version, plan_id) as (claimed, worker):
+            if claimed is None or claimed != envelope:
+                raise HostError(
+                    "plan_not_claimed",
+                    "the plan %s was consumed by another executor" % plan_id,
+                )
+            status, receipt = self.execute_claimed(module, version, claimed, worker=worker)
+            return envelope, status, receipt

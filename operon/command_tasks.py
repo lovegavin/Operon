@@ -85,20 +85,42 @@ def _directory(data: str | Path) -> Path:
 
 
 def _file(data: str | Path, task_id: str) -> Path:
-    if not isinstance(task_id, str) or not _ID.match(task_id):
+    if not isinstance(task_id, str) or not _ID.fullmatch(task_id):
         raise ValueError("invalid task id")
     return _directory(data) / (task_id + ".json")
 
 
+@contextmanager
+def _access(path: Path):
+    # Windows readers in a different gateway process can block replacement.
+    # Identify the parent rather than the record, which changes on each write.
+    with _LOCK:
+        if os.name != "nt":
+            yield
+            return
+        from .windows_mutex import try_mutex
+
+        parent = path.parent.stat()
+        name = f"Global\\OperonTask-{parent.st_dev:x}-{parent.st_ino:x}-{path.stem}"
+        with try_mutex(name, timeout_ms=5000) as acquired:
+            if not acquired:
+                raise TimeoutError("Task record is busy")
+            yield
+
+
 def _atomic_write(path: Path, document: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _access(path):
+        _publish(path, document)
+
+
+def _publish(path: Path, document: dict[str, Any]) -> None:
     if "request_sha256" in document:
-        # Persist the claim before dispatch. A concurrent Windows reader may
-        # briefly deny replacement even after our in-process lock is acquired.
+        # Persist the claim before dispatch.
         from .engine.fs import atomic_json
 
         atomic_json(path, document)
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=path.parent)
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
@@ -198,16 +220,16 @@ class DeploymentRequest:
         # even for an administrator who can also view other accounts' tasks.
         path = _file(data, self.task_id)
         try:
-            info = path.lstat()
+            record = _load(path, deployment=True)
         except FileNotFoundError:
             # A missing task after acceptance cannot release the original id.
-            if any(os.path.lexists(path.with_suffix(ext)) for ext in (".worker", ".claimed")):
+            for ext in (".worker", ".claimed"):
+                try:
+                    path.with_suffix(ext).lstat()
+                except FileNotFoundError:
+                    continue
                 raise DeploymentConflict
             return None
-        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-            raise DeploymentConflict
-        record = read(data, self.task_id)
         if (not record or record.get("task_id") != self.task_id or record.get("command") != DEPLOY_ASSETS
                 or record.get("kind") != "asset-plan" or record.get("target") != "local"
                 or record.get("account") != self.account or record.get("account_created_at") != self.account_created_at
@@ -249,18 +271,32 @@ class DeploymentRequest:
             return document, True
 
 
-def read(data: str | Path, task_id: str) -> dict[str, Any] | None:
+def _load(path: Path, *, deployment=False) -> dict[str, Any] | None:
     try:
-        path = _file(data, task_id)
-        # A Windows reader holding the old file open can prevent os.replace.
-        with _LOCK:
+        with _access(path):
+            info = path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or (deployment and info.st_nlink != 1)
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                return None
             content = path.read_text(encoding="utf-8")
         document = json.loads(content)
-    except (OSError, ValueError):
+    except (ValueError, RecursionError):
         return None
-    if not isinstance(document, dict) or document.get("schema") != SCHEMA:
+    if (not isinstance(document, dict) or document.get("schema") != SCHEMA
+            or document.get("task_id") != path.stem):
         return None
     return document
+
+
+def read(data: str | Path, task_id: str, *, strict_io=False) -> dict[str, Any] | None:
+    try:
+        return _load(_file(data, task_id))
+    except (FileNotFoundError, ValueError):
+        return None
+    except OSError:
+        if strict_io:
+            raise
+        return None
 
 
 def update(data: str | Path, task_id: str, **fields: Any) -> dict[str, Any] | None:
@@ -500,7 +536,7 @@ def progress_from_environment(data: str | Path, event: Any) -> dict[str, Any] | 
     """Report an executor event for the task executing in this bridge."""
 
     task_id = current_task_id()
-    if not task_id or not _ID.match(task_id):
+    if not task_id or not _ID.fullmatch(task_id):
         return None
     return progress_event(data, task_id, event)
 

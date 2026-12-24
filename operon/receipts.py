@@ -18,6 +18,7 @@ import json
 import math
 import os
 import re
+import stat
 import time
 import uuid
 from contextlib import contextmanager
@@ -165,6 +166,11 @@ def _normalise_executor(executor):
     return document
 
 
+class _CapturedIds(list):
+    # Mailbox ownership survives a write failure even before an ID is published.
+    claimed = False
+
+
 _capture = ContextVar("operon_receipt_capture", default=None)
 
 
@@ -239,21 +245,53 @@ class ReceiptStore:
         self.root = self.data_root / "receipts"
         self.index_path = self.root / "index.json"
         self.lock_path = self.root / "index.lock"
+        self.pending_path = self.root / ".publication"
         self._clock = clock or (lambda: datetime.now(timezone.utc))
 
     @contextmanager
-    def capture_ids(self):
-        """Collect only receipt IDs published by this invocation in this root."""
-        ids = []
+    def capture_ids(self, *, forward=False):
+        """Optionally forward a nested command's own IDs to its HTTP caller."""
+        parent = _capture.get()
+        ids = _CapturedIds()
         marker = _capture.set((self.root, ids))
         try:
             yield ids
         finally:
             _capture.reset(marker)
+            if forward and parent is not None and parent[0] == self.root:
+                parent[1].extend(ids)
+                parent[1].claimed |= ids.claimed
+
+    def claim_outcome(self):
+        capture = _capture.get()
+        if capture is not None and capture[0] == self.root:
+            capture[1].claimed = True
+
+    def capture_id(self, receipt_id):
+        capture = _capture.get()
+        if capture is not None and capture[0] == self.root and receipt_id not in capture[1]:
+            capture[1].append(receipt_id)
+
+    @staticmethod
+    def _identity(path, *, directory=False, optional=False):
+        try:
+            info = path.lstat()
+            plain = stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+            if (plain and info.st_ino and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    and path.resolve(strict=True) == Path(os.path.abspath(path))):
+                return [info.st_dev, info.st_ino]
+        except FileNotFoundError:
+            if optional:
+                return None
+        except (OSError, RuntimeError) as exc:
+            raise ReceiptError("receipt_io_error", "Cannot inspect the receipt store") from exc
+        raise ReceiptError("receipt_io_error", "Cannot confirm the receipt location")
 
     @contextmanager
     def index_lock(self, *, readonly=False):
         """Coordinate index replacement across processes and Windows file readers."""
+        self._identity(self.root, directory=True, optional=True)
+        self._identity(self.lock_path, optional=True)
         if readonly:
             if os.name != "nt":
                 yield
@@ -286,7 +324,69 @@ class ReceiptStore:
                 import fcntl
 
                 fcntl.flock(handle, fcntl.LOCK_EX)
+            if not readonly and os.path.lexists(self.pending_path):
+                self._finish_publication()
             yield
+
+    @staticmethod
+    def _index_row(document):
+        return {
+            "receipt_id": document["receipt_id"],
+            "command": document["command"],
+            "state": document["state"],
+            "plan_id": document["plan_id"],
+            "created_at": document["started_at"],
+            "seq": document["seq"],
+        }
+
+    def _finish_publication(self):
+        """Complete only the interrupted append named by the last index writer."""
+        def mismatch():
+            return ReceiptError("receipt_chain_broken", "Cannot confirm the pending receipt")
+
+        try:
+            pending = self.pending_path
+            record = self._read_json(pending)
+            checksum = record.pop("checksum")
+            if checksum != sha256_of(record) or record["store"] != self._identity(self.root, directory=True):
+                raise mismatch()
+            receipt_id, family = record["receipt_id"], _check_family(record["family"])
+            if (not _ID_PATTERN.fullmatch(receipt_id) or
+                    not re.fullmatch("[0-9a-f]{64}", record["sha256"])):
+                raise mismatch()
+            path = self.root / family / (receipt_id + ".json")
+            entries = self._load_index()
+            matches = [r for r in entries if r.get("receipt_id") == receipt_id]
+            self._identity(path.parent, directory=True)
+            if self._identity(path, optional=True):
+                doc = self._read_json(path)
+                if (doc["receipt_id"] != receipt_id or doc["command"].split(".", 1)[0] != family
+                        or doc["schema"] != RECEIPT_SCHEMA or doc["sha256"] != record["sha256"]
+                        or doc["sha256"] != sha256_of({k: v for k, v in doc.items() if k != "sha256"})):
+                    raise mismatch()
+                row = self._index_row(doc)
+                if matches:
+                    if matches != [row] or entries[-1] != row:
+                        raise mismatch()
+                else:
+                    if (doc["seq"] != self._next_seq(entries)
+                            or doc["prev_sha256"] != self._previous_sha256(entries, exclude=receipt_id)):
+                        raise mismatch()
+                    self._write_json(self.index_path, entries + [row])
+            elif matches:
+                raise mismatch()
+            # No document and no row means publication stopped before the first rename.
+            pending.unlink()
+        except ReceiptError:
+            raise
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:
+            raise mismatch() from exc
+
+    def recover_publication(self):
+        """Enter the writer only if a previous append may have been interrupted."""
+        if os.path.lexists(self.pending_path):
+            with self.index_lock():
+                pass
 
     # -- writing ------------------------------------------------------
 
@@ -388,21 +488,22 @@ class ReceiptStore:
             directory = self.root / family
             self._ensure_dir(directory)
             path = directory / (receipt_id + ".json")
-            self._write_json(path, document)
-            row = {
-                "receipt_id": receipt_id,
-                "command": command,
-                "state": state,
-                "plan_id": plan_id,
-                "created_at": started,
-                "seq": seq,
+            if os.path.lexists(path) or any(r.get("receipt_id") == receipt_id for r in entries):
+                raise ReceiptError("receipt_id_exists", "A receipt already has this id")
+            publication = {
+                "receipt_id": receipt_id, "family": family, "sha256": document["sha256"],
+                "store": self._identity(self.root, directory=True),
             }
-            entries = [item for item in entries if item.get("receipt_id") != receipt_id]
-            entries.append(row)
+            self._write_json(self.pending_path, dict(publication, checksum=sha256_of(publication)))
+            self._write_json(path, document)
+            entries.append(self._index_row(document))
             self._write_json(self.index_path, entries)
-        capture = _capture.get()
-        if capture is not None and capture[0] == self.root:
-            capture[1].append(receipt_id)
+            try:
+                self.pending_path.unlink()
+            except OSError:
+                # Publication is complete. The next writer can validate and remove the marker.
+                pass
+        self.capture_id(receipt_id)
         return copy.deepcopy(document)
 
     def _next_seq(self, entries):
@@ -413,7 +514,7 @@ class ReceiptStore:
                 highest = value
         return highest + 1
 
-    def _previous_sha256(self, entries):
+    def _previous_sha256(self, entries, *, exclude=None):
         candidates = [
             item
             for item in entries
@@ -436,7 +537,8 @@ class ReceiptStore:
         legacy = [
             item
             for item in self.list()
-            if isinstance(item.get("created_at"), str) or isinstance(item.get("started_at"), str)
+            if (exclude is None or item.get("receipt_id") != exclude)
+            and (isinstance(item.get("created_at"), str) or isinstance(item.get("started_at"), str))
         ]
         if legacy:
             document = legacy[-1]
@@ -455,7 +557,7 @@ class ReceiptStore:
             return self._load_index()
 
     def _load_index(self):
-        if not self.index_path.is_file():
+        if self._identity(self.index_path, optional=True) is None:
             return []
         try:
             with open(self.index_path, "r", encoding="utf-8") as handle:
@@ -464,7 +566,9 @@ class ReceiptStore:
             raise ReceiptError("receipt_index_corrupt", "index unreadable: %s" % exc) from exc
         if not isinstance(document, list):
             raise ReceiptError("receipt_index_corrupt", "index is not a list")
-        return [item for item in document if isinstance(item, dict)]
+        if not all(isinstance(item, dict) for item in document):
+            raise ReceiptError("receipt_index_corrupt", "index contains an invalid row")
+        return document
 
     def families(self):
         if not self.root.is_dir():
@@ -569,6 +673,7 @@ class ReceiptStore:
 
     def _ensure_dir(self, directory):
         directory.mkdir(parents=True, exist_ok=True)
+        self._identity(directory, directory=True)
         try:
             os.chmod(directory, 0o700)
         except OSError:
@@ -598,6 +703,7 @@ class ReceiptStore:
             raise ReceiptError("receipt_io_error", "cannot write %s: %s" % (path, exc)) from exc
 
     def _read_json(self, path):
+        self._identity(path)
         try:
             with open(path, "r", encoding="utf-8") as handle:
                 document = json.load(handle)
