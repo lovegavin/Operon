@@ -505,6 +505,7 @@ COMMAND_TREE = """Operon root commands:
   version [--json]
   analysis discover [--query TERMS] [--name OPERATOR] [--version VERSION]
   analysis assets [--capsule ID]
+  analysis stage-file --path RELATIVE.csv --sha256 SHA256 --csv-stdin  (admin prepares M49 before linking)
   analysis link --sources JSON [--capsule ID]
   analysis group (--csv TEXT | --csv-stdin) --group COLUMN --value COLUMN [--request-id ID]
   analysis import-csv --path RELATIVE.csv --csv-stdin  (save a copy in this account without replacing files)
@@ -700,6 +701,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
                                         help=f"read UTF-8 {field} JSON from stdin (up to {size} including BOM)")
                 if field in ("csv", "inputs"):
                     source.add_argument("--csv-stdin", action="store_true", help=(
+                        "stage the exact 68-byte M49 CSV in your workspace (admin only)" if verb == "stage-file" else
                         "save UTF-8 CSV in this account on this root (up to 1 MiB)" if verb == "import-csv"
                         else "read UTF-8 CSV from stdin as the csv input (1 MiB as inputs JSON)"))
             elif field == "create_only":
@@ -1175,6 +1177,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
 _ANALYSIS_ARGS = {
     "discover": ("query", "name", "version"),
     "assets": ("capsule",),
+    "stage-file": ("path", "sha256", "csv"),
     "link": ("sources", "capsule"),
     "group": ("csv", "group", "value", "request_id"),
     "import-csv": ("path", "csv"),
@@ -3417,13 +3420,28 @@ class RootApp:
                     fields[field] = data.decode("utf-8-sig")
                 except (OSError, ValueError) as error:
                     raise AnalysisError("invalid_" + field, f"Cannot read UTF-8 {field} JSON from stdin") from error
+            elif getattr(args, "csv_stdin", False) and verb == "stage-file":
+                from .table_data import read_input
+
+                fields["csv"] = read_input(self.stdin)
             elif getattr(args, "csv_stdin", False):
                 csv = read_csv_stream(self.stdin)
                 if "csv" in fields:
                     fields["csv"] = csv
                 else:
                     fields["inputs"] = json.dumps({"csv": csv}, ensure_ascii=False, separators=(",", ":"))
-            if verb in ("files", "inspect", "import-csv", "build-files"):
+            if verb == "stage-file":
+                from .table_data import stage
+
+                def authorize():
+                    current, actor = self.require_session()
+                    if (current["token"] != session["token"] or actor["username"] != workspace.username
+                            or actor["created_at"] != workspace.created_at or not is_admin(actor)
+                            or actor.get("locked")):
+                        raise CLIError("not_logged_in", "Administrator session changed. Sign in again.", EXIT_AUTH)
+
+                payload = stage(workspace, authorize=authorize, **fields)
+            elif verb in ("files", "inspect", "import-csv", "build-files"):
                 from . import analysis_files
 
                 if verb == "files":

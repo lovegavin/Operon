@@ -62,6 +62,41 @@
       "ticket": "none"
     },
     {
+      "name": "analysis.stage-file",
+      "kind": "invoke",
+      "description": "Administrator only. With explicit permission, save a verified 68-byte M49 reference in your workspace on this root. Only the published reference is accepted. Reuses an identical source and never overwrites a file. Linking or deploying needs a separate decision.",
+      "args": [
+        {
+          "name": "path",
+          "flag": "--path",
+          "type": "string",
+          "required": true,
+          "description": "Relative .csv path in your workspace from the approved selection, e.g. m49-regions.csv. Never pass the client file path."
+        },
+        {
+          "name": "sha256",
+          "flag": "--sha256",
+          "type": "string",
+          "required": true,
+          "description": "Expected SHA-256 of the M49 file from analysis.assets or the selected asset plan."
+        },
+        {
+          "name": "csv",
+          "flag": "--csv",
+          "type": "string",
+          "required": true,
+          "description": "Exact UTF-8 contents of the separately downloaded M49 CSV, including line endings. Do not send other data."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
       "name": "analysis.link",
       "kind": "invoke",
       "description": "Administrator only. Verify and hardlink selected files from your workspace into the shared local asset library for a capsule or the installed table library. Changes to a linked file affect the shared copy. No execution or network access.",

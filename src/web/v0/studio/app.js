@@ -460,7 +460,7 @@ const COMMAND_VERB_ZH = {
   unlock: "解锁", password: "修改密码", recover: "恢复", bootstrap: "引导", "bootstrap-token": "生成引导令牌",
   issue: "签发", revoke: "撤销", adopt: "接管", detach: "分离", switch: "切换", show: "查看",
   backup: "备份", restore: "恢复", verify: "校验", install: "安装", uninstall: "卸载", build: "构建",
-  "deploy-assets": "部署资产", "fetch-assets": "下载资产", "verify-assets": "校验资产",
+  "stage-file": "准备 M49 文件", "deploy-assets": "部署资产", "fetch-assets": "下载资产", "verify-assets": "校验资产",
   "fetch-status": "查看下载进度", search: "搜索", save: "保存", open: "打开", run: "运行", serve: "启动服务",
   describe: "查看说明", pages: "查看页面", help: "帮助", status: "查看状态", upgrade: "升级", update: "更新",
   stop: "停止", start: "启动", health: "健康检查", token: "签发令牌", rename: "重命名", export: "导出",
@@ -5047,8 +5047,136 @@ const sshWorkspace = (() => {
 
   return {available, open, reset, sync, bind};
 })();
-// CSV text belongs to the build. Keep the M49 input column aligned with the
-// grouping column without replacing the CSV when switching or opening graphs.
+// A plan may have been uploaded by another user. Only offer the published
+// M49 bytes, and check the file in this browser before sending a request.
+function addReferencePicker(host, file, {path, current, saved, sync, plan = false}) {
+  const sha256 = "c6ddcd90c728bc0c7a4996df9c3d4ff21242b8666c772f878db39fbe2f624fc1";
+  if (!host || file?.id !== "m49_regions" || file.mount !== "m49-regions.csv" ||
+      file.selector?.sha256 !== sha256 || file.selector.min_bytes !== 68 || file.selector.max_bytes !== 68 ||
+      !state.token || !["owner", "admin"].includes(state.account?.role) || !current()) return;
+  const epoch = state.sessionEpoch, account = state.account.username;
+  const panel = document.createElement("div");
+  panel.className = "reference-picker";
+  panel.setAttribute("data-no-i18n", "");
+  panel.innerHTML = '<label><span></span><input type="file" accept=".csv,text/csv"></label>' +
+    '<p class="small muted"></p><code></code><div class="row"><button type="button"></button>' +
+    '<button type="button" class="ghost"></button></div><p role="status" class="small"></p>';
+  const input = panel.querySelector("input");
+  const [prepare, clear] = panel.querySelectorAll("button");
+  const [target, status] = panel.querySelectorAll("p");
+  let generation = 0, reading = false, sending = false, selection, message, error;
+  const active = () => epoch === state.sessionEpoch && panel.isConnected && state.token &&
+    state.account?.username === account && ["owner", "admin"].includes(state.account.role) && current();
+  function render() {
+    const dest = path();
+    panel.querySelector("span").textContent = L("从此设备选择 M49 大区对照表", "Choose the M49 lookup from this device");
+    const root = localRootRow()?.root_id || location.host;
+    target.textContent = L("保存位置", "Save to") + " · " + root + " / " + account + " / " + dest;
+    panel.querySelector("code").textContent = "68 B · SHA-256 " + sha256;
+    prepare.textContent = sending ? L("正在保存…", "Saving…") : L("保存到我的工作区", "Save to my workspace");
+    prepare.disabled = !selection || sending || reading || dest !== selection.path;
+    clear.textContent = L("清除选择", "Clear selection");
+    clear.hidden = !input.files.length && !selection && !message;
+    clear.disabled = input.disabled = sending;
+    status.textContent = message ? L(...message) : L(
+      "选择后先在此设备核验。点击保存才会发送文件，不会覆盖已有文件或自动部署。",
+      "Checked on this device first. Save to send the file. Existing files are preserved. Deployment is separate.");
+    status.classList.toggle("error", Boolean(error));
+    panel.dataset.blocking = String(Boolean(reading || sending || selection || error));
+    sync();
+  }
+  function reset() {
+    if (sending) return;
+    generation++;
+    input.value = "";
+    reading = error = false;
+    message = selection = null;
+    render();
+  }
+  clear.onclick = reset;
+  input.onchange = async () => {
+    if (!active() || sending) return;
+    const chosen = input.files[0];
+    if (!chosen) return reset();
+    const attempt = ++generation;
+    const dest = path();
+    selection = null;
+    error = false;
+    reading = true;
+    message = ["正在本机核验…", "Checking on this device…"];
+    render();
+    try {
+      if (!crypto.subtle) {
+        error = true;
+        message = ["请用 HTTPS 或本机地址打开此页面。", "Use HTTPS or localhost to check this file."];
+        return;
+      }
+      if (!dest || !/\.csv$/i.test(dest) || dest.split("/").some(part =>
+          !part || part !== part.trim() || part.endsWith(".") || /[<>:"\\|?*\x00-\x1f\x7f]/.test(part))) {
+        error = true;
+        message = ["请先填写工作区内的相对 CSV 路径。", "Enter a relative workspace CSV path first."];
+        return;
+      }
+      if (chosen.size !== 68) throw new Error();
+      const bytes = await chosen.arrayBuffer();
+      if (bytes.byteLength !== 68 || await contentDigest(bytes) !== sha256) throw new Error();
+      if (!active() || generation !== attempt || path() !== dest) return;
+      selection = {path: dest, csv: new TextDecoder("utf-8", {fatal:true}).decode(bytes), sha256};
+      message = ["已在本机核验。确认上方账户和保存位置后再发送。",
+                 "Checked locally. Confirm the account and destination above before sending."];
+    } catch (_) {
+      if (!active() || generation !== attempt) return;
+      error = true;
+      message = ["无法核验这份文件。请重新选择原始 M49 对照表。未发送文件。",
+                 "Could not verify the file. Choose the original M49 lookup. Nothing was sent."];
+    } finally {
+      if (active() && generation === attempt) { reading = false; render(); }
+    }
+  };
+  prepare.onclick = async () => {
+    if (!active() || sending || !selection || selection.path !== path()) return;
+    const request = selection;
+    sending = true;
+    error = false;
+    message = ["正在保存到你的工作区…", "Saving to your workspace…"];
+    render();
+    try {
+      const reply = await executeCommand("analysis.stage-file", request);
+      if (!active() || path() !== request.path) return;
+      const result = reply?.result;
+      if (!reply?.ok || result?.sha256 !== sha256 || result.path !== request.path ||
+          result.bytes !== 68 || typeof result.created !== "boolean") throw reply?.error;
+      saved(result.path);
+      selection = null;
+      input.value = "";
+      const prefix = result.created ? ["已保存并核验。", "Saved and verified. "] :
+        ["已核验并复用已有文件。", "Existing file verified and reused. "];
+      message = plan ? [prefix[0] + "请另行确认部署。", prefix[1] + "Confirm deployment separately."] :
+        [prefix[0] + "请另行确认硬链接。", prefix[1] + "Confirm the hard link separately."];
+    } catch (failure) {
+      if (!active()) return;
+      error = true;
+      message = failure?.code === "asset_disk_full" ?
+        ["工作区空间不足，释放空间后请重试。", "Free space in your workspace and retry."] :
+        failure?.code === "asset_source_conflict" ?
+        ["文件未被覆盖。请核对路径和权限，或换一个工作区路径。",
+         "No file was overwritten. Check permissions or choose another workspace path."] :
+        ["保存结果未确认。请用同一文件和路径重试。", "Save unconfirmed. Retry with the same file and path."];
+    } finally {
+      if (active()) {
+        sending = false;
+        if (path() !== request.path) reset();
+        else render();
+      }
+    }
+  };
+  panel.refreshLabels = render;
+  host.appendChild(panel);
+  render();
+  return reset;
+}
+
+// Keep the M49 input column aligned with grouping without replacing the CSV.
 const analysisPage = (() => {
   const field = name => $(`#analysis-${name}`);
   const value = name => field(name).value.trim();
@@ -5381,19 +5509,30 @@ const analysisPage = (() => {
         source.dataset.digest = digest;
         source.autocomplete = "off";
         source.spellcheck = false;
-        source.oninput = syncLinkButton;
+        source.placeholder = item.mount;
         label.appendChild(source);
         sources.appendChild(label);
+        const clear = !item.verified && addReferencePicker(sources, item, {
+          path: () => source.value || item.mount,
+          current: () => checkedFiles === data && canLinkFiles(),
+          saved: path => { source.value = path; },
+          sync: syncLinkButton,
+        });
+        source.oninput = () => {
+          if (clear) clear();
+          syncLinkButton();
+        };
       }
     }
     renderFiles();
   }
 
   function syncLinkButton() {
-    const inputs = field("sources").querySelectorAll("input");
+    const inputs = field("sources").querySelectorAll("input[data-digest]");
     const eligible = canLinkFiles() && inputs.length > 0;
     field("link-controls").hidden = !eligible;
-    field("link").disabled = !eligible || Array.from(inputs).some(input => !input.value.trim());
+    field("link").disabled = !eligible || Array.from(inputs).some(input => !input.value.trim()) ||
+      Boolean(field("sources").querySelector('.reference-picker[data-blocking="true"]'));
   }
 
   function renderFiles() {
@@ -5730,7 +5869,7 @@ const analysisPage = (() => {
         throw new Error(L("请先重新核验文件。", "Check the files again first."));
       }
       const sources = {};
-      for (const input of field("sources").querySelectorAll("input")) sources[input.dataset.digest] = input.value;
+      for (const input of field("sources").querySelectorAll("input[data-digest]")) sources[input.dataset.digest] = input.value;
       const receipt = await request("link", {...args, sources: JSON.stringify(sources)});
       if (epoch !== state.sessionEpoch) return;
       if (receipt.capsule_id !== capsule || prior.files.some(file =>
@@ -6278,6 +6417,7 @@ async function logout() {
 // that are already valid. Async callers refresh the snapshots afterwards.
 function renderLocalizedSnapshots() {
   analysisPage.renderStatus();
+  for (const panel of document.querySelectorAll(".reference-picker")) panel.refreshLabels();
   showHistoryWarning($("#asset-history-warning"), state.assetHistoryUnavailable);
   renderOperatorList();
   renderTableLibrary($("#library-tables"), localRootRow()?.table_library);
@@ -7530,6 +7670,20 @@ function renderAssetResources() {
     if (entry.security_state) facts.push(`<span class="asset-chip">${esc(entry.security_state)}</span>`);
     return `<div class="asset-resource-row" data-resource-index="${index}"><div class="asset-resource-main"><div class="asset-resource-title"><span class="asset-kind-badge">${esc(assetKindLabel(entry.kind))}</span><code class="asset-resource-id">${esc(label)}</code>${facts.join("")}</div><div class="asset-resource-source">${sourceHtml}</div>${entry.path ? `<div class="asset-resource-path"><span class="asset-resource-path-label">本根路径</span><code>${esc(entry.path)}</code></div>` : ""}${entry.requirement_id && entry.requirement_id !== label ? `<div class="asset-resource-meta muted small">需求标识 ${esc(entry.requirement_id)}</div>` : ""}</div><div class="asset-resource-actions"><button class="ghost asset-edit-btn" type="button" data-asset-resource-edit="${index}" aria-label="编辑资源 ${esc(label)}">编辑</button></div></div>`;
   }).join("");
+  if (!hasDeclaredFiles(plan) || !state.editingAssetPlanCanManage ||
+      state.editingAssetPlanTarget !== "local" || !targetRootCanAdmin("local")) return;
+  for (const [index, entry] of entries.entries()) {
+    const item = plan.source.files.find(file => file.id === entry.id && file.selector?.sha256 === entry.sha256);
+    const location = entry.sources?.[0];
+    if (location?.kind !== "local" || location.mode !== "hardlink") continue;
+    addReferencePicker(host.querySelector('[data-resource-index="' + index + '"] .asset-resource-main'), item, {
+      plan: true,
+      path: () => location.path,
+      current: () => state.editingAssetPlan === plan && state.editingAssetPlanCanManage && targetRootCanAdmin("local"),
+      saved: () => {},
+      sync: () => setAssetEditorBusy(state.assetSaveBusy || state.assetPlanRunBusy),
+    });
+  }
 }
 
 function renderAssetPlanEditor() {
@@ -7601,6 +7755,7 @@ function closeAssetPlanEditor() {
   if (editor) editor.hidden = true;
   const depsEditor = $("#asset-dep-editor");
   if (depsEditor) depsEditor.hidden = true;
+  $("#asset-resources-list")?.replaceChildren();
   assetPlanStatus("");
 }
 
@@ -7779,7 +7934,9 @@ function setAssetEditorBusy(busy) {
     const fixed = hasDeclaredFiles(state.editingAssetPlan);
     const allowed = selector === "#asset-plan-run" ? canDeploy && (!fixed || state.editingAssetPlan.entries.length > 0)
       : canEdit && !(selector === "#asset-plan-add-entry" && fixed);
-    button.disabled = Boolean(busy) || !allowed;
+    const preparing = selector !== "#asset-plan-add-entry" &&
+      document.querySelector('#asset-resources-list .reference-picker[data-blocking="true"]');
+    button.disabled = Boolean(busy || preparing) || !allowed;
     if (selector === "#asset-plan-run") button.title = !canDeploy ? targetAdminDenialText(target)
       : allowed ? "保存并部署到本根" : L("无需部署外部文件。", "No external files to deploy.");
   }
@@ -7980,7 +8137,7 @@ async function saveAssetPlanEditor() {
 }
 
 async function runSavedAssetPlan() {
-  if (!state.editingAssetPlan) return;
+  if (!state.editingAssetPlan || $("#asset-plan-run").disabled) return;
   if (!state.editingAssetPlanCanManage) { assetPlanStatus("只读：当前账户不能修改或保存这份计划。", true); return; }
   if (!targetRootCanAdmin("local")) { assetPlanStatus(targetAdminDenialText("local"), true); return; }
   if (!(await saveAssetPlanEditor())) return;

@@ -6,6 +6,8 @@ import pytest
 
 from operon.assets.plan import finalize_plan, load_plan, publish_plan
 from test_studio_analysis_live import live_studio, studio_chrome
+from test_studio_stage_file_live import CHOOSE
+from test_table_asset_downloads import published
 
 
 @pytest.fixture
@@ -167,7 +169,7 @@ def test_upload_and_delayed_response_after_login(tmp_path, live_studio, record_p
     record_property("asset_upload", json.dumps(observed, ensure_ascii=False))
 
 
-EXTRACT = r"""
+EXTRACT = CHOOSE + r"""
   const q = selector => doc.querySelector(selector);
   const el = name => doc.getElementById('asset-' + name);
   const choose = async (name, value) => {
@@ -205,7 +207,8 @@ EXTRACT = r"""
   check(!el('plan-editor').hidden && el('saved-count').textContent.includes('1 ') &&
         el('resources-list').innerText.includes('m49-regions.csv'), el('status').textContent);
   const library = q('.asset-plan-row').dataset.planId;
-  check(el('plan-run').disabled && el('plan-add-entry').disabled, 'locked pins');
+  check(el('plan-run').disabled && el('plan-add-entry').disabled &&
+        !el('resources-list').querySelector('.reference-picker'), 'locked pins');
   el('resolve-capsule').click();
   await wait('capsule plan', () => !el('resolve-capsule').disabled);
   const other = [...doc.querySelectorAll('.asset-plan-row')].find(row => row.dataset.planId !== library);
@@ -229,6 +232,15 @@ EXTRACT = r"""
   check(el('plan-edit-status').classList.contains('error'), 'invalid relative path');
   el('rs-path').value = '基础数据/大区.csv';
   q('[data-asset-resource-apply="0"]').click();
+  const card = q('#asset-resources-list .reference-picker');
+  check(card && card.innerText.includes('owner / 基础数据/大区.csv'), 'administrator source');
+  pick(card);
+  await wait('checked file', () => !ready(card).disabled);
+  check(el('plan-run').disabled && !q('#credential-dialog').open, 'not deployed during staging');
+  ready(card).click();
+  await wait('independent preparation', () => message(card).includes('请另行确认部署'));
+  check(!el('plan-run').disabled && !q('#credential-dialog').open, 'no automatic deployment');
+  await observe({probe:'prepared', path:'基础数据/大区.csv'});
   el('plan-run').click();
   await wait('human confirmation', () => q('#credential-dialog').open ||
              el('plan-edit-status').classList.contains('error'));
@@ -242,10 +254,10 @@ EXTRACT = r"""
   await wait('repeat confirmation', () => q('#credential-dialog').open);
   q('#credential-input').value = 'Owner-Test-12345';
   q('#credential-confirm').click();
-  const message = () => el('plan-edit-status').textContent;
+  const deployment = () => el('plan-edit-status').textContent;
   await wait('deployment', () => !el('plan-run').disabled);
-  const task = message().match(/task1_[0-9a-f]{16}/)?.[0];
-  check(task, message());
+  const task = deployment().match(/task1_[0-9a-f]{16}/)?.[0];
+  check(task, deployment());
   await observe({revision, capsule, task, plan, library, failed});
   await switchTo('Alice');
   input('group', '大区'); input('value','金额');
@@ -264,9 +276,8 @@ EXTRACT = r"""
 
 
 @pytest.mark.parametrize("live_studio", [EXTRACT], indirect=True, ids=["asset-extraction"])
-def test_extract_from_library_and_capsule_approve_deployment_then_recover(live_studio, tmp_path, record_property):
+def test_extract_from_library_and_capsule_approve_deployment_then_recover(published, live_studio, tmp_path, record_property):
     import time
-    from pathlib import Path
 
     from operon import command_tasks
     from operon.analysis import AnalysisError, Workspace
@@ -276,8 +287,11 @@ def test_extract_from_library_and_capsule_approve_deployment_then_recover(live_s
     observations, resume, accounts, url = live_studio
     data = tmp_path / "data"
     source = data / "workspaces/owner/基础数据/大区.csv"
-    source.parent.mkdir(parents=True, exist_ok=True)
-    source.write_bytes((Path(__file__).parents[1] / "assets/tables/m49-regions.csv").read_bytes())
+    prepared = observations.get(timeout=60)
+    assert prepared == {"probe": "prepared", "path": "基础数据/大区.csv"}, prepared
+    assert source.stat().st_size == published["bytes"] and source.stat().st_nlink == 1
+    assert not (data / "assets/blobs").exists() and not command_tasks.list_tasks(data)
+    resume.set()
     first = observations.get(timeout=60)
     assert "task" in first, first
     deadline = time.monotonic() + 18
@@ -310,4 +324,4 @@ def test_extract_from_library_and_capsule_approve_deployment_then_recover(live_s
     listing = verify_exports(tmp_path, accounts, url, observed, wait_for_downloads(tmp_path))
     capsule, = listing["capsules"]
     assert set(capsule["runs"]) == {first["failed"], observed["run"]}
-    record_property("extraction", json.dumps({**first, "run": observed["run"], "receipt": task["receipt_id"]}))
+    record_property("extraction", json.dumps({**first, "prepared": published, "run": observed["run"], "receipt": task["receipt_id"]}))

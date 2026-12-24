@@ -400,6 +400,46 @@ def _check_downloads(peer, passwords, record_property):
         cli("logout")
 
 
+def _prepare_file(peer, web, admin, entry, via, directory, record_property):
+    from pathlib import Path
+    from test_codex_queue_live import _select
+
+    download = os.environ.get("OPERON_TEST_REFERENCE_FILE")
+    reference = Path(download) if download else Path(__file__).parents[1] / "assets/tables/m49-regions.csv"
+    with reference.open("rb") as stream:
+        raw = stream.read(69)
+    assert len(raw) == entry["size"] == 68
+    assert hashlib.sha256(raw).hexdigest() == entry["sha256"]
+    assert entry["sources"] == [{"kind": "local", "mode": "hardlink", "path": "m49-regions.csv"}]
+    expected = {"path": "m49-regions.csv", "sha256": entry["sha256"], "bytes": len(raw)}
+    args = {"path": expected["path"], "sha256": expected["sha256"], "csv": raw.decode()}
+    command = "analysis.stage-file"
+    body = {"command": command, "args": args}
+    if via == "codex":
+        config, key = _select(peer.cli, web, command, account="supplier")
+        try:
+            with _codex(config, directory) as (tools, call):
+                assert set(tools) == {"analysis__stage_file"}
+                result = _payload(call("stage_file", **args))
+        finally:
+            peer.cli("mcp-token", "revoke", key)
+            assert web.post("/mcp", headers=config["headers"], json={}).status_code == 401
+    else:
+        result = admin.post("/api/execute", json=body).raise_for_status().json()["result"]
+    assert result == dict(expected, created=True)
+    check = ("test ! -e Operon/workspace/data/assets/store.json; "
+             "test ! -e Operon/workspace/data/assets/blobs/" + entry["sha256"] + "; "
+             "source=Operon/workspace/data/workspaces/supplier/m49-regions.csv; "
+             "test ! -L $source; test ! $source -ef ../m49-regions.csv; cmp $source ../m49-regions.csv; "
+             "stat -c '%d %i %a %s %y' $source")
+    before = peer.shell(check, label="stage before approval").stdout
+    repeat = admin.post("/api/execute", json=body).raise_for_status().json()["result"]
+    assert repeat == dict(expected, created=False)
+    assert peer.shell(check, label="reused staging").stdout == before
+    record_property("staged_source", json.dumps({**expected, "via": via, "downloaded": bool(download),
+                    "verified_before_deploy": True, "independent": True, "unchanged": True}))
+
+
 def _deploy_from_codex(peer, web, admin, password, path, plan, source, target, directory, record_property):
     from test_codex_queue_live import _select
 
@@ -487,7 +527,7 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
             connected = time.monotonic()
             with _codex(config, tmp_path / "跨机分析") as (tools, call):
                 assert "asset__resolve" in tools and "library_installer__deploy_assets" not in tools
-                assert "analysis__submit" not in tools
+                assert not {"analysis__submit", "analysis__stage_file", "analysis__link"}.intersection(tools)
                 catalog = _payload(call("discover"))
                 record_property("mcp_seconds", round(time.monotonic() - connected, 2))
                 assert catalog == cli("analysis", "discover")
@@ -519,8 +559,7 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
                 path = material["path"]
                 assert material["account"] == "supplier" and path.startswith(root + "/")
                 source = "Operon/workspace/data/workspaces/supplier/m49-regions.csv"
-                peer.shell("mkdir -p Operon/workspace/data/workspaces/supplier; "
-                           f"cp -n ../m49-regions.csv {source}", label="supply declared file")
+                _prepare_file(peer, web, admin, entry, supply, tmp_path / "独立文件准备", record_property)
                 assert re.fullmatch("[0-9a-f]{64}", entry["sha256"])
                 target = "Operon/workspace/data/assets/blobs/" + entry["sha256"]
                 if supply == "codex":

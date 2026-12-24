@@ -1696,6 +1696,22 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
 #analysis-input { max-width: 100%; }
 #analysis-file-list, #analysis-sources { overflow-wrap: anywhere; }
 #analysis-link-controls { border-left: 2px solid var(--accent); padding-left: 12px; }
+.reference-picker {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 14px;
+  padding: 14px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.reference-picker > * { margin: 0; min-width: 0; }
+.reference-picker input { display: block; max-width: 100%; margin-top: 6px; font-size: 13px; }
+.reference-picker code { font-size: 12px; line-height: 1.55; user-select: all; }
+.reference-picker .row { flex-wrap: wrap; }
+.reference-picker [role=status] { line-height: 1.6; }
 #analysis-recovery { grid-column: 1 / -1; min-width: 0; }
 #analysis-recovery p { margin: 6px 0; }
 #analysis-queue-panel { margin: 12px 0; }

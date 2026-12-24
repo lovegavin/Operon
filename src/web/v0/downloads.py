@@ -8,8 +8,7 @@ import re
 import stat
 from typing import Any
 
-from operon.analysis_files import _open, _regular
-from operon.bytecode import io_path
+from operon.table_data import REGION_DIGEST, REGION_FILE, REGION_SIZE, read_reference
 
 _DOWNLOAD_NAME = re.compile(
     r"operon-(?P<version>[0-9]+\.[0-9]+\.[0-9]+)-(?:(?P<portable>portable)-|(?P<build>[0-9]+)-)?"
@@ -20,31 +19,10 @@ _DOWNLOAD_WHEEL = re.compile(
     r"operon_(?P<wheel>table_library|studio)-(?P<version>[0-9]+\.[0-9]+\.[0-9]+)-py3-none-any\.whl"
 )
 
-# Only this public data file may be served. The server need not have the
-# operator installed. Tests compare these pins with its approved declaration.
-REGION_FILE = "m49-regions.csv"
-REGION_SIZE = 68
-REGION_DIGEST = "c6ddcd90c728bc0c7a4996df9c3d4ff21242b8666c772f878db39fbe2f624fc1"
-
 
 def region_file(directory: Path) -> bytes | None:
-    """Return the checked bytes so the response never has to reopen the path."""
-    path = io_path(directory / REGION_FILE)
     try:
-        before = path.lstat()
-        if not _regular(before) or before.st_size != REGION_SIZE:
-            return None
-        with os.fdopen(_open(path, None, folder=False), "rb") as handle:
-            info = os.fstat(handle.fileno())
-            if not _regular(info) or not os.path.samestat(before, info):
-                return None
-            content = handle.read(REGION_SIZE + 1)
-            if len(content) != REGION_SIZE or hashlib.sha256(content).hexdigest() != REGION_DIGEST:
-                return None
-            current = path.lstat()
-            if not _regular(current) or not os.path.samestat(info, current):
-                return None
-            return content
+        return read_reference(directory / REGION_FILE)
     except OSError:
         return None
 

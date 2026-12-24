@@ -304,13 +304,22 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
     remove()
     assert cli("analysis", "discover")["operators"] == []
     source = root / "data/workspaces/alice/地区 素材.csv"
-    source.parent.mkdir(parents=True, exist_ok=True)
     digest = missing["selector"]["sha256"]
     import hashlib
 
     assert hashlib.sha256(reference.read_bytes()).hexdigest() == digest
-    shutil.copyfile(reference, source)
-    assert not reference.samefile(source)
+    expected = {"path": source.name, "sha256": digest, "bytes": reference.stat().st_size}
+    for created in (True, False):
+        with reference.open("rb") as content:
+            result_copy = subprocess.run([*command, "--json", "analysis", "stage-file", "--path", source.name,
+                                          "--sha256", digest, "--csv-stdin"], stdin=content, cwd=tmp_path, env=env,
+                                         capture_output=True, check=True, timeout=30)
+        assert json.loads(result_copy.stdout) == {**expected, "created": created}
+        assert not cli("analysis", "assets", "--capsule", capsule)["files"][0]["verified"]
+        if created:
+            initial = source.stat().st_mtime_ns
+    assert source.stat().st_mtime_ns == initial
+    assert source.read_bytes() == reference.read_bytes() and not reference.samefile(source)
     previous = reference.stat().st_mtime_ns
     linked = cli("analysis", "link", "--capsule", capsule, "--sources",
                  json.dumps({digest: source.name}, ensure_ascii=False))
@@ -325,6 +334,7 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
         "name": reference.name, "bytes": reference.stat().st_size, "sha256": digest,
         "capsule": capsule, "run": regions["run_id"], "result_sha256": regions["result_sha256"],
         "downloaded": reference.parent == tmp_path / "下载", "independent": True,
+        "staged_before_link": expected, "repeat_unchanged": True,
     }))
     replay = cli("analysis", "run", "--capsule", ids["capsule"])
     assert replay["run_id"] != ids["run"] and replay["result"] == result["result"]

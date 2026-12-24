@@ -472,7 +472,7 @@ def _scope_allows(scope, command_id):
         return False
     # Keep new file, queue and sign-out permissions out of existing family wildcards.
     if command_id.startswith("workspace.") or command_id in (
-            "analysis.link", SET_COMPUTE_LIMITS, "analysis.submit", "analysis.jobs",
+            "analysis.link", "analysis.stage-file", SET_COMPUTE_LIMITS, "analysis.submit", "analysis.jobs",
             "analysis.status", "analysis.cancel", "analysis.import-csv", "analysis.files",
             "analysis.inspect", "analysis.build-files", "remote.logout"):
         return any(part.strip() in ("*", command_id) for part in str(scope or "*").split(","))
