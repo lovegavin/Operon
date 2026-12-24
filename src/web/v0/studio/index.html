@@ -291,6 +291,7 @@ operon account bootstrap</pre>
             <div class="row">
               <button id="analysis-delegate" type="button" data-no-i18n disabled hidden></button>
               <button id="analysis-collect" type="button" class="ghost" disabled hidden>Collect remote run</button>
+              <button id="analysis-request-assets" type="button" class="ghost" data-no-i18n disabled hidden></button>
               <button id="analysis-cancel-remote" type="button" class="ghost danger" disabled hidden>Cancel remote run</button>
             </div>
           </details>
@@ -818,6 +819,24 @@ operon account bootstrap</pre>
           <span id="asset-saved-count" class="muted small"></span>
         </div>
         <p id="asset-saved-access-note" class="muted small" data-no-i18n></p>
+        <details id="asset-requests" class="asset-manual-load" hidden>
+          <summary>本根收到的缺件请求</summary>
+          <p class="small muted">资产补齐后仍保留请求记录。查看原件或建立副本不会自动部署或重跑。</p>
+          <div class="asset-step-controls">
+            <label class="asset-control asset-grow">
+              <span>请求账户与运行号</span>
+              <select id="asset-requests-list" data-no-i18n disabled></select>
+            </label>
+            <button id="asset-requests-refresh" type="button" class="ghost">刷新请求</button>
+          </div>
+          <p id="asset-requests-warning" class="asset-notice small error" role="status" hidden>部分请求无法核验，列表可能不完整。</p>
+          <p id="asset-requests-status" class="small muted" role="status" data-no-i18n></p>
+          <pre id="asset-requests-preview" data-no-i18n hidden></pre>
+          <div class="asset-step-controls">
+            <a id="asset-requests-download" class="text-link" download="asset-plan.json" hidden>下载计划原件（JSON）</a>
+            <button id="asset-requests-copy" type="button" class="ghost" disabled hidden>建立或打开本根副本</button>
+          </div>
+        </details>
         <p id="asset-saved-warning" class="asset-notice small error" role="status" data-no-i18n hidden></p>
         <div class="asset-step-controls asset-saved-toolbar">
           <button id="asset-saved-refresh" class="ghost" type="button">刷新列表</button>

@@ -83,6 +83,212 @@ def test_operator_assets_read_only_and_scoped_to_account(saved_library, live_stu
     record_property("saved_plan", json.dumps(saved))
 
 
+ASSET_REQUESTS = r"""
+  const win = doc.defaultView, q = s => doc.querySelector(s), el = name => q('#asset-' + name);
+  const panel = el('requests'), list = el('requests-list'), preview = el('requests-preview');
+  const download = el('requests-download'), copy = el('requests-copy'), status = el('requests-status');
+  const original = win.fetch.bind(win), commands = [];
+  let mutate, release, hold, saved, staged, approvals = 0;
+  win.fetch = async (url, init) => {
+    const response = await original(url, init);
+    if (url === '/api/asset-plans/save') saved = (await response.clone().json()).plan;
+    if (url === '/api/plans' && init.method === 'POST') staged = JSON.parse(init.body).document;
+    if (url === '/api/elevated') approvals++;
+    if (url !== '/api/execute') return response;
+    const {command,args} = JSON.parse(init.body);
+    if (!['analysis.asset-requests','analysis.save-asset-request'].includes(command)) return response;
+    commands.push({command,args});
+    const body = await response.clone().json();
+    check(body.ok, 'request operation ' + body.error?.code);
+    if (mutate) mutate(body.result);
+    if (hold) {
+      hold = false;
+      await new Promise(resolve => { release = resolve; });
+    }
+    return new win.Response(JSON.stringify(body));
+  };
+  const assets = async () => {
+    q('#nav a[href="#/assets"]').click();
+    await wait('assets', () => !q('#page-assets').hidden && el('saved-count').textContent);
+  };
+  const change = (node, value) => {
+    node.value = value;
+    node.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  const clear = () => !preview.textContent && preview.hidden && copy.disabled &&
+    download.hidden && !download.hasAttribute('href');
+  const revoked = async url => fetch(url).then(() => false, () => true);
+  await observe({probe:'start'});
+  await assets();
+  check(panel.hidden && !commands.length, 'ordinary account');
+  await logout();
+  win.location.hash = '#/analysis';
+  await login('Curator');
+  await assets();
+  check(!panel.hidden && !panel.open && !commands.length && clear(), 'on demand for local administrator');
+  panel.querySelector('summary').click();
+  await wait('request list', () => list.options.length === 2 && !list.disabled);
+  const id = list.options[1].value;
+  check(list.options[1].text.includes('alice') && !list.value && clear(), 'request only');
+  change(q('#lang'), 'en');
+  check(panel.querySelector('summary').textContent.includes('Asset requests'), 'English administrator labels');
+  for (const mismatch of [r => r.request.run_id = 'run_' + '0'.repeat(32),
+                          r => r.request.account = 'bob',
+                          r => r.frozen_asset_plan.content += ' ',
+                          r => r.frozen_asset_plan.sha256 = 'f'.repeat(64)]) {
+    mutate = mismatch;
+    change(list, id);
+    await wait('reject unverified original', () => status.textContent.includes('Could not verify'));
+    check(clear(), 'mismatch deactivates both actions');
+    change(list, '');
+  }
+  mutate = null;
+  hold = true;
+  change(list, id);
+  await wait('held detail', () => release);
+  change(list, '');
+  release();
+  await new Promise(done => win.requestAnimationFrame(() => win.requestAnimationFrame(done)));
+  check(clear(), 'ignore late selection');
+  change(list, id);
+  await wait('original verified', () => !download.hidden && !copy.disabled);
+  const url = download.href, text = preview.textContent;
+  for (const [lang, access, verified, retained] of [
+    ['zh', '缺件请求副本仅限创建它的管理员管理和部署', '查看不会触发部署', '资产补齐后仍保留请求记录'],
+    ['en', 'Only the administrator who created a copy', 'Viewing it does not deploy assets',
+      'Requests remain visible after assets are supplied']
+  ]) {
+    change(q('#lang'), lang);
+    check(el('saved-access-note').innerText.includes(access) && status.innerText.includes(verified) &&
+          panel.innerText.includes(retained) && download.href === url, 'access and historical request ' + lang);
+  }
+  check(download.download === 'asset-plan.json' && text.includes('m49_regions') &&
+        !text.includes('142,7') && !text.includes('binding') && !text.includes('def run') &&
+        !el('saved-rows').querySelector('button') && el('plan-editor').hidden, 'only original, no copy');
+  download.click();
+  await observe({downloading:true,id,text});
+  el('requests-refresh').click();
+  await wait('reloaded', () => list.options.length === 2);
+  check(clear() && await revoked(url), 'refresh revokes old download');
+  change(list,id);
+  await wait('reselect', () => !copy.disabled);
+  for (const mismatch of [r => r.plan.asset_request_id = 'f'.repeat(64),
+                          r => r.plan.entries[0].sha256 = 'f'.repeat(64),
+                          r => r.plan.plan_id = r.plan_id = '0'.repeat(64),
+                          r => r.plan.created_by.account_created_at = 'other',
+                          r => r.plan.content_sha256 = '0'.repeat(64),
+                          r => {r.plan.entries[0].sources[0].path = 'other.csv'; r.local_edits = true;},
+                          r => r.request.capsule_id = 'cap_' + 'f'.repeat(64)]) {
+    mutate = mismatch;
+    copy.click();
+    await wait('rejected copy', () => !copy.disabled && status.textContent.includes('unconfirmed'));
+    check(el('plan-editor').hidden, 'unverified copy cannot open editor');
+  }
+  mutate = null;
+  copy.click();
+  await wait('open verified copy', () => !el('plan-editor').hidden && !copy.disabled);
+  const planId = q('.asset-plan-row').dataset.planId;
+  check(!el('plan-run').disabled && el('editor-title').textContent.includes(planId), 'manual deployment only');
+  q('[data-asset-resource-edit="0"]').click();
+  el('rs-path').value = '本根/地区.csv';
+  q('[data-asset-resource-apply="0"]').click();
+  el('plan-save').click();
+  await wait('save local path', () => !el('plan-save').disabled && !copy.disabled);
+  copy.click();
+  await wait('keep edited path', () => !copy.disabled && status.textContent.includes('Local path edits kept'));
+  check(el('resources-list').textContent.includes('本根/地区.csv') &&
+        el('editor-title').textContent.includes(planId), 'reuse local edits');
+  check(!staged && !approvals, 'selecting and editing did not stage or approve');
+  q('[data-asset-plan-action="run"]').click();
+  await wait('approval', () => q('#credential-dialog').open);
+  check(staged && saved && q('#credential-detail').textContent.includes(planId), 'approval for saved copy');
+  q('#credential-cancel').click();
+  await wait('cancelled', () => !q('#credential-dialog').open && !q('[data-asset-plan-action="run"]').disabled);
+  const last = download.href;
+  hold = true;
+  release = null;
+  copy.click();
+  await wait('hold copy', () => release);
+  await logout();
+  check(clear() && panel.hidden && !list.options.length && await revoked(last), 'logout revocation');
+  win.location.hash = '#/analysis';
+  await login('Bob');
+  await assets();
+  release();
+  await new Promise(done => win.requestAnimationFrame(() => win.requestAnimationFrame(done)));
+  check(clear() && panel.hidden && el('plan-editor').hidden && !q('#page-assets').textContent.includes(planId),
+        'late copy after account change');
+  await observe({commands,planId,staged,saved,approvals});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [ASSET_REQUESTS], indirect=True, ids=["asset-requests"])
+def test_local_admin_inspects_original_and_saves_separate_copy(live_studio, tmp_path, record_property):
+    import hashlib
+    import time
+
+    from operon.analysis import Workspace
+    from operon.analysis_delegation import Inbox, Outbox
+    from operon.assets.plan import list_plans
+    from operon.root_remote import RemoteAdapter
+    from test_compute_asset_requests import _build
+
+    observations, resume, accounts, _ = live_studio
+    assert observations.get(timeout=35) == {"probe": "start"}
+    data = accounts.data_root
+    admin = accounts.create("curator", "admin", password="Curator-Test-12345")["account"]
+    root_id = RemoteAdapter(tmp_path, data).local_root_id()
+    accounts.set_compute_grant("alice", root_id, granted=True, actor="owner")
+    sender = Outbox(Workspace(tmp_path / "sender/data", {"username": "author", "created_at": "test"}))
+    peer = Inbox(accounts, root_id, accounts.issue_remote_session("alice")["session_token"])
+    accounts.set_compute_limits("alice", root_id, actor="owner", binding=peer.target["binding"],
+                                limits=dict(max_plan_bytes=131072, max_runs=1, max_running=1, step_budget=4))
+    cap = _build(sender.workspace)
+    run = sender.prepare(cap, peer.target)
+    request, plan = sender.submission(run, peer.target)
+    assert peer.submit(request, plan)["state"] == "queued"
+    assert peer.execute(request)["state"] == "failed"
+    digest = plan["manifest"]["asset-plan.json"]
+    assert peer.request_assets(request)["asset_plan_sha256"] == digest
+    capsule = peer.directory / "capsules" / cap
+    record, bundle = capsule / "runs" / (run + ".json"), capsule / "plan.json"
+    before = record.read_bytes(), bundle.read_bytes()
+    resume.set()
+    download = observations.get(timeout=45)
+    assert download.get("downloading") is True, download
+    assert all(value in download["text"] for value in (run, cap, digest, "alice"))
+    assert not list_plans(data)
+    file = tmp_path / "Downloads/asset-plan.json"
+    deadline = time.monotonic() + 10
+    while not file.is_file() and time.monotonic() < deadline:
+        time.sleep(.05)
+    raw = file.read_bytes()
+    assert raw == plan["files"]["asset-plan.json"].encode() and hashlib.sha256(raw).hexdigest() == digest
+    resume.set()
+    done = observations.get(timeout=45)
+    assert "commands" in done, done
+    for command in done["commands"]:
+        args = {"asset_request": download["id"]}
+        if command["command"] == "analysis.save-asset-request":
+            assert command["args"] == {**args, "asset_plan_sha256": digest}
+        else:
+            assert command["args"] in ({}, args)
+    copy, = list_plans(data)
+    assert copy["plan_id"] == done["planId"] and copy["asset_request_id"] == download["id"]
+    assert copy["created_by"]["username"] == "curator" and copy["created_by"]["account_created_at"] == admin["created_at"]
+    assert done["staged"] == done["saved"] == copy and done["approvals"] == 0
+    assert copy["entries"][0]["sources"][0]["path"] == "本根/地区.csv"
+    assert (record.read_bytes(), bundle.read_bytes()) == before
+    assert not (data / "assets/store.json").exists() and peer.usage()["usage"]["accepted_runs"] == 1
+    record_property("studio_admin_asset_request", json.dumps(dict(
+        capsule_id=cap, run_id=run, request_id=download["id"], original_sha256=digest, bytes=len(raw),
+        plan_id=copy["plan_id"], copy_sha256=copy["content_sha256"], local_path=copy["entries"][0]["sources"][0]["path"],
+        commands=done["commands"], immutable=True, no_deployment=True, no_retry=True,
+        staged_matches_saved=True, deployment_cancelled=True, approvals=done["approvals"],
+        rejected_originals=4, rejected_copies=7, late_responses=2,
+        access_and_history_languages=["zh", "en"]), ensure_ascii=False))
+
+
 def _upload(name):
     return finalize_plan({
         "schema": "asset-plan",

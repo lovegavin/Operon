@@ -209,6 +209,7 @@ _RUN_ERRORS = {
     "invalid_argument", "invalid_plan", "permission_denied", "target_changed",
     "remote_session_invalid", "remote_session_expired", "remote_session_revoked",
     "quota_unavailable", "quota_exceeded", "budget_exhausted", "request_conflict", "resume_unavailable",
+    "asset_request_unavailable",
     "not_found", "integrity_error", "forbidden", "invalid_request", "request_too_large", "response_too_large",
 }
 
@@ -272,7 +273,7 @@ def _compute_run(root: Path, accounts: Accounts, body: dict) -> JSONResponse:
     fields = {"method", "remote_session", "request"}
     if method == "submit":
         fields.add("plan")
-    if (method not in ("submit", "status", "fetch", "cancel") or body.keys() != fields
+    if (method not in ("submit", "status", "fetch", "cancel", "request_assets") or body.keys() != fields
             or not isinstance(token, str) or not token or not isinstance(request, dict)):
         raise ApiError("invalid_request")
     inbox = Inbox(accounts, _remote_adapter(root).local_root_id(), token)
@@ -280,7 +281,8 @@ def _compute_run(root: Path, accounts: Accounts, body: dict) -> JSONResponse:
     if method == "submit":
         result = inbox.submit(request, body["plan"], immediate=True)
     else:
-        result = {"status": inbox.status, "fetch": inbox.fetch, "cancel": inbox.cancel}[method](request)
+        result = {"status": inbox.status, "fetch": inbox.fetch, "cancel": inbox.cancel,
+                  "request_assets": inbox.request_assets}[method](request)
     if method in ("submit", "status") and result["state"] == "queued":
         background = BackgroundTask(_execute_received, inbox, request)
     response = JSONResponse({"ok": True, "result": result}, headers={"Cache-Control": "no-store"},
@@ -334,9 +336,10 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         return authenticate(accounts, request.headers.get("authorization"))
 
     def _plan_access(principal: Principal):
-        from operon.root_state import root_fingerprint
+        from operon.root_state import runtime_fingerprint
 
-        return saved_assets.PlanAccess(accounts, principal.account, root_fingerprint(root_path) or "")
+        return saved_assets.PlanAccess(accounts, principal.account, runtime_fingerprint(root_path, accounts.data_root) or "",
+                                       root=root_path)
 
     async def _body(request: Request) -> dict[str, Any]:
         try:
@@ -504,9 +507,9 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
                 if "deployment_sha256" in payload:
                     options["deployment_sha256"] = payload["deployment_sha256"]
                 if purpose.partition(":")[0] == SET_COMPUTE_LIMITS:
-                    from operon.root_state import root_fingerprint
+                    from operon.root_state import runtime_fingerprint
 
-                    options["compute_root"] = root_fingerprint(root_path) or ""
+                    options["compute_root"] = runtime_fingerprint(root_path, accounts.data_root) or ""
                 issued = accounts.issue_elevated(principal.username, purpose, **options)
             except Exception as error:
                 code = str(getattr(error, "code", "") or "invalid_credentials")
@@ -1123,7 +1126,8 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         if asset_schema or (isinstance(identifier, str) and identifier.startswith("asp1_")):
             _require_current_plan(document)
             try:
-                saved_assets.validate_upload(document)
+                access = _plan_access(principal) if "asset_request_id" in document else None
+                await run_in_threadpool(saved_assets.validate_upload, document, staging=access)
             except AssetError as error:
                 raise ApiError(error.code, error.message) from None
         raw_name = payload.get("name")
@@ -1329,7 +1333,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
             if upload and not access.root_id:
                 saved_assets.validate_upload(plan)
                 root_id = await run_in_threadpool(saved_assets.local_identity, root_path, data_dir(root_path))
-                access = saved_assets.PlanAccess(accounts, principal.account, root_id)
+                access = saved_assets.PlanAccess(accounts, principal.account, root_id, root=root_path)
             checked = await run_in_threadpool(
                 saved_assets.save_plan, data_dir(root_path), plan, access, upload=upload)
         except AssetError as error:

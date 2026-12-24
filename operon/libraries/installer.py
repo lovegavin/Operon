@@ -954,6 +954,8 @@ def deploy_assets(
     account=None,
     on_progress=None,
     expected_plan=None,
+    accounts=None,
+    install_root=None,
 ) -> dict:
     """Supply declared files per docs/protocol/asset-library.md or install an explicit resource plan."""
     from ..assets.errors import AssetError
@@ -994,7 +996,8 @@ def deploy_assets(
                     raise AssetError("asset_plan_changed", "Reload the saved selection before linking files")
             result = deploy_selection(Path(root), account, document, dry_run=dry_run,
                                       max_bytes=max_bytes, budget_bytes=budget_bytes,
-                                      approved=expected_plan is not None, fetched_dir=fetched_dir)
+                                      approved=expected_plan is not None, fetched_dir=fetched_dir,
+                                      accounts=accounts, install_root=install_root)
             result.update(store=str(store_root), store_kind="root_files")
             if offline_selection:
                 result.update(reference(document))

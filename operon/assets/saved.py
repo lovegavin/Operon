@@ -15,6 +15,10 @@ from .manifest import check_artifact_fields
 
 
 def visible_to(document, username, role, root_id=None, *, created_at=None, reused=False):
+    if isinstance(document, dict) and "asset_request_id" in document:
+        return bool(role in ("owner", "admin") and username and created_at and root_id and
+                    document.get("created_by") == {"username": username, "root_id": root_id,
+                                                   "account_created_at": created_at})
     if role in ("owner", "admin"):
         return True
     owner = document.get("created_by") if isinstance(document, dict) else None
@@ -37,14 +41,19 @@ def local_identity(root, data):
 
 
 class PlanAccess:
-    def __init__(self, accounts, account, root_id):
+    def __init__(self, accounts, account, root_id, *, root=None):
+        self.accounts = accounts
+        self.root = root
         self.username = account["username"]
         self.role = account["role"]
+        self.active = account.get("status") == "active" and not account.get("locked")
         self.created_at = account.get("created_at")
         self.root_id = root_id
         self.reused = self.role not in ("owner", "admin") and accounts.name_reused(self.username)
 
     def allows(self, document):
+        if isinstance(document, dict) and "asset_request_id" in document and not self.active:
+            return False
         return visible_to(document, self.username, self.role, root_id=self.root_id,
                           created_at=self.created_at, reused=self.reused)
 
@@ -132,8 +141,16 @@ def delete_plan(data, identifier, access):
     return 1
 
 
-def validate_upload(document):
+def validate_upload(document, *, staging=None):
     plan.validate_plan(document)
+    if "asset_request_id" in document:
+        from .inspection import saved_match
+
+        if staging is None or not staging.allows(document):
+            raise AssetError("permission_denied", "Use the saved deployment copy for this administrator")
+        match = saved_match(staging.accounts.data_root, document["plan_id"])
+        if not match or match[1] != document:
+            raise AssetError("asset_plan_changed", "Reload this saved copy before staging it")
 
 
 def import_plan(data, document, access):
@@ -150,7 +167,7 @@ def import_plan(data, document, access):
     if checked["source"]["type"] == "capsule" and "files" in checked["source"]:
         from .local_files import check_capsule_origin
 
-        check_capsule_origin(data, checked)
+        check_capsule_origin(data, checked, accounts=access.accounts, install_root=access.root)
     target = data / plan.ASSET_PLAN_DIR / (checked["plan_id"] + ".json")
     with plan._exclusive(data):
         if saved_match(data, checked["plan_id"]):

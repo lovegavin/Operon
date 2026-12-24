@@ -227,6 +227,10 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
             error = {"code": code, "message": f"operation exceeded {exc.timeout} seconds"}
     except (ValueError, OSError, RecursionError, subprocess.SubprocessError) as exc:
         error = {"code": code, "message": _failure_message(exc)}
+        cause = exc.__cause__
+        if (code == "environment_failed" and not steps and isinstance(cause, blob_store.BlobStoreError)
+                and cause.code == "asset_not_found"):
+            error["reason"] = cause.code
     finally:
         if cache is not None:
             try:
@@ -238,6 +242,7 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
                 else:
                     if error["code"] == "cancelled":
                         error["code"] = "cancellation_cleanup_failed"
+                    error.pop("reason", None)
                     error["message"] += f". Cache cleanup failed: {_failure_message(exc)}"
     if error is not None:
         return {"status": "failed", "steps": steps, "error": error}
@@ -277,9 +282,11 @@ def _completed_count(record: dict, count: int) -> int:
     if record.get("status") != "failed" or record.keys() != fields | {"error"}:
         raise ValueError("invalid run status or fields")
     error = record["error"]
-    if (not isinstance(error, dict) or error.keys() != {"code", "message"}
+    if (not isinstance(error, dict) or error.keys() not in ({"code", "message"}, {"code", "message", "reason"})
             or not isinstance(error["message"], str)):
         raise ValueError("invalid run error")
+    if "reason" in error and (error["reason"] != "asset_not_found" or error["code"] != "environment_failed" or length):
+        raise ValueError("invalid asset failure")
     code = error["code"]
     if "checkpoint_sha256" in record and code not in ("step_failed", "step_timeout", "worker_interrupted", "cancelled"):
         raise ValueError("this failure cannot supply a checkpoint")
@@ -305,6 +312,8 @@ def verify_record(record: dict, graph: dict, operators: _Operators) -> None:
     """
     graph, keys = _bindings(graph, operators)
     completed = _completed_count(record, len(keys))
+    if "reason" in record.get("error", {}) and not any(operators[key][0]["environment"] for key in keys):
+        raise ValueError("no asset requirement in this run")
     if record.get("reused_steps", 0) > completed:
         raise ValueError("invalid reused step count")
     values = {}

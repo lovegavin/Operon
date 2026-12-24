@@ -35,9 +35,9 @@ from .authorization import HISTORY_MODULES, retired_history_request, retired_slo
 from .capsules import build as capsule_build
 from .graphs import store as graph_store
 from .library_install import install_library, uninstall_library
-from .paths import data_dir
+from .paths import data_dir, secrets_dir
 from .plugins import PluginManager
-from .root_state import root_fingerprint
+from .root_state import root_fingerprint, runtime_fingerprint
 
 MODULE_VERSION = "1"
 SUCCEEDED = "succeeded"
@@ -459,14 +459,14 @@ def _graph_show(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
 def _asset_access(ctx, *, create=False):
     from .accounts import Accounts, AccountsError
 
-    accounts = Accounts(ctx["data"], ctx["root"] / "secrets")
+    accounts = Accounts(ctx["data"], secrets_dir(ctx["root"]))
     try:
         rows = accounts.list(only=ctx["account"])
         if not rows or rows[0]["status"] != "active" or rows[0]["role"] != ctx["role"]:
             raise AssetError("permission_denied", "An active local account is required")
         root_id = (saved_assets.local_identity(ctx["root"], ctx["data"]) if create
-                   else root_fingerprint(ctx["root"]) or "")
-        return saved_assets.PlanAccess(accounts, rows[0], root_id)
+                   else runtime_fingerprint(ctx["root"], ctx["data"]) or "")
+        return saved_assets.PlanAccess(accounts, rows[0], root_id, root=ctx["root"])
     except AccountsError as error:
         raise AssetError(error.code, str(error)) from None
 
@@ -477,7 +477,8 @@ def _visible_plans(ctx):
     documents, incomplete = saved_inventory(ctx["data"])
     if not documents:
         return [], incomplete
-    access = None if _ctx_admin(ctx) else _asset_access(ctx)
+    access = (_asset_access(ctx) if not _ctx_admin(ctx) or any("asset_request_id" in d for d in documents)
+              else None)
     return [doc for doc in documents if access is None or access.allows(doc)], incomplete
 
 

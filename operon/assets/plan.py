@@ -287,6 +287,9 @@ def finalize_plan_edit(document: Mapping[str, Any], existing: Mapping[str, Any],
             and (document.get("source") != existing.get("source")
                  or document.get("capsule_id") != existing.get("capsule_id"))):
         raise _fail("An edit cannot change the declared file requirements")
+    if (document.get("asset_request_id") != existing.get("asset_request_id")
+            or ("asset_request_id" in document) != ("asset_request_id" in existing)):
+        raise _fail("An edit cannot change an asset request")
     if document.get("operators") != existing.get("operators"):
         raise _fail("An edit cannot reassign operator asset references")
     saved_id = existing.get("plan_id")
@@ -981,6 +984,10 @@ def _check_contents(plan, *, require_complete):
     operator_plan = source["type"] == "operator"
     library_plan = source["type"] == "library"
     selected_files = "files" in source
+    if "asset_request_id" in plan:
+        _hex(plan["asset_request_id"], "asset_request_id")
+        if not selected_files or source["type"] != "capsule":
+            raise _fail("Only a frozen capsule can supply an asset request")
     if operator_plan and (not isinstance(source.get("operator"), str) or not source["operator"]):
         raise _fail("operator plan must name its operator")
     manifest = plan.get("manifest")
@@ -1176,7 +1183,7 @@ def publish_plan(assets_root: str | os.PathLike[str], plan: Mapping[str, Any], *
             if match:
                 candidate, existing = match
                 if any(existing.get(field) != plan.get(field)
-                       for field in ("plan_id", "created_by", "operators", "source", "capsule_id")):
+                       for field in ("plan_id", "created_by", "operators", "source", "capsule_id", "asset_request_id")):
                     raise _fail("Saved selection does not match its origin", "asset_plan_exists")
                 return candidate
         directory.mkdir(parents=True, exist_ok=True)

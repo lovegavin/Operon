@@ -572,6 +572,98 @@
       "ticket": "none"
     },
     {
+      "name": "analysis.request-assets",
+      "kind": "invoke",
+      "description": "After collecting an asset_not_found failure, explicitly ask the same compute root to show its frozen asset plan to its administrators. Does not upload files, deploy assets or retry the run. Requires analysis.request-assets and remote.check.",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id of the collected failure."
+        },
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Signed-in name of that compute root."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Exact root_id of the selected compute root."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Account that accepted this run on that root."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.asset-requests",
+      "kind": "query",
+      "description": "List requests received on this root, including historical requests, or read one original asset plan by request_id. Report incomplete if any records could not be verified. Requires explicit administrator access.",
+      "args": [
+        {
+          "name": "asset_request",
+          "flag": "--asset-request",
+          "type": "string",
+          "required": false,
+          "description": "Exact request_id from analysis.asset-requests on this root."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.save-asset-request",
+      "kind": "invoke",
+      "description": "Save a local deployment copy of the selected asset request for this administrator. Repeat to reopen the same copy with any local path edits. No deployment or retry.",
+      "args": [
+        {
+          "name": "asset_request",
+          "flag": "--asset-request",
+          "type": "string",
+          "required": true,
+          "description": "Exact request_id from analysis.asset-requests on this root."
+        },
+        {
+          "name": "asset_plan_sha256",
+          "flag": "--asset-plan-sha256",
+          "type": "string",
+          "required": true,
+          "description": "Exact asset_plan_sha256 of the reviewed request."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
       "name": "analysis.cancel-remote",
       "kind": "invoke",
       "description": "Ask the selected root to cancel one previously delegated run. Check the outcome with analysis.collect. Requires explicit analysis.cancel-remote and remote.check scopes.",

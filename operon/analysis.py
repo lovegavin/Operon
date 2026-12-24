@@ -1273,6 +1273,8 @@ class Workspace(_RunStorage):
         if record['status'] == 'failed':
             details = {k: record[k] for k in ('status', 'run_id', 'capsule_id', 'revision')}
             details['failed_step'] = next((s['id'] for s in record['steps'] if s['status'] == 'failed'), None)
+            if record['error'].get('reason') == 'asset_not_found':
+                details['reason'] = 'asset_not_found'
             raise AnalysisError(record['error']['code'], record['error']['message'], details)
         return record
 
@@ -1280,15 +1282,22 @@ class Workspace(_RunStorage):
         return self._record(capsule, run)[1]
 
     def _record(self, capsule, run, *, request=None):
-        graph, _, operators = self._plan(capsule, history=True)[1]
+        plan, (graph, _, operators) = self._plan(capsule, history=True)
         path = self.capsules / capsule / 'runs' / (_id(_RUN, run) + '.json')
         _local_paths(path.parent)
         obj = self._published(path)
         record = self._verify_record(capsule, run, graph, operators, obj)
+        missing = record.get('error', {}).get('reason') == 'asset_not_found'
+        if missing and request is None:
+            request = self._indexed_request(record)
         self._verify_reuse(record, graph, operators, request)
         try:
             return graph, self._outcome(record)
         except AnalysisError as exc:
+            if missing and request and 'target' in request and frozen.ASSET_PLAN in plan['manifest']:
+                target = request['target']
+                exc.details.update(remote=True, root_id=target['root_id'], account=target['account'],
+                                   asset_plan_sha256=plan['manifest'][frozen.ASSET_PLAN])
             if request is None and 'checkpoint_sha256' in record:
                 scope = record['checkpoint_scope']
                 local = scope == self._checkpoint_scope

@@ -55,7 +55,7 @@ _RUN_STATES = ("queued", "started", "cancel_requested", "succeeded", "failed", "
 _RUN_ERRORS = {
     "invalid_argument", "invalid_plan", "quota_unavailable", "quota_exceeded", "budget_exhausted",
     "request_conflict", "target_changed", "not_found", "integrity_error", "remote_internal_error",
-    "response_too_large", "request_too_large", "forbidden", "resume_unavailable",
+    "response_too_large", "request_too_large", "forbidden", "resume_unavailable", "asset_request_unavailable",
 }
 COMPUTE_ACCESS_FIELDS = {
     "root.info": set(),
@@ -306,7 +306,7 @@ def _compute_request(method, request, plan):
     from .analysis import AnalysisError
     from .analysis_delegation import _check_request
 
-    if method not in ("submit", "status", "fetch", "cancel"):
+    if method not in ("submit", "status", "fetch", "cancel", "request_assets"):
         raise RemoteError("remote_method_forbidden", "Unknown compute operation", exit_code=EXIT_AUTH)
     target = request.get("target") if isinstance(request, dict) else None
     if (not isinstance(target, dict) or target.keys() != {"root_id", "account", "binding"}
@@ -597,7 +597,7 @@ class RemoteAdapter:
                 )
             return {}
         entry = profile["actor_sessions"].get(actor)
-        source = self.local_root_id() if for_login else root_state.root_fingerprint(self.root)
+        source = self.local_root_id() if for_login else root_state.runtime_fingerprint(self.root, self.data_root)
         if (entry and source and entry.get("peer_generation") == generation
                 and entry.get("local_root_id") == source):
             return entry
@@ -633,7 +633,7 @@ class RemoteAdapter:
         """
 
         tree_registry.root_id(self.root)
-        fingerprint = root_state.root_fingerprint(self.root)
+        fingerprint = root_state.runtime_fingerprint(self.root, self.data_root)
         if not fingerprint:
             raise RemoteError(
                 "root_identity_unavailable",
@@ -1275,7 +1275,7 @@ class RemoteAdapter:
 
     def compute(self, name, method, request, plan=None, *, expected_limits=None, previously_collected=False):
         """Send a bound Outbox request. Only submit may transfer a docs/protocol/capsule.md plan."""
-        from .analysis import AnalysisError, Workspace, _encode
+        from .analysis import AnalysisError, Workspace, _REVISION, _encode
         from .analysis_delegation import _valid_progress, can_submit
 
         request = _compute_request(method, request, plan)
@@ -1319,6 +1319,11 @@ class RemoteAdapter:
                     # Outbox.collect verifies the complete record before publication.
                     if (reply.keys() == {"request", "envelope"} and _encode(reply["request"]) == _encode(request)
                             and isinstance(reply["envelope"], dict)):
+                        return reply
+                elif operation == "request_assets":
+                    if (reply.keys() == {"request", "asset_plan_sha256", "submitted"} and reply["submitted"] is True
+                            and _valid_string(reply["asset_plan_sha256"], _REVISION)
+                            and _encode(reply["request"]) == _encode(request)):
                         return reply
                 elif isinstance(reply.get("state"), str) and reply["state"] in _RUN_STATES:
                     expected = {**request, "state": reply["state"]}

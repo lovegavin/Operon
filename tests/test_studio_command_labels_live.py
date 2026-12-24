@@ -58,7 +58,8 @@ def test_studio_command_labels_and_history(live_studio, record_property):
     record_property("studio_commands", json.dumps(report, ensure_ascii=False))
     historical = {"graph.list": "analysis.list", "graph.show": "analysis.show", "capsule.list": "analysis.list",
                   "run.status": "analysis.status", "run.journal": "analysis.result"}
-    hidden = {"analysis.delegate", "analysis.collect", "analysis.cancel-remote"}
+    hidden = {"analysis.delegate", "analysis.collect", "analysis.cancel-remote", "analysis.request-assets",
+              "analysis.asset-requests", "analysis.save-asset-request"}
     for actor, pair in report["labels"].items():
         assert pair["zh"]["ids"] == pair["en"]["ids"]
         assert set(pair["zh"]["titles"]) == set(pair["en"]["titles"])

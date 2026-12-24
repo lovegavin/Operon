@@ -131,10 +131,11 @@ def test_catalog_admin_full_and_agent_role_visibility(env):
     spec = command_catalog.load_catalog()
     expected = {c.id for c in spec.commands if role_allows({"role": "agent", "status": "active"}, c.roles)}
     assert {command["id"] for command in limited.json()["commands"]} == expected
-    assert len(expected) == 73
-    assert {"analysis.delegate", "analysis.collect", "analysis.cancel-remote"} <= expected
+    assert len(expected) == 74
+    assert {"analysis.delegate", "analysis.collect", "analysis.request-assets", "analysis.cancel-remote"} <= expected
     assert "analysis.verify-assets" in expected
-    assert not {"analysis.stage-file", "library-installer.deploy-assets"} & expected
+    assert not {"analysis.stage-file", "analysis.asset-requests", "analysis.save-asset-request",
+                "library-installer.deploy-assets"} & expected
     verify, = [item for item in commands if item["id"] == "analysis.verify-assets"]
     assert verify["kind"] == "query" and not verify["mutates"] and not verify["requires_receipt"]
     assert {"remote.login", "remote.logout", "remote.use"} <= expected

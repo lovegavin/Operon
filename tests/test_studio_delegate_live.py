@@ -336,6 +336,139 @@ def test_studio_review_delegate_collect_and_revoke(live_studio, receiver, tmp_pa
     }))
 
 
+def _request_assets(request):
+    from operon.analysis import Workspace
+    from test_compute_asset_requests import _build
+
+    peer = request.getfixturevalue("receiver")
+    root = request.getfixturevalue("tmp_path")
+    peer.accounts.set_compute_limits("worker", peer.root_id, actor="supervisor",
+                                     binding=peer.accounts.compute_binding("worker", peer.root_id),
+                                     limits=dict(max_plan_bytes=131072, max_runs=1, max_running=1, step_budget=4))
+    RemoteAdapter(root, root / "data", actor="alice").login("lab", "Worker-Test-12345", username="worker")
+    alice, = Accounts(root / "data", root / "secrets").list(only="alice")
+    ws = Workspace(root / "data", alice)
+    capsule = _build(ws)
+    plan = json.loads((ws.capsules / capsule / "plan.json").read_bytes())
+    expected = dict(capsule=capsule, digest=plan["manifest"]["asset-plan.json"], executor=peer.root_id)
+    return f"const {{capsule,digest,executor}} = {json.dumps(expected)};\n" + REQUEST_ASSETS
+
+
+REQUEST_ASSETS = r"""
+  const win = doc.defaultView, post = win.fetch.bind(win), attempts = [];
+  win.fetch = async (url, init) => {
+    const response = await post(url, init);
+    if (url === '/api/execute') {
+      const {command, args} = JSON.parse(init.body);
+      if (command === 'analysis.request-assets') {
+        const data = await response.clone().json();
+        attempts.push({args,reply:data.result});
+        if (attempts.length === 1) throw new win.TypeError('test lost response');
+      }
+    }
+    return response;
+  };
+  const lang = doc.getElementById('lang');
+  const language = value => { lang.value = value; lang.dispatchEvent(new Event('change', {bubbles:true})); };
+  language('en');
+  await wait('verified account', () => options('target').includes('lab') && options('capsules').includes(capsule));
+  input('capsule', capsule);
+  field('target').value = 'lab';
+  field('target').dispatchEvent(new Event('change', {bubbles:true}));
+  const ask = field('request-assets'), status = field('remote-status');
+  check(ask.hidden && ask.disabled, 'not offered before failure');
+  await click('review');
+  win.confirm = () => true;
+  await click('delegate');
+  const run = field('run-id').value;
+  await wait('collect failed run', () => field('collect').hidden && !ask.hidden);
+  check(run && ask.getClientRects().length && !ask.disabled && !attempts.length && field('result').hidden &&
+        status.textContent.includes('executing root lacked required assets'), 'missing on executing root');
+  await click('lookup');
+  check(!ask.hidden && field('status').textContent.includes(executor) && field('status').textContent.includes('worker') &&
+        !field('status').textContent.includes('Check capsule files'), 'correct remote guidance');
+  let consent = false, prompts = 0;
+  win.confirm = message => {
+    check(['lab','worker',executor,capsule,run,digest].every(item => message.includes(item)), 'confirm identity');
+    prompts++;
+    return consent;
+  };
+  language('zh');
+  check(ask.textContent.includes('执行根管理员') && status.textContent.includes('缺少'), 'Chinese request');
+  await click('request-assets');
+  check(prompts === 1 && !attempts.length, 'declined');
+  await observe({probe:'declined',run,capsule,digest});
+  consent = true;
+  language('en');
+  await click('request-assets');
+  check(attempts.length === 1 && field('status').textContent.includes('unconfirmed') && !ask.disabled,
+        'lost response stays unconfirmed');
+  await observe({probe:'lost',run});
+  await logout();
+  await login('Alice');
+  await wait('restored target', () => options('target').includes('lab') && options('capsules').includes(capsule));
+  check(!field('target').value, 'target not preselected');
+  await observe({probe:'before-history',run});
+  input('capsule', capsule);
+  input('run-id', run);
+  await click('lookup');
+  check(ask.hidden && ask.disabled && field('status').textContent.includes(executor) &&
+        field('status').textContent.includes('worker') && field('status').textContent.includes('Look up result'),
+        'history identifies the executor and explains how to request');
+  field('transfer').open = true;
+  field('target').value = 'lab';
+  field('target').dispatchEvent(new Event('change', {bubbles:true}));
+  check(ask.hidden && ask.disabled, 'selection alone does not activate a request');
+  await click('lookup');
+  check(!ask.hidden && !ask.disabled && ask.getClientRects().length && prompts === 2 && attempts.length === 1 &&
+        ['collect','cancel-remote','delegate'].every(name => field(name).hidden), 'request only after matching lookup');
+  await observe({probe:'after-history',run});
+  await click('request-assets');
+  check(prompts === 3 && attempts.length === 2 && ask.hidden && ask.disabled &&
+        status.textContent.includes('Asset request submitted') && field('result').hidden, 'confirmed after manual retry');
+  await observe({attempts,run,capsule,digest});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [_request_assets], indirect=True, ids=["request-remote-assets"])
+def test_request_after_verified_remote_failure_and_lost_response(live_studio, receiver, record_property):
+    observations, resume, _, _ = live_studio
+    failed = observations.get(timeout=45)
+    assert failed.get("probe") == "declined", failed
+    run, capsule, digest = (failed[key] for key in ("run", "capsule", "digest"))
+    incoming = receiver.accounts.data_root / "incoming"
+    saved, = incoming.glob(f"*/capsules/{capsule}/runs/{run}.json")
+    marker = saved.parents[3] / "jobs" / run / "asset-request.json"
+    before = saved.read_bytes()
+    record = json.loads(before)["record"]
+    assert record["steps"] == [] and record["error"]["reason"] == "asset_not_found"
+    assert "request_assets" not in receiver.calls and not marker.exists()
+    usage = compute_usage(receiver.accounts, receiver.root_id, "worker")["usage"]
+    resume.set()
+    assert (lost := observations.get(timeout=35)) == {"probe": "lost", "run": run}, lost
+    first = marker.read_bytes()
+    assert receiver.calls.count("request_assets") == 1
+    resume.set()
+    assert (started := observations.get(timeout=35)) == {"probe": "before-history", "run": run}, started
+    calls = list(receiver.calls)
+    resume.set()
+    assert (ended := observations.get(timeout=35)) == {"probe": "after-history", "run": run}, ended
+    assert receiver.calls == calls
+    resume.set()
+    done = observations.get(timeout=35)
+    args = dict(run=run, target="lab", expected_root_id=receiver.root_id, expected_account="worker")
+    reply = dict(target=dict(name="lab", account="worker", root_id=receiver.root_id),
+                 capsule_id=capsule, run_id=run, asset_plan_sha256=digest, submitted=True)
+    assert done == dict(run=run, capsule=capsule, digest=digest, attempts=[dict(args=args, reply=reply)] * 2), done
+    assert receiver.calls.count("request_assets") == 2 and receiver.calls.count("submit") == 1
+    assert marker.read_bytes() == first and saved.read_bytes() == before
+    assert compute_usage(receiver.accounts, receiver.root_id, "worker")["usage"] == usage
+    assert not (receiver.accounts.data_root / "assets/store.json").exists()
+    record_property("studio_request_assets", json.dumps({**done, "methods": receiver.calls, "usage": usage,
+                    "restored_after_login": True, "history_remote_calls": 0,
+                    "marker_sha256": hashlib.sha256(first).hexdigest(), "run_sha256": hashlib.sha256(before).hexdigest()}))
+
+
 def test_studio_declines_invalid_offers_and_keeps_retry_identity(record_property):
     from pathlib import Path
     import shutil

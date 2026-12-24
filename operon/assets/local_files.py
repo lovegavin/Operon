@@ -234,7 +234,7 @@ def validate_selection(document):
     source = document["source"]
     files = source["files"]
     allowed = {"schema", "plan_id", "created_at", "created_by", "content_sha256", "origin", "source",
-               "operators", "entries", "bytes_total", "capsule_id"}
+               "operators", "entries", "bytes_total", "capsule_id", "asset_request_id"}
     fields = {"type", "implementations", "files"}
     packaged = "library_version" in source
     if source["type"] == "capsule":
@@ -317,31 +317,47 @@ def check_capsule_copy(document, original):
     return document["entries"] != original["entries"]
 
 
-def check_capsule_origin(data, document):
-    """Bind the selection to its creator's own verified capsule before acquisition."""
+def check_capsule_origin(data, document, *, accounts=None, install_root=None, actor=None):
+    """Bind the selection to its verified local capsule or the administrator's incoming request."""
     from ..accounts import Accounts, AccountsError
     from ..analysis import AnalysisError, Workspace
-    from ..root_state import root_fingerprint
+    from ..paths import secrets_dir
+    from ..root_state import runtime_fingerprint
 
     creator = document.get("created_by")
+    root = data.parent if install_root is None else install_root
     try:
         if (not isinstance(creator, dict) or creator.keys() != {"username", "root_id", "account_created_at"}
                 or not isinstance(creator["username"], str) or not creator["username"]
-                or not creator["root_id"] or creator["root_id"] != root_fingerprint(data.parent)):
+                or not creator["root_id"] or creator["root_id"] != runtime_fingerprint(root, data)):
             raise ValueError
-        accounts = Accounts(data, data.parent / "secrets")
+        if accounts is None:
+            accounts = Accounts(data, secrets_dir(root))
+        if accounts.data_root.resolve() != data.resolve():
+            raise ValueError
         account, = accounts.list(only=creator["username"])
         if (account["created_at"] != creator["account_created_at"] or account["status"] != "active"
                 or account["locked"]):
             raise ValueError
-        original, _ = Workspace(data, account).capsule_asset_plan(creator, document["capsule_id"])
+        if "asset_request_id" in document:
+            from ..analysis_asset_requests import original_copy
+            from .inspection import saved_match
+
+            if not actor or any(account[key] != actor.get(key) for key in ("username", "created_at", "role")):
+                raise ValueError
+            match = saved_match(data, document["plan_id"])
+            if not match or match[1] != document:
+                raise AssetError("asset_plan_changed", "Reload the administrator's saved copy")
+            original = original_copy(root, accounts, creator["root_id"], account, document)
+        else:
+            original, _ = Workspace(data, account).capsule_asset_plan(creator, document["capsule_id"])
     except (AccountsError, AnalysisError, OSError, ValueError) as exc:
         raise AssetError("permission_denied", "Cannot verify the creator's frozen capsule") from exc
     check_capsule_copy(document, original)
 
 
 def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_bytes, approved=False,
-                     fetched_dir=None):
+                     fetched_dir=None, accounts=None, install_root=None):
     """Perform administrator-approved links under docs/protocol/asset-library.md."""
     from contextlib import nullcontext
     from tempfile import TemporaryDirectory
@@ -358,7 +374,9 @@ def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_byte
         raise AssetError("asset_plan_empty", "No external files are required")
     actor = account["username"]
     if document["source"]["type"] == "capsule":
-        check_capsule_origin(data, document)
+        if "asset_request_id" in document and not (approved or dry_run):
+            raise AssetError("permission_denied", "Approve this exact saved request before deployment")
+        check_capsule_origin(data, document, accounts=accounts, install_root=install_root, actor=account)
     elif document["source"].get("library_version"):
         library_files.check_provenance(data, document)
     workspace = resolver._workspace_root(data, actor, created_at=account["created_at"])

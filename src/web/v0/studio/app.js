@@ -151,6 +151,7 @@ function hasCommand(id) {
 }
 
 function syncAccountNav() {
+  assetRequests.sync();
   $("#root-audit-panel").hidden = !hasCommand("root.audit");
   $("#library-installer").hidden = !hasCommand("library-installer.install");
   $("#library-actions").hidden = !hasCommand("library-installer.uninstall");
@@ -184,6 +185,7 @@ function resetSessionView() {
   // The asset editor is a separate form with account-scoped capabilities;
   // clear its DOM and every capability flag before another principal signs in.
   state.sessionEpoch += 1;
+  assetRequests.reset();
   resetDeployment();
   resetFetchView();
   if ($("#credential-dialog").open) $("#credential-cancel").click();
@@ -541,7 +543,8 @@ function renderCatalog() {
   // Mutations use the location and capsule forms, which check the current
   // permissions and ask for confirmation before data leaves this workspace.
   const entries = state.catalog
-    .filter(({ id }) => !["analysis.delegate", "analysis.collect", "analysis.cancel-remote"].includes(id))
+    .filter(({ id }) => !["analysis.delegate", "analysis.collect", "analysis.cancel-remote", "analysis.request-assets",
+      "analysis.asset-requests", "analysis.save-asset-request"].includes(id))
     .filter(({ id }) => !id.startsWith("workspace.") && (!id.startsWith("remote.") || id === "remote.list"))
     .map(command => ({command, labels: commandSummaries(command)}));
   const rows = entries.filter(({command, labels}) => !needle ||
@@ -5134,6 +5137,7 @@ const analysisPage = (() => {
   let example, graph, revision, capsules, notice, busy, preview;
   let baseRevision, conflict;
   let reviewed, retryRemote, receipt, pendingRun;
+  let assetVisit = 0;
   let checkpoint, stepReuse, watch, polling;
   const regionOperator = "table.m49_region";
   const regionNode = source => Array.isArray(source?.nodes) && source.nodes.find(n => n.operator?.name === regionOperator);
@@ -5657,11 +5661,85 @@ const analysisPage = (() => {
     }
   }
 
+  function leaveAssetRequest() {
+    assetVisit++;
+    if (receipt) receipt.assetRequest = null;
+    field("request-assets").hidden = field("request-assets").disabled = true;
+  }
+
+  // A local result lookup may restore a missing-assets action after sign-in.
+  // It never contacts the peer. The explicit request rechecks both records and access.
+  function historyAssetRequest(capsule, run) {
+    const row = selectedLocation(), previous = receipt;
+    const submitted = previous?.assetRequest === "submitted";
+    if (previous) previous.assetRequest = null;
+    if (row?.channel !== "https" || $("#page-analysis").hidden || preview?.pending_runs?.includes(run) ||
+        !validJob({capsule_id:capsule, run_id:run, state:"failed"})) return;
+    const identity = locationIdentity(row), check = row[locationCheck], visit = assetVisit;
+    return ({code, detail}) => {
+      if (visit !== assetVisit || $("#page-analysis").hidden || selectedLocation() !== row ||
+          identity !== locationIdentity(row) || row[locationCheck] !== check || receipt !== previous ||
+          value("capsule") !== capsule || value("run-id") !== run ||
+          code !== "environment_failed" || detail?.remote !== true || detail.status !== "failed" ||
+          detail.run_id !== run || detail.capsule_id !== capsule || detail.root_id !== row.root_id ||
+          detail.account !== row.account || detail.reason !== "asset_not_found" || !assetDigest(detail.asset_plan_sha256)) return;
+      if (previous && (!previous.collected || previous.state !== detail.status || previous.reason !== detail.reason ||
+          previous.asset_plan_sha256 !== detail.asset_plan_sha256)) return;
+      receipt = {row, identity, check, target:{name:row.name, account:row.account, root_id:row.root_id},
+        capsule_id:capsule, run_id:run, state:detail.status, reason:detail.reason, collected:true,
+        asset_plan_sha256:detail.asset_plan_sha256, assetRequest:submitted ? "submitted" : "ready"};
+      field("transfer").open = true;
+    };
+  }
+
+  function canRequestAssets(row) {
+    return row?.channel === "https" && !$("#page-analysis").hidden && receipt?.assetRequest === "ready" &&
+      receipt.row === row && receipt.check === row[locationCheck] && receipt.identity === locationIdentity(row) &&
+      receipt.capsule_id === value("capsule") && receipt.run_id === value("run-id");
+  }
+
+  async function requestAssets() {
+    const row = selectedLocation(), collected = receipt;
+    const current = () => receipt === collected && row === selectedLocation() && canRequestAssets(row);
+    if (!current()) return;
+    const {capsule_id, run_id, asset_plan_sha256} = collected;
+    const question = L("向执行根管理员提交缺件请求？管理员可查看资产计划原件。不会重新发送胶囊或启动运行。",
+      "Ask the administrator of the executing root for the missing assets? They can view the original asset plan. This will neither resend the capsule nor start a run.");
+    if (!window.confirm([question, row.name + " · " + row.service_address, row.root_id + " · " + row.account,
+        capsule_id, run_id, "SHA-256 " + asset_plan_sha256].join("\n")) || !current()) return;
+    try {
+      const reply = await request("request-assets", {run:run_id, target:row.name,
+        expected_root_id:row.root_id, expected_account:row.account});
+      if (!current()) return;
+      if (reply?.submitted !== true || reply.target?.name !== row.name || reply.target.root_id !== row.root_id ||
+          reply.target.account !== row.account || reply.run_id !== run_id || reply.capsule_id !== capsule_id ||
+          reply.asset_plan_sha256 !== asset_plan_sha256) throw new Error("Unverified request");
+      collected.assetRequest = "submitted";
+    } catch (error) {
+      if (!current()) return;
+      if ((error.status === 401 && !error.code?.startsWith("remote_")) ||
+          ["not_logged_in", "unauthorized", "invalid_token"].includes(error.code)) return signOutLocal();
+      const failure = locationFailure(error.code === "target_changed" ? "remote_target_changed" : error.code);
+      if (failure.invalid) {
+        setLocationCheck(row, failure);
+        notice = failure.message;
+      } else if (["permission_denied", "forbidden", "asset_request_unavailable", "not_found"].includes(error.code)) {
+        collected.assetRequest = null;
+        notice = ["此运行现在无法提交缺件请求。请向执行根管理员核对资产和权限。",
+          "A request is unavailable for this run. Check assets and access with the administrator of the executing root."];
+      } else {
+        notice = ["缺件请求尚未确认。可用原运行号手动重试。",
+          "Asset request unconfirmed. You can retry manually with the same run ID."];
+      }
+    }
+  }
+
   function renderDelegation() {
     const row = selectedLocation();
     if (preview?.target && !currentReview(row)) preview = null;
     if (!row || (receipt && (receipt.row !== row || receipt.check !== row[locationCheck] ||
         receipt.capsule_id !== value("capsule") || receipt.run_id !== value("run-id")))) receipt = null;
+    if (receipt && receipt.identity !== locationIdentity(row)) receipt = null;
     if (retryRemote && (retryRemote.identity !== field("target").selectedOptions[0]?.dataset.identity ||
         retryRemote.capsule !== value("capsule"))) retryRemote = null;
     const waiting = preview?.pending_runs;
@@ -5674,6 +5752,10 @@ const analysisPage = (() => {
       waiting?.length ? L("确认并另发一次", "Confirm a new run") : L("确认并发送到远端", "Confirm and send to remote");
     collect.hidden = !canCollect(row);
     collect.disabled = collect.hidden || Boolean(polling && watch?.row);
+    const ask = field("request-assets");
+    ask.hidden = !canRequestAssets(row);
+    ask.disabled = ask.hidden || busy;
+    ask.textContent = L("向执行根管理员请求补齐资产", "Request assets from the executing root");
     cancel.hidden = cancel.disabled = collect.hidden || Boolean(receipt && !["queued", "started"].includes(receipt.state));
     const lines = [];
     if (receipt) {
@@ -5681,6 +5763,11 @@ const analysisPage = (() => {
       if (receipt.collected) lines.push(receipt.state === "succeeded"
         ? L("已查收，可点击“查询结果”。", "Collected. Select Look up result.")
         : L("已收回运行记录，没有成功结果。", "Run record collected. No successful result."));
+    }
+    if (receipt?.assetRequest) {
+      lines.push(L("运行时执行根缺少所需资产。", "The executing root lacked required assets at run time."));
+      if (receipt.assetRequest === "submitted") lines.push(L("已提交缺件请求。补齐后请手动发起新运行。",
+        "Asset request submitted. Start a new run manually once the assets are available."));
     }
     if (waiting?.length) {
       lines.push(waiting.length === 1 ? L("已填入待查收运行号。", "Pending run selected.") :
@@ -5695,6 +5782,7 @@ const analysisPage = (() => {
 
   async function remoteRun(action, epoch, pollItem = null) {
     const row = selectedLocation(), capsule = value("capsule"), run = value("run-id");
+    const visit = assetVisit;
     const send = action === "delegate", cancel = action === "cancel-remote";
     if (!state.token || (send ? !canDelegate(row) || pending : !canCollect(row)) ||
         (cancel && receipt && !["queued", "started"].includes(receipt.state))) return;
@@ -5739,7 +5827,10 @@ const analysisPage = (() => {
       preview = null;
       if (!pollItem && (send || !receipt)) setLocationCheck(row, {
         message:["已收到远端运行回执。可重新核对剩余额度。", "Run receipt received. Check access for remaining quota."]});
-      receipt = {...reply, row, check:row[locationCheck], collected:action === "collect" && terminal};
+      const collected = action === "collect" && terminal;
+      const missing = collected && reply.state === "failed" && reply.reason === "asset_not_found" &&
+        assetDigest(reply.asset_plan_sha256) && visit === assetVisit && !$("#page-analysis").hidden;
+      receipt = {...reply, row, check:row[locationCheck], identity, collected, assetRequest:missing ? "ready" : null};
       follow(receipt, row);
       if (receipt.collected) {
         const saved = capsules.find(item => item.capsule_id === capsule);
@@ -6539,11 +6630,16 @@ const analysisPage = (() => {
     if (!jobAction) notice = ["处理中…", "Working…"];
     update();
     const capsule = value("capsule"), run = value("run-id");
-    let refreshing = false, submission, confirmed = false;
+    let refreshing = false, submission, confirmed = false, restoreRequest;
     try {
       if (inputAction) {
         notice = null;
         await prepareInput(action, epoch);
+        return;
+      }
+      if (action === "request-assets") {
+        notice = null;
+        await requestAssets();
         return;
       }
       if (["delegate", "collect", "cancel-remote"].includes(action)) {
@@ -6719,6 +6815,7 @@ const analysisPage = (() => {
       } else if (action === "result") {
         checkpoint = null;
         clearResult();
+        restoreRequest = historyAssetRequest(capsule, run);
         await showResult(capsule, run, epoch);
       }
       if (epoch !== state.sessionEpoch) return;
@@ -6787,6 +6884,8 @@ const analysisPage = (() => {
       if (confirmed || action === "result") {
         clearResult();
         const id = value("run-id"), plan = value("capsule");
+        if (confirmed && receipt) receipt.assetRequest = null;
+        restoreRequest?.(error);
         if (error.detail?.status === "failed" && error.detail.run_id === id && error.detail.capsule_id === plan) {
           syncResultStatus(plan, id, error.code === "cancelled" ? "cancelled" : "failed");
         } else if (["integrity_error", "invalid_plan", "not_found"].includes(error.code)) {
@@ -6876,6 +6975,21 @@ const analysisPage = (() => {
       if (error.code === "environment_failed" && error.detail?.status === "failed" &&
           error.detail.capsule_id === value("capsule") && error.detail.run_id === value("run-id")) {
         setFiles(null);
+        if (error.detail.remote === true) {
+          const {root_id, account} = error.detail;
+          const where = typeof root_id === "string" && typeof account === "string"
+            ? "\n" + root_id + " · " + account : "";
+          notice = error.detail.reason === "asset_not_found" && assetDigest(error.detail.asset_plan_sha256)
+            ? receipt?.assetRequest
+              ? ["运行时执行根缺少所需资产。补齐后请手动发起新运行。",
+                "The executing root lacked required assets at run time. Start a new run manually once they are available."]
+              : ["运行时执行根缺少所需资产。可联系其管理员，或选回原执行根和账户后再点“查询结果”以申请补齐。",
+                "The executing root lacked required assets at run time. Contact its administrator or select the original location and account and click Look up result again to request assets."]
+            : ["执行根未能准备运行环境。请联系执行根管理员。",
+              "The executing root could not prepare the environment. Contact its administrator."];
+          notice = notice.map(message => message + where);
+          return;
+        }
         const reason = error.message || error.code;
         notice = [`环境准备失败。请先点“检查胶囊所需文件”，如有缺失可保存资产计划。\n${reason}`,
           `Environment setup failed. Select Check capsule files. If files are missing, save an asset plan.\n${reason}`];
@@ -6978,15 +7092,16 @@ const analysisPage = (() => {
       update();
     };
     field("saved").onchange = update;
-    field("target").onchange = () => { preview = notice = null; update(); };
+    field("target").onchange = () => { leaveAssetRequest(); preview = notice = null; update(); };
     for (const [button, action] of Object.entries({refresh: "load", open: "show", save: "save",
       compare: "compare", keep: "keep", adopt: "adopt",
       example: "sample", search: "search", "open-match": "match", "library-files": "library-files",
       "capsule-files": "capsule-files", "save-plan": "save-plan", link: "link",
-      delegate: "delegate", collect: "collect", "cancel-remote": "cancel-remote",
+      delegate: "delegate", collect: "collect", "cancel-remote": "cancel-remote", "request-assets": "request-assets",
       quick: "group", build: "build", preview: "preview", review: "review", run: "run", lookup: "result"})) field(button).onclick = () => perform(action);
     for (const name of ["csv", "group", "value", "capsule", "run-id"]) {
       field(name).oninput = () => {
+        leaveAssetRequest();
         notice = null;
         clearMatches();
         if (name === "csv") {
@@ -7026,7 +7141,7 @@ const analysisPage = (() => {
     } else location.hash = "#/analysis";
     return true;
   }
-  return {bind, reset, renderStatus, refreshTargets, checkRunTargets, useCapsule, load: () => perform("load")};
+  return {bind, reset, renderStatus, refreshTargets, checkRunTargets, useCapsule, leaveAssetRequest, load: () => perform("load")};
 })();
 
 function route(onAnalysis) {
@@ -7053,7 +7168,11 @@ function route(onAnalysis) {
     name = "overview";
     location.hash = "#/overview";
   }
-  if (name !== "assets" && !$("#page-assets").hidden) resetAssetPlan();
+  if (name !== "analysis" && !$("#page-analysis").hidden) analysisPage.leaveAssetRequest();
+  if (name !== "assets" && !$("#page-assets").hidden) {
+    assetRequests.reset();
+    resetAssetPlan();
+  }
   applyPageTitle(name);
   for (const candidate of names) {
     $(`#page-${candidate}`).hidden = candidate !== name;
@@ -8038,11 +8157,25 @@ function resetAssetPlan() {
   assetMessage($("#asset-copy-note"), "");
 }
 
+function relativeAssetPath(path) {
+  return typeof path === "string" && !/[\\:\x00-\x1f\x7f-\x9f]/.test(path) &&
+    path.split("/").every(part => part && part.trim() === part && part !== "." && part !== "..");
+}
+
+function canonicalAssetPlan(body) {
+  return JSON.stringify(body, (_, value) => value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+}
+
 // Compare the saved copy with the frozen document, allowing only edited hard-link paths.
 // Always hash and download the original UTF-8 bytes, never the editor's serialization.
-async function checkedCapsuleAssetPlan(result, capsule) {
+async function checkedCapsuleAssetPlan(result, capsule, requestId = null) {
   const plan = result?.plan, frozen = result?.frozen_asset_plan;
-  if (!result?.plan_path || !verificationRef(plan) || result.plan_id !== plan.plan_id ||
+  if ((requestId ? plan?.asset_request_id !== requestId : !result?.plan_path || plan?.asset_request_id !== undefined) ||
+      !verificationRef(plan) || result.plan_id !== plan.plan_id ||
+      (requestId && (!plan.created_by?.root_id || !plan.created_by.account_created_at ||
+        (localRootRow()?.root_id && plan.created_by.root_id !== localRootRow().root_id) ||
+        (state.account?.created_at && plan.created_by.account_created_at !== state.account.created_at))) ||
       plan.capsule_id !== capsule || plan.source?.type !== "capsule" || plan.schema !== "asset-plan" ||
       plan.created_by?.username !== state.account?.username || !Array.isArray(plan.source.files) ||
       !Array.isArray(plan.entries) || plan.entries.length !== plan.source.files.length ||
@@ -8051,23 +8184,19 @@ async function checkedCapsuleAssetPlan(result, capsule) {
   try {
     const original = JSON.parse(frozen.content);
     let edited = false;
-    const relative = path => typeof path === "string" && !/[\\:\0]/.test(path) &&
-      path.split("/").every(part => part && part.trim() === part && part !== "." && part !== "..");
     const entries = plan.entries.map((entry, i) => {
       const sources = entry.sources.map((source, j) => {
         if (source.kind !== "local") return source;
         const prior = original.entries[i].sources[j];
         if (source.mode !== "hardlink" || prior.kind !== "local" || prior.mode !== "hardlink" ||
-            !relative(source.path) || !relative(prior.path)) throw new Error();
+            !relativeAssetPath(source.path) || !relativeAssetPath(prior.path)) throw new Error();
         if (source.path !== prior.path) edited = true;
         return {...source, path:prior.path};
       });
       return {...entry, sources};
     });
     const {schema, source, operators, bytes_total} = plan;
-    const expected = JSON.stringify({schema, source, operators, entries, bytes_total}, (_, value) =>
-      value && typeof value === "object" && !Array.isArray(value)
-        ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+    const expected = canonicalAssetPlan({schema, source, operators, entries, bytes_total});
     if (edited !== result.local_edits || expected !== frozen.content) return null;
     if (!crypto.subtle) return {bytes:null};
     const bytes = new TextEncoder().encode(frozen.content);
@@ -8103,6 +8232,201 @@ function showOriginalPlan(verified, edited) {
   assetMessage($("#asset-copy-note"), note);
 }
 
+// A request references the executing root's verified original. It is never the
+// administrator's personal capsule, and opening it cannot create a saved copy.
+async function checkedRequestOriginal(frozen, row) {
+  if (!crypto.subtle || frozen?.sha256 !== row.asset_plan_sha256 || typeof frozen.content !== "string") return null;
+  const bytes = new TextEncoder().encode(frozen.content);
+  if (await contentDigest(bytes) !== row.asset_plan_sha256) return null;
+  const {schema, source, entries, operators, bytes_total} = JSON.parse(frozen.content);
+  const only = (obj, fields) => obj && typeof obj === "object" && !Array.isArray(obj) &&
+    Object.keys(obj).every(key => fields.includes(key));
+  if (schema !== "asset-plan" || source?.type !== "capsule" || !only(source, ["type", "files", "implementations"]) ||
+      !Array.isArray(entries) || !entries.length || !Array.isArray(source.files) || entries.length !== source.files.length ||
+      canonicalAssetPlan({schema, source, operators, entries, bytes_total}) !== frozen.content) return null;
+  const refs = new Set();
+  let total = 0;
+  for (const [i, entry] of entries.entries()) {
+    const file = source.files[i], digest = entry?.sha256;
+    if (!assetDigest(digest) || file?.selector?.sha256 !== digest || file.id !== entry.id ||
+        !only(file, ["kind","id","mount","required","selector"]) || file.kind !== "file" || file.required !== true ||
+        !only(file.selector, ["sha256","min_bytes","max_bytes","media_type"]) || !relativeAssetPath(file.mount) ||
+        file.mount.includes("/") || typeof entry.id !== "string" || !/^[a-z][a-z0-9_]{1,31}$/.test(entry.id) ||
+        !only(entry, ["id","kind","version","sha256","placement","platform","unpack","sources","size"]) ||
+        entry.kind !== "resource" || entry.version !== digest || entry.placement !== "assets/blobs/" + digest ||
+        entry.platform !== "any" || entry.unpack !== "none" || !Array.isArray(entry.sources) || !entry.sources.length ||
+        ("size" in entry && (!Number.isSafeInteger(entry.size) || entry.size < 0))) return null;
+    let local = false;
+    for (const src of entry.sources) {
+      if (src.kind === "local") {
+        if (local || !only(src, ["kind","mode","path"]) || src.mode !== "hardlink" || !relativeAssetPath(src.path)) return null;
+        local = true;
+      } else {
+        if (src.kind !== "https" || !only(src, ["kind","url"]) || typeof src.url !== "string" ||
+            !/^https:\/\/[^\s\\?#]+$/.test(src.url)) return null;
+        const url = new URL(src.url);
+        if (url.username || url.password || !url.hostname) return null;
+      }
+    }
+    refs.add(entry.id + "@any@" + digest);
+    total += entry.size ?? 0;
+  }
+  const names = Object.keys(source.implementations);
+  if (total !== bytes_total || refs.size !== entries.length || !only(operators, names) ||
+      !names.every(key => typeof source.implementations[key] === "string" && Array.isArray(operators[key]) &&
+        operators[key].every(ref => refs.has(ref))) || new Set(Object.values(operators).flat()).size !== refs.size) return null;
+  return {bytes, body:{schema, source, operators, entries, bytes_total}};
+}
+
+const assetRequests = (() => {
+  const panel = $("#asset-requests"), list = $("#asset-requests-list"), preview = $("#asset-requests-preview");
+  const download = $("#asset-requests-download"), copy = $("#asset-requests-copy");
+  const status = words => assetMessage($("#asset-requests-status"), words);
+  const identity = () => JSON.stringify([state.sessionEpoch, state.account?.username, state.account?.role,
+    state.account?.created_at, localRootRow()?.root_id]);
+  const allowed = () => !$("#page-assets").hidden && targetRootCanAdmin("local");
+  const current = view => view === selection && allowed() && panel.open && view.identity === identity() &&
+    list.value === (view.row?.request_id || "");
+  let rows = [], selection;
+
+  function clear() {
+    selection = null;
+    if (download.hasAttribute("href")) URL.revokeObjectURL(download.href);
+    download.removeAttribute("href");
+    download.hidden = preview.hidden = copy.disabled = copy.hidden = true;
+    preview.textContent = "";
+    status("");
+  }
+
+  function reset() {
+    clear();
+    rows = [];
+    list.replaceChildren();
+    list.disabled = $("#asset-requests-warning").hidden = true;
+    panel.open = false;
+    panel.hidden = true;
+  }
+
+  function sync() {
+    if (!allowed() || (selection && selection.identity !== identity())) reset();
+    panel.hidden = !allowed();
+    copy.disabled = copy.hidden || selection?.saving || assetEditorDirty() || Boolean(state.assetResolving ||
+      state.assetPlanRunBusy || state.assetSaveBusy || state.assetUploadBusy);
+  }
+
+  function sameRequest(row, reply) {
+    return ["request_id","account","run_id","capsule_id","asset_plan_sha256"].every(key => reply?.[key] === row[key]);
+  }
+
+  async function read(row = null) {
+    clear();
+    if (!allowed() || !panel.open) return;
+    if (!row) {
+      rows = [];
+      list.replaceChildren();
+      list.disabled = $("#asset-requests-warning").hidden = true;
+    }
+    const view = selection = {row, identity:identity()};
+    status(["正在核对缺件请求…", "Checking asset requests…"]);
+    try {
+      const outcome = await executeCommand("analysis.asset-requests", row ? {asset_request:row.request_id} : {});
+      if (!current(view)) return;
+      if (outcome?.ok !== true) throw outcome?.error || new Error();
+      const result = outcome.result;
+      if (!row) {
+        const items = result.requests;
+        if (typeof result.incomplete !== "boolean" || !Array.isArray(items) ||
+            !items.every(item => assetDigest(item?.request_id) && assetDigest(item.asset_plan_sha256) &&
+              validJob({...item, state:"failed"}) && typeof item.account === "string" &&
+              /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(item.account)) ||
+            new Set(items.map(item => item.request_id)).size !== items.length) throw new Error();
+        rows = items;
+        list.replaceChildren(new Option("—", ""), ...items.map(item =>
+          new Option(item.account + " · " + item.run_id, item.request_id)));
+        list.disabled = !items.length;
+        $("#asset-requests-warning").hidden = !result.incomplete;
+        status(items.length ? ["选择请求以只读查看计划原件。", "Select a request to view the read-only original."]
+          : ["暂无可核验的请求。", "No verified requests to show."]);
+        return;
+      }
+      if (!sameRequest(row, result.request)) throw new Error();
+      const frozen = result.frozen_asset_plan;
+      const checked = await checkedRequestOriginal(frozen, row);
+      if (!current(view)) return;
+      if (!checked) throw new Error();
+      download.href = URL.createObjectURL(new Blob([checked.bytes], {type:"application/json;charset=utf-8"}));
+      preview.textContent = [row.account, row.run_id, row.capsule_id, "SHA-256 " + row.asset_plan_sha256,
+        pretty(checked.body)].join("\n");
+      view.frozen = frozen;
+      download.hidden = preview.hidden = copy.hidden = false;
+      status(["已核验计划原件。查看不会触发部署。", "Original plan verified. Viewing it does not deploy assets."]);
+      sync();
+    } catch (error) {
+      if (!current(view)) return;
+      if (error?.status === 401) return signOutLocal();
+      if (error?.status === 403 || ["permission_denied","forbidden"].includes(error?.code)) return reset();
+      clear();
+      status(["无法核验请求或计划原件。请刷新请求。", "Could not verify the request or original plan. Refresh requests."]);
+    }
+  }
+
+  async function save() {
+    const view = selection, editor = state.editingAssetPlan;
+    if (!view?.frozen || !current(view) || copy.disabled || assetEditorDirty()) return;
+    const {row, frozen} = view;
+    view.saving = copy.disabled = true;
+    status(["正在核对本根副本…", "Checking the local copy…"]);
+    try {
+      const outcome = await executeCommand("analysis.save-asset-request",
+        {asset_request:row.request_id, asset_plan_sha256:row.asset_plan_sha256});
+      if (!current(view)) return;
+      if (outcome?.ok !== true) throw outcome?.error || new Error();
+      const result = outcome.result;
+      if (!sameRequest(row, result.request) ||
+          !(await checkedCapsuleAssetPlan({...result, frozen_asset_plan:frozen}, row.capsule_id, row.request_id))?.bytes) {
+        throw new Error();
+      }
+      if (!current(view)) return;
+      const plans = await loadSavedAssetPlans();
+      if (!current(view)) return;
+      const matches = plans?.filter(plan => plan.plan_id === result.plan_id);
+      if (matches?.length !== 1 || matches[0].can_manage !== true ||
+          canonicalAssetPlan(assetPlanOutboundPayload(matches[0])) !== canonicalAssetPlan(result.plan)) throw new Error();
+      if (editor !== state.editingAssetPlan || assetEditorDirty() || state.assetSaveBusy || state.assetPlanRunBusy ||
+          state.assetResolving || state.assetUploadBusy) {
+        status(["已保存副本。请在本根计划列表中打开。", "Copy saved. Open it in the list of saved plans."]);
+        return;
+      }
+      await openAssetPlanEditor(result.plan);
+      if (current(view)) status(result.local_edits
+        ? ["已保留本地路径修改。部署须另行确认。", "Local path edits kept. Deployment requires separate approval."]
+        : ["已打开本根副本。部署须另行确认。", "Local copy opened. Deployment requires separate approval."]);
+    } catch (error) {
+      if (!current(view)) return;
+      if (error?.status === 401) return signOutLocal();
+      if (error?.status === 403 || ["permission_denied","forbidden"].includes(error?.code)) return reset();
+      status(["无法确认本根副本。请刷新并核对已保存的计划。", "Local copy unconfirmed. Refresh and check saved plans."]);
+    } finally {
+      if (current(view)) { view.saving = false; sync(); }
+    }
+  }
+
+  function bind() {
+    panel.ontoggle = () => { if (panel.open) read(); else { reset(); sync(); } };
+    $("#asset-requests-refresh").onclick = () => read();
+    list.onchange = () => {
+      const row = rows.find(item => item.request_id === list.value);
+      if (row) read(row);
+      else clear();
+    };
+    download.onclick = event => {
+      if (!selection?.frozen || !current(selection)) { event.preventDefault(); clear(); }
+    };
+    copy.onclick = save;
+  }
+  return {bind, reset, sync};
+})();
+
 function selectedAssetOperators() {
   return Array.from(document.querySelectorAll("#asset-operators input[data-asset-operator]:checked")).map((box) => box.value);
 }
@@ -8131,6 +8455,13 @@ function renderAssetOperatorCount() {
 }
 
 const assetLabels = {
+  "本根收到的缺件请求": "Asset requests on this root",
+  "资产补齐后仍保留请求记录。查看原件或建立副本不会自动部署或重跑。": "Requests remain visible after assets are supplied. Viewing the original or creating a copy does not deploy assets or rerun the capsule.",
+  "请求账户与运行号": "Requesting account and run ID",
+  "刷新请求": "Refresh requests",
+  "部分请求无法核验，列表可能不完整。": "Some requests could not be verified. The list may be incomplete.",
+  "下载计划原件（JSON）": "Download original plan (JSON)",
+  "建立或打开本根副本": "Create or open local copy",
   "请先选择本根胶囊。": "Choose a capsule on this root.",
   "无法读取本根胶囊": "Could not read local capsules",
   "本根已安装": "Installed on this root",
@@ -8265,6 +8596,7 @@ async function loadAssetPlanOperators() {
 }
 
 async function loadAssets() {
+  assetRequests.sync();
   const epoch = state.sessionEpoch;
   const request = state.assetLibraryRead = {};
   const current = () => state.assetLibraryRead === request && epoch === state.sessionEpoch;
@@ -9301,8 +9633,8 @@ function renderSavedAssetPlanRows() {
     return;
   }
   accessNote.textContent = rootIsAdmin
-    ? L("你可以管理和部署本根所有账户的计划。编辑后保留原作者与计划编号。",
-      "You can manage and deploy plans for all accounts on this root. Edits keep the original author and plan ID.")
+    ? L("你可以管理和部署本根所有账户的普通计划。编辑后保留原作者与计划编号。缺件请求副本仅限创建它的管理员管理和部署。",
+      "You can manage and deploy ordinary plans for all accounts on this root. Edits keep the original author and plan ID. Only the administrator who created a copy from an asset request can manage or deploy that copy.")
     : L("你可以编辑、保存和核验自己的计划。部署请联系本根所有者或管理员。",
       "You can edit, save and verify your own plans. Ask the root owner or an administrator to deploy them.");
   if (!plans.length) {
@@ -9375,6 +9707,7 @@ async function loadSavedAssetPlans(notice = ++state.assetSavedNoticeSeq) {
     if (count) assetMessage(count, [`本根 · ${total} 条计划`, "This root · " + plans]);
     renderSavedAssetPlanRows();
     assetSavedStatus([`已读取 ${total} 条计划。`, `Loaded ${plans}.`], false, notice);
+    return document.plans;
   } catch (error) {
     if (requestSeq !== state.assetSavedPlansRequestSeq) return;
     state.savedAssetPlans = [];
@@ -9692,6 +10025,7 @@ async function fillDownloadFolder() {
 }
 
 function syncAssetActions() {
+  assetRequests.sync();
   renderDeployment();
   renderAssetCheck();
   const busy = Boolean(state.assetSaveBusy || state.assetPlanRunBusy || state.assetUploadBusy || state.assetResolving);
@@ -9963,6 +10297,7 @@ async function runSavedAssetPlan() {
 }
 
 function bindAssetPage80Events() {
+  assetRequests.bind();
   bindDeployment();
   const on = (selector, event, handler) => {
     const el = document.querySelector(selector);

@@ -102,7 +102,10 @@ def read_root_id(root):
     An empty or unreadable identity file counts as no identity, because the
     root writer would mint a fresh id for it.
     """
-    path = _root_id_file(root)
+    return _read_identity(_root_id_file(root))
+
+
+def _read_identity(path):
     if path is None:
         return None
     try:
@@ -119,7 +122,22 @@ def root_fingerprint(root):
     the stored id without creating one; returns ``None`` when the root has no
     identity yet.
     """
-    root_id = read_root_id(root)
+    return _fingerprint(root, read_root_id(root))
+
+
+def runtime_fingerprint(root, data):
+    """Read the identity for an active installation, including a separate OPERON_DATA."""
+    from .paths import data_dir
+
+    directory = _as_path(data).resolve()
+    if directory != data_dir(root).resolve():
+        return None
+    if directory == (_as_path(root) / "data").resolve():
+        return root_fingerprint(root)
+    return _fingerprint(root, _read_identity(directory / ROOT_ID_NAME))
+
+
+def _fingerprint(root, root_id):
     if root_id is None:
         return None
     base = Path(root).expanduser().resolve()

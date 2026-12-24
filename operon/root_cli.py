@@ -520,6 +520,9 @@ COMMAND_TREE = """Operon root commands:
   analysis review --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT [--resume-from RUN_ID]
   analysis delegate --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT --confirmation DIGEST (--request-id ID | --run PENDING_ID) [--resume-from RUN_ID]
   analysis collect --run ID --target NAME --expected-root-id ID --expected-account ACCOUNT
+  analysis request-assets --run ID --target NAME --expected-root-id ID --expected-account ACCOUNT
+  analysis asset-requests [--asset-request ID]
+  analysis save-asset-request --asset-request ID --asset-plan-sha256 SHA256
   analysis cancel-remote --run ID --target NAME --expected-root-id ID --expected-account ACCOUNT
   analysis run --capsule ID [--request-id ID] [--resume-from RUN_ID]
   analysis submit --capsule ID --request-id ID [--resume-from RUN_ID]  (local queue, processed by host serve)
@@ -736,7 +739,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
                 action.add_argument("--request-id", required=verb == "submit",
                                     help="reuse on retry only, choose a new ID to rerun")
             else:
-                required = (verb not in ("list", "discover", "assets", "files")
+                required = (verb not in ("list", "discover", "assets", "files", "asset-requests")
                             and (verb, field) not in (("link", "capsule"), ("save", "base_revision"), ("delegate", "run")))
                 action.add_argument("--" + field.replace("_", "-"), required=required)
 
@@ -1229,6 +1232,9 @@ _ANALYSIS_ARGS = {
     "review": ("capsule", "target", "expected_root_id", "expected_account", "resume_from"),
     "delegate": ("capsule", "target", "expected_root_id", "expected_account", "confirmation", "request_id", "run", "resume_from"),
     "collect": ("run", "target", "expected_root_id", "expected_account"),
+    "request-assets": ("run", "target", "expected_root_id", "expected_account"),
+    "asset-requests": ("asset_request",),
+    "save-asset-request": ("asset_request", "asset_plan_sha256"),
     "cancel-remote": ("run", "target", "expected_root_id", "expected_account"),
     "run": ("capsule", "request_id", "resume_from"),
     "submit": ("capsule", "request_id", "resume_from"),
@@ -2097,12 +2103,12 @@ class RootApp:
         return EXIT_OK
 
     def cmd_account_compute(self, args):
-        from .root_state import root_fingerprint
+        from .root_state import runtime_fingerprint
 
         _, caller = self.require_session()
         granted = args.account_command == "grant-compute"
         try:
-            root_id = self.remote_adapter.local_root_id() if granted else root_fingerprint(self.root)
+            root_id = self.remote_adapter.local_root_id() if granted else runtime_fingerprint(self.root, self.data)
             result = self.accounts.set_compute_grant(
                 args.username, root_id, granted=granted, actor=caller["username"],
                 approved_generation=args.approved_generation,
@@ -2118,11 +2124,11 @@ class RootApp:
     def cmd_compute_usage(self, args):
         from .analysis import AnalysisError
         from .analysis_delegation import compute_usage
-        from .root_state import root_fingerprint
+        from .root_state import runtime_fingerprint
 
         _, caller = self.require_session()
         try:
-            result = compute_usage(self.accounts, root_fingerprint(self.root), caller["username"])
+            result = compute_usage(self.accounts, runtime_fingerprint(self.root, self.data), caller["username"])
         except AnalysisError as error:
             raise CLIError(error.code, str(error), EXIT_TARGET) from error
         if not result["compute_granted"]:
@@ -2138,12 +2144,12 @@ class RootApp:
         return EXIT_OK
 
     def cmd_set_compute_limits(self, args):
-        from .root_state import root_fingerprint
+        from .root_state import runtime_fingerprint
 
         _, caller = self.require_session()
         grant = args.approved_grant
         result = self.accounts.set_compute_limits(
-            args.username, root_fingerprint(self.root), actor=caller["username"],
+            args.username, runtime_fingerprint(self.root, self.data), actor=caller["username"],
             binding=grant.partition(":")[0], limits=args.limits, approved_grant=grant,
         )
         result.update(cost=None, analysis_submission=False)
@@ -2151,12 +2157,12 @@ class RootApp:
         return EXIT_OK
 
     def cmd_account_list(self, args):
-        from .root_state import root_fingerprint
+        from .root_state import runtime_fingerprint
 
         _, caller = self.require_session()
         try:
             accounts = self.accounts.list(
-                compute_root=root_fingerprint(self.root) or "",
+                compute_root=runtime_fingerprint(self.root, self.data) or "",
                 only=None if is_owner(caller) else caller["username"],
                 include_limits=is_owner(caller),
             )
@@ -2289,9 +2295,9 @@ class RootApp:
             self.accounts.verify_password(account["username"], password)
             options = {}
             if (args.purpose or "").strip().partition(":")[0] == SET_COMPUTE_LIMITS:
-                from .root_state import root_fingerprint
+                from .root_state import runtime_fingerprint
 
-                options["compute_root"] = root_fingerprint(self.root) or ""
+                options["compute_root"] = runtime_fingerprint(self.root, self.data) or ""
             issued = self.accounts.issue_elevated(account["username"], args.purpose, **options)
         except AccountsError as error:
             raise _map_accounts_error(error)
@@ -3223,6 +3229,7 @@ class RootApp:
                 Path(self.data),
                 fetched_dir=args.fetched_dir,
                 account=account,
+                accounts=self.accounts, install_root=self.root,
                 expected_plan=approval,
                 library=args.library,
                 version=args.version,
@@ -3572,7 +3579,20 @@ class RootApp:
                     fields["csv"] = csv
                 else:
                     fields["inputs"] = json.dumps({"csv": csv}, ensure_ascii=False, separators=(",", ":"))
-            if verb == "verify-assets":
+            if verb in ("asset-requests", "save-asset-request"):
+                from . import analysis_asset_requests
+
+                def current_admin():
+                    current, actor = self.require_session()
+                    if (current["token"] != session["token"] or actor["username"] != workspace.username
+                            or actor["created_at"] != workspace.created_at or actor["role"] != account["role"]
+                            or not is_admin(actor) or actor.get("locked") or actor.get("status") != "active"):
+                        raise CLIError("not_logged_in", "Administrator session changed. Sign in again.", EXIT_AUTH)
+                    return actor
+
+                payload = analysis_asset_requests.manage(
+                    self.root, self.accounts, current_admin, save=verb == "save-asset-request", **fields)
+            elif verb == "verify-assets":
                 from . import root_state
                 from .assets import inspection, saved
 
@@ -3582,7 +3602,7 @@ class RootApp:
                             or actor["created_at"] != workspace.created_at or actor["role"] != account["role"]
                             or actor.get("locked") or actor.get("status") != "active"):
                         raise CLIError("not_logged_in", "Local session changed. Sign in again.", EXIT_AUTH)
-                    return saved.PlanAccess(self.accounts, actor, root_state.root_fingerprint(self.root) or "")
+                    return saved.PlanAccess(self.accounts, actor, root_state.runtime_fingerprint(self.root, self.data) or "", root=self.root)
 
                 payload = inspection.verify(self.data, authorize=current_access, **fields)
             elif verb == "stage-file":
@@ -3611,12 +3631,13 @@ class RootApp:
                 from .analysis_queue import LocalQueue
 
                 payload = getattr(LocalQueue(self.accounts, account), verb)(**fields)
-            elif verb in ("review", "delegate", "collect", "cancel-remote"):
+            elif verb in ("review", "delegate", "collect", "cancel-remote", "request-assets"):
                 from .analysis_delegation import Outbox
 
                 if self.remote_adapter.actor != account["username"]:
                     raise CLIError("not_logged_in", "Local account changed. Sign in again.", EXIT_AUTH)
-                payload = Outbox(workspace).transfer(self.remote_adapter, verb, **fields)
+                action = "request_assets" if verb == "request-assets" else verb
+                payload = Outbox(workspace).transfer(self.remote_adapter, action, **fields)
             else:
                 payload = discover(data=self.data, **fields) if verb == "discover" else getattr(workspace, verb)(**fields)
         except RemoteError as error:
@@ -3846,7 +3867,7 @@ class RootApp:
 
     def _remote_workspace(self, verb, params):
         from .analysis import AnalysisError
-        from .root_state import root_fingerprint
+        from .root_state import runtime_fingerprint
         from .workspace_actions import perform
 
         if (params.keys() != {"remote_session", "expected_account", "expected_root_id", "arguments"}
@@ -3857,7 +3878,7 @@ class RootApp:
 
         def check():
             user, generation = self.accounts.verify_remote_binding(params["remote_session"])
-            if user != username or root_fingerprint(self.root) != pin:
+            if user != username or runtime_fingerprint(self.root, self.data) != pin:
                 raise CLIError("remote_target_changed", "Review the selected workspace again", EXIT_AUTH)
             return generation
 
@@ -3912,12 +3933,12 @@ class RootApp:
         }
 
     def _remote_auth_logout(self, params):
-        from .root_state import root_fingerprint
+        from .root_state import runtime_fingerprint
 
         if (params.keys() != {"expected_root_id", "expected_account", "expected_expires_at", "remote_session"}
                 or not all(isinstance(value, str) and value for value in params.values())):
             raise CLIError("invalid_request", "Select a saved sign-in", EXIT_USAGE)
-        root_id = root_fingerprint(self.root)
+        root_id = runtime_fingerprint(self.root, self.data)
         if root_id != params["expected_root_id"]:
             raise CLIError("remote_target_changed", "Check the selected workspace again", EXIT_AUTH)
         try:
@@ -3929,12 +3950,12 @@ class RootApp:
         return {"root_id": root_id, "account": params["expected_account"], "revoked": True}
 
     def _remote_compute_access(self, params):
-        from .root_state import root_fingerprint
+        from .root_state import runtime_fingerprint
 
         if set(params) - {"remote_session"}:
             raise CLIError("invalid_request", "Only the current sign-in can be checked", EXIT_USAGE)
         try:
-            return self.accounts.remote_compute_access(params.get("remote_session"), root_fingerprint(self.root))
+            return self.accounts.remote_compute_access(params.get("remote_session"), runtime_fingerprint(self.root, self.data))
         except AccountsError as error:
             status = EXIT_TARGET if error.code == "root_identity_unavailable" else EXIT_AUTH
             raise CLIError(error.code, "Cannot verify access", status) from None
@@ -3991,7 +4012,7 @@ class RootApp:
         from .assets import plan as asset_plan
         from .assets.inspection import saved_inventory
 
-        access = saved_assets.PlanAccess(self.accounts, record, root_state.root_fingerprint(self.root) or "")
+        access = saved_assets.PlanAccess(self.accounts, record, root_state.runtime_fingerprint(self.root, self.data) or "", root=self.root)
         plans, incomplete = saved_inventory(Path(self.data))
         plans = [
             {**plan, **asset_plan.completeness(plan)}
@@ -4023,7 +4044,7 @@ class RootApp:
             from .assets.plan import require_current_plan
 
             require_current_plan(original)
-            access = saved_assets.PlanAccess(self.accounts, account, saved_assets.local_identity(self.root, self.data))
+            access = saved_assets.PlanAccess(self.accounts, account, saved_assets.local_identity(self.root, self.data), root=self.root)
             checked = saved_assets.save_plan(self.data, original, access, allow_new=True)
         except AssetError as error:
             code = EXIT_AUTH if error.code == "permission_denied" else EXIT_TARGET
@@ -4039,7 +4060,7 @@ class RootApp:
         plan_id = str(params.get("plan_id") or "").strip()
         if not plan_id:
             raise CLIError("invalid_argument", "plan_id is required", EXIT_USAGE)
-        access = saved_assets.PlanAccess(self.accounts, record, root_state.root_fingerprint(self.root) or "")
+        access = saved_assets.PlanAccess(self.accounts, record, root_state.runtime_fingerprint(self.root, self.data) or "", root=self.root)
         try:
             removed = saved_assets.delete_plan(self.data, plan_id, access)
         except AssetError as error:
@@ -4089,6 +4110,7 @@ class RootApp:
                         Path(self.data),
                         plan=str(path),
                         account=record,
+                        accounts=self.accounts, install_root=self.root,
                         fetched_dir=fetched_dir or None,
                         mode=mode,
                         max_bytes=params.get("max_bytes"),

@@ -16,7 +16,7 @@ from src.web.v0 import commands, create_app
 # shared by the HTTP and MCP catalog loaders must still fail the audit.
 COMMANDS = {
     'workspace': 'files inspect save build list submit status cancel export',
-    'analysis': 'assets build build-files cancel cancel-remote collect delegate discover export files group import-csv inspect jobs link list preview result review run save show stage-file status submit verify-assets',
+    'analysis': 'asset-requests assets build build-files cancel cancel-remote collect delegate discover export files group import-csv inspect jobs link list preview request-assets result review run save save-asset-request show stage-file status submit verify-assets',
     'account': ('bootstrap compute-usage create delete disable enable grant-compute list password '
                 'recover reset revoke-compute set-compute-limits unlock'),
     'auth': 'login logout profile',
@@ -39,7 +39,7 @@ COMMANDS = {
     'run': 'journal status',
 }
 IDS = {f'{family}.{verb}' for family, verbs in COMMANDS.items() for verb in verbs.split()}
-COUNTS = {'owner': 115, 'admin': 93, 'agent': 73}
+COUNTS = {'owner': 118, 'admin': 96, 'agent': 74}
 
 # The general bridge and the separately registered convenience endpoints.
 PARITY = {
@@ -111,7 +111,7 @@ def surfaces(tmp_path_factory):
 
 
 def test_api_method_count_is_pinned(surfaces):
-    assert len(IDS) == 115
+    assert len(IDS) == 118
     for role, (http, mcp) in surfaces.items():
         assert len(http) == len(mcp) == COUNTS[role]
     assert set(surfaces['owner'][0]) == IDS
@@ -254,7 +254,7 @@ def test_every_mapped_tool_is_documented(surfaces):
 def test_remote_tools_take_a_profile_id(surfaces):
     http, mcp = surfaces['owner']
     for name in {key for key in http if key.startswith(('remote.', 'workspace.'))} | {
-            'analysis.review', 'analysis.delegate', 'analysis.collect', 'analysis.cancel-remote'}:
+            'analysis.review', 'analysis.delegate', 'analysis.collect', 'analysis.request-assets', 'analysis.cancel-remote'}:
         schema = mcp[_tool(name)].inputSchema
         if name == 'remote.list':
             assert not schema.get('required') and 'name' not in schema['properties']

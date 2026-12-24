@@ -82,7 +82,7 @@ function assertOffer() {
   assert.ok(!scope.includes(offer.confirmation) && !scope.includes("private-cell"));
 }
 
-for (const id of ["delegate","collect","cancel-remote"]) {
+for (const id of ["delegate","collect","cancel-remote","request-assets"]) {
   assert.match(markup, new RegExp('id="analysis-' + id + '"[^>]+disabled hidden'));
 }
 state.token = "synthetic";
@@ -560,7 +560,112 @@ assert.equal(field("resume").disabled,false);
 language = "zh";
 analysis.renderStatus();
 assert.match(field("status").textContent,/运行中断.*已核验的断点/);
+language = "en";
+const ask = "request-assets", digest = "f".repeat(64);
+const missing = {...receipt,state:"failed",collected:true,reason:"asset_not_found",asset_plan_sha256:digest};
+const accepted = {target,run_id:run,capsule_id:capsule,asset_plan_sha256:digest,submitted:true};
+const requestCount = () => calls.filter(c => c.command === "analysis.request-assets").length;
+async function collectFailure(change = {}) {
+  select();
+  input("run-id","");
+  await action("review",pending);
+  assert.ok(field(ask).hidden && field(ask).disabled);
+  await action("collect",{...missing,...change});
+}
+for (const change of [{reason:undefined,message:"asset_not_found"}, {reason:"asset_mismatch"}, {state:"cancelled"},
+                      {state:"started",collected:false}, {asset_plan_sha256:"bad"}, {state:"succeeded"}]) {
+  await collectFailure(change);
+  assert.ok(field(ask).hidden && field(ask).disabled);
+  await action(ask,accepted);
+}
+const historyDetail = {status:"failed",remote:true,capsule_id:capsule,run_id:run,root_id:target.root_id,
+  account:target.account,reason:"asset_not_found",asset_plan_sha256:digest};
+const historyError = change => () => ({ok:false,error:{code:"environment_failed",detail:{...historyDetail,...change}}});
+for (const change of [{account:"other"},{root_id:"elsewhere"},{reason:"asset_mismatch"},{remote:false},
+                      {capsule_id:"cap_" + "1".repeat(64)},{run_id:secondRun},{asset_plan_sha256:"b".repeat(64)}]) {
+  await collectFailure();
+  await action("lookup",historyError(change));
+  assert.ok(field(ask).hidden && field(ask).disabled);
+}
+await collectFailure();
+await action("lookup",historyError({}));
+assert.equal(field(ask).hidden,false);
+confirm = false;
+await action(ask);
+assert.equal(requestCount(),0);
+assert.ok([target.account,target.root_id,run,capsule,digest].every(k => questions.at(-1).includes(k)));
+confirm = true;
+const badReceipts = [{submitted:false},{target:{...target,account:"other"}},{target:{...target,name:"elsewhere"}},
+  {target:{...target,root_id:"other"}},{run_id:secondRun},{capsule_id:"cap_" + "1".repeat(64)},
+  {asset_plan_sha256:"b".repeat(64)}];
+for (const change of [...badReceipts,null]) {
+  await action(ask,change ? {...accepted,...change} : offline);
+  assert.deepEqual(calls.at(-1),{command:"analysis.request-assets",args:{...args,run}});
+  assert.match(field("status").textContent,/unconfirmed/);
+  assert.equal(field(ask).disabled,false);
+  assert.doesNotMatch(field("remote-status").textContent,/Asset request submitted/);
+}
+await action(ask,accepted);
+assert.match(field("remote-status").textContent,/Asset request submitted/);
+assert.ok(field(ask).disabled && field(ask).hidden);
+await action(ask,accepted);
+assert.equal(requestCount(),badReceipts.length+2);
+await collectFailure();
+await action(ask,() => ({ok:false,error:{code:"asset_request_unavailable"}}));
+assert.ok(field(ask).disabled && field(ask).hidden);
+for (const invalidate of [() => select(different), () => input("run-id",secondRun),
+                          () => analysis.leaveAssetRequest(), () => {state.sessionEpoch++; analysis.reset();}]) {
+  await collectFailure();
+  const late = action(ask,delayed);
+  invalidate();
+  finish(accepted);
+  await late;
+  assert.doesNotMatch(field("remote-status").textContent,/Asset request submitted/);
+  assert.ok(field(ask).hidden && field(ask).disabled);
+}
+// A local history lookup may recover an explicit request, with no automatic call to the peer.
+function lookupTarget(row) {
+  analysis.reset();
+  input("capsule",capsule);
+  input("run-id",run);
+  select(row);
+}
+const fromHistory = calls.length;
+const rejectedHistory = [[different,{}],[{...profile,root_id:"elsewhere"},{}],[{...profile,channel:"ssh"},{}],
+  [{...profile,identity_verified:false},{}],[{...profile,logged_in:false},{}],
+  [profile,{remote:false}],[profile,{reason:"asset_mismatch"}],[profile,{asset_plan_sha256:"bad"}],
+  [profile,{status:"succeeded"}],[profile,{capsule_id:"cap_" + "1".repeat(64)}],[profile,{run_id:secondRun}]];
+for (const [row,change] of rejectedHistory) {
+  lookupTarget(row);
+  await action("lookup",historyError(change));
+  assert.ok(field(ask).hidden && field(ask).disabled);
+}
+const leaveHistory = [() => { select(different); select(); }, () => { input("run-id",secondRun); input("run-id",run); },
+  () => { input("capsule",""); input("capsule",capsule); input("run-id",run); },
+  () => analysis.leaveAssetRequest(), () => {state.sessionEpoch++; analysis.reset();}];
+for (const invalidate of leaveHistory) {
+  lookupTarget();
+  let resolve;
+  const lookup = action("lookup",() => new Promise(done => {resolve = done;}));
+  invalidate();
+  resolve(historyError({})());
+  await lookup;
+  assert.ok(field(ask).hidden && field(ask).disabled);
+}
+lookupTarget();
+await action("lookup",historyError({}));
+assert.ok(!field(ask).hidden && !field(ask).disabled && field("transfer").open);
+for (const name of ["collect","cancel-remote","delegate"]) assert.ok(field(name).hidden);
+assert.ok(calls.slice(fromHistory).every(c => c.command === "analysis.export"));
+await action(ask,accepted);
+assert.deepEqual(calls.at(-1),{command:"analysis.request-assets",args:{...args,run}});
+await action("lookup",historyError({}));
+assert.ok(field(ask).hidden && field(ask).disabled);
+assert.match(field("remote-status").textContent,/Asset request submitted/);
+assert.equal(timers.size,0);
 console.log(JSON.stringify({status:"passed",network:false,acceptance:false,invalid_offers:invalid.length,
+  asset_request:{manual:true,receipt_mismatches:badReceipts.length,history_mismatches:7,late_replies:4,unavailable:true,
+    local_history_only:true,restored_after_lookup:true,refused_history:rejectedHistory.length,late_history:leaveHistory.length},
   progress:{local:true,remote:true,one_timer:true,lost_cancel:true,offline_backoff:true,stale_ignored:true},
   checkpoint:{local:true,remote:true,interruption_lookup:true,multiple_pending:true,zero_remaining:true,pending_retry:true,wrong_source_blocked:true},
   confirmed_retry_same_id:true,pending_recovered:true,multiple_pending:true,mismatched_receipt_blocked:true,legacy_check:true,local_before_review:true,late_picker_reply_ignored:true,changed_root_removed:true,storage_checked:true,eligible_https_picker:true,pending_retry_confirmed:true,manual_cancel:true,

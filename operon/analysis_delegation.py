@@ -6,7 +6,8 @@ from contextlib import contextmanager
 import os
 import uuid
 
-from .accounts import LIMIT_FIELDS, AccountsError
+from .accounts import LIMIT_FIELDS, USERNAME_PATTERN, AccountsError
+from .assets import blob_store
 from .assets.plan import _exclusive as _asset_writer
 from .capsules.frozen import ASSET_PLAN
 from .engine.fs import FileLock
@@ -97,6 +98,13 @@ def _result_state(record):
     return 'cancelled' if record.get('error', {}).get('code') == 'cancelled' else record['status']
 
 
+def _asset_failure(record, plan):
+    # Only a locally verified record identifies why preparation failed.
+    if record.get('error', {}).get('reason') == 'asset_not_found':
+        return {'reason': 'asset_not_found', 'asset_plan_sha256': plan['manifest'][ASSET_PLAN]}
+    return {}
+
+
 def _stored(request):
     return {'request': request, 'sha256': _digest(request)}
 
@@ -121,6 +129,8 @@ class Outbox:
         """Review locally first. Only an explicit, matching delegation can send a frozen plan."""
         from .root_remote import RemoteError
 
+        if action == 'request_assets' and any(v is not None for v in (capsule, confirmation, request_id, resume_from)):
+            raise AnalysisError('invalid_argument', 'Select only an existing delegated run')
         if action == 'delegate' and (request_id is None) == (run is None):
             raise AnalysisError('invalid_argument', 'Provide a request_id or a pending run, but not both')
         if action in ('review', 'delegate'):
@@ -131,6 +141,8 @@ class Outbox:
             destination = request['target']
             if (destination.get('root_id'), destination.get('account')) != (expected_root_id, expected_account):
                 raise AnalysisError('target_changed', 'This run belongs to another compute account')
+            if action == 'request_assets':
+                digest = self._asset_request_digest(request)
         access = adapter.check(target, expected_root_id=expected_root_id, expected_account=expected_account)
         selected = {k: access[k] for k in ('name', 'root_id', 'account')}
         if action in ('review', 'delegate'):
@@ -191,6 +203,13 @@ class Outbox:
                                      previously_collected=collected)
         else:
             _check_request(request, peer)
+            if action == 'request_assets':
+                reply = adapter.compute(target, 'request_assets', request)
+                expected = {'request': request, 'asset_plan_sha256': digest, 'submitted': True}
+                if _encode(reply) != _encode(expected):
+                    raise AnalysisError('integrity_error', 'Unexpected asset request receipt')
+                return {'target': selected, 'capsule_id': request['capsule_id'], 'run_id': run,
+                        'asset_plan_sha256': digest, 'submitted': True}
             try:
                 status = adapter.compute(target, 'cancel' if action == 'cancel-remote' else 'status', request)
             except RemoteError as error:
@@ -203,8 +222,27 @@ class Outbox:
             result['collected'] = result['state'] in ('succeeded', 'failed', 'cancelled')
             if status['state'] in ('succeeded', 'failed', 'cancelled'):
                 reply = adapter.compute(target, 'fetch', request)
-                self.collect(run, peer, reply, expected_state=status['state'])
+                record = self.collect(run, peer, reply, expected_state=status['state'])
+                if 'reason' in record.get('error', {}):
+                    result.update(_asset_failure(record, self.workspace._plan(request['capsule_id'])[0]))
         return result
+
+    def _asset_request_digest(self, request):
+        capsule, run = request['capsule_id'], request['run_id']
+        plan, verified = self.workspace._plan(capsule)
+        path = self.workspace.capsules / capsule / 'runs' / (run + '.json')
+        _local_paths(path.parent, path)
+        obj = self.workspace._published(path)
+        record = Workspace._verify_record(capsule, run, verified[0], verified[2], obj)
+        self.workspace._verify_reuse(record, verified[0], verified[2], request)
+        if 'resume' in request:
+            prior = self._source(capsule, request['target'], verified, request['resume']['run_id'])
+            if prior != request['resume']:
+                raise AnalysisError('resume_unavailable', 'Original source changed')
+        failure = _asset_failure(record, plan)
+        if not failure:
+            raise AnalysisError('asset_request_unavailable', 'No collected missing asset failure')
+        return failure['asset_plan_sha256']
 
     def _source(self, capsule, peer, verified, resume_from):
         if resume_from is None:
@@ -325,11 +363,11 @@ class Outbox:
             if not result.exists() and (state in ('succeeded', 'failed', 'cancelled')
                                         or (state == 'queued' and not path.exists())):
                 return status
-            graph, _, operators = self.workspace._verified(capsule)
+            plan, (graph, _, operators) = self.workspace._plan(capsule)
             if result.exists():
                 record = self.workspace._verify_record(capsule, run, graph, operators, self.workspace._published(result))
                 self.workspace._verify_reuse(record, graph, operators, request)
-                return {**request, 'state': _result_state(record)}
+                return {**request, 'state': _result_state(record), **_asset_failure(record, plan)}
             value = status.get('progress')
             if 'progress' in status and not _valid_progress(value, request, graph):
                 raise AnalysisError('integrity_error', 'Invalid remote progress')
@@ -715,6 +753,40 @@ class Inbox:
                     pending.unlink()
                 self._runs._retire_progress(run)
 
+    def request_assets(self, request):
+        """Refer the original asset instructions to the local administrator, without starting work."""
+        _, run = _check_request(request, self.target)
+        with self._allocation() as limits:
+            if limits is None:
+                raise AnalysisError('quota_unavailable', 'Compute allocation required')
+            _, _, marker, operators = _asset_material(self.directory, self.target['root_id'], run, expected=request)
+            path = self.directory / 'jobs' / run / 'asset-request.json'
+            _local_paths(path)
+            if path.exists():
+                _check_marker(path, marker)
+            else:
+                data = self.accounts.data_root
+                try:
+                    blob_store._check_paths(data)
+                    with _asset_writer(data / 'assets'):
+                        missing = False
+                        for metadata, _ in operators.values():
+                            for item in metadata['assets']:
+                                try:
+                                    blob_store.supply(data, item['selector'], None)
+                                except blob_store.BlobStoreError as exc:
+                                    if exc.code != 'asset_not_found':
+                                        raise
+                                    missing = True
+                        if not missing:
+                            raise AnalysisError('asset_request_unavailable', 'No assets currently missing')
+                        self._check_access()
+                        _publish(path, marker)
+                except blob_store.BlobStoreError as exc:
+                    raise AnalysisError('integrity_error', 'Cannot verify shared assets') from exc
+            self._check_access()
+            return {'request': request, 'asset_plan_sha256': marker['asset_plan_sha256'], 'submitted': True}
+
     def fetch(self, request):
         job, directory = self._paths(request)
         obj = self._terminal(request, job, directory)
@@ -755,6 +827,66 @@ def _published(request, job, directory, *, verified):
     if claim['action'] == 'cancel' and (record.get('error', {}).get('code') != 'cancelled' or record['steps']):
         raise AnalysisError('integrity_error', 'Inconsistent cancellation record')
     return obj
+
+
+def _asset_material(base, root_id, run, *, expected=None):
+    """Check the stored execution and derive the only valid pointer to its asset instructions."""
+    job = base / 'jobs' / _id(_RUN, run)
+    _local_paths(base.parent, base, job.parent, job)
+    request = _load(job / 'request.json')
+    target = request.get('target')
+    account = target.get('account') if isinstance(target, dict) else None
+    if not isinstance(account, str) or not USERNAME_PATTERN.fullmatch(account):
+        raise AnalysisError('integrity_error', 'Invalid compute account')
+    capsule, stored_run = _check_request(request, {'root_id': root_id, 'binding': base.name, 'account': account})
+    if run != stored_run or (expected is not None and _encode(expected) != _encode(request)):
+        raise AnalysisError('request_conflict', 'Run does not match the delegated request')
+    directory = base / 'capsules' / capsule
+    _local_paths(directory.parent, directory, job / 'claim.json')
+    if not (job / 'claim.json').exists() or _read(job / 'claim.json') != {'action': 'execute'}:
+        raise AnalysisError('asset_request_unavailable', 'No execution claim')
+    plan = _read(directory / 'plan.json')
+    verified = Workspace._verify_plan(capsule, plan)
+    _remaining(base, request, verified)
+    obj = _published(request, job, directory, verified=verified)
+    if not obj or not _asset_failure(obj['record'], plan):
+        raise AnalysisError('asset_request_unavailable', 'No published missing asset failure')
+    marker = {'request_sha256': _digest(request), 'record_sha256': obj['sha256'],
+              'asset_plan_sha256': plan['manifest'][ASSET_PLAN]}
+    return request, plan['files'][ASSET_PLAN], marker, verified[2]
+
+
+def _check_marker(path, expected):
+    if _read(path) != expected:
+        raise AnalysisError('integrity_error', 'Inconsistent asset request')
+
+
+def read_asset_request(accounts, root_id, binding, run, *, admin, root=None):
+    """Read a delivered request for the authenticated local administrator, including after sign-out."""
+    from .authorization import is_admin
+    from .paths import data_dir
+    from .root_state import runtime_fingerprint
+
+    root = accounts.data_root.parent if root is None else root
+
+    def authorize():
+        if (not is_admin(admin) or admin.get('locked') or not admin.get('username') or not admin.get('created_at')
+                or admin.get('status') != 'active' or not root_id or runtime_fingerprint(root, accounts.data_root) != root_id
+                or data_dir(root).resolve() != accounts.data_root.resolve()):
+            raise AnalysisError('permission_denied', 'An active administrator of this root is required')
+        rows = accounts.list(only=admin['username'])
+        if (not rows or not is_admin(rows[0]) or rows[0]['locked'] or rows[0]['role'] != admin['role']
+                or rows[0]['created_at'] != admin['created_at']):
+            raise AnalysisError('permission_denied', 'Administrator changed')
+
+    authorize()
+    base = accounts.data_root / 'incoming' / _id(_REVISION, binding)
+    request, content, marker, _ = _asset_material(base, root_id, run)
+    _check_marker(base / 'jobs' / run / 'asset-request.json', marker)
+    authorize()
+    return {'root_id': root_id, 'account': request['target']['account'],
+            'capsule_id': request['capsule_id'], 'run_id': run,
+            'frozen_asset_plan': {'content': content, 'sha256': marker['asset_plan_sha256']}}
 
 
 def compute_usage(accounts, root_id, username):
