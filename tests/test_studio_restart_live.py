@@ -1,5 +1,6 @@
 """Same-machine Studio and HTTP recovery after an actual gateway process stop."""
 
+import asyncio
 from contextlib import ExitStack, contextmanager
 import hashlib
 import json
@@ -19,7 +20,7 @@ import pytest
 
 from scripts import build_portable
 from test_codex_restart_live import wait_for_endpoint
-from test_install_wheels import wheels
+from test_install_wheels import check_portable_resources, wheels
 from test_studio_analysis_live import studio_chrome, wait_for_downloads
 
 
@@ -102,6 +103,62 @@ def _launch_portable_studio(install, command, python, env, phase):
         httpx.get(origin + "/ready", trust_env=False, timeout=5)
 
 
+def _read_and_replay(install, env, web, password, ids, record, exported):
+    from test_analysis_http_mcp import connect
+    from test_codex_portable_peer_live import _login
+
+    def cli(*args, stdin=""):
+        launcher = install / ("operon.cmd" if os.name == "nt" else "operon")
+        reply = subprocess.run([launcher, "--json", *args], cwd=install, env=env,
+                               input=stdin, encoding="utf-8", capture_output=True, timeout=30)
+        if reply.returncode:
+            pytest.fail(f"{args[:2]} exited with {reply.returncode}", pytrace=False)
+        return json.loads(reply.stdout)
+
+    signed_in = cli("login", "--user", "admin", "--password-stdin", stdin=password + "\n")
+    assert signed_in["logged_in"]
+    assert cli("analysis", "discover")["operators"] == []
+    _login(web, "admin", password)
+    try:
+        issued = cli("mcp-token", "issue", "--account", "admin", "--scope", "@results")
+        config = issued["mcp_config"]["mcpServers"]["operon"]
+
+        async def read():
+            async with connect(config) as (session, call):
+                tools = sorted(t.name for t in (await session.list_tools()).tools)
+                assert tools == ["analysis__export", "analysis__list", "analysis__result"]
+                history = await call("list", group="门店", value="实收")
+                match, = history["matches"]
+                assert (match["capsule_id"], match["run_id"]) == (ids["capsule"], ids["run"])
+                assert await call("result", **ids) == record
+                assert await call("export", **ids) == exported
+                return tools
+
+        try:
+            assert config["url"] == str(web.base_url).rstrip("/") + "/mcp"
+            web.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
+            tools = asyncio.run(asyncio.wait_for(read(), 40))
+        finally:
+            cli("mcp-token", "revoke", issued["key_id"])
+        denied = web.post("/mcp", headers=config["headers"], json={}).status_code
+        assert denied == 401
+    finally:
+        web.post("/api/auth/logout").raise_for_status()
+        del web.headers["Authorization"]
+
+    flags = ("--capsule", ids["capsule"])
+    assert cli("analysis", "list")["capsules"] == [
+        {"capsule_id": ids["capsule"], "revision": record["revision"], "runs": [ids["run"]]}]
+    replay = cli("analysis", "run", *flags)
+    assert replay["run_id"] != ids["run"] and replay == dict(record, run_id=replay["run_id"])
+    assert "resume_from" not in replay and "reused_steps" not in replay
+    assert cli("analysis", "result", *flags, "--run", ids["run"]) == record
+    again = cli("analysis", "export", *flags, "--run", replay["run_id"])
+    assert again["files"] == exported["files"] and again["result_sha256"] == record["result_sha256"]
+    assert cli("analysis", "discover")["operators"] == []
+    return replay, tools, denied
+
+
 @pytest.mark.skipif(not os.getenv("OPERON_TEST_PORTABLE_RUNTIME"), reason="Standalone runtime required")
 @pytest.mark.parametrize("conflict", [False, True], ids=["plain", "other-operon"])
 def test_portable_studio_first_owner_and_reopen(wheels, studio_chrome, tmp_path, record_property, conflict):
@@ -144,6 +201,8 @@ def test_portable_studio_first_owner_and_reopen(wheels, studio_chrome, tmp_path,
         assert not marker.exists()
     assert all(shutil.which(tool, path=env["PATH"]) is None for tool in ("python", "python3", "pip"))
 
+    check_portable_resources(install, wheels, env, record_property)
+
     # Check the URL handoff without launching a personal browser. Chrome uses a separate profile below.
     env["BROWSER"] = f'''"{python.as_posix()}" -I -B -c "print('TEST_OPEN',__import__('sys').argv[1],flush=True)" %s'''
     assert os.pathsep not in env["BROWSER"]
@@ -179,9 +238,12 @@ assert browser.open('http://127.0.0.1/')
         assert data["ok"], data.get("error")
         return data["result"]
 
+    expected_runs = set()
+
     def snapshot():
-        assert not (plan.parents[2] / "cache" / ids["run"]).exists()
-        assert list(run.parent.glob("*.json")) == [run]
+        assert {p.stem for p in run.parent.glob("*.json")} == expected_runs
+        for run_id in expected_runs:
+            assert not (plan.parents[2] / "cache" / run_id).exists()
         return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (graph, plan, run)}
 
     starts = []
@@ -235,6 +297,7 @@ assert browser.open('http://127.0.0.1/')
                     graph = plan.parents[2] / "graphs" / (record["revision"] + ".json")
                     run = plan.parent / "runs" / (ids["run"] + ".json")
                     assert json.loads(run.read_bytes())["record"] == record
+                    expected_runs.add(ids["run"])
                     saved = snapshot()
                     first_chart = studio("portable-chart")
                     white = [255] * 4
@@ -257,6 +320,15 @@ assert browser.open('http://127.0.0.1/')
                         downloads[name] = hashlib.sha256(raw).hexdigest()
                         assert downloads[name] == item["sha256"]
                     assert snapshot() == saved
+                    replay, tools, denied = _read_and_replay(install, env, web, password, ids, record, exported)
+                    expected_runs.add(replay["run_id"])
+                    replay_path = run.with_name(replay["run_id"] + ".json")
+                    assert json.loads(replay_path.read_bytes())["record"] == replay
+                    assert snapshot() == saved
+                    record_property("portable_replay", json.dumps(dict(
+                        original=ids, mcp_tools=tools, revoked_status=denied, replay=replay,
+                        replay_file_sha256=hashlib.sha256(replay_path.read_bytes()).hexdigest(),
+                        frozen_after=saved, cache_absent=True, acceptance=False)))
                     record_property("portable_analysis", json.dumps(dict(
                         **original, frozen=saved, downloads=downloads, result_sha256=record["result_sha256"],
                         steps=record["steps"], table_wheel_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),

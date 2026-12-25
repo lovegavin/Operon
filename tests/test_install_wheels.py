@@ -2,6 +2,7 @@
 
 import asyncio
 from email.parser import BytesParser
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -73,6 +74,59 @@ def test_studio_wheel_preserves_attribution(wheels):
             assert bundle.read(prefix + name) == (ROOT / name).read_bytes()
 
 
+def _declared_resources(stage):
+    data = tomllib.loads((stage / "pyproject.toml").read_text(encoding="utf-8"))
+    resources = set()
+    for package, patterns in data["tool"]["setuptools"]["package-data"].items():
+        folder = stage / package.replace(".", "/")
+        for pattern in patterns:
+            matches = {p.relative_to(stage).as_posix() for p in folder.glob(pattern) if p.is_file()}
+            assert matches, f"Empty package-data pattern for {package}: {pattern}"
+            resources.update(matches)
+    return resources
+
+
+def check_portable_resources(install, wheels, env, record):
+    app, library, stage = wheels
+    python = install / ("python/python.exe" if os.name == "nt" else "python/bin/python3")
+    probe = """import json, sys
+from pathlib import Path
+import operon
+from operon import entry
+from operon.guidance import TOPICS, guide
+site = Path(operon.__file__).resolve().parents[1]
+assert site.is_relative_to(Path.cwd() / 'python') and site.name == 'site-packages'
+assert Path(entry.__file__).resolve() == site / 'operon/entry.py'
+assert all(Path(p).resolve().is_relative_to(Path.cwd()) for p in sys.path)
+print(json.dumps({'site': site.relative_to(Path.cwd()).as_posix(),
+                  'guides': {t: guide(t)['sha256'] for t in TOPICS}}))
+"""
+    info = json.loads(subprocess.check_output([python, "-I", "-B", "-X", "utf8", "-c", probe],
+                                              cwd=install, env=env, timeout=30))
+    site = install / info["site"]
+    assert site.resolve().is_relative_to((install / "python").resolve())
+    resources = _declared_resources(stage)
+    notices = {"LICENSE", "NOTICE"} | {p.relative_to(stage).as_posix()
+                                       for p in (stage / "THIRD_PARTY_NOTICES").rglob("*") if p.is_file()}
+    with zipfile.ZipFile(app) as bundle:
+        metadata, = (n for n in bundle.namelist() if n.endswith(".dist-info/METADATA"))
+        licenses = metadata.removesuffix("METADATA") + "licenses/"
+        checked = {}
+        for name in sorted(resources | notices):
+            member = licenses + name if name in notices else name
+            original = (stage / name).read_bytes()
+            assert (site / member).read_bytes() == bundle.read(member) == original
+            if name in notices:
+                assert (install / name).read_bytes() == original
+            checked[name] = hashlib.sha256(original).hexdigest()
+    assert info["guides"] == {
+        Path(name).stem: hashlib.sha256((stage / name).read_text(encoding="utf-8").encode()).hexdigest()
+        for name in resources if name.startswith("operon/guides/")}
+    record("portable_contents", json.dumps(dict(
+        **info, sha256=checked, app=hashlib.sha256(app.read_bytes()).hexdigest(),
+        library=hashlib.sha256(library.read_bytes()).hexdigest(), acceptance=False)))
+
+
 def test_wheel_resources_are_complete_and_separate(wheels):
     app, library, stage = wheels
     with zipfile.ZipFile(app) as bundle:
@@ -90,7 +144,7 @@ def test_wheel_resources_are_complete_and_separate(wheels):
                      "src/web/v0/studio/index.html", "src/web/v0/studio/style.css", "src/web/v0/studio/app.js"]
         resources.extend(p.relative_to(stage).as_posix()
                          for p in (stage / "operon/module_manifests").glob("*/*/*.json"))
-        for name in resources:
+        for name in set(resources) | _declared_resources(stage):
             assert bundle.read(name) == (stage / name).read_bytes()
     with zipfile.ZipFile(library) as bundle:
         files = {name for name in bundle.namelist() if ".dist-info/" not in name}
@@ -264,7 +318,8 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
                     assert web.get("/" + name).content == (stage / "src/web/v0/studio" / name).read_bytes()
                 cli("account", "bootstrap-token")
                 password = cli("account", "bootstrap", "--user", "alice", "--token-file")
-                assert cli("login", "--user", "alice", "--password-stdin", stdin=password + "\n")["logged_in"]
+                signed_in = cli("login", "--user", "alice", "--password-stdin", stdin=password + "\n")
+                assert signed_in["logged_in"]
                 assert cli("analysis", "discover")["operators"] == []
                 login = web.post("/api/auth/login", json={"account": "alice", "password": password})
                 web.headers["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]

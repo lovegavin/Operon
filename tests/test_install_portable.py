@@ -13,7 +13,7 @@ import zipfile
 import pytest
 
 from scripts import build_portable, portable_tables
-from test_install_wheels import check_installed_gateway, wheels
+from test_install_wheels import check_installed_gateway, check_portable_resources, wheels
 
 
 @pytest.mark.parametrize("system,machine,target", [
@@ -368,6 +368,7 @@ def test_unpacked_studio_without_host_python(wheels, tmp_path, record_property):
     def manage(*args):
         subprocess.run([tables, *args], cwd=tmp_path, env=env, check=True, timeout=30)
 
+    check_portable_resources(directory, wheels, env, record_property)
     check_installed_gateway([operon], env, tmp_path, stage, directory / "workspace", record_property,
                             lambda: manage("install", library), lambda: manage("remove"), reference=reference)
     assert (directory / "workspace/data").is_dir()
