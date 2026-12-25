@@ -1,0 +1,215 @@
+{
+  "iris": {
+    "file": "bezdekIris.data",
+    "sha256": "36f668d1cbc29a8c2c1128c5d2f0d400fa04ed4dc62d12246f44ce9360360cc0",
+    "url": "https://archive.ics.uci.edu/static/public/53/iris.zip",
+    "doi": "10.24432/C56C76",
+    "archive_sha256": "d11fe30213d36434a0879aab7cb00ce3c812eb7ba2495874438abff7b7b762e9",
+    "member_sha256": "0fed2a99db77ec533a62dc66894d3ec6df3b58b6a8f3cf4a6b47e4086b7f97dc",
+    "removed_final_lf": 1,
+    "other_member": {
+      "file": "iris.data",
+      "sha256": "6f608b71a7317216319b4d27b4d9bc84e6abd734eda7872b71a458569e2656c0",
+      "differences_1_based": [
+        [
+          35,
+          4,
+          "0.1",
+          "0.2"
+        ],
+        [
+          38,
+          2,
+          "3.1",
+          "3.6"
+        ],
+        [
+          38,
+          3,
+          "1.5",
+          "1.4"
+        ]
+      ]
+    },
+    "fields": [
+      "sepal_length",
+      "sepal_width",
+      "petal_length",
+      "petal_width",
+      "species"
+    ],
+    "group": "species",
+    "units": "cm",
+    "groups": [
+      "Iris-setosa",
+      "Iris-versicolor",
+      "Iris-virginica"
+    ],
+    "counts": [
+      50,
+      50,
+      50
+    ],
+    "sums": {
+      "sepal_length": [
+        "250.3",
+        "296.8",
+        "329.4"
+      ],
+      "sepal_width": [
+        "171.4",
+        "138.5",
+        "148.7"
+      ],
+      "petal_length": [
+        "73.1",
+        "213",
+        "277.6"
+      ],
+      "petal_width": [
+        "12.3",
+        "66.3",
+        "101.3"
+      ]
+    }
+  },
+  "abalone": {
+    "file": "abalone.data",
+    "sha256": "de37cdcdcaaa50c309d514f248f7c2302a5f1f88c168905eba23fe2fbc78449f",
+    "url": "https://archive.ics.uci.edu/static/public/1/abalone.zip",
+    "doi": "10.24432/C55C7W",
+    "archive_sha256": "755a6a67c5b266961a3f149ea13be2cfb6e6c727e48cee3c83bc0b4526210ee4",
+    "fields": [
+      "category",
+      "length",
+      "diameter",
+      "height",
+      "whole",
+      "shucked",
+      "viscera",
+      "shell",
+      "rings"
+    ],
+    "group": "category",
+    "units": "length, diameter, height in mm/200, weights in g/200, rings as counts",
+    "categories": {
+      "F": "female",
+      "I": "infant",
+      "M": "male"
+    },
+    "groups": [
+      "F",
+      "I",
+      "M"
+    ],
+    "counts": [
+      1307,
+      1342,
+      1528
+    ],
+    "sums": {
+      "length": [
+        "756.875",
+        "574.035",
+        "857.805"
+      ],
+      "diameter": [
+        "594.335",
+        "438.155",
+        "671.23"
+      ],
+      "height": [
+        "206.52",
+        "144.93",
+        "231.31"
+      ],
+      "whole": [
+        "1367.8175",
+        "578.8885",
+        "1514.95"
+      ],
+      "shucked": [
+        "583.1675",
+        "256.369",
+        "661.5415"
+      ],
+      "viscera": [
+        "301.51",
+        "123.4775",
+        "329.352"
+      ],
+      "shell": [
+        "394.727",
+        "172.0205",
+        "430.849"
+      ],
+      "rings": [
+        "14546",
+        "10589",
+        "16358"
+      ]
+    }
+  },
+  "forest": {
+    "file": "forest.json",
+    "sha256": "1485506b9608b8af0a047e53873fa5bf15148474fad96a21784c7a71a8272b22",
+    "url": "https://api.worldbank.org/v2/country/all/indicator/AG.LND.FRST.ZS?date=2020&format=json&per_page=400",
+    "indicator": "AG.LND.FRST.ZS",
+    "year": 2020,
+    "updated": "2026-12-16",
+    "metadata_url": "https://api.worldbank.org/v2/sources/2/series/AG.LND.FRST.ZS/metadata?format=json",
+    "metadata_sha256": "94907b4f219beb60c027446945b2d1aa540ef848de273662ee91449b40b8529e",
+    "m49_url": "https://unstats.un.org/unsd/methodology/m49/overview/",
+    "m49_table": "downloadTableEN",
+    "m49_page_sha256": "b9048114f6e7f2abda83bf03d4263c9d7cd1bd7230e3d0461025ee7839a7a1fb",
+    "iso3_by_region": {
+      "142": "AFG ARE ARM AZE BGD BHR BRN BTN CHN CYP GEO IDN IND IRN IRQ ISR JOR JPN KAZ KGZ KHM KOR KWT LAO LBN LKA MDV MMR MNG MYS NPL OMN PAK PHL PRK PSE QAT SAU SGP SYR THA TJK TKM TLS TUR UZB VNM YEM",
+      "150": "ALB AND AUT BEL BGR BIH BLR CHE CZE DEU DNK ESP EST FIN FRA FRO GBR GIB GRC HRV HUN IMN IRL ISL ITA LIE LTU LUX LVA MCO MDA MKD MLT MNE NLD NOR POL PRT ROU RUS SMR SRB SVK SVN SWE UKR",
+      "002": "AGO BDI BEN BFA BWA CAF CIV CMR COD COG COM CPV DJI DZA EGY ERI ETH GAB GHA GIN GMB GNB GNQ KEN LBR LBY LSO MAR MDG MLI MOZ MRT MUS MWI NAM NER NGA RWA SDN SEN SLE SOM SSD STP SWZ SYC TCD TGO TUN TZA UGA ZAF ZMB ZWE",
+      "009": "ASM AUS FJI FSM GUM KIR MHL MNP NCL NRU NZL PLW PNG PYF SLB TON TUV VUT WSM",
+      "019": "ABW ARG ATG BHS BLZ BMU BOL BRA BRB CAN CHL COL CRI CUB CUW CYM DMA DOM ECU GRD GRL GTM GUY HND HTI JAM KNA LCA MAF MEX NIC PAN PER PRI PRY SLV SUR SXM TCA TTO URY USA VCT VEN VGB VIR"
+    },
+    "region_names": {
+      "142": "Asia",
+      "150": "Europe",
+      "002": "Africa",
+      "019": "Americas",
+      "009": "Oceania"
+    },
+    "nonmatching": 51,
+    "null_in_intersection": [
+      "HKG",
+      "MAC"
+    ],
+    "fields": [
+      "iso3",
+      "region",
+      "forest_percent"
+    ],
+    "group": "region",
+    "units": "percent of land area, unweighted across matched economies, no regional area estimate",
+    "groups": [
+      "Africa",
+      "Americas",
+      "Asia",
+      "Europe",
+      "Oceania"
+    ],
+    "counts": [
+      54,
+      46,
+      48,
+      46,
+      19
+    ],
+    "sums": {
+      "forest_percent": [
+        "1504.58557621596766486",
+        "1910.310523302588367583",
+        "1152.37081343032273338",
+        "1450.1628464192619376",
+        "975.43849692824079"
+      ]
+    }
+  }
+}

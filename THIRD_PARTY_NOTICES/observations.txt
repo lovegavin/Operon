@@ -1,0 +1,33 @@
+Test observations in tests/fixtures/observations, accessed 2026-12-25
+
+Fisher, R. (1936). Iris. UCI Machine Learning Repository.
+https://doi.org/10.24432/C56C76
+https://archive.ics.uci.edu/dataset/53/iris
+The bezdekIris.data member retains the corrected measurements at records
+35 and 38. One trailing blank line was removed. Duplicate rows were kept.
+
+Nash, W., Sellers, T., Talbot, S., Cawthorn, A., and Ford, W. (1994).
+Abalone. UCI Machine Learning Repository.
+https://doi.org/10.24432/C55C7W
+https://archive.ics.uci.edu/dataset/1/abalone
+Original owners, Marine Resources Division, Marine Research Laboratories,
+Department of Primary Industry and Fisheries, Tasmania, Australia.
+The abalone.data member is unchanged. Continuous values retain the
+original file scaling. Headers for both UCI files are added in memory.
+
+World Bank, World Development Indicators, AG.LND.FRST.ZS, Forest area
+(% of land area), 2020. Source FAOSTAT, Food and Agriculture Organization
+of the United Nations. Database updated 2026-12-16.
+https://data.worldbank.org/indicator/AG.LND.FRST.ZS
+https://api.worldbank.org/v2/sources/2/series/AG.LND.FRST.ZS/metadata?format=json
+https://datacatalog.worldbank.org/public-licenses#cc-by
+The forest.json API response is unchanged. The test selects non-null
+observations with an ISO alpha-3 match and groups them by region.
+Region identifiers and names are from the UN Statistics Division, M49.
+https://unstats.un.org/unsd/methodology/m49/overview/
+
+Iris, Abalone and the World Bank indicator are licensed under the
+Creative Commons Attribution 4.0 International license (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+The aggregate reference values and field names are local derivations.
+No endorsement by the sources is implied.
