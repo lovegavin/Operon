@@ -1,0 +1,293 @@
+"""Two disposable portable HTTPS roots, per docs/protocol/{capsule,capsule-run}.md."""
+
+from contextlib import contextmanager, ExitStack
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import socket
+import ssl
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+import httpx
+import pytest
+
+from operon.analysis import _digest
+from test_codex_https_portable_transfer_live import _execute
+from test_codex_portable_peer_live import Initiator, _login
+
+
+PLAN_SHA256 = "7f44aea9b1740ac234583e4d3e0f257b08d036abd92b57fbb97efb0defb7d1ee"
+RESULT_SHA256 = "d370ea163f6aec1cb6a7399bbb749f7c643eb1f787967b82868f5b4a01eb72f1"
+
+
+def _reference(folder):
+    studio = json.loads((folder / "spatial.json").read_bytes())
+    cap = studio["first"]["capsule"]
+    plan = (folder / (cap + ".json")).read_bytes()
+    assert sha256(plan).hexdigest() == PLAN_SHA256 == studio["files"][cap + ".json"]
+    frozen = json.loads(plan)
+    assert frozen["capsule_id"] == cap and frozen["manifest"]["graph.json"] == studio["revision"]
+    assert {k: sha256(v.encode()).hexdigest() for k, v in frozen["files"].items()} == frozen["manifest"]
+    records = []
+    for item in ("first", "replay"):
+        run = studio[item]["run"]
+        data = (folder / (run + ".json")).read_bytes()
+        assert sha256(data).hexdigest() == studio["files"][run + ".json"]
+        envelope = json.loads(data)
+        row = envelope["record"]
+        assert _digest(row) == envelope["sha256"] and row["run_id"] == run
+        assert row["capsule_id"] == cap and row["revision"] == studio["revision"]
+        assert row["status"] == "succeeded" and row["result_sha256"] == _digest(row["result"]) == RESULT_SHA256
+        records.append(row)
+    first, second = records
+    assert first["run_id"] != second["run_id"] and first == dict(second, run_id=first["run_id"])
+    graph = json.loads(frozen["files"]["graph.json"])
+    assert len(first["steps"]) == 7 and set(first["result"]) == set(graph["outputs"]) == {"comparison", "domains", "metrics"}
+    for step, node in zip(first["steps"], graph["nodes"], strict=True):
+        assert step["id"] == node["id"] and step["operator"] == node["operator"]
+        assert step["status"] == "succeeded" and step["outputs_sha256"] == _digest(step["outputs"])
+    return studio, plan, first
+
+
+def _ticket(app, purpose):
+    return app.call("elevated", "issue", "--purpose", purpose, "--password-stdin", stdin=app.owner + "\n")["token"]
+
+
+def _initialize(path, record_property):
+    path.mkdir()
+    app = Initiator(path, lambda k, v: record_property(path.name + "_" + k, v))
+    assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
+    app.login("owner", app.owner)
+    row, = [r for r in app.call("root", "targets")["targets"] if r["local"]]
+    tls = app.call("root", "tls", "rotate", ticket=_ticket(app, "root.tls"))
+    assert tls["ca_sha256"] == sha256((app.root / "data/tls/ca.pem").read_bytes()).hexdigest()
+    return app, row["root_id"], tls["ca_sha256"]
+
+
+@contextmanager
+def _https(app, build, *, receive=False):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    url = f"https://127.0.0.1:{port}"
+    tls = app.root / "data/tls"
+    cert = ssl.create_default_context(cafile=str(tls / "ca.pem"))
+    command = [*app.host, "host", "serve", "--host", "127.0.0.1", "--port", str(port),
+               "--tls-cert", tls / "server.pem", "--tls-key", tls / "server.key", "--public-url", url]
+    if receive:
+        command.append("--accept-free-capsules")
+    with subprocess.Popen(command, cwd=app.cwd, env=app.env, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as server:
+        try:
+            with httpx.Client(base_url=url, verify=cert, trust_env=False, timeout=40) as web:
+                deadline = time.monotonic() + 30
+                while server.poll() is None and time.monotonic() < deadline:
+                    try:
+                        ready = web.get("/ready").raise_for_status().json()
+                    except httpx.ConnectError:
+                        time.sleep(.1)
+                        continue
+                    assert ready["ok"] and ready["build"] == build and "root" not in ready
+                    break
+                else:
+                    pytest.fail("Temporary HTTPS service did not become ready", pytrace=False)
+                yield web
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
+                pytest.fail("Temporary HTTPS service did not drain", pytrace=False)
+
+
+@contextmanager
+def _pair(folder, build, record_property):
+    with ExitStack() as cleanup:
+        source, origin, ca_a = _initialize(folder / "source", record_property)
+        cleanup.callback(source.call, "logout")
+        peer, pin, ca_b = _initialize(folder / "peer", record_property)
+        cleanup.callback(peer.call, "logout")
+        assert ca_a != ca_b and origin != pin and origin and pin
+        server = cleanup.enter_context(_https(peer, build, receive=True))
+        url = str(server.base_url).rstrip("/")
+        source.env["SSL_CERT_FILE"] = str(peer.root / "data/tls/ca.pem")
+        profile = source.call("remote", "add", "--name", "lab", "--channel", "https", "--target", url)
+        assert not profile["identity_verified"] and profile["service_address"] == url + "/"
+        verified = source.call("remote", "connect", "lab")
+        assert verified["identity_verified"] and verified["root_id"] == pin and not verified["logged_in"]
+        source.call("logout")
+        source.login("alice", source.analyst)
+        signed = source.call("remote", "login", "lab", "--username", "alice", "--expected-root-id", pin,
+                             "--expected-service-address", url + "/", "--password-stdin", stdin=peer.analyst + "\n")
+        assert signed["account"] == "alice" and not signed["compute_granted"] and not signed["analysis_submission"]
+
+        @cleanup.callback
+        def revoke():
+            ended = source.call("remote", "logout", "lab", "--expected-root-id", pin, "--expected-account", "alice",
+                                "--expected-expires-at", signed["expires_at"])
+            assert ended["remote_revoked"] and ended["local_removed"]
+            assert not source.call("remote", "show", "lab")["accounts"]
+
+        grant = peer.call("account", "grant-compute", "alice", ticket=_ticket(peer, "account.grant-compute:alice"))
+        assert grant["compute_granted"]
+        limits = peer.call("account", "set-compute-limits", "alice", "--max-plan-bytes", "4194304",
+                           "--max-runs", "2", "--max-running", "1", "--step-budget", "14",
+                           ticket=_ticket(peer, "account.set-compute-limits:alice:4194304:2:1:14"))["limits"]
+        web = cleanup.enter_context(_https(source, build))
+        _login(web, "alice", source.analyst)
+
+        @cleanup.callback
+        def logout():
+            assert web.post("/api/auth/logout", json={}).raise_for_status().json()["ok"]
+
+        roots = dict(source=origin, peer=pin, source_ca_sha256=ca_a, peer_ca_sha256=ca_b)
+        yield source, peer, web, roots, limits
+    for app in (source, peer):
+        assert not (app.root / "data/root/session.json").exists()
+
+
+def _run(web, reference, pin, limits, size, attempt, receiver):
+    target = dict(target="lab", expected_root_id=pin, expected_account="alice")
+    selected = dict(name="lab", root_id=pin, account="alice")
+    cap = reference["capsule_id"]
+    review = _execute(web, "analysis.review", **target, capsule=cap)
+    assert review["target"] == selected and review["capsule_id"] == cap and review["revision"] == reference["revision"]
+    assert review["analysis_submission"] and review["cost"] == 0 and not review["sent"]
+    assert review["steps"] == 7 and review["plan_bytes"] == size and review["quota"]["limits"] == limits
+    assert review["quota"]["usage"]["recorded_steps"] == attempt * 7
+    assert bool(review.get("previously_collected")) == bool(attempt)
+    if not attempt:
+        assert not receiver.exists()
+    started = time.monotonic()
+    args = dict(**target, capsule=cap, confirmation=review["confirmation"], request_id=f"spatial-{attempt}")
+    receipt = _execute(web, "analysis.delegate", **args)
+    run = receipt["run_id"]
+    assert receipt == dict(target=selected, capsule_id=cap, run_id=run, state="queued")
+    polls = []
+    done = 0
+    while True:
+        sample = _execute(web, "analysis.collect", **target, run=run)
+        assert (sample["target"], sample["run_id"], sample["capsule_id"]) == (selected, run, cap)
+        progress = sample.get("progress")
+        polls.append(dict(ms=round((time.monotonic() - started) * 1000), state=sample["state"], progress=progress))
+        if sample["collected"]:
+            assert sample["state"] == "succeeded", sample
+            break
+        assert sample["state"] in ("queued", "started") and time.monotonic() < started + 120
+        if progress:
+            assert progress["total"] == 7 and progress["reused"] == 0 and sample["state"] == "started"
+            assert done <= progress["completed"] <= 7
+            done = progress["completed"]
+            if progress["current"] is not None:
+                assert progress["current"] == done + 1 and progress["operator"] == reference["steps"][done]["operator"]
+        time.sleep(.1)
+    assert any(p["progress"] and 0 < p["progress"]["completed"] < 7 and p["progress"]["current"]
+               for p in polls), polls
+    assert _execute(web, "analysis.delegate", **args) == dict(receipt, state="succeeded")
+    return dict(receipt=receipt, run_id=run, polls=polls, same_request_retry=True)
+
+
+def _verify_run(source, peer, web, local, incoming, reference, run, ref_path):
+    cap = reference["capsule_id"]
+    job = incoming / "jobs" / run
+    request = (job / "request.json").read_bytes()
+    assert request == (local / "outgoing" / (run + ".json")).read_bytes()
+    item = json.loads(request)["request"]
+    assert item["run_id"] == run and item["capsule_id"] == cap and "resume" not in item
+    assert item["target"] == dict(binding=incoming.name, account="alice", root_id=peer)
+    assert json.loads((job / "claim.json").read_bytes()) == {"action": "execute"}
+    rel = Path("capsules") / cap / "runs" / (run + ".json")
+    data = (local / rel).read_bytes()
+    assert data == (incoming / rel).read_bytes()
+    envelope = json.loads(data)
+    row = envelope["record"]
+    assert _digest(row) == envelope["sha256"] and row["run_id"] == run and row["capsule_id"] == cap
+    assert row["revision"] == reference["revision"] and row["status"] == "succeeded"
+    assert not {"resume_from", "resume_sha256", "reused_steps"}.intersection(row)
+    assert _digest(row["steps"]) == _digest(reference["steps"])
+    assert row["result_sha256"] == _digest(row["result"]) == RESULT_SHA256
+    assert _digest(_execute(web, "analysis.result", capsule=cap, run=run)) == envelope["sha256"]
+    compared = source.call("analysis", "compare", "--capsule", cap, "--run", run,
+                           "--reference-stdin", stdin=ref_path.read_text(encoding="utf-8"))
+    assert compared["reference_run_id"] == ref_path.stem and compared["run_id"] == run
+    assert compared["remote"] and compared["match"] and compared["result_match"]
+    assert not compared["reference_authenticated"] and compared["reused_steps"] == compared["reference_reused_steps"] == 0
+    assert len(compared["steps"]) == 7 and len(compared["outputs"]) == 3
+    for step, match in zip(row["steps"], compared["steps"], strict=True):
+        assert match["match"] and match["id"] == step["id"] and match["operator"] == step["operator"]
+        assert match["outputs_sha256"] == match["reference_sha256"] == step["outputs_sha256"]
+    assert {e["name"] for e in compared["outputs"]} == set(reference["result"])
+    for output in compared["outputs"]:
+        assert output["match"] and output["sha256"] == output["reference_sha256"] == _digest(row["result"][output["name"]])
+    return dict(record_sha256=sha256(data).hexdigest(), request_sha256=sha256(request).hexdigest(), comparison=compared)
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not os.getenv("OPERON_TEST_SPATIAL_DIR"),
+                    reason="Linux portable archive and exported spatial Studio run required")
+def test_portable_https_spatial(record_property):
+    started = time.monotonic()
+    path = Path(os.environ["OPERON_TEST_SPATIAL_DIR"])
+    studio, plan, reference = _reference(path)
+    cap = reference["capsule_id"]
+    original = path / (reference["run_id"] + ".json")
+    assert studio["package"]["archive_sha256"] == os.environ["OPERON_TEST_INITIATOR_SHA256"]
+    with TemporaryDirectory(prefix="operon-https-") as scratch:
+        with _pair(Path(scratch), studio["build"], record_property) as (source, peer, web, roots, limits):
+            assert source.call("analysis", "list") == {"graphs": [], "capsules": []}
+            saved = source.call("analysis", "import-capsule", "--plan-stdin", "--capsule", cap, stdin=plan.decode())
+            assert saved == dict(capsule_id=cap, revision=reference["revision"])
+            assert _execute(web, "analysis.jobs", expanded=True) == {"jobs": []}
+            local, = (source.root / "data/analysis").iterdir()
+            relative = Path("capsules") / cap
+            assert (local / relative / "plan.json").read_bytes() == plan
+            receiver = peer.root / "data/incoming"
+            assert not receiver.exists()
+            runs = []
+            seen = {reference["run_id"], studio["replay"]["run"]}
+            for attempt in (0, 1):
+                item = _run(web, reference, roots["peer"], limits, len(plan), attempt, receiver)
+                run = item["run_id"]
+                assert run not in seen
+                seen.add(run)
+                incoming, = receiver.iterdir()
+                grant = peer.root / "data/accounts/compute-grants" / sha256(b"alice").hexdigest()
+                assert incoming.name == grant.read_text().partition(":")[0]
+                assert (incoming / relative / "plan.json").read_bytes() == plan
+                item.update(_verify_run(source, roots["peer"], web, local, incoming, reference, run, original))
+                runs.append(item)
+                original = local / relative / "runs" / (run + ".json")
+            check = source.call("remote", "check", "lab")
+            assert not check["analysis_submission"] and check["quota"]["limits"] == limits and check["cost"] == 0
+            assert check["quota"]["usage"] == dict(accepted_runs=2, running=0, queued=0, recorded_steps=14,
+                                                    reserved_steps=0, interrupted_steps=0, stored_plan_bytes=len(plan))
+            jobs = _execute(web, "analysis.jobs", expanded=True)["jobs"]
+            ids = {r["run_id"] for r in runs}
+            assert len(jobs) == 2 and {j["run_id"] for j in jobs} == ids
+            for job in jobs:
+                assert job["state"] == "succeeded" and job["collected"] and job["total"] == job["completed"] == 7
+                assert job["capsule_id"] == cap and job["revision"] == saved["revision"]
+                assert job["target"] == dict(name="lab", root_id=roots["peer"], account="alice")
+            assert {p.name for p in (incoming / "jobs").iterdir()} == ids
+            assert not (peer.root / "data/analysis").exists()
+            for base in (local, incoming):
+                assert not list((base / "cache").glob("*"))
+                assert (base / relative / "plan.json").read_bytes() == plan
+                assert {p.stem for p in (base / relative / "runs").glob("*.json")} == ids
+            for app in (source, peer):
+                assert not app.call("analysis", "discover")["operators"]
+    assert not Path(scratch).exists()
+    evidence = dict(acceptance=False, transport="HTTPS loopback", build=studio["build"], roots=roots,
+                    archive_sha256=source.proof["archive_sha256"], original_files=studio["files"],
+                    plan_sha256=PLAN_SHA256, result_sha256=RESULT_SHA256, quota=check["quota"], jobs=jobs,
+                    runs=runs, operators_installed=0, signed_out=True, cleaned=True,
+                    elapsed_seconds=round(time.monotonic() - started, 3))
+    record_property("portable_https_spatial", json.dumps(evidence, ensure_ascii=False))
+    if output := os.getenv("OPERON_TEST_SPATIAL_PROOF"):
+        with Path(output).open("x", encoding="utf-8") as handle:
+            json.dump(evidence, handle, ensure_ascii=False, indent=2)
