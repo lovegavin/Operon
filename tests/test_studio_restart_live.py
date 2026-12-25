@@ -532,6 +532,100 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
             record_property(name + "_sha256", item["sha256"])
 
 
+@pytest.mark.skipif(not os.getenv("OPERON_TEST_INITIATOR_ARCHIVE"), reason="Standalone archive required")
+def test_portable_studio_rebuilds_saved_named_input(tmp_path, record_property, studio_chrome):
+    from operon.capsules import frozen
+    from test_codex_portable_peer_live import Initiator, _browser
+    from test_codex_sync_recovery_live import _tables
+
+    app = Initiator(tmp_path, record_property)
+    assert app.proof["mode"] == "portable"
+    _tables(app, "install")
+    original = "门店,净额\n019,20\n"
+    replacement = "\ufeff门店,净额\r\n002,5\r\n142,-2\r\n002,9\r\n"
+    source = tmp_path / "新 订单.csv"
+    source.write_bytes(replacement.encode())
+    app.login("alice", app.analyst)
+    try:
+        graph = app.call("analysis", "discover")["example"]["graph"]
+        graph["inputs"] = {"orders": {"file": "原始订单.csv", "type": "text"}}
+        group, = [n for n in graph["nodes"] if n["operator"]["name"] == "table.group"]
+        group.update(inputs={"csv": "input.orders"}, params={"group": "门店", "value": "净额"})
+        saved = app.call("analysis", "save", "--graph-stdin", stdin=json.dumps(graph))
+        rev = saved["revision"]
+        first = app.call("analysis", "build", "--revision", rev, "--inputs-stdin",
+                         stdin=json.dumps({"orders": original}))["capsule_id"]
+        prior = app.call("analysis", "run", "--capsule", first)
+    finally:
+        app.call("logout")
+
+    old_plan, = (app.root / "data/analysis").glob("*/capsules/" + first + "/plan.json")
+    base = old_plan.parents[2]
+    old_run = old_plan.parent / "runs" / (prior["run_id"] + ".json")
+    revision = base / "graphs" / (rev + ".json")
+
+    def snapshot():
+        return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (revision, old_plan, old_run, source)}
+
+    before = snapshot()
+    assert frozen.verify(json.loads(old_plan.read_bytes()))[:2] == (saved["graph"], {"orders": original})
+    with app.serve() as web, _browser(web, tmp_path, studio_chrome) as studio:
+        assert studio("precision-open", password=app.analyst) == {"ready": True}
+        seen = studio("named-csv", file=str(source), csv=replacement, revision=rev, capsule=first, run=prior["run_id"])
+        chart = studio("portable-chart")
+        files = wait_for_downloads(tmp_path)
+        assert studio("signout") == {"signedOut": True}
+
+    assert seen["old"] == [["019", "1", "20", "20"]]
+    assert seen["rows"] == [["002", "2", "14", "7"], ["142", "1", "-2", "-2"]]
+    assert seen["capsule"] != first and seen["run"] != prior["run_id"]
+    flags = ("--capsule", seen["capsule"], "--run", seen["run"])
+    app.login("alice", app.analyst)
+    try:
+        history = app.call("analysis", "list")
+        assert app.call("analysis", "show", "--revision", rev) == saved
+        assert app.call("analysis", "result", "--capsule", first, "--run", prior["run_id"]) == prior
+        result = app.call("analysis", "result", *flags)
+        exported = app.call("analysis", "export", *flags)
+    finally:
+        app.call("logout")
+
+    assert len(history["graphs"]) == 1 and len(history["capsules"]) == 2
+    assert {c["capsule_id"]: c["runs"] for c in history["capsules"]} == {
+        first: [prior["run_id"]], seen["capsule"]: [seen["run"]]}
+    assert result["revision"] == prior["revision"] == rev and result["status"] == prior["status"] == "succeeded"
+    assert (result["capsule_id"], result["run_id"]) == (seen["capsule"], seen["run"])
+    assert result["result_sha256"] == exported["result_sha256"]
+    assert all(s["status"] == "succeeded" for s in result["steps"])
+    assert [(s["operator"]["name"], s["operator"]["version"]) for s in result["steps"]] == [
+        ("table.group", "1.0.1"), ("chart.bar", "1.0.0"), ("report.summary", "1.0.0")]
+    new_plan = base / "capsules" / seen["capsule"] / "plan.json"
+    plan = json.loads(new_plan.read_bytes())
+    assert plan["capsule_id"] == seen["capsule"]
+    assert frozen.verify(plan)[:2] == (saved["graph"], {"orders": replacement})
+    assert snapshot() == before and source.read_bytes() == replacement.encode()
+    for run in (prior, result):
+        assert not (base / "cache" / run["run_id"]).exists()
+    white = [255] * 4
+    assert chart["size"] == [850, 168]
+    assert chart["pixels"] == [white, [23, 120, 118, 255], [180, 73, 40, 255], white]
+    assert chart["svg"] == result["result"]["chart"] == exported["files"]["chart.svg"]["content"]
+    assert json.loads(exported["files"]["groups.json"]["content"]) == result["result"]["groups"]
+    assert exported["files"]["report.txt"]["content"] == result["result"]["report"]
+    downloads = {}
+    assert set(exported["files"]) == {"groups.json", "chart.svg", "report.txt"}
+    for name, item in exported["files"].items():
+        raw = (files / name).read_bytes()
+        assert raw == item["content"].encode()
+        downloads[name] = hashlib.sha256(raw).hexdigest()
+        assert downloads[name] == item["sha256"]
+    record_property("portable_named_input", json.dumps(dict(
+        saved=saved, prior=prior, result=result, history=history, displayed=seen, chart=chart, downloads=downloads,
+        before=before, after=snapshot(), inputs=[original, replacement],
+        new_plan=hashlib.sha256(new_plan.read_bytes()).hexdigest(),
+        cache_absent=True, synthetic=True, acceptance=False)))
+
+
 def test_grouped_chart_precision_and_downloads(tmp_path, record_property, studio_chrome):
     from xml.etree import ElementTree
 

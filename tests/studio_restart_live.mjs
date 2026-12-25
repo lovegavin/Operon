@@ -113,6 +113,33 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     return {...chart, svg:await (await fetch(image.src)).text()};
   }
   if (phase === "precision-open") return {ready:true};
+  if (phase === "named-csv") {
+    const loaded = () => field("csv").value === csv.replaceAll("\r\n", "\n") &&
+      field("file").files[0]?.size === new TextEncoder().encode(csv).length;
+    const rows = () => Array.from(field("rows").rows, row => Array.from(row.cells, cell => cell.textContent));
+    await wait("replacement CSV", loaded);
+    input("group", "门店");
+    input("value", "净额");
+    await click("find");
+    const matches = field("matches");
+    check(!matches.value && matches.options.length === 2 && matches.options[1].value === run, "prior run");
+    matches.value = run;
+    matches.dispatchEvent(new Event("change", {bubbles:true}));
+    await click("open-match");
+    check(field("revision").textContent === revision && loaded(), "opened revision or selected file changed");
+    await click("lookup");
+    check(!field("result").hidden && field("result-run").textContent === run &&
+          field("result-capsule").textContent === capsule, "previous result");
+    const old = rows();
+    await click("build");
+    const next = field("capsule").value;
+    check(next && next !== capsule && !field("run-id").value && loaded(), "build without running");
+    await click("run");
+    check(!field("result").hidden && field("result-capsule").textContent === next &&
+          field("result-revision").textContent === revision, "new result");
+    for (const kind of ["groups", "chart", "report"]) field("download-" + kind).click();
+    return {old, rows:rows(), capsule:next, run:field("result-run").textContent};
+  }
   if (phase === "precision") {
     await wait("local CSV", () => field("csv").value === csv &&
       field("file").files[0]?.size === new TextEncoder().encode(csv).length);
@@ -447,7 +474,7 @@ try {
       await sleep(50);
     }
   }
-  if (inputs.phase === "precision") {
+  if (inputs.phase === "precision" || inputs.phase === "named-csv") {
     const {root} = await send("DOM.getDocument");
     const {nodeId} = await send("DOM.querySelector", {nodeId:root.nodeId, selector:"#analysis-file"});
     await send("DOM.setFileInputFiles", {nodeId, files:[inputs.file]});
