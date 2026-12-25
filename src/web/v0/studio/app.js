@@ -658,8 +658,46 @@ function resetOperators() {
   renderOperatorList();
 }
 
+// Operator identity is defined in docs/protocol/operator.md and graph.md.
+function validBinding(op) {
+  return op && typeof op === "object" && !Array.isArray(op) &&
+    !Object.hasOwn(op, "name") && !Object.hasOwn(op, "version") &&
+    [op.library_id, op.library_version, op.operator_id].every(s => typeof s === "string" && s.trim() !== "");
+}
+
+function operatorBinding({library_id, library_version, operator_id}) {
+  return {library_id, library_version, operator_id};
+}
+
+function sameBinding(a, b) {
+  return validBinding(a) && validBinding(b) && a.library_id === b.library_id &&
+    a.library_version === b.library_version && a.operator_id === b.operator_id;
+}
+
+function libraryLabel(op) {
+  return op.library_id + "@" + op.library_version;
+}
+
+function bindingKey(op) {
+  return libraryLabel(op) + ":" + op.operator_id;
+}
+
+function bindingLabel(op) {
+  return op.operator_id + " · " + libraryLabel(op);
+}
+
+function elementBinding({dataset}) {
+  return {library_id: dataset.library, library_version: dataset.version, operator_id: dataset.operator};
+}
+
+const TABLE_RELEASE = "1.0.2";
+
+function tableOperator(op, id) {
+  return sameBinding(op, {library_id:"tables", library_version:TABLE_RELEASE, operator_id:id});
+}
+
 function validOperator(op) {
-  return typeof op?.name === "string" && typeof op.version === "string" && op.inputs && op.outputs &&
+  return validBinding(op) && op.inputs && op.outputs &&
     op.parameters && Object.values(op.parameters).every(p => typeof p?.type === "string" && typeof p.required === "boolean") &&
     Array.isArray(op.environment) && Array.isArray(op.assets) &&
     op.assets.every(asset => typeof asset?.mount === "string" && typeof asset.selector?.sha256 === "string");
@@ -683,9 +721,9 @@ async function loadOperators(selection = null) {
     }
     operatorView.catalog = catalog;
     operatorView.notice = null;
-    if (!catalog.operators.some(op => op.version === operatorView.version)) operatorView.version = "";
+    if (!catalog.operators.some(op => libraryLabel(op) === operatorView.version)) operatorView.version = "";
     if (selection) {
-      const row = catalog.operators.find(op => op.name === selection.name && op.version === selection.version);
+      const row = catalog.operators.find(op => sameBinding(op, selection));
       if (row) operatorView.selected = {row, metadata: row, description: operatorDescription(catalog, row)};
     }
   } catch (error) {
@@ -697,11 +735,11 @@ async function loadOperators(selection = null) {
 }
 
 function operatorUnsupported(catalog, op) {
-  return catalog?.unsupported_operators?.some(item => item.name === op.name && item.version === op.version);
+  return catalog?.unsupported_operators?.some(item => sameBinding(item, op));
 }
 
 function operatorDescription(catalog, op) {
-  return catalog.descriptions_by_version?.[op.name]?.[op.version] ?? catalog.descriptions?.[op.name];
+  return catalog.operator_descriptions?.find(item => sameBinding(item, op));
 }
 
 function executionUnavailable() {
@@ -716,15 +754,15 @@ function operatorScope(catalog, op) {
 function operatorConflict(catalog) {
   const items = catalog?.ambiguous_operators;
   if (!items?.length) return "";
-  const list = items.map(op => op.name + " " + op.version).join(", ");
+  const list = items.map(bindingLabel).join(", ");
   return L("以下实现有冲突，暂不可选。", "Unavailable due to an implementation conflict. ") + list;
 }
 
 function operatorBindingIssue(catalog, refs) {
   let warning = null;
   for (const op of refs) {
-    const matches = item => item.name === op.name && item.version === op.version;
-    const id = op.name + " " + op.version;
+    const matches = item => sameBinding(item, op);
+    const id = bindingLabel(op);
     if (catalog.ambiguous_operators?.some(matches)) {
       return {blocked: true, message: [id + " 存在实现冲突，请先处理算子库。", id + " has conflicting definitions. Check the installed libraries."]};
     }
@@ -740,7 +778,7 @@ function operatorBindingIssue(catalog, refs) {
 }
 
 function operatorSearchText(op, descriptions) {
-  return [op.name, op.version, descriptions?.zh, descriptions?.en, ...Object.keys(op.inputs),
+  return [op.operator_id, libraryLabel(op), descriptions?.zh, descriptions?.en, ...Object.keys(op.inputs),
     ...Object.keys(op.outputs), ...Object.keys(op.parameters), ...op.environment,
     ...op.assets.map(asset => asset.mount)].join(" ").toLowerCase();
 }
@@ -751,13 +789,13 @@ function renderOperatorList() {
   const info = catalog?.table_library;
   renderTableLibrary($("#operator-install"), info?.state === "ready" ? null : info);
   const all = catalog?.operators || [];
-  const versions = [...new Set(all.map(op => op.version))];
-  picker.replaceChildren(new Option(L("所有版本", "All versions"), ""), ...versions.map(v => new Option(v, v)));
+  const versions = [...new Set(all.map(libraryLabel))];
+  picker.replaceChildren(new Option(L("全部库版本", "All library versions"), ""), ...versions.map(v => new Option(v, v)));
   picker.value = version;
   picker.disabled = !all.length;
   const words = $("#operator-search").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matched = all.filter(op => {
-    if (version && op.version !== version) return false;
+    if (version && libraryLabel(op) !== version) return false;
     const text = operatorSearchText(op, operatorDescription(catalog, op));
     return words.every(word => text.includes(word));
   });
@@ -768,11 +806,11 @@ function renderOperatorList() {
   if (selected && !visible.includes(selected.row)) operatorView.selected = null;
   renderOperatorDetail();
   list.innerHTML = visible.map(op => `
-    <li data-operator="${esc(op.name)}" data-version="${esc(op.version)}" role="button" tabindex="0">
-      ${operatorIconHtml({id: op.name})}
-      <span class="id">${esc(op.name)}</span>
+    <li data-operator="${esc(op.operator_id)}" data-library="${esc(op.library_id)}" data-version="${esc(op.library_version)}" role="button" tabindex="0">
+      ${operatorIconHtml({id: op.operator_id})}
+      <span class="id" data-no-i18n>${esc(op.operator_id)}</span>
       <span class="muted">${esc(operatorDescription(catalog, op)?.[currentLanguage()])}</span>
-      <span class="badge">${esc([op.version, operatorScope(catalog, op)].filter(Boolean).join(" · "))}</span>
+      <span class="badge">${esc([libraryLabel(op), operatorScope(catalog, op)].filter(Boolean).join(" · "))}</span>
     </li>`).join("");
   if (all.length && !matched.length) {
     list.innerHTML = `<li class="muted">${L("没有匹配的算子，请调整搜索词或版本。",
@@ -788,26 +826,26 @@ function renderOperatorList() {
   $("#operator-next").disabled = page + 1 >= pages;
 }
 
-async function showOperator(name, version) {
-  const row = operatorView.catalog?.operators.find(op => op.name === name && op.version === version);
+async function showOperator(binding) {
+  const row = operatorView.catalog?.operators.find(op => sameBinding(op, binding));
   if (!row) return;
   const epoch = state.sessionEpoch;
   const selected = {row, notice: ["正在读取算子详情…", "Loading operator details…"]};
   operatorView.selected = selected;
   renderOperatorDetail();
   try {
-    const result = await runQuery("analysis.discover", {name, version});
+    const result = await runQuery("analysis.discover", binding);
     if (epoch !== state.sessionEpoch || selected !== operatorView.selected) return;
     if (!Array.isArray(result.operators) || !result.table_library) throw new Error("Missing operator details");
     // Another installation may have changed while this page was open.
     if (JSON.stringify(result.table_library) !== JSON.stringify(operatorView.catalog.table_library) ||
         Boolean(operatorUnsupported(result, row)) !== Boolean(operatorUnsupported(operatorView.catalog, row)) ||
         JSON.stringify(operatorDescription(result, row)) !== JSON.stringify(operatorDescription(operatorView.catalog, row))) {
-      return loadOperators({name, version});
+      return loadOperators(binding);
     }
     const [op] = result.operators;
     if (!result.operators.length) return loadOperators();
-    if (result.operators.length !== 1 || !validOperator(op) || op.name !== name || op.version !== version) {
+    if (result.operators.length !== 1 || !validOperator(op) || !sameBinding(op, binding)) {
       throw new Error("Mismatched operator details");
     }
     selected.notice = null;
@@ -845,7 +883,7 @@ function renderOperatorDetail() {
     <br>SHA-256 <code>${esc(asset.selector.sha256)}</code></dd></div>`).join("");
   detail.innerHTML = `<div class="operator-detail-view">
     <p class="eyebrow">${L("算子详情", "Operator details")}</p>
-    <h3>${esc(op.name)} <span class="badge">${esc(op.version)}</span></h3>
+    <h3 data-no-i18n>${esc(op.operator_id)} <span class="badge">${esc(libraryLabel(op))}</span></h3>
     <p class="muted">${esc(selected.description?.[currentLanguage()])}</p>
     ${operatorUnsupported(operatorView.catalog, op) ? `<p>${esc(L(...operatorBindingIssue(operatorView.catalog, [op]).message))}</p>` : ""}
     <dl class="operator-detail-meta">
@@ -1760,7 +1798,7 @@ function renderVerifiedCapsule() {
     <h4>${L("原始输入", "Raw inputs")}</h4>
     ${inputs.map(input => `<p><code data-no-i18n>${esc(input.id)}</code> · ${input.bytes} B</p>`).join("")}
     <h4>${L("冻结算子", "Frozen operators")}</h4>
-    ${operators.map(op => `<p><code>${esc(op.name)} · ${esc(op.version)}</code></p>`).join("")}
+    ${operators.map(op => `<p><code data-no-i18n>${esc(bindingLabel(op))}</code></p>`).join("")}
     <p class="muted">${data.unsupported_operators?.length ? executionUnavailable() :
       L("可在分析页检查所需资产和查询运行结果。",
       "Open in analysis to check required assets or look up runs.")}</p>`;
@@ -1778,8 +1816,7 @@ async function verifyCapsule(id) {
     const data = await runQuery("analysis.preview", {capsule:id});
     if (detail !== capsulePage.detail) return;
     if (data.capsule_id !== id || data.revision !== row.revision || data.sent !== false ||
-        !Number.isInteger(data.plan_bytes) || !data.inputs.every(input => Number.isInteger(input.bytes)) ||
-        !data.operators.length) throw new Error("Invalid capsule preview");
+        !analysisPage.validPreview(data)) throw new Error("Invalid capsule preview");
     capsulePage.verified = data;
     renderVerifiedCapsule();
   } catch (error) {
@@ -3742,7 +3779,7 @@ async function initCanvas() {
     if (request !== canvasState.catalogRequest) return;
     if (!Array.isArray(catalog.operators) || !catalog.operators.every(validOperator)) throw new Error("Invalid operator catalog");
     canvasState.operators = catalog.operators.map(op => ({
-      ...op, id: op.name, description: operatorDescription(catalog, op),
+      ...op, id: op.operator_id, description: operatorDescription(catalog, op),
     }));
     canvasState.catalog = catalog;
     canvasState.inputLimit = catalog.max_inputs_json_bytes;
@@ -3765,28 +3802,30 @@ function renderCanvasPalette() {
     : L("暂无可选算子。可安装算子库开始编排，或打开已有胶囊复算。",
         "No operators available. Install a library to build graphs, or open a capsule to rerun it.");
   const rows = canvasState.operators.filter(op =>
-    [op.name, op.version, op.description?.zh, op.description?.en].some(word => word?.toLowerCase().includes(needle)));
+    [op.operator_id, libraryLabel(op), op.description?.zh, op.description?.en].some(word => word?.toLowerCase().includes(needle)));
   host.innerHTML = `<button type="button" class="ghost" data-add-input>${L("添加原始输入", "Add raw input")}</button>
     <p class="muted small">${L("保存仅记录图。打包才会将所有输入发送到当前工作空间。", "Save stores the graph only. Building sends all inputs to this workspace.")}</p>
     ${canvasState.catalog?.ambiguous_operators?.length ? `<p class="error-text small">${esc(operatorConflict(canvasState.catalog))}</p>` : ""}
-    ${rows.map(op => `<button type="button" class="palette-item" draggable="true" data-operator="${esc(op.name)}"
-      data-library="${esc(op.version)}" title="${esc(op.description?.[currentLanguage()])}">
-      <span class="palette-head">${operatorIconHtml(op)}<span class="palette-name">${esc(op.name)}</span></span>
-      <span class="palette-id">${esc([op.version, operatorScope(canvasState.catalog, op)].filter(Boolean).join(" · "))}</span></button>`).join("") ||
+    ${rows.map(op => `<button type="button" class="palette-item" draggable="true" data-operator="${esc(op.operator_id)}"
+      data-library="${esc(op.library_id)}" data-version="${esc(op.library_version)}"
+      title="${esc([bindingLabel(op),op.description?.[currentLanguage()]].filter(Boolean).join(" · "))}">
+      <span class="palette-head">${operatorIconHtml(op)}<span class="palette-name" data-no-i18n>${esc(op.operator_id)}</span></span>
+      <span class="palette-id">${esc([libraryLabel(op), operatorScope(canvasState.catalog, op)].filter(Boolean).join(" · "))}</span></button>`).join("") ||
       `<p class="muted small">${empty}</p>`}`;
   host.querySelector("[data-add-input]").onclick = canvasAddInput;
   for (const button of host.querySelectorAll("[data-operator]")) {
-    button.onclick = () => canvasAddNode(button.dataset.operator, button.dataset.library);
+    button.onclick = () => canvasAddNode(elementBinding(button));
     button.ondragstart = event => {
       event.dataTransfer.setData("text/operator", button.dataset.operator);
       event.dataTransfer.setData("text/library", button.dataset.library);
+      event.dataTransfer.setData("text/library-version", button.dataset.version);
       event.dataTransfer.effectAllowed = "copy";
     };
   }
 }
 
 function canvasSpec(node) {
-  return canvasState.operators.find(op => op.name === node.operator && op.version === node.version);
+  return canvasState.operators.find(op => sameBinding(op, node.operator));
 }
 
 function canvasAddInput() {
@@ -3812,14 +3851,14 @@ function canvasNextPoint() {
   return { x: 48 + (index % 3) * 250, y: 36 + Math.floor(index / 3) * 190 };
 }
 
-async function canvasAddNode(operatorId, version, point) {
-  const spec = canvasSpec({operator: operatorId, version});
+async function canvasAddNode(operator, point) {
+  const spec = canvasSpec({operator});
   if (!spec) return canvasStatus("请先选择已安装的算子。", "Choose an installed operator.");
   canvasPushHistory();
   let key;
   do { key = "n" + canvasState.seq++; } while (canvasState.nodes.some(n => n.key === key));
   const node = {
-    key, operator: operatorId, version, title: operatorId,
+    key, operator: operatorBinding(spec), title: spec.operator_id,
     params: canvasDefaults(spec), finals: {}, ...(point || canvasNextPoint()),
   };
   canvasState.nodes.push(node);
@@ -3901,10 +3940,10 @@ function renderCanvas() {
         ${inputName ? `<span class="canvas-handle target port-in" data-node="${esc(node.key)}" data-input="${esc(inputName)}" title="${esc(inputName)}"></span>` : ""}
       </div>
       <div class="node-body">
-        <div class="node-icon">${operatorIconHtml({ id: node.raw ? "input" : node.operator })}</div>
+        <div class="node-icon">${operatorIconHtml({ id: node.raw ? "input" : node.operator.operator_id })}</div>
         <div class="node-copy" data-no-i18n>
-          <strong title="${esc(node.operator)}">${esc(node.title)}</strong>
-          <p>${esc(node.raw ? node.file : node.key + " · " + node.version)}${paramCount ? ` · ${paramCount} ${L("个参数", "params")}` : ""}</p>
+          <strong data-no-i18n title="${esc(node.raw ? node.file : bindingLabel(node.operator))}">${esc(node.title)}</strong>
+          <p>${esc(node.raw ? node.file : node.key + " · " + libraryLabel(node.operator))}${paramCount ? ` · ${paramCount} ${L("个参数", "params")}` : ""}</p>
         </div>
         <span class="node-state">${String(index + 1).padStart(2, "0")}</span>
       </div>
@@ -4068,7 +4107,7 @@ function renderCanvasInspector() {
   }
   const header = `<div class="inspector-head"><strong data-no-i18n>${esc(node.title)}</strong>
     <button type="button" id="canvas-remove-node" class="ghost">${L("移除", "Remove")}</button></div>
-    <div class="muted small mono" data-no-i18n>${esc(node.key)}${node.raw ? "" : " · " + esc(node.version)}</div>`;
+    <div class="muted small mono" data-no-i18n>${esc(node.key)}${node.raw ? "" : " · " + esc(libraryLabel(node.operator))}</div>`;
   host.innerHTML = header;
   $("#canvas-remove-node").onclick = () => canvasRemove(node.key);
   if (node.raw) {
@@ -4142,8 +4181,8 @@ function renderCanvasInspector() {
     const name = input.dataset.param;
     if (input.hasAttribute("data-string")) {
       const raw = canvasParam(node, name, spec.parameters[name]) ?? "";
-      const isColumn = (node.operator === "table.group" && (name === "group" || name === "value")) ||
-        (node.operator === "table.m49_region" && name === "column");
+      const isColumn = (tableOperator(node.operator, "table.group") && (name === "group" || name === "value")) ||
+        (tableOperator(node.operator, "table.m49_region") && name === "column");
       input.value = raw;
       showStringHint(input, raw, isColumn);
       input.oninput = () => {
@@ -4263,7 +4302,7 @@ function canvasDocument() {
     ...(name ? {name} : {}),
     inputs: Object.fromEntries(inputs.map(node => [node.title, {file: node.file, type: "text"}])),
     nodes: nodes.map(node => ({
-      id: node.key, operator: {name: node.operator, version: node.version},
+      id: node.key, operator: operatorBinding(node.operator),
       inputs: canvasBindings(node), params: node.params,
     })),
     outputs: Object.fromEntries(outputs),
@@ -4285,7 +4324,7 @@ function canvasSyncActions() {
   $("#canvas-compare").disabled = busy;
   $("#canvas-keep").hidden = !conflict?.reviewed;
   $("#canvas-keep").disabled = busy || !valid || !conflict?.reviewed;
-  const refs = nodes.filter(node => !node.raw).map(node => ({name: node.operator, version: node.version}));
+  const refs = nodes.filter(node => !node.raw).map(node => node.operator);
   const issue = canvasState.catalog && operatorBindingIssue(canvasState.catalog, refs);
   const binding = $("#canvas-binding");
   binding.hidden = !issue;
@@ -4384,8 +4423,9 @@ function loadCanvasSavedGraph(revision) {
         const [owner, port] = source.split(".");
         if (owner === item.id) finals[port] = Object.hasOwn(finals, port) ? finals[port] + ", " + label : label;
       }
-      nodes.push({key:item.id, operator:item.operator.name, version:item.operator.version,
-        title:item.operator.name, params:item.params, finals});
+      if (!validBinding(item.operator)) throw new Error("Invalid saved operator binding");
+      nodes.push({key:item.id, operator:operatorBinding(item.operator),
+        title:item.operator.operator_id, params:item.params, finals});
       for (const [to_input, source] of Object.entries(item.inputs)) {
         const [owner, port] = source.split(".");
         edges.push({from:owner === "input" ? source : owner, output:owner === "input" ? "" : port,
@@ -4644,7 +4684,12 @@ const canvasRuns = (() => {
         !frozen.graph?.graph_id || (graphId !== null && frozen.graph.graph_id !== graphId) ||
         !Array.isArray(frozen.graph.nodes) || !frozen.graph.nodes.length ||
         !Array.isArray(frozen.files) || !frozen.files.length || !frozen.asset_plan ||
-        !frozen.operators.every(op => op.metadata && op.source_files?.length)) throw new Error("Invalid frozen plan");
+        frozen.asset_plan.source?.type !== "capsule" || !validAssetBindings(frozen.asset_plan) ||
+        Object.keys(frozen.asset_plan.operators).length !== frozen.operators.length ||
+        !frozen.graph.nodes.every(node => frozen.operators.some(op => sameBinding(op, node.operator))) ||
+        !frozen.operators.every(op => sameBinding(op, op.metadata) && op.source_files?.length &&
+          sameBinding(op, frozen.asset_plan.source.implementations[bindingKey(op)]) &&
+          frozen.graph.nodes.some(node => sameBinding(op, node.operator)))) throw new Error("Invalid frozen plan");
     return frozen;
   }
 
@@ -4684,7 +4729,7 @@ const canvasRuns = (() => {
   }
 
   function frozenDetails(frozen) {
-    const names = frozen.operators.map(op => `<li><strong>${esc(op.name)}</strong> · ${esc(op.version)}
+    const names = frozen.operators.map(op => `<li><strong data-no-i18n>${esc(op.operator_id)}</strong> · ${esc(libraryLabel(op))}
       ${jsonDetail(L("源码与元数据", "Source files and metadata"), {source_files:op.source_files,metadata:op.metadata})}</li>`);
     return `
       <div class="canvas-review-key"><b>${esc(frozen.graph.name || frozen.graph.graph_id)}</b>
@@ -4695,7 +4740,7 @@ const canvasRuns = (() => {
       ${jsonDetail(L(`输入 · ${frozen.inputs.length} 份 / ${frozen.input_bytes} B`, `Inputs · ${frozen.inputs.length} / ${frozen.input_bytes} B`), frozen.inputs)}
       ${jsonDetail(L(`计算图 · ${frozen.graph.nodes.length} 步`, `Graph · ${frozen.graph.nodes.length} steps`), frozen.graph)}
       <details><summary>${L("引用算子", "Referenced operators")} · ${names.length}</summary><ul>${names.join("")}</ul></details>
-      ${jsonDetail(L("环境需求","Environment requirements"), frozen.operators.map(op => ({name:op.name,version:op.version,environment:op.metadata.environment})))}
+      ${jsonDetail(L("环境需求","Environment requirements"), frozen.operators.map(op => ({...operatorBinding(op),environment:op.metadata.environment})))}
       ${jsonDetail(L("组合资产计划","Combined asset plan"), frozen.asset_plan)}
       ${jsonDetail(L("文件与摘要","Files and digests"), frozen.files)}`;
   }
@@ -4912,8 +4957,7 @@ const canvasRuns = (() => {
           !Array.isArray(data.steps) || data.steps.length !== item.total ||
           !data.steps.every((s,i) => {
             const local = item.completed[i];
-            return s.id === local.id && s.operator.name === local.operator.name &&
-              s.operator.version === local.operator.version && s.outputs_sha256 === local.outputs_sha256 &&
+            return s.id === local.id && sameBinding(s.operator, local.operator) && s.outputs_sha256 === local.outputs_sha256 &&
               digest(s.reference_sha256) && s.match === (s.outputs_sha256 === s.reference_sha256);
           }) || data.match !== (data.result_match && data.steps.every(s => s.match))) throw new Error("Invalid comparison");
       showComparison(item, data);
@@ -4932,7 +4976,7 @@ const canvasRuns = (() => {
         ${L("参考","Reference")} · <code>${esc(data.reference_run_id)}</code> · ${reused(data.reference_reused_steps)}</p>
       ${item.row.local ? "" : `<p>${L("执行根","Execution root")} · <code>${esc(item.row.root_id)}</code></p>`}
       <div id="canvas-comparison" data-match="${data.match}"><h3>${L("逐步输出","Step outputs")}</h3>
-      ${data.steps.map(s => line(s.id + " · " + s.operator.name, s.match,s.outputs_sha256,s.reference_sha256)).join("")}
+      ${data.steps.map(s => line(s.id + " · " + bindingLabel(s.operator), s.match,s.outputs_sha256,s.reference_sha256)).join("")}
       <h3>${L("图指定的输出","Graph outputs")} · ${data.outputs.length}</h3>
       ${data.outputs.map(o => line(o.name + " ← " + o.source,o.match,o.sha256,o.reference_sha256)).join("")}</div>
       ${jsonDetail(L("全部图输出的摘要","Combined output digests"), {sha256:data.result_sha256, reference_sha256:data.reference_result_sha256})}
@@ -5047,7 +5091,7 @@ const canvasRuns = (() => {
     if (!validJob(reply) || reply.capsule_id !== item.capsule || (item.job && reply.run_id !== item.job.run_id) ||
         (p !== undefined && (!analysisPage.validProgress(p) || p.total !== item.total ||
           p.completed < (item.progress?.completed || 0) || (p.current !== null &&
-            (terminal || (item.plan && p.operator !== item.plan.graph.nodes[p.completed]?.operator.name))))) ||
+            (terminal || (item.plan && !sameBinding(p.operator, item.plan.graph.nodes[p.completed]?.operator)))))) ||
         (!item.row.local && (reply.target?.name !== item.row.name || reply.target?.root_id !== item.row.root_id ||
           reply.target?.account !== item.row.account || (!sending && reply.collected !== terminal)))) {
       throw new Error(L("回执与本次运行不匹配。","Receipt does not match this run."));
@@ -5086,8 +5130,8 @@ const canvasRuns = (() => {
     const completed = [];
     for (const [index, step] of record.steps.entries()) {
       const node = nodes[index];
-      const op = item.plan.operators.find(o => o.name === node.operator.name && o.version === node.operator.version);
-      if (!op || step?.id !== node.id || step.operator?.name !== op.name || step.operator.version !== op.version ||
+      const op = item.plan.operators.find(o => sameBinding(o, node.operator));
+      if (!op || step?.id !== node.id || !sameBinding(step.operator, op) ||
           step.metadata_sha256 !== op.metadata_file?.sha256 || step.source_sha256 !== op.source_files[0].sha256) {
         throw mismatch();
       }
@@ -5232,7 +5276,7 @@ const canvasRuns = (() => {
   function showOutput(item, name, source, step, kind) {
     if (selected !== item || !currentRun(item)) return;
     const value = item.record.result[name];
-    const origin = [source, step.operator.name, step.operator.version].join(" · ");
+    const origin = [source, bindingLabel(step.operator)].join(" · ");
     canvasReviewShell("output", name,
       `<p><b>${L("来源","Source")}</b> · ${esc(origin)}</p>
        <div id="canvas-output-view" data-no-i18n></div>
@@ -5274,8 +5318,8 @@ const canvasRuns = (() => {
       const owner = source.split(".")[0];
       const step = item.completed.find(s => s.id === owner);
       const data = item.record.result[name];
-      const chart = step.operator.name === "chart.bar" && source === step.id + ".svg" && outputImage(name, data);
-      const groups = step.operator.name === "table.group" && source === step.id + ".groups" &&
+      const chart = tableOperator(step.operator, "chart.bar") && source === step.id + ".svg" && outputImage(name, data);
+      const groups = tableOperator(step.operator, "table.group") && source === step.id + ".groups" &&
         Array.isArray(data) && data.length && data.every(row => typeof row?.group === "string" &&
           Number.isInteger(row.count) && Number.isFinite(row.sum) && Number.isFinite(row.mean));
       const kind = chart ? "chart" : groups ? "groups" : "value";
@@ -5323,7 +5367,7 @@ const canvasRuns = (() => {
     const {button,job} = item, run = job?.run_id || "";
     const id = run ? run.slice(4,12) : item.args.request_id.slice(0,8);
     const place = item.row.local ? L("本机","Local") : item.row.name;
-    const step = stale(item) || terminal(job) ? "" : item.progress?.operator;
+    const step = stale(item) || terminal(job) || !item.progress?.operator ? "" : bindingLabel(item.progress.operator);
     const submitted = item.submitted ?? job?.submitted_ms;
     const time = Number.isSafeInteger(submitted) && submitted > 0 && submitted <= 8640000000000000
       ? new Date(submitted).toLocaleString(L("zh-CN","en-US")) : "—";
@@ -5360,7 +5404,7 @@ const canvasRuns = (() => {
     card.innerHTML = `<div class="canvas-run-head"><strong>${esc(label)}</strong>
       <span>${esc(location)}</span><progress id="canvas-progress" max="${total}" ${done === null ? "" : `value="${done}"`}></progress>
       <b>${done ?? "—"} / ${total}</b><span>${esc(stale(item) && done !== null ? L("上次已知","Last known") :
-        terminal(job) || stale(item) ? "" : p?.operator)}</span>
+        terminal(job) || stale(item) || !p?.operator ? "" : bindingLabel(p.operator))}</span>
       ${item.row.local && ["queued","started"].includes(job?.state) ?
         `<button type="button" id="canvas-cancel-job" ${item.busy ? "disabled":""}>${L("取消运行","Cancel run")}</button>` : ""}
       ${item.finished ? `<button id="canvas-rerun" type="button">${L("复算","Recompute")}</button>` :
@@ -5375,8 +5419,8 @@ const canvasRuns = (() => {
       ${job ? jsonDetail(L("运行回执","Run receipt"),job) : ""}
       ${record ? `<div class="canvas-run-body">
          <div id="canvas-steps"><b>${L("逐步输出","Step outputs")}</b>
-         ${completed.map(step => `<details data-step="${esc(step.id)}"><summary>${esc(step.id)} · ${esc(step.operator.name)}
-            <small>${esc(step.operator.version)}</small></summary><pre>${esc(pretty(step.outputs))}</pre></details>`).join("")}</div>
+         ${completed.map(step => `<details data-step="${esc(step.id)}"><summary>${esc(step.id)} · ${esc(step.operator.operator_id)}
+            <small>${esc(libraryLabel(step.operator))}</small></summary><pre>${esc(pretty(step.outputs))}</pre></details>`).join("")}</div>
          ${success ? `<div id="canvas-final-outputs"><b>${L("图指定的输出","Graph outputs")} · ${Object.keys(item.plan.graph.outputs).length}</b>
            <div id="canvas-output-cards" data-no-i18n></div>
            <details><summary>${L("查看全部图输出 · JSON", "All graph outputs · JSON")}</summary><pre id="canvas-outputs"></pre></details></div>` : ""}
@@ -5528,6 +5572,14 @@ Object.assign(I18N_ZH, {"Manage accounts": "管理账户", "Endpoint: ·": "端�
 const I18N_PLACEHOLDERS = {"remote root": "远端根目录", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "filter catalog": "筛选命令", "version (empty = all)": "版本（空 = 全部）", "one-shot ticket": "一次性票据", "account name": "账号名", "one-shot ticket for account.create": "account.create 的一次性票据", "scope (e.g. root.read)": "范围（如 root.read）", "expires (7d or ISO date)": "有效期（7d 或 ISO 日期）", "Search operators": "搜索算子", "Select a graph, or paste a graph/1 document here.": "选择图，或粘贴 graph/1 文档。", "latest": "最新", "default": "默认", "unlimited": "不限", "account": "账号", "name": "名称", "data/asset-files": "data/asset-files", "D:\\path\\to\\library.whl": "算子库包完整路径（.whl）", "Search readers and operators": "搜索读取器或算子", "filter operators": "筛选算子", "peer": "对端名称", "Environment lock file (optional)": "环境锁文件（可选）", "host": "主机", "user": "用户", "path": "路径", "local command": "本地命令"};
 /* build80 v3 — English translations for the Chinese-primary Studio chrome. */
 const I18N_EN = {
+  "资源与管理": "Resources and management",
+  "计算图": "Compute graphs",
+  "资产库": "Asset library",
+  "计算胶囊": "Compute capsules",
+  "运行回执": "Run receipts",
+  "执行位置": "Execution locations",
+  "账户与连接": "Account and connections",
+  "管理账户": "Manage accounts",
   "从算子库或胶囊提取资产计划，也可以上传已有计划。保存后可核验本根已安装的文件。": "Extract an asset plan from a library or capsule, or upload an existing plan. Once saved, check the files installed on this root.",
   "选择已安装的算子库，勾选需要的算子。提取时只保存计划。": "Choose an installed library and select its operators. Extraction saves the plan without deploying it.",
   "提取后可下载胶囊中的计划原件。编辑和部署使用本根的副本。": "Extract to download the original plan from the capsule. Edit and deploy the copy on this root.",
@@ -5623,7 +5675,7 @@ Object.assign(I18N_ZH, {
   "Report values may be rounded. Check the sums and means in the table above.": "报告中的数字可能经过舍入。请用上表核对合计和均值。",
   "Chart preview unavailable. See the table above or download the SVG.": "图表暂时无法显示。请查看上方表格或下载 SVG。",
   "Run steps": "运行步骤", "Execution step": "执行步骤", "Output port": "输出端口",
-  "View the operator versions and outputs recorded for this run. Intermediate outputs may include input data.": "可查看本次运行实际使用的算子版本和各步输出。中间输出可能包含输入数据。",
+  "View each operator's library, version and outputs for this run. Intermediate outputs may include input data.": "可查看本次运行使用的算子、所属库及库版本和各步输出。中间输出可能包含输入数据。",
   "Recorded SHA-256 digests": "记录中的 SHA-256 摘要", "All step outputs": "本步全部输出",
   "Operator source": "算子源码", "Operator metadata": "算子元数据",
   "Build with these inputs": "用当前输入打包", "Open capsule in analysis": "在分析页打开胶囊",
@@ -5631,7 +5683,7 @@ Object.assign(I18N_ZH, {
   "Graph ID": "图标识", "Graph name": "图名称", "Open capsule": "打开胶囊",
   "Computation graph": "计算图", "Operators & inputs": "算子与输入", "Add operator": "添加算子",
   "Check graph": "检查", "Submit run": "提交运行", "Save graph": "保存修订", "Build capsule": "打包胶囊",
-  "Implementation version": "实现版本", "Name, description, port or parameter": "算子名称、说明、端口或参数",
+  "Library and version": "库与版本", "Name, description, port or parameter": "算子名称、说明、端口或参数",
   "Inputs": "输入", "Nodes / connections": "节点 / 连接", "Outputs": "输出",
   "Download all outputs (JSON)": "下载全部输出（JSON）",
   "Request ID": "请求号", "Retry with the same ID": "用原请求号重试", "Dismiss retry": "放弃重试",
@@ -5651,8 +5703,8 @@ Object.assign(I18N_ZH, {
   "Review and set limits": "核对并设置额度",
   "Enter whole numbers. Zero blocks new work. Reducing limits can stop active work after the current step. This does not enable network submissions.": "请填写非负整数。设为零会阻止新任务。降低额度可能使运行中的任务在当前步骤结束后停止。设置额度不会开放网络提交。",
   "Use three-digit region codes, not country codes. Save and build in step 2, then check the capsule files before running.": "请使用三位大区代码，不支持国家代码。在第 2 步保存并打包，运行前先检查胶囊所需文件。",
-  "Find table operators": "查找表格算子", "Search terms": "搜索关键词", "Exact operator name": "完整算子名",
-  "Exact version": "准确版本号", "Search operators": "搜索算子", "Installed operators": "已安装的算子",
+  "Find table operators": "查找表格算子", "Search terms": "搜索关键词", "Exact operator ID": "完整算子 ID", "Exact library ID": "完整库 ID",
+  "Exact library version": "准确库版本号", "Search operators": "搜索算子", "Installed operators": "已安装的算子",
   "Ports, parameters and requirements": "端口、参数及依赖", "Open matching graph": "打开匹配的图",
   "Check library files": "检查算子库所需文件", "Check capsule files": "检查胶囊所需文件",
   "Enter paths relative to your account workspace on this server. Use / between folders. Hard links share file contents. Editing a source changes the shared file for everyone.": "请输入相对于你在本机账户工作区的文件路径，目录间用 / 分隔。硬链接共享文件内容，修改源文件会影响所有使用者。",
@@ -5810,7 +5862,7 @@ function renderTableLibrary(panel, info, compact = false) {
     if (info.missing.length) lines.push(L("缺少 ", "Missing ") + info.missing.join(", "));
     lines.push(L("已打包的胶囊仍可运行或查询。", "You can still run existing capsules and look up results."));
     const action = info.state === "absent" ? "install" : "repair";
-    const command = ' ' + action + ' "operon_table_library-1.0.1-py3-none-any.whl"';
+    const command = ' ' + action + ' "operon_table_library-' + TABLE_RELEASE + '-py3-none-any.whl"';
     if (["windows", "linux", "macos"].includes(info.portable)) {
       const launcher = info.portable === "windows" ? ".\\tables.cmd" : "./tables";
       lines.push(L("在运行 Studio 的主机上，进入解压后可写的 Operon 文件夹，将文件名换成独立表库包的实际路径，执行以下命令后刷新。",
@@ -6250,7 +6302,7 @@ const analysisPage = (() => {
   const field = name => $(`#analysis-${name}`);
   let example, graph, revision, capsules, notice, busy, preview;
   // Keep the exact saved column until the user edits that field.
-  const groupParams = () => graph?.nodes.find(node => node.operator.name === "table.group").params;
+  const groupParams = () => graph?.nodes.find(node => tableOperator(node.operator, "table.group")).params;
   const column = name => groupParams()?.[name] ?? field(name).value;
   // Match the table operators' Python str.strip(). U+FEFF inside a CSV is part of the column name.
   const columnSpace = /[\p{White_Space}\u001c-\u001f]/u;
@@ -6266,9 +6318,9 @@ const analysisPage = (() => {
   let assetVisit = 0;
   let checkpoint, stepReuse, watch, polling;
   const regionOperator = "table.m49_region";
-  const regionNode = source => Array.isArray(source?.nodes) && source.nodes.find(n => n.operator?.name === regionOperator);
+  const regionNode = source => Array.isArray(source?.nodes) && source.nodes.find(n => tableOperator(n.operator, regionOperator));
   const graphNames = new Map();
-  let catalog, regionVersion, checkedFiles, savedPlanId, savedPlanEdited, libraryInfo, namedOutputs;
+  let catalog, regionBinding, checkedFiles, savedPlanId, savedPlanEdited, libraryInfo, namedOutputs;
   let stepTarget, stepRows, stepError, readingSteps;
   // Textareas normalize CRLF. Freeze the original text until the user edits it.
   let importedCSV, inputLimit, activeRead;
@@ -6473,7 +6525,7 @@ const analysisPage = (() => {
       0 <= p.reused && p.reused <= p.completed && p.completed <= p.total && p.total > 0 &&
       (p.current === null ? p.completed > 0 && p.operator === null :
         p.completed < p.total && p.current === p.completed + 1 &&
-        typeof p.operator === "string" && p.operator.length > 0);
+        validBinding(p.operator));
   }
 
   function watching(item) {
@@ -6520,7 +6572,7 @@ const analysisPage = (() => {
       lines.push(L("已完成 ", "Completed ") + p.completed + "/" + p.total + L(" · 复用 ", " · Reused ") + p.reused);
       if (p.completed === p.total) lines.push(L("等待最终回执", "Waiting for final receipt"));
       else if (p.current !== null) {
-        lines.push(L("第 " + p.current + " 个算子", "Operator " + p.current) + " · " + p.operator);
+        lines.push(L("第 " + p.current + " 个算子", "Operator " + p.current) + " · " + bindingLabel(p.operator));
       }
     }
     if (watch.misses) lines.push(L("连接中断，保留上次进度。将自动重查，也可手动刷新。",
@@ -6698,9 +6750,10 @@ const analysisPage = (() => {
         new Set(data.pending_runs).size !== data.pending_runs.length)) return false;
     return /^cap_[0-9a-f]{64}$/.test(data.capsule_id) && /^[0-9a-f]{64}$/.test(data.revision) &&
       count(data.plan_bytes) && data.plan_bytes > 0 && count(data.input_bytes) &&
-      data.inputs.every(item => typeof item?.id === "string" && count(item.bytes)) &&
+      Array.isArray(data.inputs) && data.inputs.every(item => typeof item?.id === "string" && count(item.bytes)) &&
       data.inputs.reduce((sum, item) => sum + item.bytes, 0) === data.input_bytes &&
-      data.operators.length > 0 && data.operators.every(item => typeof item?.name === "string" && typeof item.version === "string");
+      Array.isArray(data.operators) && data.operators.length > 0 && data.operators.every(validBinding) &&
+      new Set(data.operators.map(op => JSON.stringify(operatorBinding(op)))).size === data.operators.length;
   }
 
   function locationIdentity(row) {
@@ -7020,7 +7073,7 @@ const analysisPage = (() => {
     scope.textContent = "";
     if (!preview) return;
     const inputs = preview.inputs.map(item => `${item.id}: ${item.bytes} B`).join(", ");
-    const operators = preview.operators.map(op => `${op.name} @ ${op.version}`).join(", ");
+    const operators = preview.operators.map(bindingLabel).join(", ");
     scope.textContent = [
       ...(preview.unsupported_operators?.length ? [executionUnavailable()] : []),
       preview.capsule_id,
@@ -7044,7 +7097,7 @@ const analysisPage = (() => {
 
   function setOperators(data) {
     catalog = data;
-    const options = (data?.operators || []).map(op => new Option(`${op.name} @ ${op.version}`, op.name));
+    const options = (data?.operators || []).map(op => new Option(bindingLabel(op), JSON.stringify(operatorBinding(op))));
     field("operator").replaceChildren(...options);
     field("operator").disabled = !options.length;
     renderOperator();
@@ -7054,7 +7107,7 @@ const analysisPage = (() => {
     const op = catalog?.operators?.[field("operator").selectedIndex];
     const description = op && operatorDescription(catalog, op);
     field("description").textContent = !catalog ? "" : op ?
-      [description?.[currentLanguage()] || op.name, operatorScope(catalog, op)].filter(Boolean).join(" · ") :
+      [description?.[currentLanguage()] || op.operator_id, operatorScope(catalog, op)].filter(Boolean).join(" · ") :
       operatorConflict(catalog) || L("未找到匹配的算子。", "No matching operators.");
     field("operator-meta").textContent = op ? pretty(op) : "";
   }
@@ -7220,10 +7273,10 @@ const analysisPage = (() => {
     field("controls").disabled = field("refresh").disabled = busy;
     field("file").disabled = !inputLimit;
     field("mode").disabled = !example;
-    field("m49").disabled = !regionVersion;
+    field("m49").disabled = !regionBinding;
     field("region-hint").hidden = !regional;
     field("quick").hidden = field("quick-hint").hidden = regional || fromStorage();
-    field("example").disabled = !example || (regional && !regionVersion);
+    field("example").disabled = !example || (regional && !regionBinding);
     const selected = value("saved");
     const needsOpen = Boolean(selected && selected !== (revision || baseRevision));
     const missingRevision = selected && !graphNames.has(selected);
@@ -7231,7 +7284,7 @@ const analysisPage = (() => {
     field("open-hint").hidden = !needsOpen || missingRevision;
     field("open-match").disabled = !value("matches") || Boolean(field("matches").selectedOptions[0]?.dataset.steps);
     field("find").disabled = !group || !measure || group === measure;
-    const canBuild = Boolean(example && (!regional || regionVersion));
+    const canBuild = Boolean(example && (!regional || regionBinding));
     field("save").disabled = !canBuild || !graph || field("find").disabled || Boolean(conflict);
     field("keep").disabled = !canBuild || !conflict?.graph || field("find").disabled;
     field("quick").disabled = Boolean(pending) || field("quick").hidden || !example || field("save").disabled || !value("csv");
@@ -7353,14 +7406,14 @@ const analysisPage = (() => {
   function renderStepOutput() {
     const step = stepRows.find(row => row.id === value("step")), port = field("step-output").value;
     if (!step) return;
-    renderOutputValue("step", step.outputs[port], step.operator.name === "chart.bar" && port === "svg");
+    renderOutputValue("step", step.outputs[port], tableOperator(step.operator, "chart.bar") && port === "svg");
   }
 
   function renderStep() {
     const step = stepRows.find(row => row.id === value("step"));
     if (!step) return;
-    field("step-operator").textContent = step.operator.name;
-    field("step-version").textContent = step.operator.version;
+    field("step-operator").textContent = step.operator.operator_id;
+    field("step-version").textContent = libraryLabel(step.operator);
     for (const name of ["source", "metadata", "outputs"]) {
       field("step-" + name + "-sha256").textContent = step[name + "_sha256"];
     }
@@ -7393,11 +7446,11 @@ const analysisPage = (() => {
     const text = s => typeof s === "string" && s.length > 0;
     for (const step of record.steps) {
       if (!text(step?.id) || ids.has(step.id) || step.status !== "succeeded" ||
-          !text(step.operator?.name) || !text(step.operator.version) || !validStepOutputs(step)) return false;
+          !validBinding(step.operator) || !validStepOutputs(step)) return false;
       ids.add(step.id);
     }
     return !selected.matches || selected.matches.every(id => record.steps.some(step =>
-      step.id === id && step.operator.name === "table.group" && Array.isArray(step.outputs.groups)));
+      step.id === id && tableOperator(step.operator, "table.group") && Array.isArray(step.outputs.groups)));
   }
 
   async function toggleSteps() {
@@ -7423,7 +7476,7 @@ const analysisPage = (() => {
       field("step").replaceChildren(...stepRows.map((step, index) =>
         new Option(`${index + 1} · ${step.id}`, step.id)));
       const multipleGroups = selected.grouped && !selected.matches &&
-        stepRows.filter(step => step.operator.name === "table.group").length > 1;
+        stepRows.filter(step => tableOperator(step.operator, "table.group")).length > 1;
       if (selected.matches?.length > 1 || multipleGroups) offerChoice(field("step"));
       else {
         if (selected.matches?.length === 1) field("step").value = selected.matches[0];
@@ -7468,7 +7521,7 @@ const analysisPage = (() => {
     unavailableSaves = 0;
     setJobs([], "");
     baseRevision = "";
-    libraryInfo = regionVersion = null;
+    libraryInfo = regionBinding = null;
     graphNames.clear();
     field("mode").value = "standard";
     field("library").open = false;
@@ -7516,7 +7569,7 @@ const analysisPage = (() => {
 
   function openGraph(source, saved = "", columns = null) {
     const nodes = source?.nodes;
-    const find = name => Array.isArray(nodes) && nodes.find(n => n.operator?.name === name);
+    const find = name => Array.isArray(nodes) && nodes.find(n => tableOperator(n.operator, name));
     const group = find("table.group"), plot = find("chart.bar"), report = find("report.summary");
     const region = regionNode(source);
     const groups = `${group?.id}.groups`;
@@ -7626,13 +7679,13 @@ const analysisPage = (() => {
     let matched = false;
     try {
       let source = structuredClone(submission.template);
-      source.nodes.find(node => node.operator.name === "table.group").params = {group, value};
+      source.nodes.find(node => tableOperator(node.operator, "table.group")).params = {group, value};
       if (await digest(source) !== record.revision) {
         if (epoch !== state.sessionEpoch) return;
         const saved = await request("show", {revision: record.revision});
         if (epoch !== state.sessionEpoch) return;
         source = saved.graph;
-        const params = source.nodes.find(node => node.operator.name === "table.group")?.params;
+        const params = source.nodes.find(node => tableOperator(node.operator, "table.group"))?.params;
         if (saved.revision !== record.revision || regionNode(source) || params?.group !== group ||
             params.value !== value || await digest(source) !== record.revision) throw new Error("Invalid revision");
       }
@@ -7741,7 +7794,7 @@ const analysisPage = (() => {
 
   async function changeTemplate(action, epoch) {
     const regional = value("mode") === "m49";
-    const source = regional ? (await request("discover", {name: regionOperator, version: regionVersion})).example : example;
+    const source = regional ? (await request("discover", regionBinding)).example : example;
     if (epoch !== state.sessionEpoch) return;
     if (!source || Boolean(regionNode(source.graph)) !== regional) {
       throw new Error(L("当前算子库无法提供这张图。", "This graph is unavailable in the installed library."));
@@ -7872,7 +7925,7 @@ const analysisPage = (() => {
       } else if (action === "search") {
         setOperators(null);
         const args = {};
-        for (const key of ["query", "name", "version"]) if (value(key)) args[key] = value(key);
+        for (const key of ["query", "library_id", "library_version", "operator_id"]) if (value(key)) args[key] = value(key);
         const data = await request("discover", args);
         if (epoch !== state.sessionEpoch) return;
         setOperators(data);
@@ -7887,7 +7940,9 @@ const analysisPage = (() => {
         example = data.example;
         libraryInfo = data.table_library;
         setOperators(data);
-        regionVersion = data.operators?.find(op => op.name === regionOperator && !operatorUnsupported(data, op))?.version;
+        const region = data.operators?.find(op => tableOperator(op, regionOperator) &&
+          op.library_version === libraryInfo?.library_version && !operatorUnsupported(data, op));
+        regionBinding = region && operatorBinding(region);
         inputLimit = data.max_inputs_json_bytes;
         if (example && !graph && !capsule && !run) {
           if (!fromStorage() && !csvText() && !value("group") && !value("value")) useExample();
@@ -8328,7 +8383,7 @@ const analysisPage = (() => {
     field("step").onchange = renderStep;
     field("step-output").onchange = renderStepOutput;
     field("operator").onchange = renderOperator;
-    for (const key of ["query", "name", "version"]) {
+    for (const key of ["query", "library_id", "library_version", "operator_id"]) {
       field(key).onkeydown = event => {
         if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); perform("search"); }
       };
@@ -8880,7 +8935,7 @@ function bind() {
   });
   $("#operator-list").addEventListener("click", (event) => {
     const row = event.target.closest("li[data-operator]");
-    if (row) showOperator(row.dataset.operator, row.dataset.version);
+    if (row) showOperator(elementBinding(row));
   });
   $("#build-capsule").addEventListener("click", buildCapsule);
   $("#canvas-search").addEventListener("input", (event) => {
@@ -8893,15 +8948,18 @@ function bind() {
   });
   $("#canvas").addEventListener("drop", (event) => {
     event.preventDefault();
-    const operator = event.dataTransfer.getData("text/operator");
-    const library = event.dataTransfer.getData("text/library");
-    if (!operator) return;
+    const operator = {
+      operator_id: event.dataTransfer.getData("text/operator"),
+      library_id: event.dataTransfer.getData("text/library"),
+      library_version: event.dataTransfer.getData("text/library-version"),
+    };
+    if (!validBinding(operator)) return;
     const metrics = canvasViewportMetrics();
     if (!metrics) return;
     const view = canvasState.view;
     const x = ((event.clientX - metrics.left) / metrics.scaleX - view.x) / view.zoom - 116;
     const y = ((event.clientY - metrics.top) / metrics.scaleY - view.y) / view.zoom - 64;
-    canvasAddNode(operator, library, { x: Math.max(0, x), y: Math.max(0, y) })
+    canvasAddNode(operator, { x: Math.max(0, x), y: Math.max(0, y) })
       .catch((error) => canvasStatus(`${b80ErrorBrief(error)}`));
   });
   $("#canvas-undo").addEventListener("click", canvasUndo);
@@ -9389,7 +9447,7 @@ function assetFailure(error, zh, en) {
     asset_plan_read_only: ["历史记录只供查看，请从冻结胶囊或已安装的算子库重新提取计划", "Read-only history. Extract a new plan from a frozen capsule or installed library."],
     asset_plan_id_mismatch: ["计划编号或内容摘要与文件不符", "The plan ID or digest differs from the file"],
     asset_plan_changed: ["计划已更改，请重新载入", "The plan changed. Reopen it to continue"],
-    operator_selection_changed: ["算子版本已变更，请刷新后重新选择", "Operator versions changed. Refresh and select again"],
+    operator_selection_changed: ["算子库或版本已变更，请刷新后重新选择", "Library or version changed. Refresh and select again"],
     asset_plan_exists: ["已有此计划，可从列表中打开", "This plan already exists. Open it from the saved list"],
     asset_schema_invalid: ["请检查条目，计划中不能指定解释器或运行环境", "Remove interpreter or environment settings from the plan"],
     invalid_request: ["请求参数不完整", "Check the request fields"],
@@ -9457,6 +9515,16 @@ function canonicalAssetPlan(body) {
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
 }
 
+function validAssetBindings({source, operators}) {
+  const refs = source?.implementations;
+  if (!refs || typeof refs !== "object" || Array.isArray(refs) ||
+      !operators || typeof operators !== "object" || Array.isArray(operators) ||
+      !Object.keys(refs).length || Object.keys(refs).length !== Object.keys(operators).length) return false;
+  return Object.entries(refs).every(([key, binding]) =>
+    validBinding(binding) && Object.keys(binding).length === 3 &&
+    bindingKey(binding) === key && Array.isArray(operators[key]));
+}
+
 // Compare the saved copy with the frozen document, allowing only edited hard-link paths.
 // Always hash and download the original UTF-8 bytes, never the editor's serialization.
 async function checkedCapsuleAssetPlan(result, capsule, requestId = null) {
@@ -9466,7 +9534,7 @@ async function checkedCapsuleAssetPlan(result, capsule, requestId = null) {
       (requestId && (!plan.created_by?.root_id || !plan.created_by.account_created_at ||
         (localRootRow()?.root_id && plan.created_by.root_id !== localRootRow().root_id) ||
         (state.account?.created_at && plan.created_by.account_created_at !== state.account.created_at))) ||
-      plan.capsule_id !== capsule || plan.source?.type !== "capsule" || plan.schema !== "asset-plan" ||
+      plan.capsule_id !== capsule || plan.source?.type !== "capsule" || plan.schema !== "asset-plan" || !validAssetBindings(plan) ||
       plan.created_by?.username !== state.account?.username || !Array.isArray(plan.source.files) ||
       !Array.isArray(plan.entries) || plan.entries.length !== plan.source.files.length ||
       typeof result.local_edits !== "boolean" || !assetDigest(frozen?.sha256) ||
@@ -9561,10 +9629,10 @@ async function checkedRequestOriginal(frozen, row) {
     refs.add(entry.id + "@any@" + digest);
     total += entry.size ?? 0;
   }
+  if (!validAssetBindings({source, operators})) return null;
   const names = Object.keys(source.implementations);
   if (total !== bytes_total || refs.size !== entries.length || !only(operators, names) ||
-      !names.every(key => typeof source.implementations[key] === "string" && Array.isArray(operators[key]) &&
-        operators[key].every(ref => refs.has(ref))) || new Set(Object.values(operators).flat()).size !== refs.size) return null;
+      !names.every(key => operators[key].every(ref => refs.has(ref))) || new Set(Object.values(operators).flat()).size !== refs.size) return null;
   return {bytes, body:{schema, source, operators, entries, bytes_total}};
 }
 
@@ -9774,10 +9842,10 @@ for (const [zh, en] of Object.entries(assetLabels)) I18N_ZH[en] = zh;
 function localizeAssetChoices() {
   for (const [index, label] of [...document.querySelectorAll("#asset-operators label[data-operator-entry]")].entries()) {
     const op = state.assetOperators[index], title = label.querySelector(".asset-operator-title");
-    if (!op?.descriptions || !title || op.id !== label.querySelector("input")?.value) continue;
-    const text = op.version + " · " + (op.descriptions[currentLanguage()] || op.id);
+    if (!op?.descriptions || !title || op.operator_id !== label.querySelector("input")?.value) continue;
+    const text = libraryLabel(op) + " · " + (op.descriptions[currentLanguage()] || op.operator_id);
     title.textContent = text;
-    label.dataset.operatorEntry = (op.id + " " + text).toLowerCase();
+    label.dataset.operatorEntry = (op.operator_id + " " + text).toLowerCase();
   }
   filterAssetOperators();
   if (!state.assetResolving) setExtractLabels();
@@ -9822,7 +9890,7 @@ function filterAssetOperators() {
 }
 
 function planLibraryChoice(row) {
-  return row.name === "tables" ? row.name : JSON.stringify([row.name, row.version, row.digest]);
+  return row.standalone ? row.name : JSON.stringify([row.name, row.version, row.digest]);
 }
 
 async function loadAssetPlanOperators() {
@@ -9847,18 +9915,17 @@ async function loadAssetPlanOperators() {
   renderAssetOperatorCount();
   try {
     let operators;
+    const selectedLibrary = op => validBinding(op) && op.library_id === library && op.library_version === row.version;
     if (library === "tables") {
       const catalog = await runQuery("analysis.discover");
-      operators = catalog.operators.filter(op => validOperator(op) && row.operators.includes(op.name) &&
-        catalog.table_implementations?.[op.name] === op.version && !operatorUnsupported(catalog, op)).map(op => ({
-        id: op.name, version: op.version, descriptions: operatorDescription(catalog, op),
-        title: op.version + " · " + (operatorDescription(catalog, op)?.[currentLanguage()] || op.name),
+      operators = catalog.operators.filter(op => validOperator(op) && selectedLibrary(op)).map(op => ({
+        ...operatorBinding(op), descriptions: operatorDescription(catalog, op),
+        title: libraryLabel(op) + " · " + (operatorDescription(catalog, op)?.[currentLanguage()] || op.operator_id),
       }));
     } else {
       const result = await runQuery("operator.list", {library, library_version: row.version});
-      operators = (result.operators || [])
-        .filter(op => op.library === library && op.library_version === row.version)
-        .map(op => ({...op, title: [op.version, op.title].filter(Boolean).join(" · ")}));
+      operators = (result.operators || []).filter(selectedLibrary)
+        .map(op => ({...op, title: [libraryLabel(op), op.title].filter(Boolean).join(" · ")}));
     }
     if (!current()) return;
     state.assetOperators = operators;
@@ -9868,7 +9935,7 @@ async function loadAssetPlanOperators() {
       return;
     }
     host.innerHTML = operators.map((op) => {
-      const id = op.id || "";
+      const id = op.operator_id;
       const title = op.title || "";
       const haystack = `${id} ${title} ${op.category || ""}`.toLowerCase();
       return `<label class="asset-operator-row" data-operator-entry="${esc(haystack)}"><input type="checkbox" data-asset-operator value="${esc(id)}"><span class="asset-operator-id">${esc(id)}</span>${title ? `<span class="asset-operator-title">${esc(title)}</span>` : ""}</label>`;
@@ -9901,9 +9968,12 @@ async function loadAssets() {
   try {
     const document = await runQuery("library-installer.list");
     installedLibraries = document.libraries || [];
-    libraries = installedLibraries.filter(row => row.name && row.name !== "tables" && row.version);
+    libraries = installedLibraries.filter(row => row.name && row.version);
     const tables = document.table_library;
-    if (tables?.operators?.length) libraries.unshift({name: "tables", operators: tables.operators});
+    if (tables?.library_id === "tables" && tables.library_version && tables.operators?.length) {
+      libraries = libraries.filter(row => row.name !== tables.library_id || row.version !== tables.library_version);
+      libraries.unshift({name: tables.library_id, version: tables.library_version, standalone:true});
+    }
     if (tables?.state === "invalid" || tables?.state === "incomplete") {
       libraryError = new Error(L("表格算子库不完整，仅可选择已验证的算子", "Only verified table operators are available"));
     }
@@ -9979,13 +10049,7 @@ async function resolveLibraryAssetPlan() {
   const selected = selectedAssetOperators();
   if (!library) { assetStatus(["请先选择已安装的算子库。", "Select an installed library."], true); return; }
   if (!selected.length) { assetStatus(["请至少勾选一个算子。", "Select at least one operator."], true); return; }
-  const args = { library, operators: selected.join(","), save: true };
-  if (library === "tables") {
-    const chosen = state.assetOperators.filter(op => selected.includes(op.id));
-    args.expected_implementations = JSON.stringify(Object.fromEntries(chosen.map(op => [op.id, op.version])));
-  } else {
-    args.version = row.version;
-  }
+  const args = {library, version: row.version, operators: selected.join(","), save: true};
   await extractAssetPlan($("#asset-resolve-library"), args,
     [`正在从 ${library} 提取 ${selected.length} 个算子的资产计划…`,
      `Extracting a plan for ${selected.length} ${selected.length === 1 ? "operator" : "operators"} from ${library}…`]);
@@ -10018,9 +10082,16 @@ async function extractAssetPlan(button, args, progress) {
       throw outcome?.error || {code: "asset_resolve_failed"};
     }
     const plan = result.plan;
-    if (args.expected_implementations &&
-        canonicalAssetPlan(plan.source?.implementations) !== canonicalAssetPlan(JSON.parse(args.expected_implementations))) {
-      throw {code: "operator_selection_changed"};
+    if (args.library) {
+      const expected = Object.fromEntries(args.operators.split(",").map(operator_id => {
+        const binding = {library_id: args.library, library_version: args.version, operator_id};
+        return [bindingKey(binding), binding];
+      }));
+      if (plan.source?.type !== "library" || plan.source.library_id !== args.library ||
+          plan.source.library_version !== args.version || !validAssetBindings(plan) ||
+          canonicalAssetPlan(plan.source.implementations) !== canonicalAssetPlan(expected)) {
+        throw {code: "operator_selection_changed"};
+      }
     }
     const verified = args.capsule && await checkedCapsuleAssetPlan(result, args.capsule);
     if (!current()) return;
@@ -10458,24 +10529,6 @@ function hasDeclaredDownloads(plan) {
 function assetPlanIsLibrary(plan) {
   return Boolean(plan && (plan.operators || plan.source) && !plan.requirements_sha256 && !plan.capsule_id);
 }
-function assetPlanLibraryName(plan) {
-  if (!plan) return "";
-  const source = plan.source || {};
-  if (source.library || source.name) return String(source.library || source.name);
-  const origin = plan.origin || {};
-  if (origin.name) return String(origin.name);
-  if (origin.library) return String(origin.library);
-  const keys = Object.keys(plan.operators || {});
-  const dotted = keys.find((key) => String(key).includes("."));
-  if (dotted) return String(dotted).split(".")[0];
-  const first = keys[0];
-  if (first) {
-    const lib = (state.assetLibraries || []).find((row) => Array.isArray(row.operators) && row.operators.includes(first));
-    if (lib && lib.name) return String(lib.name);
-  }
-  return "";
-}
-
 function assetDepsSummary(plan) {
   if (!plan) return "";
   if (assetPlanIsLibrary(plan)) return `${Object.keys(plan.operators || {}).length} 条算子依赖`;
@@ -10483,67 +10536,24 @@ function assetDepsSummary(plan) {
   return "资产计划";
 }
 
-function buildAssetDepRows(plan, opMap, libName) {
+function prepareAssetDepRows() {
+  const plan = state.editingAssetPlan;
+  if (!plan || (!state.editingAssetPlanIsLibrary && !hasDeclaredFiles(plan))) { state.assetDepRows = []; return; }
   const operators = plan.operators || {};
-  const frozen = plan.source?.type === "capsule" && hasDeclaredFiles(plan);
-  const originVersion = (plan.origin && (plan.origin.library_version || plan.origin.version)) ||
-    (plan.source && plan.source.library_version) || "";
-  const libRow = (state.assetLibraries || []).find((row) => row.name === libName);
-  const fallbackVersion = originVersion || (libRow && libRow.version) || "";
-  const keys = Object.keys(operators).sort((a, b) => String(a).toLowerCase().localeCompare(String(b).toLowerCase()));
-  return keys.map((key, index) => {
-    const name = frozen ? key.split("@", 1)[0] : key;
-    const shortKey = name.split(".").pop();
-    const op = (opMap && (opMap.get(name) || opMap.get(shortKey))) || {};
-    const fullName = op.id || (libName && !name.includes(".") ? `${libName}.${name}` : name);
-    const implementation = plan.source?.implementations?.[key];
-    const libVersion = plan.source?.library_version || implementation || originVersion || op.library_version || fallbackVersion || L("未标注版本", "Unspecified version");
-    const versionLabel = frozen ? libVersion : `${libName || op.library || "算子库"} ${libVersion}`;
+  const keys = Object.keys(operators).sort((a,b) => a.localeCompare(b));
+  state.assetDepRows = keys.map((key, index) => {
+    const declared = plan.source?.type === "library" && !hasDeclaredFiles(plan);
+    const binding = declared
+      ? {library_id: plan.source.library_id, library_version: plan.source.library_version, operator_id: key}
+      : plan.source?.implementations?.[key];
+    const known = validBinding(binding) && (declared || bindingKey(binding) === key);
     return {
-      index,
-      key,
-      shortKey,
-      fullName,
-      title: op.title || "",
-      implementation: plan.source?.library_version ? implementation : "",
-      versionLabel,
-      versionKey: versionLabel,
+      index, key,
+      fullName: known ? binding.operator_id : key,
+      versionKey: known ? libraryLabel(binding) : L("未标注版本", "Unspecified version"),
       selector: Array.isArray(operators[key]) ? operators[key] : [],
     };
   });
-}
-
-async function prepareAssetDepRows() {
-  const plan = state.editingAssetPlan;
-  if (!plan || (!state.editingAssetPlanIsLibrary && !hasDeclaredFiles(plan))) { state.assetDepRows = []; return; }
-  if (hasDeclaredFiles(plan)) {
-    const name = plan.source.type === "library" ? plan.source.name : "";
-    state.assetDepRows = buildAssetDepRows(plan, new Map(), name);
-    return;
-  }
-  const libName = assetPlanLibraryName(plan);
-  const opMap = new Map();
-  if (libName) {
-    try {
-      const version = plan.source?.library_version || plan.origin?.library_version;
-      const document = await runQuery("operator.list", version
-        ? {library: libName, library_version: version} : {library: libName});
-      for (const op of document.operators || []) {
-        if (op.id) {
-          opMap.set(op.id, op);
-          const short = String(op.id).split(".").pop();
-          if (short) opMap.set(short, op);
-        }
-      }
-    } catch (_) { /* 元数据读取失败时仍按计划中的完整名称与版本展示 */ }
-  }
-  if (plan === state.editingAssetPlan) state.assetDepRows = buildAssetDepRows(plan, opMap, libName);
-}
-
-function assetDependencyVersion(row) {
-  return row.implementation
-    ? row.versionLabel + L(" · 实现版本 ", " · Implementation version ") + row.implementation
-    : row.versionLabel;
 }
 
 function renderAssetDependencies() {
@@ -10590,7 +10600,7 @@ function renderAssetDependencies() {
   const filtered = rows.filter((row) => {
     if (state.assetDepVersion && row.versionKey !== state.assetDepVersion) return false;
     if (!query) return true;
-    return `${row.key} ${row.fullName} ${row.shortKey} ${row.title} ${assetDependencyVersion(row)}`.toLowerCase().includes(query);
+    return `${row.key} ${row.fullName} ${row.versionKey}`.toLowerCase().includes(query);
   });
   if (state.assetDepsCollapsed || !filtered.some(row => row.index === state.assetDepEditing)) {
     closeAssetDepEditor();
@@ -10628,8 +10638,7 @@ function renderAssetDependencies() {
   state.assetDepShown = shown;
   list.innerHTML = filtered.slice(0, shown).map((row) => {
     const active = state.assetDepEditing === row.index;
-    const title = row.title ? `<span class="asset-dep-title">${esc(row.title)}</span>` : "";
-    return `<div class="asset-dep-row${active ? " is-editing" : ""}" data-dep-index="${row.index}"><div class="asset-dep-main"><code class="asset-dep-id">${esc(row.fullName)}</code><span class="asset-dep-version" data-no-i18n>${esc(assetDependencyVersion(row))}</span>${title}</div><div class="asset-dep-side"><span class="asset-dep-req-count">${assetCount(row.selector.length, "项资产", "asset")}</span><button class="ghost asset-mini" type="button" data-asset-dep-view="${row.index}" aria-expanded="${active}">${L("查看", "View")}</button></div></div>`;
+    return `<div class="asset-dep-row${active ? " is-editing" : ""}" data-dep-index="${row.index}"><div class="asset-dep-main"><code class="asset-dep-id">${esc(row.fullName)}</code><span class="asset-dep-version" data-no-i18n>${esc(row.versionKey)}</span></div><div class="asset-dep-side"><span class="asset-dep-req-count">${assetCount(row.selector.length, "项资产", "asset")}</span><button class="ghost asset-mini" type="button" data-asset-dep-view="${row.index}" aria-expanded="${active}">${L("查看", "View")}</button></div></div>`;
   }).join("");
   if (filtered.length > shown) {
     const more = Math.min(240, filtered.length - shown);
@@ -10645,7 +10654,7 @@ function openAssetDepEditor(index) {
   const editor = $("#asset-dep-editor");
   if (!state.editingAssetPlan || !row || !editor) return;
   state.assetDepEditing = index;
-  $("#asset-dep-editor-title").textContent = `${row.fullName} · ${assetDependencyVersion(row)}`;
+  $("#asset-dep-editor-title").textContent = `${row.fullName} · ${row.versionKey}`;
   $("#asset-dep-editor-meta").textContent = L("所需资产（只读）", "Required assets (read-only)");
   const items = row.selector.map(key => {
     const item = document.createElement("li");
@@ -10771,8 +10780,8 @@ function renderAssetPlanLabels() {
   $("#asset-editor-kind").textContent = kind;
   const bits = [assetTargetLabel(target)];
   if (plan.capsule_id) bits.push(plan.capsule_id);
-  if (plan.source?.type === "library" && plan.source.name && plan.source.library_version) {
-    bits.push(plan.source.name + " · " + plan.source.library_version);
+  if (plan.source?.type === "library" && plan.source.library_id && plan.source.library_version) {
+    bits.push(plan.source.library_id + " · " + plan.source.library_version);
   }
   if (library || declared) bits.push(assetCount(state.assetDepRows.length, "条依赖", "dependency", "dependencies"));
   bits.push(assetCount(entries.length, "条资源", "resource"));
@@ -10882,7 +10891,7 @@ async function openAssetPlanEditor(plan) {
   const depsEditor = $("#asset-dep-editor");
   if (depsEditor) depsEditor.hidden = true;
   const selected = state.editingAssetPlan;
-  await prepareAssetDepRows();
+  prepareAssetDepRows();
   if (selected !== state.editingAssetPlan) return;
   const editor = $("#asset-plan-editor");
   if (editor) editor.hidden = false;
@@ -10901,12 +10910,12 @@ function renderPlanListWarning() {
 }
 
 function savedLibrarySelection(label) {
-  const versions = Object.entries(label.operators).map(([name, version]) => esc(name + " " + version));
+  const ids = label.operators.map(id => esc(id));
   const title = esc(label.library + " · " + label.library_version);
-  const summary = L("实现版本", "Implementation versions") + " · " + versions.slice(0, 3).join(" · ");
-  const operators = versions.length <= 3 ? summary :
-    `<details><summary>${summary} · ${L("另 " + (versions.length - 3) + " 项", (versions.length - 3) + " more")}</summary>
-      ${versions.slice(3).join(" · ")}</details>`;
+  const summary = L("算子", "Operators") + " · " + ids.slice(0, 3).join(" · ");
+  const operators = ids.length <= 3 ? summary :
+    `<details><summary>${summary} · ${L("另 " + (ids.length - 3) + " 项", (ids.length - 3) + " more")}</summary>
+      ${ids.slice(3).join(" · ")}</details>`;
   return `<div class="asset-plan-meta" data-no-i18n><strong>${title}</strong>
     <div class="small">${operators}</div></div>`;
 }
@@ -11267,7 +11276,7 @@ function resetOfflineChoice() {
 
 function supportsOfflineSelection(plan) {
   return state.editingAssetPlanTarget === "local" && assetPlanIsLibrary(plan) &&
-    plan.source?.library_version && hasDeclaredDownloads(plan);
+    plan.source?.packaged === true && plan.source.library_version && hasDeclaredDownloads(plan);
 }
 
 function syncOfflineChoice(available, busy) {
@@ -11292,7 +11301,7 @@ function syncOfflineChoice(available, busy) {
 async function fillDownloadFolder() {
   const plan = state.editingAssetPlan;
   if ($("#asset-offline-default").disabled || !supportsOfflineSelection(plan)) return;
-  const args = {library: plan.source.name, version: plan.source.library_version};
+  const args = {library: plan.source.library_id, version: plan.source.library_version};
   cancelFolderLookup();
   $("#asset-offline-path").value = "";
   const request = state.assetFolderRead = {plan};
@@ -11542,7 +11551,7 @@ async function saveAssetPlanEditor() {
     state.assetEditingResource = -1;
     state.assetResourceDraft = null;
     state.assetDepEditing = -1;
-    await prepareAssetDepRows();
+    prepareAssetDepRows();
     if (!current()) return false;
     renderAssetPlanEditor();
     const count = saved.entries?.length || 0;

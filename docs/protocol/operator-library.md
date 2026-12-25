@@ -7,9 +7,13 @@ The catalog is used to choose operators, author graphs, and build capsules. A
 library owns no interpreter, supplies no assembled environment, and stores no
 run results.
 
-A library may contain operators with different implementation versions and
-different declared environment or asset requirements. Requirements belong to each
-operator, not to the library as a whole.
+A library has a stable ID and a library version. Every operator in that release
+shares this library ID and version. Operator IDs must be unique within the release;
+duplicate IDs are rejected. The same operator ID in another library or in another
+version of the library is a distinct identity. An implementation change requires a
+new library version, not an operator version. A single identity must not resolve to
+conflicting contents. Environment and asset requirements belong to each operator,
+not to the library as a whole.
 
 During capsule construction, the complete source and metadata of every operator
 referenced by the frozen graph are copied into the capsule. After construction,

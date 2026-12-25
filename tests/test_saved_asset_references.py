@@ -51,7 +51,7 @@ def test_each_saved_selection_counts_once_until_the_last_is_deleted(selection, o
             first = old
     source, blob = _supply(data, owner, first)
     _assert_held(data, [first], blob, source)
-    group = workspace.asset_plan(access.creator(), names=[NAME, "table.group"])
+    group = workspace.asset_plan(access.creator(), version="1.0.2", names=[NAME, "table.group"])
     second = plan.publish_plan(data, group)
     other = plan.load_plan(first)
     other["entries"][0]["sources"][0]["path"] = "改后/同一件.csv"
@@ -73,7 +73,7 @@ def test_plan_and_capsule_each_retain_the_asset_after_library_removal(selection,
     data, owner, workspace, access, document = selection
     first = plan.publish_plan(data, document)
     source, blob = _supply(data, owner, first)
-    example = analysis.discover(name=NAME)["example"]
+    example = analysis.discover(library_id="tables", library_version="1.0.2", operator_id=NAME)["example"]
     revision = workspace.save(json.dumps(example["graph"]))["revision"]
     capsule = workspace.build(revision, json.dumps(example["inputs"]))["capsule_id"]
     path = workspace.capsules / capsule / "plan.json"
@@ -197,7 +197,7 @@ def test_raw_csv_and_paths_are_not_asset_requirements(selection):
     first = plan.publish_plan(data, doc)
     source, blob = _supply(data, owner, first)
     assert saved.delete_plan(data, doc["plan_id"], access) == 1
-    example = analysis.discover(name="table.group")["example"]
+    example = analysis.discover(library_id="tables", library_version="1.0.2", operator_id="table.group")["example"]
     revision = workspace.save(json.dumps(example["graph"]))["revision"]
     inputs = {name: "team,score\n" + DIGEST + ",2\n" for name in example["graph"]["inputs"]}
     capsule = workspace.build(revision, json.dumps(inputs))["capsule_id"]
@@ -222,7 +222,7 @@ def test_incomplete_frozen_references_do_not_count_as_zero(selection, tmp_path, 
     first = plan.publish_plan(data, document)
     source, blob = _supply(data, owner, first)
     assert saved.delete_plan(data, document["plan_id"], access) == 1
-    example = analysis.discover(name=NAME)["example"]
+    example = analysis.discover(library_id="tables", library_version="1.0.2", operator_id=NAME)["example"]
     revision = workspace.save(json.dumps(example["graph"]))["revision"]
     capsule = workspace.build(revision, json.dumps(example["inputs"]))["capsule_id"]
     path = workspace.capsules / capsule / "plan.json"
@@ -263,7 +263,7 @@ def test_removal_waits_for_pending_publication(selection, monkeypatch, publicati
     entered, release, deleting = Event(), Event(), Event()
     if publication == "capsule":
         module, name = analysis, "_publish"
-        example = analysis.discover(name=NAME)["example"]
+        example = analysis.discover(library_id="tables", library_version="1.0.2", operator_id=NAME)["example"]
         revision = workspace.save(json.dumps(example["graph"]))["revision"]
 
         def publish():
@@ -364,7 +364,7 @@ def test_capsule_reference_check_only_reads_declarations(selection, monkeypatch)
     data, owner, workspace, access, doc = selection
     saved_path = plan.publish_plan(data, doc)
     source, blob = _supply(data, owner, saved_path)
-    example = analysis.discover(name=NAME)["example"]
+    example = analysis.discover(library_id="tables", library_version="1.0.2", operator_id=NAME)["example"]
     revision = workspace.save(json.dumps(example["graph"]))["revision"]
     capsule = workspace.build(revision, json.dumps(example["inputs"]))["capsule_id"]
     assert saved.delete_plan(data, doc["plan_id"], access) == 1

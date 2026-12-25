@@ -159,7 +159,7 @@ def test_canvas_verifies_then_delegates_and_collects_iris(
     execute, release, attempted = interpreter._run, threading.Event(), []
 
     def pause_report(env, operator, inputs, params):
-        attempted.append(operator[0]['name'])
+        attempted.append(operator[0]['operator_id'])
         if attempted[-1] == 'report.summary':
             assert release.wait(30)
         return execute(env, operator, inputs, params)
@@ -175,7 +175,8 @@ def test_canvas_verifies_then_delegates_and_collects_iris(
         assert (remote / 'plan.json').read_bytes() == frozen
         path = local.parents[1] / 'outgoing' / (run + '.progress')
         progress = json.loads(path.read_bytes())['progress']
-        assert progress == dict(completed=1, total=2, current=2, operator='report.summary', reused=0)
+        assert progress == dict(completed=1, total=2, current=2, reused=0, operator=dict(
+            library_id='tables', library_version='1.0.2', operator_id='report.summary'))
         assert receiver.calls.count('submit') == 1 and 'status' in receiver.calls and 'fetch' not in receiver.calls
         assert not list((local / 'runs').glob('*.json'))
     finally:

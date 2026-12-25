@@ -6,7 +6,7 @@
     {
       "name": "analysis.discover",
       "kind": "query",
-      "description": "Search installed operators or inspect an exact implementation, ports, parameters and requirements. Use the implementation version and its descriptions_by_version entry when present. Do not select ambiguous_operators. unsupported_operators may be saved and packaged but cannot run on this root. table_library reports the standalone CSV library even when filtering. Ask the host administrator to repair missing or conflicting definitions. Existing capsules do not need the installed operator library. Never substitute sample data for user data.",
+      "description": "Search installed operators or inspect an exact implementation, ports, parameters and requirements. Bind library_id, library_version and operator_id together. Use operator_descriptions for localized labels. Do not select ambiguous_operators. unsupported_operators may be saved and packaged but cannot run on this root. table_library reports the standalone CSV library even when filtering. Ask the host administrator to repair missing or conflicting definitions. Existing capsules do not need the installed operator library. Never substitute sample data for user data.",
       "args": [
         {
           "name": "query",
@@ -16,18 +16,25 @@
           "description": "Search terms in English or Chinese. All terms must match."
         },
         {
-          "name": "name",
-          "flag": "--name",
+          "name": "library_id",
+          "flag": "--library-id",
           "type": "string",
           "required": false,
-          "description": "Exact operator name, such as table.group."
+          "description": "Exact library ID."
         },
         {
-          "name": "version",
-          "flag": "--version",
+          "name": "library_version",
+          "flag": "--library-version",
           "type": "string",
           "required": false,
-          "description": "Exact operator implementation version."
+          "description": "Exact library release."
+        },
+        {
+          "name": "operator_id",
+          "flag": "--operator-id",
+          "type": "string",
+          "required": false,
+          "description": "Exact operator ID within the library, such as table.group."
         }
       ],
       "roles": [
@@ -156,7 +163,7 @@
     {
       "name": "analysis.group",
       "kind": "invoke",
-      "description": "Run a local grouped CSV analysis in one call only when both columns are unambiguous. If the requested measure fits multiple columns, first ask which one to use. 多列符合用户描述时，必须先询问并等待选择，不得自行选列或试算。 Saves a standard graph, freezes the supplied CSV and appends a run. Returns counts, sums, means, SVG, report and revision/capsule/run IDs. Skips blank values. table.group 1.0.0 先转浮点数，可能丢失小量。1.0.1 按十进制原文求和，合计转为浮点数后计算均值，非零值下溢至零会报错。 If a reply is lost without a request_id, check analysis.list before retrying. Not for preview, remote execution or reading history.",
+      "description": "Run a local grouped CSV analysis in one call only when both columns are unambiguous. If the requested measure fits multiple columns, first ask which one to use. 多列符合用户描述时，必须先询问并等待选择，不得自行选列或试算。 Saves a standard graph, freezes the supplied CSV and appends a run. Returns counts, sums, means, SVG, report and revision/capsule/run IDs. Skips blank values. tables 库 1.0.2 的 table.group 按十进制原文求和，合计转为浮点数后计算均值，非零值下溢至零会报错。 If a reply is lost without a request_id, check analysis.list before retrying. Not for preview, remote execution or reading history.",
       "args": [
         {
           "name": "csv",
@@ -1207,7 +1214,7 @@
           "flag": "--graph",
           "type": "string",
           "required": true,
-          "description": "Graph JSON string. Use the operator versions installed on the selected target. Replace the graph ID and exact column names in this example. {\"graph_id\":\"grouped_csv\",\"name\":\"Grouped CSV\",\"inputs\":{\"csv\":{\"file\":\"data.csv\",\"type\":\"text\"}},\"nodes\":[{\"id\":\"grouped\",\"operator\":{\"name\":\"table.group\",\"version\":\"1.0.1\"},\"params\":{\"group\":\"category\",\"value\":\"amount\"},\"inputs\":{\"csv\":\"input.csv\"}},{\"id\":\"chart\",\"operator\":{\"name\":\"chart.bar\",\"version\":\"1.0.0\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}},{\"id\":\"summary\",\"operator\":{\"name\":\"report.summary\",\"version\":\"1.0.0\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}}],\"outputs\":{\"groups\":\"grouped.groups\",\"chart\":\"chart.svg\",\"report\":\"summary.report\"}}"
+          "description": "Graph JSON string. Use an exact library_id, library_version and operator_id from discovery for each node. Replace the graph ID and exact column names in this example. {\"graph_id\":\"grouped_csv\",\"name\":\"Grouped CSV\",\"inputs\":{\"csv\":{\"file\":\"data.csv\",\"type\":\"text\"}},\"nodes\":[{\"id\":\"grouped\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.0.2\",\"operator_id\":\"table.group\"},\"params\":{\"group\":\"category\",\"value\":\"amount\"},\"inputs\":{\"csv\":\"input.csv\"}},{\"id\":\"chart\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.0.2\",\"operator_id\":\"chart.bar\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}},{\"id\":\"summary\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.0.2\",\"operator_id\":\"report.summary\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}}],\"outputs\":{\"groups\":\"grouped.groups\",\"chart\":\"chart.svg\",\"report\":\"summary.report\"}}"
         },
         {
           "name": "base_revision",
@@ -1877,7 +1884,7 @@
       "name": "asset.list",
       "owner": "asset",
       "kind": "query",
-      "description": "List visible saved plans and stored assets. Use an explicit plan ID when given. Otherwise match the requested library, library_version and exact set of operators in library_plans. Each operator maps to its implementation version. 先筛选再计数。“上次”不能按顺序推断。未指定编号时，若 plans_incomplete 为 true 或筛选后仍有多份，只列出所有候选完整编号，等用户选择再核验。 If the list is complete and exactly one plan matches, call analysis.verify-assets now, even if other versions exist. Listing alone never checks files. Copy plan_id and content_sha256 unchanged from the same verification_refs item for that plan. Edits can change the digest without changing the ID.",
+      "description": "List visible saved plans and stored assets. Use an explicit plan ID when given. Otherwise match the requested library, library_version and exact set of operators in library_plans. Operators are library-local IDs within that release. 先筛选再计数。“上次”不能按顺序推断。未指定编号时，若 plans_incomplete 为 true 或筛选后仍有多份，只列出所有候选完整编号，等用户选择再核验。 If the list is complete and exactly one plan matches, call analysis.verify-assets now, even if other versions exist. Listing alone never checks files. Copy plan_id and content_sha256 unchanged from the same verification_refs item for that plan. Edits can change the digest without changing the ID.",
       "args": [
         {
           "name": "plans",
@@ -1964,14 +1971,7 @@
           "flag": "--version",
           "type": "string",
           "required": false,
-          "description": "Installed library version, or a common operator version for tables."
-        },
-        {
-          "name": "expected_implementations",
-          "flag": "--expected-implementations",
-          "type": "string",
-          "required": false,
-          "description": "For tables, require the selected operator names and versions to match this JSON object before saving."
+          "description": "Exact library version, required when selecting a library."
         },
         {
           "name": "save",
@@ -2770,7 +2770,7 @@
     {
       "name": "operator.list",
       "kind": "query",
-      "description": "List installed operator declarations with their library and implementation versions.",
+      "description": "List installed operator IDs with their library IDs and library versions.",
       "args": [
         {
           "name": "library",
@@ -2785,13 +2785,6 @@
           "type": "string",
           "required": false,
           "description": "Exact installed library version. Requires library."
-        },
-        {
-          "name": "implementation_version",
-          "flag": "--implementation-version",
-          "type": "string",
-          "required": false,
-          "description": "Exact operator implementation version."
         }
       ],
       "roles": [
@@ -2806,7 +2799,7 @@
     {
       "name": "operator.show",
       "kind": "query",
-      "description": "Show one installed declaration. Select a library version if more than one matches.",
+      "description": "Show one declaration by library ID, library version and operator ID.",
       "args": [
         {
           "name": "library",
@@ -2816,25 +2809,18 @@
           "flag": "--library"
         },
         {
-          "name": "operator",
+          "name": "operator_id",
           "type": "string",
           "required": true,
-          "description": "Full operator name from operator.list or short name within the library.",
-          "flag": "--operator"
+          "description": "Operator ID within the selected release.",
+          "flag": "--operator-id"
         },
         {
           "name": "library_version",
           "flag": "--library-version",
           "type": "string",
-          "required": false,
+          "required": true,
           "description": "Exact installed library version. Requires library."
-        },
-        {
-          "name": "implementation_version",
-          "flag": "--implementation-version",
-          "type": "string",
-          "required": false,
-          "description": "Exact operator implementation version."
         }
       ],
       "roles": [

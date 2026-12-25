@@ -15,6 +15,25 @@ from sales_library import FILES, NAME, VERSION, _install, _requirement, _source,
 from test_asset_install_cli import local_mirror
 
 
+def _label(operator, version=VERSION):
+    return f"{NAME}@{version}:{operator}"
+
+
+def _rebind(document, *, version=VERSION, renamed=None):
+    """Make an internally consistent selection with a different declared origin."""
+    source = document["source"]
+    source["library_version"] = version
+    references = source["implementations"]
+    mapping = document["operators"]
+    for key in list(references):
+        ref = references.pop(key)
+        identifier = ref["operator_id"]
+        new_id = (renamed or {}).get(identifier, identifier)
+        new_key = _label(new_id, version)
+        references[new_key] = {**ref, "library_version": version, "operator_id": new_id}
+        mapping[new_key] = mapping.pop(key)
+
+
 def _select(folder, manifest, names, creator=None):
     return library_files.selection(folder, manifest, names, creator or {"username": "alice"})
 
@@ -23,16 +42,19 @@ def _select(folder, manifest, names, creator=None):
 def test_selection_is_the_declared_union_for_specific_implementations(tmp_path, separate, union):
     folder = tmp_path / "build" / NAME
     manifest = _source(folder, "https://example.invalid", separate=separate, union=union)
-    names = ["total", NAME + ".count", "empty"]
+    names = ["total", "count", "empty"]
     doc = _select(folder, manifest, names)
     assert doc == plan.validate_plan(doc)
-    assert doc["source"]["name"] == NAME and doc["source"]["library_version"] == VERSION
-    assert doc["source"]["implementations"] == {NAME + "." + op: "1.2.0" for op in ("count", "empty", "total")}
+    assert doc["source"]["library_id"] == NAME and doc["source"]["library_version"] == VERSION
+    assert doc["source"]["packaged"] is True
+    assert doc["source"]["implementations"] == {
+        _label(op): {"library_id": NAME, "library_version": VERSION, "operator_id": op}
+        for op in ("count", "empty", "total")}
     assert doc["source"]["files"] == [_requirement(name) for name in sorted(FILES)]
     assert set(doc["operators"]) == set(doc["source"]["implementations"])
-    assert doc["operators"][NAME + ".empty"] == []
+    assert doc["operators"][_label("empty")] == []
     assert [entry["id"] for entry in doc["entries"]] == sorted(FILES)
-    assert len(set(doc["operators"][NAME + ".count"]) & set(doc["operators"][NAME + ".total"])) == 1
+    assert len(set(doc["operators"][_label("count")]) & set(doc["operators"][_label("total")])) == 1
     assert doc["bytes_total"] == sum(map(len, FILES.values()))
     entries = {entry["id"]: entry for entry in doc["entries"]}
     assert all(entry["placement"] == "assets/blobs/" + entry["sha256"] for entry in entries.values())
@@ -48,11 +70,11 @@ def test_selection_is_the_declared_union_for_specific_implementations(tmp_path, 
     if not union:
         assert _select(folder, newer, names)["plan_id"] != doc["plan_id"]
     empty = _select(folder, manifest, ["empty"])
-    assert empty["entries"] == [] and empty["operators"] == {NAME + ".empty": []}
+    assert empty["entries"] == [] and empty["operators"] == {_label("empty"): []}
     small = _select(folder, manifest, ["count"])
     assert [e["id"] for e in small["entries"]] == ["prices", "regions"]
-    assert set(small["operators"]) == {NAME + ".count"}
-    for wrong in (["foreign.count"], ["count", "missing"], [], ["count", NAME + ".count"]):
+    assert set(small["operators"]) == {_label("count")}
+    for wrong in (["foreign.count"], ["count", "missing"], [], ["count", "count"], [NAME + ".count"]):
         with pytest.raises(AssetError):
             _select(folder, manifest, wrong)
 
@@ -79,7 +101,7 @@ def test_reject_unrelated_or_conflicting_source_declarations(tmp_path, defect):
     elif defect == "bad-path":
         second["sources"][0]["path"] = "../regions.csv"
     elif defect == "wrong-library":
-        doc["source"]["name"] = "neighbor"
+        doc["source"]["library_id"] = "neighbor"
     elif defect == "wrong-version":
         doc["source"]["library_version"] = "2.0.0"
     elif defect == "missing-reference":
@@ -93,8 +115,8 @@ def test_reject_unrelated_or_conflicting_source_declarations(tmp_path, defect):
         _select(folder, manifest, ["count"])
 
 
-_COUNT = (NAME + ".count", "1.2.0")
-_TOTAL = (NAME + ".total", "1.2.0")
+_COUNT = (NAME, VERSION, "count")
+_TOTAL = (NAME, VERSION, "total")
 
 
 def _snapshot(data, keys, sources, *, building=True):
@@ -141,12 +163,10 @@ def test_capsule_sources_use_the_same_verified_wheel_as_the_code(
 
 def test_capsule_mirror_priority_across_selected_versions_and_shared_files(tmp_path, monkeypatch):
     data = tmp_path / "data"
-    newer = (_COUNT[0], "1.3.0")
-    for release, version, host in [("1.0.0", newer[1], "a"), ("2.0.0", _COUNT[1], "z")]:
+    newer = (NAME, "2.0.0", "count")
+    for release, host in [(newer[1], "a"), (VERSION, "z")]:
         folder = tmp_path / release
-        manifest = _source(folder, "https://common.invalid", version=release, union=True)
-        manifest["operators"][0]["version"] = version
-        (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
+        _source(folder, "https://common.invalid", version=release, union=True)
         path = folder / "operators/count.asset-plan.json"
         document = plan.load_plan(path)
         first = document["entries"][0]
@@ -177,9 +197,15 @@ def test_exact_implementation_cannot_silently_choose_between_releases(tmp_path):
     _install(tmp_path, "https://two.invalid", version="3.0.0")
     sources = {}
     assert not _snapshot(data, [_COUNT], sources, building=False)[2] and not sources
-    selected, _, ambiguous = _snapshot(data, [_COUNT], sources)
-    assert ambiguous == {_COUNT} and not selected and not sources
-    assert not _snapshot(data, [(NAME + ".empty", "1.2.0")], sources)[2] and not sources
+    for release, host in [(VERSION, "one"), ("2.0.0", "one"), ("3.0.0", "two")]:
+        key = (NAME, release, "count")
+        sources = {}
+        selected, _, ambiguous = _snapshot(data, [key], sources)
+        assert set(selected) == {key} and not ambiguous
+        assert sources["prices"]["sources"] == [{"kind": "https", "url": f"https://{host}.invalid/prices.csv"}]
+    sources = {}
+    assert not _snapshot(data, [(NAME, "9.0.0", "count")], sources)[0] and not sources
+    assert not _snapshot(data, [(NAME, VERSION, "empty")], sources)[2] and not sources
 
 
 @pytest.mark.parametrize("defect", ["query", "control", "credentials", "fragment", "http", "empty",
@@ -275,7 +301,7 @@ def test_entry_sources_can_change_only_within_declaration(tmp_path):
 def _resolve(root, *, user="alice", **params):
     ctx = {"root": root, "data": root / "data", "account": user, "role": "agent"}
     return root_modules.handle({"module": "asset", "kind": "resolve", "library": NAME, "save": True,
-                                "operators": "count,sample-sales.empty,total", **params}, ctx)
+                                "version": VERSION, "operators": "count,empty,total", **params}, ctx)
 
 
 @pytest.fixture
@@ -293,14 +319,14 @@ def test_real_install_extracts_selected_versions_and_reloads_the_saved_source(
         _install(tmp_path, "https://example.invalid", version=version, separate=separate, union=union)
     data = tmp_path / "data"
     for bad in ({"operators": "foreign.count"}, {"operators": ["count", "oops"]}, {"operators": []},
-                {"operators": ["count", NAME + ".count"]}, {"version": 1}, {"version": "1.8.0"},
-                {"version": ""}, {"save": "false"}):
-        assert _resolve(tmp_path, **bad)["status"] == "failed"
+                {"operators": ["count", "count"]}, {"operators": [NAME + ".count"]},
+                {"version": 1}, {"version": "1.8.0"}, {"version": None}, {"version": ""}, {"save": "false"}):
+        assert _resolve(tmp_path, **{"version": "1.10.0", **bad})["status"] == "failed"
         assert not plan._plan_files(data)
-    preview = _resolve(tmp_path, save=False)
+    preview = _resolve(tmp_path, version="1.10.0", save=False)
     assert not plan._plan_files(data) and "plan_path" not in preview
     assert preview["plan"]["source"]["library_version"] == "1.10.0"
-    latest = _resolve(tmp_path)["plan"]
+    latest = _resolve(tmp_path, version="1.10.0")["plan"]
     old = _resolve(tmp_path, version="1.9.0")["plan"]
     assert latest["plan_id"] != old["plan_id"] and latest["entries"] == old["entries"]
     assert latest["origin"]["name"] == NAME and latest["origin"]["publisher"] == "alice"
@@ -312,13 +338,13 @@ def test_real_install_extracts_selected_versions_and_reloads_the_saved_source(
     mutable = deepcopy(latest)
     mutable["entries"][1]["sources"][0]["path"] = "更新/regions.csv"
     updated = saved.save_plan(data, mutable, access)
-    assert _resolve(tmp_path)["plan"] == updated and len(plan._plan_files(data)) == 2
-    another = _resolve(tmp_path, user="bob")["plan"]
+    assert _resolve(tmp_path, version="1.10.0")["plan"] == updated and len(plan._plan_files(data)) == 2
+    another = _resolve(tmp_path, version="1.10.0", user="bob")["plan"]
     assert another["plan_id"] != updated["plan_id"] and not access.allows(another)
     assert "更新" not in str(another)
-    empty = _resolve(tmp_path, operators=["empty"])["plan"]
-    assert empty["entries"] == [] and empty["operators"] == {NAME + ".empty": []}
-    assert _resolve(tmp_path, operators=[NAME + ".empty"])["plan"] == empty
+    empty = _resolve(tmp_path, version="1.10.0", operators=["empty"])["plan"]
+    assert empty["entries"] == [] and empty["operators"] == {_label("empty", "1.10.0"): []}
+    assert _resolve(tmp_path, version="1.10.0", operators="empty")["plan"] == empty
 
 
 def _approved(document):
@@ -429,7 +455,7 @@ def test_no_unapproved_network_acquisition(tmp_path, accounts, local_mirror, def
         if defect == "edited-url":
             doc["entries"][0]["sources"][0]["url"] = url + "/unapproved.csv"
         else:
-            doc["source"]["library_version"] = "2.0.0"
+            _rebind(doc, version="2.0.0")
         doc = plan.finalize_plan(doc)
         path = tmp_path / "reuploaded.json"
         path.write_text(json.dumps(doc), encoding="utf-8")
@@ -511,13 +537,13 @@ def test_table_selection_requires_the_same_implementations_when_saving(tmp_path,
     token = accounts.login("selector", user["password"], "test", "cli")["token"]
     data = tmp_path / "data"
     ws = analysis.Workspace(data, user["account"])
-    example = analysis.discover(name="table.m49_region")["example"]
+    example = analysis.discover(library_id="tables", library_version="1.0.2", operator_id="table.m49_region")["example"]
     saved_graph = ws.save(json.dumps(example["graph"]))
     capsule = ws.build(saved_graph["revision"], json.dumps(example["inputs"]))["capsule_id"]
     _install(tmp_path, "https://example.invalid")
     selection = ("--library", "tables", "--operators", "table.m49_region,table.group")
-    versions = {"table.group": "1.0.1", "table.m49_region": "1.0.0"}
-    old = {**versions, "table.group": "1.0.0"}
+    references = {f"tables@1.0.2:{op}": {"library_id": "tables", "library_version": "1.0.2", "operator_id": op}
+                  for op in ("table.group", "table.m49_region")}
     rejected = {}
 
     def snapshot():
@@ -539,27 +565,30 @@ def test_table_selection_requires_the_same_implementations_when_saving(tmp_path,
             assert plan.load_plan(Path(detail["plan_path"])) == detail["plan"]
             return detail["plan"]
 
-    flag = "--expected-implementations"
-    changed = "operator_selection_changed"
-    for case, value in (("version", old), ("missing", {"table.group": "1.0.1"}),
-                        ("extra", {**versions, "chart.bar": "1.0.0"})):
-        resolve(*selection, flag, json.dumps(value), case=case, error=changed)
-    duplicate = '{"table.group":"1.0.0","table.group":"1.0.1","table.m49_region":"1.0.0"}'
-    resolve(*selection, flag, duplicate, case="duplicate", error="invalid_plan")
-    required = json.dumps(versions)
-    resolve("--library", NAME, "--operators", "count", flag, required, case="other", error="invalid_plan")
-    resolve("--capsule", capsule, flag, required, case="capsule", error="invalid_plan")
+    ctx = {"root": tmp_path, "data": data, "account": "selector", "role": "agent"}
+    legacy = {"module": "asset", "kind": "resolve", "library": "tables", "operators": "table.group",
+              "version": "1.0.2", "expected_implementations": {"table.group": "1.0.1"}, "save": True}
+    assert root_modules.handle(legacy, ctx)["code"] == "invalid_plan"
+    resolve(*selection, case="missing-version", error="invalid_plan")
+    resolve(*selection, "--version", "1.0.0", case="wrong-version", error="library_not_installed")
+    resolve("--library", NAME, "--version", VERSION, "--operators", "table.group",
+            case="other", error="operator_not_found")
+    resolve("--capsule", capsule, "--version", "1.0.2", case="capsule", error="invalid_plan")
+    resolve("--library", "tables", "--version", "1.0.2", "--operators", "table.group,table.group",
+            case="duplicate", error="invalid_argument")
     assert not snapshot()
-    current = resolve(*selection, flag, required)
-    assert current["source"]["implementations"] == versions
-    legacy = tmp_path / "old-tables"
-    shutil.copytree(analysis.TABLES, legacy, ignore=shutil.ignore_patterns("table.group"))
-    shutil.copytree(Path(__file__).parent / "fixtures/table_group_1_0_0", legacy / "table.group")
-    monkeypatch.setattr(analysis, "TABLES", legacy)
-    resolve(*selection, flag, required, case="changed", error=changed)
-    previous = resolve(*selection, "--version", "1.0.0")
-    assert previous["source"]["implementations"] == old
-    assert previous["entries"] == current["entries"] and previous["plan_id"] != current["plan_id"]
+    current = resolve(*selection, "--version", "1.0.2")
+    assert current["source"]["implementations"] == references
+    changed = tmp_path / "changed-tables"
+    shutil.copytree(analysis.TABLES, changed)
+    metadata = changed / "table.group" / "operator.json"
+    metadata.write_text(json.dumps({**json.loads(metadata.read_bytes()), "library_version": "1.0.1"}),
+                        encoding="utf-8")
+    monkeypatch.setattr(analysis, "TABLES", changed)
+    resolve(*selection, "--version", "1.0.2", case="changed", error="library_invalid")
+    frozen = resolve("--capsule", capsule)
+    assert all(frozen["source"]["implementations"][key] == value for key, value in references.items())
+    assert frozen["entries"] == current["entries"] and frozen["plan_id"] != current["plan_id"]
     assert len(snapshot()) == 2
-    record_property("mixed_table_selection", json.dumps(dict(current=current, previous=previous, rejected=rejected,
-                                                             acceptance=False)))
+    record_property("pinned_table_selection", json.dumps(dict(current=current, frozen=frozen, rejected=rejected,
+                                                              acceptance=False)))

@@ -24,7 +24,7 @@ _LABELS = b"A,North\nB,East\n"
 _SHA = hashlib.sha256(_LABELS).hexdigest()
 _ASSET = {"id": "labels", "kind": "file", "mount": "labels.csv", "required": True,
           "selector": {"sha256": _SHA, "min_bytes": len(_LABELS), "max_bytes": len(_LABELS)}}
-_META = {"name": "table.lookup", "version": "1.0.0", "inputs": {"groups": "json"},
+_META = {"library_id": "lookup", "library_version": "1.0.0", "operator_id": "table.lookup", "inputs": {"groups": "json"},
          "outputs": {"rows": "json"}, "parameters": {}, "assets": [_ASSET], "environment": ["labels"]}
 _SOURCE = """import csv
 
@@ -41,9 +41,9 @@ _FILENAME = "素材/门店.csv"
 @pytest.fixture
 def sample(tmp_path, monkeypatch):
     # Only this fixed test operator gains approval, and only for this test's lifetime.
-    key = _META["name"], _META["version"]
+    key = _META["library_id"], _META["library_version"], _META["operator_id"]
     monkeypatch.setitem(interpreter._APPROVED, key, (
-        "5259a91f6870f54e1d1573f03c001fb8323e8e034bf183b131d0d00a4da7436e",
+        "7f7096679a79ae4efb0e86d436f196cee814fbe9f3e6dbb8c78e6ea2f0b7ad4e",
         "0059090fc298227b060e319745ce70c33973be665a26b473ef892238a6e693eb",
     ))
     catalog = analysis._catalog()
@@ -54,9 +54,9 @@ def sample(tmp_path, monkeypatch):
         "graph_id": "sales",
         "inputs": {"sales": {"type": "text", "file": "sales.csv"}},
         "nodes": [
-            {"id": "totals", "operator": {"name": "table.group", "version": "1.0.1"},
+            {"id": "totals", "operator": {"library_id": "tables", "library_version": "1.0.2", "operator_id": "table.group"},
              "params": {"group": "store", "value": "price"}, "inputs": {"csv": "input.sales"}},
-            {"id": "names", "operator": {"name": key[0], "version": key[1]},
+            {"id": "names", "operator": {"library_id": key[0], "library_version": key[1], "operator_id": key[2]},
              "params": {}, "inputs": {"groups": "totals.groups"}},
         ],
         "outputs": {"rows": "names.rows"},
@@ -258,7 +258,7 @@ def test_distinct_simultaneous_caches_and_single_blob(sample, monkeypatch):
         assert path.stat().st_mode & 0o222 == 0
         assert set(env) == {"HOME", "TMPDIR"}
         assert "labels" not in inputs and "labels" not in params
-        if operator[0]["name"] == "table.group":
+        if operator[0]["operator_id"] == "table.group":
             assert not list(folder.iterdir())
             caches.add(folder.parent)
             start.wait()
@@ -314,7 +314,7 @@ def test_destination_requires_its_own_verified_library(sample, tmp_path):
 def test_untrusted_requirement_change_rejected_before_library_access(sample, monkeypatch):
     workspace, capsule, _, _ = sample
     graph, inputs, operators = workspace._verified(capsule)
-    operators["table.lookup", "1.0.0"][0]["assets"][0]["mount"] = "renamed.csv"
+    operators["lookup", "1.0.0", "table.lookup"][0]["assets"][0]["mount"] = "renamed.csv"
     monkeypatch.setattr(blob_store, "supply", lambda *_: pytest.fail("read an unapproved asset"))
     result = interpreter.execute(graph, inputs, operators, workspace.base / "cache", data=workspace.data)
     assert result["error"]["code"] == "invalid_plan" and result["steps"] == []
@@ -361,8 +361,8 @@ def test_empty_requirements_and_missing_source_leave_store_untouched(sample):
 
 
 def test_identical_local_requirements_are_shared_across_operators():
-    second = {**deepcopy(_META), "name": "table.alternate"}
-    operators = {(item["name"], item["version"]): (item, _SOURCE) for item in (_META, second)}
+    second = {**deepcopy(_META), "operator_id": "table.alternate"}
+    operators = {(item["library_id"], item["library_version"], item["operator_id"]): (item, _SOURCE) for item in (_META, second)}
     assert local_files.requirements(operators)["requirements"] == [_ASSET]
     second["assets"][0]["selector"]["sha256"] = "0" * 64
     with pytest.raises(AssetError, match="conflicting"):

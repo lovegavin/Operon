@@ -104,18 +104,18 @@ def test_local_table_maintenance_and_frozen_replay(installed, wheels, tmp_path):
     assert not tables.exists() and _snapshot(other) == before
 
 
-def test_upgrade_standalone_tables_keeps_frozen_group(installed, wheels, tmp_path, record_property):
+def test_legacy_wheel_is_rejected_and_matching_release_preserves_frozen_group(installed, wheels, tmp_path, record_property):
     root, data = installed
     _, current, stage = wheels
     source = shutil.copytree(stage / "library/tables", tmp_path / "old",
                              ignore=shutil.ignore_patterns("table.group", "*.egg-info", "build", "dist", "__pycache__"))
     shutil.copytree(Path(__file__).parent / "fixtures/table_group_1_0_0", source / "table.group")
     project = source / "pyproject.toml"
-    project.write_bytes(project.read_bytes().replace(b'version = "1.0.1"', b'version = "1.0.0"'))
+    project.write_bytes(project.read_bytes().replace(b'version = "1.0.2"', b'version = "1.0.0"'))
     subprocess.run([sys.executable, "-B", "-m", "build", "--no-isolation", "--wheel"], cwd=source,
                    env={**os.environ, "PIP_NO_INDEX": "1"}, stdout=subprocess.DEVNULL, timeout=90, check=True)
     previous = source / "dist/operon_table_library-1.0.0-py3-none-any.whl"
-    assert current.name == "operon_table_library-1.0.1-py3-none-any.whl"
+    assert previous.is_file() and current.name == "operon_table_library-1.0.2-py3-none-any.whl"
     password = "Replay-Test-4198"
     install_server.create_admin(root, "alice", password)
     assert _cli(root, "login", "--user", "alice", "--password-stdin", stdin=password + "\n")["logged_in"]
@@ -125,34 +125,38 @@ def test_upgrade_standalone_tables_keeps_frozen_group(installed, wheels, tmp_pat
         return _cli(root, "analysis", "group", "--csv-stdin", "--group", "group", "--value", "value",
                     "--request-id", request, stdin=csv)
 
-    _tables(root, "install", previous)
-    old = group("original")
-    capsule = old["capsule_id"]
+    _tables(root, "install", previous, success=False)
+    assert not (root / "releases/1/library/tables").exists()
+    _tables(root, "install", current)
+    first = group("original")
+    capsule = first["capsule_id"]
     directory, = (data / "analysis").glob(f"*/capsules/{capsule}")
-    frozen = {p: p.read_bytes() for p in (directory / "plan.json", directory / "runs" / (old["run_id"] + ".json"))}
+    path = directory / "plan.json"
+    frozen = {p: p.read_bytes() for p in (path, directory / "runs" / (first["run_id"] + ".json"))}
     assert "already exists" in _tables(root, "install", current, success=False)
+    _tables(root, "repair", previous, success=False)
     _tables(root, "repair", current)
-    fresh = group("updated")
-    assert group("original") == old
-    for run, version, total in ((old, "1.0.0", 0.0), (fresh, "1.0.1", 1.0)):
-        assert [s["operator"]["version"] for s in run["steps"]] == [version, "1.0.0", "1.0.0"]
-        assert run["result"]["groups"] == [dict(group="F", count=2, sum=total, mean=total / 2)]
-    assert all(old[k] != fresh[k] for k in ("revision", "capsule_id", "run_id"))
+    fresh = group("repaired")
+    assert group("original") == first
+    for run in (first, fresh):
+        assert [s["operator"] for s in run["steps"]] == [
+            {"library_id": "tables", "library_version": "1.0.2", "operator_id": name}
+            for name in ("table.group", "chart.bar", "report.summary")]
+        assert run["result"]["groups"] == [dict(group="F", count=2, sum=1.0, mean=0.5)]
+    assert first["revision"] == fresh["revision"] and fresh["capsule_id"] == capsule
+    assert first["run_id"] != fresh["run_id"]
     _tables(root, "remove")
     replay = _cli(root, "analysis", "run", "--capsule", capsule)
-    assert replay["steps"] == old["steps"] and replay["result"] == old["result"]
-    assert replay["run_id"] not in (old["run_id"], fresh["run_id"])
+    assert replay["steps"] == first["steps"] and replay["result"] == first["result"]
+    assert replay["run_id"] not in (first["run_id"], fresh["run_id"])
     assert all(p.read_bytes() == content for p, content in frozen.items())
-    plans = {}
-    for run in (old, fresh):
-        path = directory.parent / run["capsule_id"] / "plan.json"
-        plan = json.loads(path.read_bytes())
-        assert plan["capsule_id"] == run["capsule_id"]
-        actual, = [text for name, text in plan["files"].items() if name.startswith("inputs/")]
-        assert actual == csv.replace("\n", os.linesep)
-        plans[run["capsule_id"]] = hashlib.sha256(path.read_bytes()).hexdigest()
-    record_property("wheel_upgrade", json.dumps(dict(
-        submitted_csv=csv, actual_csv=actual, plans=plans, old=old, fresh=fresh, replay=replay, acceptance=False,
+    plan = json.loads(frozen[path])
+    assert plan["capsule_id"] == capsule
+    actual, = [text for name, text in plan["files"].items() if name.startswith("inputs/")]
+    assert actual == csv.replace("\n", os.linesep)
+    record_property("wheel_repair", json.dumps(dict(
+        submitted_csv=csv, actual_csv=actual, plan_sha256=hashlib.sha256(frozen[path]).hexdigest(),
+        first=first, fresh=fresh, replay=replay, acceptance=False,
         wheels={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (previous, current)})))
 
 

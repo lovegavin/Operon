@@ -8,7 +8,7 @@ from operon.capsules import interpreter
 
 @pytest.mark.parametrize("mutation", ["step", "legacy", "runtime", "alternate"])
 def test_legacy_entry_points_never_run_in_the_embedded_interpreter(mutation, tmp_path, monkeypatch):
-    key = ("table.group", "1.0.1")
+    key = ("tables", "1.0.2", "table.group")
     meta, source = analysis._catalog()[key]
     if mutation == "step":
         source = "class Step: pass"

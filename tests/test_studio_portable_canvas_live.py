@@ -20,6 +20,15 @@ def _sha(data):
 
 
 OUTPUTS = {"groups": "n1.groups", "plot": "n2.svg", "report": "n3.report"}
+IRIS_BINDINGS = {
+    node: dict(library_id="tables", library_version="1.0.2", operator_id=op)
+    for node, op in (("n1", "table.group"), ("n2", "chart.bar"), ("n3", "report.summary"))
+}
+
+
+def _check_bindings(nodes):
+    assert len(nodes) == len(IRIS_BINDINGS)
+    assert {node["id"]: node["operator"] for node in nodes} == IRIS_BINDINGS
 
 
 def _check_frames(shots, frames, start):
@@ -47,7 +56,8 @@ def _check_cards(item):
 def _check_comparison(ui, record):
     steps = record["steps"]
     assert len(steps) == 3 and record["result"].keys() == OUTPUTS.keys()
-    labels = [step["id"] + "·" + step["operator"]["name"] for step in steps]
+    _check_bindings(steps)
+    labels = [step["id"] + "·" + step["operator"]["operator_id"] + "·tables@1.0.2" for step in steps]
     labels.extend(name + "←" + source for name, source in OUTPUTS.items())
     assert ["".join(row.split()) for row in ui["match"]] == [label + "一致" for label in labels]
     digests = [s["outputs_sha256"] for s in steps]
@@ -102,7 +112,9 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
     plan_path, = (app.root / "data/analysis").glob("*/capsules/*/plan.json")
     plan = json.loads(plan_path.read_bytes())
     assert plan["capsule_id"] == capsule and plan["manifest"]["graph.json"] == revision
-    assert json.loads(plan["files"]["graph.json"])["outputs"] == OUTPUTS
+    graph = json.loads(plan["files"]["graph.json"])
+    assert graph["outputs"] == OUTPUTS
+    _check_bindings(graph["nodes"])
     assert [v for k, v in plan["files"].items() if k.startswith("inputs/")] == [source.read_text("ascii")]
     results = []
     records = plan_path.parent / "runs"
@@ -111,6 +123,7 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
         record = json.loads((records / (item["run"] + ".json")).read_bytes())["record"]
         assert item["receipt"]["run_id"] == record["run_id"] == item["run"]
         assert item["receipt"]["capsule_id"] == record["capsule_id"] == capsule
+        _check_bindings(record["steps"])
         assert record["revision"] == revision and record["status"] == "succeeded"
         assert _sha(item["outputs"].encode()) == record["result_sha256"]
         assert json.loads(item["outputs"]) == record["result"]
@@ -139,6 +152,7 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
     assert other_plan["manifest"]["graph.json"] == revision
     assert [v for k, v in other_plan["files"].items() if k.startswith("inputs/")] == [replacement.read_text("ascii")]
     other_record = json.loads((other / "runs" / (changed["run"] + ".json")).read_bytes())["record"]
+    _check_bindings(other_record["steps"])
     assert other_record["revision"] == revision and other_record["status"] == "succeeded"
     assert json.loads(changed["outputs"]) == other_record["result"]
     assert _sha(changed["outputs"].encode()) == other_record["result_sha256"]

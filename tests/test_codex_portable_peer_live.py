@@ -55,7 +55,7 @@ class Peer:
     def install(self):
         started = time.monotonic()
         archive = "../operon-1.0.0-portable-linux-x86_64.tar.gz"
-        wheel = "operon_table_library-1.0.1-py3-none-any.whl"
+        wheel = "operon_table_library-1.0.2-py3-none-any.whl"
         manifest = self.shell("cat ../SHA256SUMS").stdout.splitlines()
         checks = [f"{SHA}  {archive}"]
         for name in (wheel, "m49-regions.csv"):
@@ -524,7 +524,7 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
         label="logout",
     ))
     assert cli("analysis", "discover")["operators"] == []
-    peer.shell("Operon/tables install ../operon_table_library-1.0.1-py3-none-any.whl", label="install tables")
+    peer.shell("Operon/tables install ../operon_table_library-1.0.2-py3-none-any.whl", label="install tables")
     passwords = {}
     for account, role in (("supplier", "admin"), ("analyst", "agent")):
         ticket = cli("elevated", "issue", "--purpose", "account.create", "--password-stdin", stdin=owner + "\n")
@@ -543,10 +543,10 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
                 catalog = _payload(call("discover"))
                 record_property("mcp_seconds", round(time.monotonic() - connected, 2))
                 assert catalog == cli("analysis", "discover")
-                names = sorted(item["name"] for item in catalog["operators"])
+                names = sorted(item["operator_id"] for item in catalog["operators"])
                 assert len(names) == 4 and catalog["table_library"]["state"] == "ready"
                 files = {f["id"]: f for op in catalog["operators"] for f in op["assets"]}
-                example = _payload(call("discover", name="table.m49_region"))["example"]
+                example = _payload(call("discover", library_id="tables", library_version="1.0.2", operator_id="table.m49_region"))["example"]
                 revision = _payload(call("save", graph=json.dumps(example["graph"])))["revision"]
                 capsule = _payload(call("build", revision=revision, inputs=json.dumps(example["inputs"])))["capsule_id"]
                 failure = call("run", capsule=capsule, request_id="before-supply")
@@ -554,8 +554,8 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
                 error = json.loads(failure["content"][0]["text"])["error"]
                 assert error["code"] == "environment_failed" and error["details"]["failed_step"] is None
             with _codex(config, tmp_path / "全库提取", family="asset") as (_, invoke):
-                plan = _detail(invoke("resolve", library="tables", operators=",".join(names), save=True), root)["plan"]
-                assert sorted(plan["operators"]) == names
+                plan = _detail(invoke("resolve", library="tables", version="1.0.2", operators=",".join(names), save=True), root)["plan"]
+                assert sorted(plan["operators"]) == ["tables@1.0.2:" + n for n in names]
                 assert files == {item["id"]: item for item in plan["source"]["files"]}
                 entry, = plan["entries"]
                 assert entry["id"] == "m49_regions" and entry["size"] == 68
@@ -931,7 +931,7 @@ def _workspace_pair(tmp_path, request, record_property, *, grant_worker=False):
         result = peer.cli("account", "grant-compute", "worker", ticket=ticket("account.grant-compute:worker"))
         assert result["compute_granted"] is True
     peer.cli("logout")
-    peer.shell("Operon/tables install ../operon_table_library-1.0.1-py3-none-any.whl", label="install tables")
+    peer.shell("Operon/tables install ../operon_table_library-1.0.2-py3-none-any.whl", label="install tables")
     remote = peer.shell("cd Operon/workspace && pwd -P").stdout.strip()
     assert remote.endswith("/" + peer.folder + "/Operon/workspace")
     peer.cli("login", "--user", "worker", "--password-stdin", stdin=password + "\n")
@@ -1398,7 +1398,7 @@ def test_https_compute_delegation_from_installed_root(tmp_path, record_property,
         record = plan.parent / "runs" / (run + ".json")
         assert json.loads(record.read_bytes())["record"] == result
         assert result["status"] == "succeeded" and result["revision"] == rev
-        assert sorted(s["operator"]["name"] for s in result["steps"]) == ["chart.bar", "report.summary", "table.group"]
+        assert sorted(s["operator"]["operator_id"] for s in result["steps"]) == ["chart.bar", "report.summary", "table.group"]
         assert [(r["group"], r["mean"]) for r in result["result"]["groups"]] == [("北", 4), ("南", 9)]
         folder = tmp_path / "导出"
         bundle = local("analysis", "export", *ids, "--output-dir", str(folder))

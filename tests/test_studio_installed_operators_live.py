@@ -6,18 +6,19 @@ import pytest
 
 from operon import analysis
 from operon.capsules import frozen
-from operon.libraries import build_library_wheel, install_library, uninstall_library
+from operon.libraries import LibraryError, build_library_wheel, install_library, uninstall_library
 from test_fixed_library_package import make_package
-from test_library_graph_binding import ws, _install
+from test_library_graph_binding import ws
 from test_studio_analysis_live import live_studio, studio_chrome
 
 
 @pytest.fixture
 def releases(ws):
-    for release, impl, title in [("2.0.0", "1.2.0", "按商品计数"), ("3.0.0", "1.3.0", "按地区计数")]:
-        folder, manifest = make_package(ws.data.parent, version=release)
-        manifest["operators"][0].update(version=impl, title=title)
-        if impl == "1.3.0":
+    for library, release, title in [("prices", "2.0.0", "按商品计数"), ("prices", "3.0.0", "按地区计数"),
+                                    ("orders", "3.0.0", "按订单计数")]:
+        folder, manifest = make_package(ws.data.parent, library=library, version=release)
+        manifest["operators"][0].update(id="prices.count", title=title)
+        if library == "prices" and release == "3.0.0":
             files = folder / "operators"
             (files / "count.py").write_bytes(
                 b'from .helper import count\r\ndef run(inputs, params):\r\n    return {"rows": count(inputs["csv"])}\r\n')
@@ -30,16 +31,19 @@ def releases(ws):
 
 def test_version_titles_and_exact_search_keep_metadata_separate(releases):
     found = analysis.discover(data=releases.data)
-    names = found["descriptions_by_version"]["prices.count"]
-    assert set(names) == {"1.2.0", "1.3.0"}
-    for version, title in [("1.2.0", "按商品计数"), ("1.3.0", "按地区计数")]:
+    names = {(item["library_id"], item["library_version"]): item for item in found["operator_descriptions"]
+             if item["operator_id"] == "prices.count"}
+    assert set(names) == {("prices", "2.0.0"), ("prices", "3.0.0"), ("orders", "3.0.0")}
+    for (library, version), title in [(("prices", "2.0.0"), "按商品计数"), (("prices", "3.0.0"), "按地区计数"),
+                                      (("orders", "3.0.0"), "按订单计数")]:
         selected = analysis.discover(query=title, data=releases.data)
-        exact = analysis.discover(name="prices.count", version=version, data=releases.data)
-        assert names[version]["zh"] == names[version]["en"] == title
+        ref = dict(library_id=library, library_version=version, operator_id="prices.count")
+        exact = analysis.discover(**ref, data=releases.data)
+        assert names[library, version] == {**ref, "zh": title, "en": title}
         assert exact == selected
-        assert exact["descriptions"]["prices.count"] == names[version]
+        assert exact["operator_descriptions"] == [names[library, version]]
         operator, = exact["operators"]
-        assert operator["version"] == version and "title" not in operator and "source" not in operator
+        assert ref.items() <= operator.items() and not {"name", "version", "title", "source"} & operator.keys()
 
 
 HEAD = r"""/* canvas */
@@ -56,8 +60,9 @@ HEAD = r"""/* canvas */
     else await workspacePage(page);
   };
   const lang = code => change('#lang', code, 'change');
-  const operator = v => q('#operator-list [data-operator="prices.count"][data-version="'+v+'"]');
-  const button = v => q('#canvas-palette [data-operator="prices.count"][data-library="'+v+'"]');
+  const selector = (v, lib) => '[data-operator="prices.count"][data-library="'+lib+'"][data-version="'+v+'"]';
+  const operator = (v, lib = 'prices') => q('#operator-list ' + selector(v, lib));
+  const button = (v, lib = 'prices') => q('#canvas-palette ' + selector(v, lib));
   const send = win.fetch.bind(win), commands = [], saved = [];
   let leak = false, rawBuilds = 0;
   win.fetch = async (url, options) => {
@@ -79,26 +84,28 @@ HEAD = r"""/* canvas */
 CHOICE = HEAD + r"""
   {
   await go('operators');
-  await wait('two versions', () => operator('1.2.0') && operator('1.3.0'));
+  await wait('two versions', () => operator('2.0.0') && operator('3.0.0'));
   const title = '按地区计数';
-  check(operator('1.2.0').innerText.includes('按商品计数') && operator('1.3.0').innerText.includes(title), 'titles');
-  check(operator('1.3.0').innerText.includes('未获准运行'), 'capability');
+  check(operator('3.0.0','orders')?.innerText.includes('按订单计数'), 'same operator ID in another library');
+  check(operator('2.0.0').innerText.includes('按商品计数') && operator('3.0.0').innerText.includes(title), 'titles');
+  check(operator('3.0.0').innerText.includes('未获准运行'), 'capability');
   change('#operator-search', '地区计数');
-  check(!operator('1.2.0') && operator('1.3.0'), 'filter by exact title');
-  operator('1.3.0').click();
+  check(!operator('2.0.0') && operator('3.0.0') && !operator('3.0.0','orders'), 'filter by exact title');
+  operator('3.0.0').click();
   await wait('metadata', () => q('#operator-detail .operator-raw-json'));
   const details = q('#operator-detail');
   check(details.innerText.includes(title) && details.innerText.includes('未获准运行'), 'detail');
   lang('en');
   check(details.innerText.includes('Execution unavailable'), 'translated detail');
   await go('canvas');
-  await wait('palette', () => button('1.3.0'));
-  check(button('1.3.0').title.includes(title) && button('1.3.0').innerText.includes('Execution unavailable'), 'palette title');
+  await wait('palette', () => button('3.0.0'));
+  check(button('3.0.0').title.includes(title) && button('3.0.0').innerText.includes('Execution unavailable'), 'palette title');
+  check(button('3.0.0','orders')?.title.includes('按订单计数'), 'palette library');
   change('#canvas-search', title);
-  check(!button('1.2.0') && button('1.3.0'), 'palette filter');
+  check(!button('2.0.0') && button('3.0.0'), 'palette filter');
   q('#canvas-palette [data-add-input]').click();
   change('[data-input-text]', 'id,price\npersonal-rows-51,42\n');
-  button('1.3.0').click();
+  button('3.0.0').click();
   await wait('inspector', () => q('[data-param="limit"]'));
   check(q('#canvas-inspector').innerText.includes('Execution unavailable'), 'inspector');
   change('[data-connection="csv"]','input.csv1','change');
@@ -133,13 +140,13 @@ CHOICE = HEAD + r"""
         field('status').innerText.includes('未获准运行'), 'review only');
   field('library').open = true;
   const choices = [...field('operator').options];
-  const index = choices.findIndex(o => o.text.includes('prices.count') && o.text.includes('1.3.0'));
+  const index = choices.findIndex(o => o.text.includes('prices.count') && o.text.includes('prices@3.0.0'));
   check(index >= 0, 'exact version option');
   field('operator').selectedIndex = index;
   field('operator').dispatchEvent(new win.Event('change', {bubbles:true}));
   check(field('description').innerText.includes(title), 'exact version title in analysis ' + index + ' ' + field('description').textContent + ' ' + field('operator').selectedIndex);
   await click('preview');
-  check(field('scope').innerText.includes('未获准运行') && field('scope').innerText.includes('1.3.0'), 'preview');
+  check(field('scope').innerText.includes('未获准运行') && field('scope').innerText.includes('3.0.0'), 'preview');
   field('run').click();
   field('queue').click();
   await go('capsules');
@@ -188,7 +195,8 @@ def test_exact_implementation_can_be_saved_and_frozen_without_authorizing_execut
     result = observations.get(timeout=65)
     assert "revision" in result and not result["leak"], result
     graph, = result["saved"]
-    assert graph["nodes"][0]["operator"] == {"name": "prices.count", "version": "1.3.0"}
+    assert graph["nodes"][0]["operator"] == {"library_id": "prices", "library_version": "3.0.0",
+                                               "operator_id": "prices.count"}
     assert graph["nodes"][0]["params"] == {"limit": 9} and graph["outputs"] == {"items": "n1.rows"}
     assert result["commands"].count("analysis.build") == 2
     alice, = accounts.list(only="alice")
@@ -198,6 +206,7 @@ def test_exact_implementation_can_be_saved_and_frozen_without_authorizing_execut
     before = plan.read_bytes()
     for release in ("2.0.0", "3.0.0"):
         uninstall_library(releases.data, "prices", release)
+    uninstall_library(releases.data, "orders", "3.0.0")
     resume.set()
     done = observations.get(timeout=55)
     assert done.get("tables") == 4 and not done["leak"], done
@@ -207,7 +216,7 @@ def test_exact_implementation_can_be_saved_and_frozen_without_authorizing_execut
     assert plan.read_bytes() == before and not (plan.parent / "runs").exists()
     document = json.loads(before)
     _, _, catalog = frozen.verify(document)
-    source = catalog["prices.count", "1.3.0"][1]
+    source = catalog["prices", "3.0.0", "prices.count"][1]
     assert set(source.files) == {"operators/count.py", "operators/helper.py"}
     assert source.files["operators/helper.py"] == "def count(text): return len(text.splitlines())\n"
     result["source_digests"] = {p: h for p, h in document["manifest"].items() if p.endswith(".py")}
@@ -216,23 +225,40 @@ def test_exact_implementation_can_be_saved_and_frozen_without_authorizing_execut
 
 
 @pytest.fixture
-def conflict(ws):
-    _install(ws)
-    _install(ws, "3.0.0", changed="source")
+def conflict(ws, monkeypatch):
+    folder, manifest = make_package(ws.data.parent, library="tables", version="1.0.2")
+    manifest["operators"][0]["id"] = "table.group"
+    (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(LibraryError) as refused:
+        install_library(ws.data, build_library_wheel(folder))
+    assert refused.value.code == "library_identity_conflict"
+
+    # A conflicting installation predating that guard must still be excluded in Studio.
+    available = analysis._available
+
+    def prior_conflict(*args, **kwargs):
+        catalog, titles, conflicts = available(*args, **kwargs)
+        key = ("tables", "1.0.2", "table.group")
+        catalog.pop(key, None)
+        return catalog, titles, conflicts | {key}
+
+    monkeypatch.setattr(analysis, "_available", prior_conflict)
     return ws
 
 
 CONFLICT = HEAD + r"""
   await go('operators');
-  await wait('operator catalog', () => q('#operator-list [data-operator="prices.length"]'));
+  await wait('operator catalog', () => q('#operator-list [data-operator="chart.bar"]'));
   const status = q('#operator-status');
-  check(!operator('1.2.0') && status.innerText.includes('冲突') && status.innerText.includes('prices.count'), 'conflict');
+  check(!q('#operator-list [data-operator="table.group"]') && status.innerText.includes('冲突') &&
+    status.innerText.includes('table.group'), 'conflict');
   lang('en');
-  check(status.innerText.includes('conflict') && status.innerText.includes('1.2.0'), 'version');
+  check(status.innerText.includes('conflict') && status.innerText.includes('tables@1.0.2'), 'version');
   await go('canvas');
-  await wait('palette', () => q('#canvas-palette [data-operator="prices.length"]'));
+  await wait('palette', () => q('#canvas-palette [data-operator="chart.bar"]'));
   const list = q('#canvas-palette');
-  check(!button('1.2.0') && list.innerText.includes('conflict') && list.innerText.includes('prices.count'), 'not selectable');
+  check(!q('#canvas-palette [data-operator="table.group"]') && list.innerText.includes('conflict') &&
+    list.innerText.includes('table.group'), 'not selectable');
   await logout();
   check(!list.textContent && !q('#canvas-binding').textContent && !status.textContent, 'logout');
   await observe({commands, leak});

@@ -13,35 +13,31 @@ from pathlib import Path
 
 from .. import nodes
 from ..assets import blob_store
-from ..graphs.bindings import normalize, validate_declaration
+from ..graphs.bindings import OperatorKey, _identity, normalize, validate_declaration
 
 
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
-    ("table.group", "1.0.1"): (
-        "179a03e30a2062ae5295efc705ba68982b48b07c98c5cbdfb3fb9939e9dc00aa",
+    ("tables", "1.0.2", "table.group"): (
+        "2ff4170cd3bcbb3d678fdf1575318403cfc72cd97a471148ef9f1ed1fda08260",
         "0f32aa562480c808c4b7362dbd83cb1811d00497936e8a151a26e2b83cc2255c",
     ),
-    ("table.group", "1.0.0"): (
-        "97ff307aa9b1703caced8910343f8706e3833329ee73609d647414dc76588a87",
-        "4505ce1e90e7f130a75d2e6cd459ea96497670fca924cbb8e9c25d8c732367b3",
-    ),
-    ("table.m49_region", "1.0.0"): (
-        "7957e20acb98f868580b378e72349ef94a545716f8a448e9a32ff086965a5e38",
+    ("tables", "1.0.2", "table.m49_region"): (
+        "274ac3f1e3e4630d97350591075225a8ce41515b012a27ea9cf2d974b5fc2ead",
         "071c7f7e5ff37ef69a76f80c41dc866db84c2c2929b4857c1e41cb990cd1946a",
     ),
-    ("chart.bar", "1.0.0"): (
-        "6f7d71a8528b0c56ed1d3701201b937625dcfe7c6039b09b1629277572971084",
+    ("tables", "1.0.2", "chart.bar"): (
+        "ae1e288c18e7cc78382438444f56796731ed4f18abfd0cf2cb9261139a5efe4f",
         "9a64c317a4c8ed461873982dd2a6b3ac1a4d0de295eff6550d548b3a3565cb84",
     ),
-    ("report.summary", "1.0.0"): (
-        "a9134bb21db8a027781ae71e4415da783395f24044366d059c8a8ded334e9c7b",
+    ("tables", "1.0.2", "report.summary"): (
+        "c64ac6b45a6b1f26ea1b7925318393271de378aa3f7bb6373544ff24983969f7",
         "2cf3a0e016846f9abf281efde0d49beb98b0ea40c98ff9e017b84d81a90dc19a",
     ),
 }
 _TIMEOUT_SECONDS = 10
-_Operators = dict[tuple[str, str], tuple[dict, str]]
+_Operators = dict[OperatorKey, tuple[dict, str]]
 
 
 def _encode(value) -> bytes:
@@ -53,17 +49,22 @@ def _digest(value) -> str:
     return hashlib.sha256(_encode(value)).hexdigest()
 
 
+def has_approved_identity(key: OperatorKey) -> bool:
+    """A reserved identity still requires the exact declaration and source in check_trusted."""
+    return key in _APPROVED
+
+
 def check_trusted(operators: _Operators) -> None:
     """Check the entire set before preparing any environment or running any source."""
     if not isinstance(operators, dict) or not operators:
         raise ValueError("expected frozen operators")
     for key, pair in operators.items():
-        if key not in _APPROVED or type(pair) is not tuple or len(pair) != 2:
+        if not has_approved_identity(key) or type(pair) is not tuple or len(pair) != 2:
             raise ValueError(f"unapproved operator: {key!r}")
         metadata, source = pair
         validate_declaration(metadata)
         expected_metadata, expected_source = _APPROVED[key]
-        if _digest(metadata) != expected_metadata:
+        if _identity(metadata) != key or _digest(metadata) != expected_metadata:
             raise ValueError(f"unapproved operator metadata: {key!r}")
         if type(source) is not str or hashlib.sha256(source.encode()).hexdigest() != expected_source:
             raise ValueError(f"unapproved operator source: {key!r}")
@@ -163,16 +164,16 @@ def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: 
     return json.loads(process.stdout, object_pairs_hook=_unique_fields)
 
 
-def _bindings(graph: dict, operators: _Operators) -> tuple[dict, list[tuple[str, str]]]:
+def _bindings(graph: dict, operators: _Operators) -> tuple[dict, list[OperatorKey]]:
     check_trusted(operators)
     graph = normalize(graph, {key: pair[0] for key, pair in operators.items()})
-    keys = [(node["operator"]["name"], node["operator"]["version"]) for node in graph["nodes"]]
+    keys = [_identity(node["operator"]) for node in graph["nodes"]]
     if set(keys) != operators.keys():
         raise ValueError("unexpected operator in frozen plan")
     return graph, keys
 
 
-def _step(node: dict, key: tuple[str, str]) -> dict:
+def _step(node: dict, key: OperatorKey) -> dict:
     metadata_hash, source_hash = _APPROVED[key]
     return {"id": node["id"], "operator": node["operator"], "status": "failed",
             "metadata_sha256": metadata_hash, "source_sha256": source_hash}

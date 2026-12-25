@@ -109,7 +109,7 @@ def test_stdio_reconnect_revision_handoff_and_live_revocation(live_root):
             discovery = await call('discover')
             assert discovery['target'] == 'local'
             graph = discovery['example']['graph']
-            node = next(n for n in graph['nodes'] if n['operator']['name'] == 'table.group')
+            node = next(n for n in graph['nodes'] if n['operator']['operator_id'] == 'table.group')
             node['params'] = {'group': '门店', 'value': '收入'}
             income = await call('save', graph=json.dumps(graph, ensure_ascii=False))
             first = income['revision']

@@ -1,6 +1,7 @@
 {
-  "name": "table.group",
-  "version": "1.0.1",
+  "library_id": "tables",
+  "library_version": "1.0.2",
+  "operator_id": "table.group",
   "inputs": {"csv": "text"},
   "outputs": {"groups": "json"},
   "parameters": {

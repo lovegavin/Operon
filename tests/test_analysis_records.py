@@ -45,7 +45,7 @@ def test_preview_reads_only_verified_plan_and_redacts_contents(tmp_path, monkeyp
     preview = workspace.preview(capsule)
     assert preview["plan_bytes"] == len(before)
     assert preview["inputs"] == [{"id": "csv", "bytes": len(csv.encode())}]
-    assert preview["operators"] == sorted([node["operator"] for node in graph["nodes"]], key=lambda op: op["name"])
+    assert preview["operators"] == sorted([node["operator"] for node in graph["nodes"]], key=lambda op: op["operator_id"])
     assert not any(word in str(preview) for word in ("Private", "保密", "data.csv", "def run(", str(tmp_path)))
     assert path.read_bytes() == before and list(path.parent.iterdir()) == [path]
     plan = json.loads(before)

@@ -93,7 +93,7 @@ def test_codex_delegates_one_plan_and_collects_after_reconnecting(
         with _codex(config, clients / "委托") as (tools, call):
             assert set(tools) == {name.replace(".", "__") for name in SCOPE.split(",")}
             graph = _ask(call, "discover")["example"]["graph"]
-            node = next(n for n in graph["nodes"] if n["operator"]["name"] == "table.group")
+            node = next(n for n in graph["nodes"] if n["operator"]["operator_id"] == "table.group")
             node["params"] = {"group": "门店", "value": "实收"}
             rev = _ask(call, "save", graph=json.dumps(graph, ensure_ascii=False))["revision"]
             cap = _ask(call, "build", revision=rev, inputs=json.dumps({"csv": CSV}))["capsule_id"]

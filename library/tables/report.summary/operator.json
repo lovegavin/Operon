@@ -1,6 +1,7 @@
 {
-  "name": "report.summary",
-  "version": "1.0.0",
+  "library_id": "tables",
+  "library_version": "1.0.2",
+  "operator_id": "report.summary",
   "inputs": {"groups": "json"},
   "outputs": {"report": "text"},
   "parameters": {},

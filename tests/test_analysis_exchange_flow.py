@@ -36,7 +36,7 @@ def _reject_rebuilt_plan(app, plan, scenario):
         files[path] += "\n"
     else:
         graph = json.loads(files["graph.json"])
-        params = next(n["params"] for n in graph["nodes"] if n["operator"]["name"] == "table.group")
+        params = next(n["params"] for n in graph["nodes"] if n["operator"]["operator_id"] == "table.group")
         params["group"] = {"blank_column": "   ", "same_column": f" {params['value']} "}[scenario]
         files["graph.json"] = _json(graph)
     manifest = {key: sha256(value.encode()).hexdigest() for key, value in files.items()}

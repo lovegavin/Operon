@@ -43,7 +43,7 @@ REOPEN = PICK + r"""
   for (const version of ['1.9.0', '1.10.0']) {
     selectLibrary(version);
     await loaded();
-    for (const box of boxes()) if (!box.value.endsWith('.empty')) box.click();
+    for (const box of boxes()) if (box.value !== 'empty') box.click();
     q('#asset-resolve-library').click();
     await wait('saved ' + version, () => !q('#asset-resolve-library').disabled &&
       q('#asset-plan-edit-summary').innerText.includes(version) && !q('#asset-plan-editor').hidden);
@@ -58,7 +58,7 @@ REOPEN = PICK + r"""
     const matches = rows().filter(row => {
       const text = row.innerText;
       return text.includes(account) && text.includes(version) &&
-        ['count','total'].every(name => text.includes('sample-sales.' + name) === operators.includes(name));
+        ['count','total'].every(name => text.split(/\s+/).includes(name) === operators.includes(name));
     });
     check(matches.length === 1, 'select using the visible library, version and operators');
     const selected = matches[0], id = selected.dataset.planId;
@@ -71,7 +71,7 @@ REOPEN = PICK + r"""
     check(q('#asset-plan-edit-summary').innerText.includes(account), 'correct plan author');
     check(q('#asset-plan-run').hidden === !admin, 'deployment visibility');
     const versions = [...q('#asset-dep-version-filter').options].filter(item => item.value);
-    check(versions.length === 1 && versions[0].text === 'sample-sales ' + version, 'library filter');
+    check(versions.length === 1 && versions[0].text === 'sample-sales@' + version, 'library filter');
     check(!q('#asset-verification [data-asset-check]'), 'old verification cleared');
     const before = requests.length;
     q('#asset-plan-verify').click();
@@ -80,10 +80,9 @@ REOPEN = PICK + r"""
     q('#asset-deps-list [data-asset-dep-view]').click();
     for (const lang of ['zh','en']) {
       changeLanguage(lang);
-      const prefix = lang === 'zh' ? '实现版本 ' : 'Implementation version ';
       for (const badge of doc.querySelectorAll('#asset-deps-list .asset-dep-version, #asset-dep-editor-title')) {
-        check(badge.innerText.includes('sample-sales ' + version) && badge.innerText.includes(prefix + '1.2.0'),
-              'implementation and library versions ' + badge.innerText);
+        check(badge.innerText.includes('sample-sales@' + version),
+              'library release ' + badge.innerText);
       }
       check(q('#asset-verification').innerText.includes(lang === 'zh' ? '0 / ' + entries : '0 of ' + entries),
             'translated verification');
@@ -145,7 +144,7 @@ def test_studio_reopens_exact_saved_library_selection(two_versions, live_studio,
         for row in saved[lang]:
             label = labels[row["id"]]
             assert label["library"] in row["text"] and label["library_version"] in row["text"], row["text"]
-            assert all(name in row["text"] and version in row["text"] for name, version in label["operators"].items())
+            assert all(name in row["text"].split() for name in label["operators"])
     resume.set()
     checked = observations.get(timeout=65)
     assert "requests" in checked, checked

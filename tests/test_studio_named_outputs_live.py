@@ -458,8 +458,8 @@ STEP_LOOKUP = DRIVER + r"""
       }
       outputs[port] = port === 'groups' ? JSON.parse(text) : text;
     }
-    const item = {id, outputs, operator:{name:field('step-operator').textContent,
-      version:field('step-version').textContent}};
+    const [library_id, library_version] = field('step-version').textContent.split('@');
+    const item = {id, outputs, operator:{library_id, library_version, operator_id:field('step-operator').textContent}};
     for (const key of ['outputs', 'source', 'metadata']) item[key + '_sha256'] = field('step-' + key + '-sha256').textContent;
     shown.push(item);
   }

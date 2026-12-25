@@ -38,7 +38,8 @@ def test_group_sum_before_float_conversion(ws, rows, expected, record_property):
     groups = [dict(group='F', count=count, sum=expected, mean=expected / count)]
     record_property('numeric', json.dumps(dict(csv=HEADER + rows, expected=groups, record=run, acceptance=False)))
     assert run['result']['groups'] == run['steps'][0]['outputs']['groups'] == groups
-    assert [s['operator']['version'] for s in run['steps']] == ['1.0.1', '1.0.0', '1.0.0']
+    assert [s['operator'] for s in run['steps']] == [
+        dict(_group_ref(), operator_id=name) for name in ('table.group', 'chart.bar', 'report.summary')]
     files = ws.export(run['capsule_id'], run['run_id'])['files']
     assert json.loads(files['groups.json']['content']) == groups
 
@@ -64,32 +65,56 @@ def test_unrepresentable_group_stops_before_chart_and_report(ws, rows, message, 
     assert failure('step_failed', ws.export, *ids).details == error.details
 
 
-def test_upgrade_leaves_old_revision_and_frozen_replay_intact(ws, tmp_path, monkeypatch, record_property):
-    legacy = tmp_path / 'tables'
-    shutil.copytree(analysis.TABLES, legacy, ignore=shutil.ignore_patterns('table.group'))
-    shutil.copytree(Path(__file__).parent / 'fixtures/table_group_1_0_0', legacy / 'table.group')
+def _group_ref(library='tables', release='1.0.2'):
+    return {'library_id': library, 'library_version': release, 'operator_id': 'table.group'}
+
+
+def _install_group(ws, ref, *, legacy=False, approve=None):
+    # Only this test pins the earlier arithmetic implementation under a new library identity.
+    folder = Path(__file__).parent / 'fixtures/table_group_1_0_0' if legacy else analysis.TABLES / 'table.group'
+    source = (folder / 'operator.py').read_bytes()
+    meta = json.loads((analysis.TABLES / 'table.group/operator.json').read_bytes())
+    fields = {k: v for k, v in meta.items() if k not in ref}
+    root = ws.data.parent / (ref['library_id'] + '-' + ref['library_version'])
+    (root / 'operators').mkdir(parents=True)
+    (root / 'operators/group.py').write_bytes(source)
+    manifest = dict(library=dict(name=ref['library_id'], version=ref['library_version']),
+                    operators=[dict(fields, id='table.group', title='Group', entry='operators.group:run')])
+    (root / 'library.json').write_bytes(json.dumps(manifest).encode())
+    install_library(ws.data, build_library_wheel(root))
+    if approve is not None:
+        assert legacy
+        digest = '4505ce1e90e7f130a75d2e6cd459ea96497670fca924cbb8e9c25d8c732367b3'
+        assert hashlib.sha256(source).hexdigest() == digest
+        approve.setitem(analysis.interpreter._APPROVED, analysis._identity(ref),
+                        (analysis._digest({**fields, **ref}), digest))
+
+
+def test_upgrade_leaves_old_revision_and_frozen_replay_intact(ws, monkeypatch, record_property):
     args = HEADER + CANCEL, 'group', 'value'
-    with monkeypatch.context() as patch:
-        patch.setattr(analysis, 'TABLES', legacy)
-        original = ws.group(*args, 'original')
-        capsule = original['capsule_id']
-        saved = ws.show(original['revision'])
-        assert saved['graph'] == analysis.discover()['example']['graph']
-        assert original['steps'][0]['operator']['version'] == '1.0.0'
-        assert original['result']['groups'] == [dict(group='F', count=2, sum=0.0, mean=0.0)]
-        parent = _parent(ws, capsule, patch)
+    old = _group_ref(release='1.0.1')
+    _install_group(ws, old, legacy=True, approve=monkeypatch)
+    graph = analysis._group_graph(*args[1:])
+    graph['nodes'][0]['operator'] = old
+    saved = ws.save(json.dumps(graph))
+    capsule = ws.build(saved['revision'], json.dumps({'csv': args[0]}))['capsule_id']
+    original = ws.run(capsule, 'original')
+    assert original['steps'][0]['operator'] == old
+    assert original['result']['groups'] == [dict(group='F', count=2, sum=0.0, mean=0.0)]
+    parent = _parent(ws, capsule, monkeypatch)
+    uninstall_library(ws.data, 'tables', '1.0.1')
     plan = ws.capsules / capsule / 'plan.json'
     snapshots = {p: p.read_bytes() for p in [plan, *(plan.parent / 'runs').glob('*.json')]}
     assert len(snapshots) == 3
     fresh = ws.group(*args, 'updated')
     assert fresh['result']['groups'] == [dict(group='F', count=2, sum=1.0, mean=0.5)]
-    assert fresh['steps'][0]['operator']['version'] == '1.0.1'
+    assert fresh['steps'][0]['operator'] == _group_ref()
     assert all(original[k] != fresh[k] for k in ('revision', 'capsule_id', 'run_id'))
     assert ws.show(original['revision']) == saved
     failure('build_failed', ws.build, original['revision'], json.dumps({'csv': args[0]}))
     monkeypatch.setattr(analysis, '_catalog', lambda: pytest.fail('unexpected library lookup'))
     calls = _fail_at(monkeypatch, 100)
-    assert ws.group(*args, 'original') == original and not calls
+    assert ws.run(capsule, 'original') == original and not calls
     assert ws._current_revision('grouped_csv') == fresh['revision']
     resumed = ws.run(capsule, 'resume', resume_from=parent)
     assert resumed['reused_steps'] == 1 and resumed['resume_from'] == parent
@@ -99,123 +124,85 @@ def test_upgrade_leaves_old_revision_and_frozen_replay_intact(ws, tmp_path, monk
     assert len({parent, original['run_id'], resumed['run_id'], full['run_id']}) == 4
     assert original['steps'] == resumed['steps'] == full['steps']
     assert original['result'] == resumed['result'] == full['result']
-    assert ws.export(capsule, full['run_id'])['files'] == ws.export(capsule, original['run_id'])['files']
+    assert ws.export(capsule, full['run_id'], format='json')['files'] == ws.export(capsule, original['run_id'], format='json')['files']
     assert all(p.read_bytes() == data for p, data in snapshots.items())
     record_property('upgrade', json.dumps(dict(csv=args[0], original=original, fresh=fresh, full=full,
                     parent=stored(ws, capsule, parent), resume=resumed, calls=calls, acceptance=False,
                     original_plan_sha256=hashlib.sha256(snapshots[plan]).hexdigest())))
 
 
-LEGACY = Path(__file__).parent / 'fixtures/table_group_1_0_0'
-
-
-def _install_group(data, folder, release, *, changed=False):
-    root = data.parent / ('source-' + release)
-    (root / 'operators').mkdir(parents=True)
-    meta = json.loads((folder / 'operator.json').read_bytes())
-    source = (folder / 'operator.py').read_bytes() + (b'\n# changed\n' if changed else b'')
-    (root / 'operators/group.py').write_bytes(source)
-    manifest = dict(library=dict(name='table', version=release),
-                    operators=[dict(meta, title='Group', entry='operators.group:run')])
-    (root / 'library.json').write_bytes(json.dumps(manifest).encode())
-    install_library(data, build_library_wheel(root))
-
-
-def _tables(tmp_path, monkeypatch, folder):
-    path = shutil.copytree(analysis.TABLES, tmp_path / 'standalone', ignore=shutil.ignore_patterns('table.group'))
-    if folder:
-        shutil.copytree(folder, path / 'table.group')
-    monkeypatch.setattr(analysis, 'TABLES', path)
-    return path
-
-
-@pytest.mark.parametrize('standalone', ['1.0.0', '1.0.1'])
-def test_freeze_both_group_versions_from_different_libraries(ws, tmp_path, monkeypatch, record_property, standalone):
-    dirs = {'1.0.0': LEGACY, '1.0.1': analysis.TABLES / 'table.group'}
-    other, = set(dirs) - {standalone}
-    _install_group(ws.data, dirs[other], '7.0.0')
-    _tables(tmp_path, monkeypatch, dirs[standalone])
-    catalog = analysis.discover(data=ws.data)
-    assert catalog['table_implementations']['table.group'] == standalone
-    plan = ws.asset_plan({'username': 'alice'}, names=['table.group'])
-    assert plan['source']['implementations'] == {'table.group': standalone}
-    region = analysis.discover(data=ws.data, name='table.m49_region', version='1.0.0')
-    for found in (catalog, region):
-        op, = [n['operator'] for n in found['example']['graph']['nodes'] if n['operator']['name'] == 'table.group']
-        assert op['version'] == '1.0.1'
+@pytest.mark.parametrize('other', [_group_ref('external'), _group_ref(release='7.0.0')])
+def test_freeze_explicit_implementations_of_same_id(ws, tmp_path, monkeypatch, record_property, other):
+    _install_group(ws, other, legacy=True, approve=monkeypatch)
+    catalog = analysis.discover(data=ws.data, operator_id='table.group')
+    assert len(catalog['operators']) == 2
+    assert not catalog.get('ambiguous_operators')
+    assert catalog['example']['graph']['nodes'][0]['operator'] == _group_ref()
     quick = ws.group(HEADER + CANCEL, 'group', 'value')
     assert quick['result']['groups'] == [dict(group='F', count=2, sum=1.0, mean=0.5)]
     nodes = []
-    for key, version in [('old', '1.0.0'), ('new', '1.0.1')]:
-        exact = analysis.discover(data=ws.data, name='table.group', version=version)
-        node = exact['example']['graph']['nodes'][0]
-        assert node['operator'] == {'name': 'table.group', 'version': version}
-        nodes.append(dict(node, id=key))
+    for name, ref in [('old', other), ('new', _group_ref())]:
+        exact = analysis.discover(data=ws.data, **ref)
+        op, = exact['operators']
+        assert {k: op[k] for k in ref} == ref
+        nodes.append(dict(analysis._group_graph('group', 'value')['nodes'][0], id=name, operator=ref))
     graph = dict(graph_id='comparison', inputs={'csv': {'type': 'text', 'file': 'data.csv'}},
                  nodes=nodes, outputs={n['id']: n['id'] + '.groups' for n in nodes})
     saved = ws.save(json.dumps(graph))
     cap = ws.build(saved['revision'], json.dumps({'csv': HEADER + CANCEL}))['capsule_id']
-    uninstall_library(ws.data, 'table', '7.0.0')
+    uninstall_library(ws.data, other['library_id'], other['library_version'])
     monkeypatch.setattr(analysis, 'TABLES', tmp_path / 'absent')
     assert not analysis.discover(data=ws.data)['operators']
     versions = ws.asset_plan({'username': 'alice'}, capsule=cap)['source']['implementations']
-    assert versions == {'table.group@' + v: v for v in dirs}
+    assert versions == {'{library_id}@{library_version}:{operator_id}'.format(**r): r for r in (other, _group_ref())}
     run = ws.run(cap)
     assert run['result'] == {'old': [dict(group='F', count=2, sum=0.0, mean=0.0)], 'new': quick['result']['groups']}
-    record_property('coexistence', json.dumps(dict(standalone=standalone, implementations=versions, graph=saved,
+    assert {s['id']: s['operator'] for s in run['steps']} == {'old': other, 'new': _group_ref()}
+    record_property('coexistence', json.dumps(dict(implementations=versions, graph=saved,
                     csv=HEADER + CANCEL, quick=quick, record=run, acceptance=False)))
 
 
-@pytest.mark.parametrize('case,code', [('conflict', 'operator_ambiguous'), ('unsupported', 'invalid_plan'),
-                                       ('damaged', 'library_invalid')])
-def test_quick_never_downgrades_or_publishes_on_current_failure(ws, tmp_path, monkeypatch, record_property, case, code):
-    current = analysis.TABLES / 'table.group'
-    _install_group(ws.data, LEGACY, '6.0.0')
-    standalone = _tables(tmp_path, monkeypatch, None if case == 'unsupported' else current)
-    if case == 'damaged':
-        (standalone / 'table.group/operator.py').write_bytes(b'# damaged\n')
+@pytest.mark.parametrize('damage,code', [('missing', 'invalid_graph'), ('changed', 'library_invalid')])
+def test_quick_never_substitutes_another_available_release(ws, tmp_path, monkeypatch, damage, code):
+    _install_group(ws, _group_ref(release='1.0.1'), legacy=True, approve=monkeypatch)
+    _install_group(ws, _group_ref('other'))
+    standalone = shutil.copytree(analysis.TABLES, tmp_path / 'standalone')
+    monkeypatch.setattr(analysis, 'TABLES', standalone)
+    current = standalone / 'table.group/operator.py'
+    if damage == 'missing':
+        current.unlink()
     else:
-        _install_group(ws.data, current, '7.0.0', changed=True)
-    report = analysis.discover(data=ws.data)
-    assert report['example'] is None
-    error = failure(code, ws.group, HEADER + CANCEL, 'group', 'value')
+        current.write_bytes(b'# damaged\n')
+    assert analysis.discover(data=ws.data)['example'] is None
+    failure(code, ws.group, HEADER + CANCEL, 'group', 'value')
     assert not ws.graphs.exists() and not ws.capsules.exists()
-    exact = analysis.discover(data=ws.data, name='table.group', version='1.0.0')
-    saved = ws.save(json.dumps(exact['example']['graph']))
-    cap = ws.build(saved['revision'], json.dumps({'csv': HEADER + CANCEL}))['capsule_id']
-    explicit = ws.run(cap)
-    assert explicit['steps'][0]['operator']['version'] == '1.0.0'
-    assert explicit['result']['groups'] == [dict(group='F', count=2, sum=0.0, mean=0.0)]
-    record_property('no_downgrade', json.dumps(dict(case=case, code=error.code, explicit=explicit,
-                    csv=HEADER + CANCEL, acceptance=False)))
 
 
 def test_quick_rechecks_approval_before_freezing(ws, tmp_path, monkeypatch, record_property):
-    current = analysis.TABLES / 'table.group'
-    _tables(tmp_path, monkeypatch, LEGACY)
-    _install_group(ws.data, current, '7.0.0')
+    standalone = shutil.copytree(analysis.TABLES, tmp_path / 'standalone')
+    monkeypatch.setattr(analysis, 'TABLES', standalone)
     save = ws.save
     saved = []
 
     def replace_after_save(*args, **kwargs):
         result = save(*args, **kwargs)
         saved.append(result)
-        uninstall_library(ws.data, 'table', '7.0.0')
-        _install_group(ws.data, current, '8.0.0', changed=True)
+        (standalone / 'table.group/operator.py').write_bytes(b'# changed after saving\n')
         return result
 
     monkeypatch.setattr(ws, 'save', replace_after_save)
-    error = failure('invalid_plan', ws.group, HEADER + CANCEL, 'group', 'value')
+    error = failure('library_invalid', ws.group, HEADER + CANCEL, 'group', 'value')
     revision, = saved
-    assert revision['graph']['nodes'][0]['operator'] == {'name': 'table.group', 'version': '1.0.1'}
+    assert revision['graph']['nodes'][0]['operator'] == _group_ref()
     assert ws.show(revision['revision']) == revision and not ws.capsules.exists()
     record_property('changed_before_freeze', json.dumps(dict(graph=revision, code=error.code, acceptance=False)))
 
 
-def test_old_conflict_does_not_hide_current_table_plan(ws):
-    _install_group(ws.data, LEGACY, '6.0.0')
-    _install_group(ws.data, LEGACY, '7.0.0', changed=True)
-    failure('operator_ambiguous', lambda: analysis.discover(name='table.group', version='1.0.0', data=ws.data))
-    plan = ws.asset_plan({'username': 'alice'}, names=['table.group'])
-    assert plan['source']['implementations'] == {'table.group': '1.0.1'}
+def test_same_local_id_does_not_confer_approval_or_change_table_plan(ws):
+    other = _group_ref('external')
+    _install_group(ws, other)
+    found = analysis.discover(data=ws.data, **other)
+    assert found['unsupported_operators'] == [other] and found['example'] is None
+    plan = ws.asset_plan({'username': 'alice'}, names=['table.group'], version='1.0.2')
+    assert plan['source']['implementations'] == {'tables@1.0.2:table.group': _group_ref()}
     assert ws.group(HEADER + CANCEL, 'group', 'value')['result']['groups'][0]['sum'] == 1.0

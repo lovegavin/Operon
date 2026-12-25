@@ -102,7 +102,7 @@ def _verify_snapshot(plan, graph, csv, files, record):
     for path, text in contents.items():
         if path.endswith('/operator.json'):
             metadata = json.loads(text)
-            name = metadata['name']
+            name = metadata['operator_id']
             assert metadata == json.loads((files / name / 'operator.json').read_bytes())
             source = contents[path.removesuffix('json') + 'py'].encode()
             assert source == (files / name / 'operator.py').read_bytes()
@@ -110,8 +110,8 @@ def _verify_snapshot(plan, graph, csv, files, record):
     assert set(declarations) == BASE | {REGION}
     assert [step['operator'] for step in record['steps']] == [node['operator'] for node in graph['nodes']]
     for step in record['steps']:
-        assert step['operator']['version'] == ('1.0.1' if step['operator']['name'] == 'table.group' else '1.0.0')
-        assert (step['metadata_sha256'], step['source_sha256']) == declarations[step['operator']['name']]
+        assert step['operator']['library_id'] == 'tables' and step['operator']['library_version'] == '1.0.2'
+        assert (step['metadata_sha256'], step['source_sha256']) == declarations[step['operator']['operator_id']]
 
 
 def test_selected_revision_survives_installed_library_changes_and_waiting_job(
@@ -129,7 +129,7 @@ def test_selected_revision_survives_installed_library_changes_and_waiting_job(
 
     _tables(root, 'install', full)
     assert len(cli('discover')['operators']) == 4
-    graph = cli('discover', '--name', REGION)['example']['graph']
+    graph = cli('discover', '--operator-id', REGION)['example']['graph']
     first = cli('save', '--graph-stdin', stdin=json.dumps(graph))
     next(node for node in graph['nodes'] if node['id'] == 'grouped')['params']['value'] = 'other'
     last = cli('save', '--graph-stdin', '--base-revision', first['revision'], stdin=json.dumps(graph))
@@ -190,7 +190,7 @@ def test_selected_revision_survives_installed_library_changes_and_waiting_job(
     with _installed_gateway(root, password) as (api, config):
         def catalog(expected, state='ready'):
             inventory = api('discover')
-            assert {item['name'] for item in inventory['operators']} == expected
+            assert {item['operator_id'] for item in inventory['operators']} == expected
             assert inventory['table_library']['state'] == state
             evidence['catalogs'].append(inventory['table_library'])
             assert api('show', revision=first['revision']) == first
@@ -217,7 +217,7 @@ def test_selected_revision_survives_installed_library_changes_and_waiting_job(
         assert api('build', revision=first['revision'], inputs=inputs)['capsule_id'] == old
         check_files('restored_four', 3)
         metadata = tables / REGION / 'operator.json'
-        invalid = {**json.loads(metadata.read_bytes()), 'version': '2.0.0'}
+        invalid = {**json.loads(metadata.read_bytes()), 'library_version': '2.0.0'}
         metadata.write_text(json.dumps(invalid), encoding='utf-8')
         catalog(BASE, 'invalid')
         api('build', revision=last['revision'], inputs=inputs, error='library_invalid')
@@ -225,7 +225,7 @@ def test_selected_revision_survives_installed_library_changes_and_waiting_job(
         api('run', capsule=new, request_id='earlier', error='request_conflict')
         replay = api('run', capsule=new, request_id='after_change')
         assert replay['run_id'] != current['run_id'] and replay == {**current, 'run_id': replay['run_id']}
-        check_files('damaged_implementation_version', 4)
+        check_files('damaged_library_version', 4)
         _tables(root, 'repair', full)
         catalog(BASE | {REGION})
         _tables(root, 'remove')

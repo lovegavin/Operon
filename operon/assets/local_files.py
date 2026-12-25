@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from collections import Counter
 import hashlib
 import os
 from pathlib import Path
 import stat
 
-from ..graphs.bindings import _filename, _identity, validate_declaration, validate_files
+from ..graphs.bindings import _filename, _identity, operator_ref, reference_key, validate_declaration, validate_files
 from . import blob_store, requirements as requirement_lib, resolver
 from .canonical import canonical_bytes
 from .errors import AssetError
@@ -25,8 +24,10 @@ def _checked(document: dict) -> dict:
 def requirements(operators: dict) -> dict:
     """Collect declarations from the approved catalog or verified frozen operators."""
     entries = {}
-    for metadata, _ in operators.values():
+    for key, (metadata, _) in operators.items():
         validate_declaration(metadata)
+        if _identity(metadata) != key:
+            raise AssetError("asset_requirements_invalid", "Operator identity differs from its file declaration")
         for entry in metadata["assets"]:
             if entries.setdefault(entry["id"], entry) != entry:
                 raise AssetError("asset_requirements_invalid", "conflicting local file requirements")
@@ -159,12 +160,21 @@ def _reference(item):
 
 
 def _operator_keys(identities, *, frozen):
-    """Disambiguate coexisting versions in a single graph (docs/protocol/graph.md)."""
-    counts = Counter(name for name, _ in identities)
-    if not frozen and any(count > 1 for count in counts.values()):
-        raise AssetError("asset_plan_invalid", "Select one implementation per operator name")
-    return {(name if counts[name] == 1 else f"{name}@{version}"): (name, version)
-            for name, version in sorted(identities)}
+    """Keep keys stable even when a second library is added to a frozen graph."""
+    keys = {}
+    for identity in identities:
+        try:
+            operator_ref(identity)
+        except ValueError as exc:
+            raise AssetError("asset_plan_invalid", str(exc)) from exc
+        library, version, operator = identity
+        label = f"{library}@{version}:{operator}"
+        if label in keys:
+            raise AssetError("asset_plan_invalid", "Duplicate operator reference")
+        keys[label] = identity
+    if not keys or (not frozen and len({identity[:2] for identity in keys.values()}) != 1):
+        raise AssetError("asset_plan_invalid", "Select operators from a single library release")
+    return dict(sorted(keys.items()))
 
 
 def selection_body(operators, *, frozen, library=None, sources=None):
@@ -174,11 +184,16 @@ def selection_body(operators, *, frozen, library=None, sources=None):
     keys = _operator_keys(operators, frozen=frozen)
     files = requirements(operators)["requirements"]
     source = {"type": "capsule" if frozen else "library",
-              "implementations": {key: version for key, (_, version) in keys.items()}, "files": files}
+              "implementations": {key: operator_ref(identity) for key, identity in keys.items()}, "files": files}
     if not frozen:
-        source["name"] = library["name"] if library else "tables"
-        if library:
-            source["library_version"] = library["version"]
+        library_id, version, _ = next(iter(keys.values()))
+        source.update(library_id=library_id, library_version=version)
+        if library is not None:
+            if (library.get("name"), library.get("version")) != (library_id, version):
+                raise AssetError("asset_plan_invalid", "Operator does not belong to the selected library release")
+            source["packaged"] = True
+        elif library_id != "tables":
+            raise AssetError("asset_plan_invalid", "Expected the table library")
     body = {"schema": SCHEMA_ID, "source": source,
             "operators": {key: [_reference(item) for item in operators[identity][0]["assets"]]
                           for key, identity in keys.items()},
@@ -236,30 +251,33 @@ def validate_selection(document):
     allowed = {"schema", "plan_id", "created_at", "created_by", "content_sha256", "origin", "source",
                "operators", "entries", "bytes_total", "capsule_id", "asset_request_id"}
     fields = {"type", "implementations", "files"}
-    packaged = "library_version" in source
+    packaged = source.get("packaged") is True
     if source["type"] == "capsule":
         identifier = document.get("capsule_id")
         if not isinstance(identifier, str) or not _CAPSULE.fullmatch(identifier):
             raise AssetError("asset_plan_invalid", "Expected a frozen capsule id")
-    elif source["type"] == "library" and source.get("name") == "tables" and "capsule_id" not in document:
-        fields.add("name")
-    elif source["type"] == "library" and packaged and "capsule_id" not in document:
-        fields.update({"name", "library_version"})
+    elif source["type"] == "library" and "capsule_id" not in document:
+        fields.update({"library_id", "library_version"})
+        if packaged:
+            fields.add("packaged")
+        elif source.get("library_id") != "tables":
+            raise AssetError("asset_plan_invalid", "Expected the table library")
     else:
         raise AssetError("asset_plan_invalid", "Expected a library or frozen capsule")
     if source.keys() != fields or document.keys() - allowed:
         raise AssetError("asset_plan_invalid", "Unexpected file selection fields")
-    versions, operators = source["implementations"], document.get("operators")
-    if (not isinstance(versions, dict) or not versions or not isinstance(operators, dict)
-            or versions.keys() != operators.keys() or not all(isinstance(key, str) for key in versions)):
+    references, operators = source["implementations"], document.get("operators")
+    if (not isinstance(references, dict) or not references or not isinstance(operators, dict)
+            or references.keys() != operators.keys() or not all(isinstance(key, str) for key in references)):
         raise AssetError("asset_plan_invalid", "Select concrete operator implementations")
     try:
         validate_files(files)
-        identities = [_identity({"name": key.partition("@")[0], "version": version})
-                      for key, version in versions.items()]
-        keys = _operator_keys(identities, frozen=source["type"] == "capsule")
-        if versions != {key: version for key, (_, version) in keys.items()}:
+        identities = {key: reference_key(ref) for key, ref in references.items()}
+        if identities != _operator_keys(identities.values(), frozen=source["type"] == "capsule"):
             raise AssetError("asset_plan_invalid", "Expected exact implementation references")
+        if source["type"] == "library" and any(
+                key[:2] != (source["library_id"], source["library_version"]) for key in identities.values()):
+            raise AssetError("asset_plan_invalid", "Operator does not belong to the selected library release")
     except ValueError as error:
         raise AssetError("asset_plan_invalid", str(error)) from error
     if (any(len(refs) != len(set(refs)) for refs in operators.values())
@@ -377,7 +395,7 @@ def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_byte
         if "asset_request_id" in document and not (approved or dry_run):
             raise AssetError("permission_denied", "Approve this exact saved request before deployment")
         check_capsule_origin(data, document, accounts=accounts, install_root=install_root, actor=account)
-    elif document["source"].get("library_version"):
+    elif document["source"].get("packaged"):
         library_files.check_provenance(data, document)
     workspace = resolver._workspace_root(data, actor, created_at=account["created_at"])
     fetched = {} if fetched_dir is None else _fetched_paths(workspace, fetched_dir, document["entries"])

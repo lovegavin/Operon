@@ -8,7 +8,8 @@ import pytest
 from operon import analysis
 from operon.assets.inspection import saved_inventory
 from test_analysis_queue import stored
-from test_table_group_precision import LEGACY, _install_group
+from operon.libraries import build_library_wheel, install_library
+from test_fixed_library_package import make_package
 from test_studio_analysis_live import live_studio, studio_chrome
 
 
@@ -18,6 +19,17 @@ def tables(tmp_path, monkeypatch):
     shutil.copytree(analysis.TABLES, directory)
     monkeypatch.setattr(analysis, 'TABLES', directory)
     return directory
+
+
+def _binding(name):
+    return dict(library_id='tables', library_version='1.0.2', operator_id=name)
+
+
+def _add_group(tmp_path):
+    folder, manifest = make_package(tmp_path, library='alternate', version='1.0.2')
+    manifest['operators'][0].update(id='table.group', title='Alternate grouping')
+    (folder / 'library.json').write_text(json.dumps(manifest), encoding='utf-8')
+    install_library(tmp_path / 'data', build_library_wheel(folder))
 
 
 DRIVER = r"""
@@ -58,7 +70,7 @@ DRIVER = r"""
   };
   const inspect = async name => {
     row(name).click();
-    await wait('detail for ' + name, () => !detail.hidden && raw() && JSON.parse(raw().textContent).name === name);
+    await wait('detail for ' + name, () => !detail.hidden && raw() && JSON.parse(raw().textContent).operator_id === name);
     return JSON.parse(raw().textContent);
   };
   q('#nav a[href="#/operators"]').click();
@@ -67,12 +79,13 @@ DRIVER = r"""
 
 
 DETAILS = DRIVER + r"""
-  check(Array.from(versions.options, o => o.value).sort().join() === ',1.0.0,1.0.1' && versions.value === '' &&
+  check(Array.from(versions.options, o => o.value).sort().join() === ',tables@1.0.2' && versions.value === '' &&
     el('prev').disabled && el('next').disabled && health.hidden, 'installed version and pagination');
   const catalog = {};
   for (const name of names()) {
-    const item = row(name), version = name === 'table.group' ? '1.0.1' : '1.0.0';
-    check(item.dataset.version === version && item.innerText.includes(version), 'implementation version');
+    const item = row(name);
+    check(item.dataset.library === 'tables' && item.dataset.version === '1.0.2' &&
+          item.innerText.includes('tables@1.0.2'), 'exact library release');
     const metadata = await inspect(name);
     const zh = detail.innerText, zhRow = row(name).innerText;
     language('en');
@@ -82,13 +95,13 @@ DETAILS = DRIVER + r"""
     check(detail.innerText === zh, 'translate back');
   }
   const reads = calls.length;
-  change(versions, '1.0.1');
-  check(names().join() === 'table.group', 'only grouping has the new version');
-  change(search, '非空数值  CSV 1.0.1');
+  change(versions, 'tables@1.0.2');
+  check(names().length === 4, 'all operators belong to one library release');
+  change(search, '非空数值  CSV 1.0.2');
   check(names().join() === 'table.group' && clear(), 'Chinese query hides unrelated selection');
   language('en');
   check(names().join() === 'table.group' && search.value.includes('非空数值'), 'search survives language change');
-  check(versions.value === '1.0.1', 'version survives language change');
+  check(versions.value === 'tables@1.0.2', 'version survives language change');
   change(versions, '');
   change(search, '  BAR   svg ');
   check(names().join() === 'chart.bar', 'case-insensitive English search');
@@ -116,18 +129,18 @@ def test_versioned_operator_details_and_local_search(tables, live_studio, record
     seen = live_studio[0].get(timeout=35)
     assert 'catalog' in seen, seen
     catalog = analysis.discover()
-    expected = {op['name']: op for op in catalog['operators']}
+    expected = {op['operator_id']: op for op in catalog['operators']}
     assert seen['catalog'].keys() == expected.keys()
-    assert _requests(seen, record_property) == [{}] + [{'name': name, 'version': op['version']}
-                                                     for name, op in expected.items()]
+    assert _requests(seen, record_property) == [{}] + [_binding(name) for name in expected]
+    descriptions = {row['operator_id']: row for row in catalog['operator_descriptions']}
     for name, item in seen['catalog'].items():
         op = expected[name]
         assert item['metadata'] == op
         for lang in ('zh', 'en'):
             text = item[lang]
-            summary = catalog['descriptions'][name][lang]
+            summary = descriptions[name][lang]
             assert summary in text and summary in item[lang + 'Row']
-            assert name in text and op['version'] in text
+            assert name in text and 'tables@1.0.2' in text
             for port, kind in (op['inputs'] | op['outputs']).items():
                 assert port in text and kind in text
             for param, spec in op['parameters'].items():
@@ -197,12 +210,12 @@ def test_operator_catalog_tracks_broken_missing_and_restored_files_without_resta
     seen = observations.get(timeout=35)
     assert 'calls' in seen, seen
     args = _requests(seen, record_property)
-    assert args.count({'name': 'table.m49_region', 'version': '1.0.0'}) == 2
+    assert args.count(_binding('table.m49_region')) == 2
 
 
 LATE = DRIVER + r"""
   change(search, 'M49');
-  change(versions, '1.0.0');
+  change(versions, 'tables@1.0.2');
   hold = true;
   if (pending === 'list') refresh();
   else row('table.m49_region').click();
@@ -221,7 +234,7 @@ LATE = DRIVER + r"""
   await new Promise(done => setTimeout(done, 0));
   language('en');
   check(rows().length === 3 && !row('table.m49_region') && health.innerText.includes('files missing') &&
-    JSON.parse(raw().textContent).name === 'table.group' && !search.value && !versions.value,
+    JSON.parse(raw().textContent).operator_id === 'table.group' && !search.value && !versions.value,
     'old reply cannot change the new account');
   await observe({calls});
 """
@@ -236,7 +249,7 @@ def test_operator_catalog_rejects_previous_session_replies(tables, live_studio, 
     resume.set()
     seen = observations.get(timeout=35)
     assert 'calls' in seen, seen
-    assert _requests(seen, record_property)[-1] == {'name': 'table.group', 'version': '1.0.1'}
+    assert _requests(seen, record_property)[-1] == _binding('table.group')
 
 
 RACE = DRIVER + r"""
@@ -246,7 +259,7 @@ RACE = DRIVER + r"""
   await inspect('chart.bar');
   release();
   await new Promise(done => setTimeout(done, 0));
-  check(JSON.parse(raw().textContent).name === 'chart.bar', 'last click wins');
+  check(JSON.parse(raw().textContent).operator_id === 'chart.bar', 'last click wins');
 
   await observe({lease:'remove'});
   await inspect('table.group');
@@ -262,7 +275,7 @@ RACE = DRIVER + r"""
   await inspect('table.m49_region');
   release();
   await new Promise(done => setTimeout(done, 0));
-  check(rows().length === 4 && health.hidden && JSON.parse(raw().textContent).name === 'table.m49_region',
+  check(rows().length === 4 && health.hidden && JSON.parse(raw().textContent).operator_id === 'table.m49_region',
     'late refresh cannot replace current detail');
   await observe({calls});
 """
@@ -293,10 +306,11 @@ PAGER = DRIVER + r"""
     if (url !== '/api/execute' || JSON.parse(init.body).command !== 'analysis.discover') return response;
     const {args} = JSON.parse(init.body);
     const document = await response.json(), data = document.result;
-    if (!args.name) {
-      const group = data.operators.find(op => op.name === 'table.group');
-      for (let i = 0; i < 37; ++i) data.operators.push({...group, name:'demo.g' + i});
-      data.operators.push({...group, version:'2.1.0'});
+    if (!args.operator_id) {
+      const group = data.operators.find(op => op.operator_id === 'table.group');
+      for (let i = 0; i < 37; ++i) data.operators.push({...group, operator_id:'demo.g' + i});
+      data.operators.push({...group, library_version:'2.1.0'});
+      data.operators.push({...group, library_id:'alternate'});
     }
     return win.Response.json(document);
   };
@@ -306,16 +320,18 @@ PAGER = DRIVER + r"""
   await inspect('table.group');
   el('next').click();
   language('en');
-  check(rows().length === 2 && clear() && el('page-info').innerText === 'Page 2 of 2' &&
+  check(rows().length === 3 && clear() && el('page-info').innerText === 'Page 2 of 2' &&
     el('next').disabled && !el('prev').disabled, 'second page clears selection');
   el('prev').click();
   check(rows().length === 40 && el('prev').disabled, 'back to first page');
-  change(versions, '2.1.0');
+  change(versions, 'tables@2.1.0');
   check(rows().length === 1 && row('table.group').dataset.version === '2.1.0' && el('next').disabled,
-    'filter by implementation version');
-  change(versions, '1.0.1');
+    'filter by release');
+  change(versions, 'alternate@1.0.2');
+  check(rows().length === 1 && row('table.group').dataset.library === 'alternate', 'filter by library');
+  change(versions, 'tables@1.0.2');
   change(search, 'table.group');
-  check(rows().length === 1 && row('table.group').dataset.version === '1.0.1', 'narrow by name and version');
+  check(rows().length === 1 && row('table.group').dataset.version === '1.0.2' && row('table.group').dataset.library === 'tables', 'narrow by name and version');
   win.fetch = originalFetch;
   row('table.group').dispatchEvent(new win.KeyboardEvent('keydown', {bubbles:true,key:'Enter'}));
   await wait('keyboard detail', () => raw());
@@ -327,13 +343,27 @@ PAGER = DRIVER + r"""
 def test_operator_pager_and_exact_version_with_extended_browser_response(tables, live_studio, record_property):
     seen = live_studio[0].get(timeout=35)
     assert 'calls' in seen, seen
-    assert _requests(seen, record_property)[-1] == {'name': 'table.group', 'version': '1.0.1'}
+    assert _requests(seen, record_property)[-1] == _binding('table.group')
+
+
+@pytest.fixture
+def stale_example(tables, monkeypatch):
+    discover = analysis.discover
+
+    def earlier_template(*args, **kwargs):
+        catalog = discover(*args, **kwargs)
+        if catalog['example']:
+            catalog['example']['graph']['name'] = 'Previous CSV template'
+        return catalog
+
+    monkeypatch.setattr(analysis, 'discover', earlier_template)
 
 
 SWAP = r"""
   const graph = () => JSON.parse(field('graph').textContent);
-  const version = () => graph().nodes.find(n => n.operator.name === 'table.group').operator.version;
-  check(version() === '1.0.1', 'current template');
+  const version = () => graph().nodes.find(n => n.operator.operator_id === 'table.group' &&
+    n.operator.library_id === 'tables').operator.library_version;
+  check(version() === '1.0.2' && graph().name === 'Previous CSV template', 'stale template');
   await observe({lease:'replace'});
   const win = doc.defaultView, send = win.fetch, calls = [];
   win.fetch = async (url, init) => {
@@ -343,7 +373,7 @@ SWAP = r"""
     calls.push(command);
     if (command === 'analysis.show' && damage) {
       const data = await reply.json();
-      data.result.graph.nodes[0].operator.version = '1.0.1';
+      data.result.graph.nodes[0].operator.library_version = '2.0.0';
       return win.Response.json(data);
     }
     return reply;
@@ -364,7 +394,7 @@ SWAP = r"""
     await click('lookup');
     check(field('run-id').value === id && field('capsule').value === capsule, 'same IDs');
   } else {
-    check(version() === '1.0.0' && failed.rev === rev && field('result-revision').textContent === rev,
+    check(version() === '1.0.2' && failed.rev === rev && field('result-revision').textContent === rev,
       'actual grouping version');
   }
   const out = await result();
@@ -372,7 +402,7 @@ SWAP = r"""
   if (!damage) {
     input('value', 'other');
     const edited = await save();
-    check(edited !== rev && version() === '1.0.0', 'retain the executed binding on edit');
+    check(edited !== rev && version() === '1.0.2', 'retain the executed binding on edit');
     edit = {rev:edited, saved:graph()};
   }
   await observe({failed, out, shown, rev, status, edit, calls, damage});
@@ -381,10 +411,10 @@ SWAP = r"""
 
 @pytest.mark.parametrize('live_studio', ['const damage = ' + case + ';\n' + SWAP for case in ('false', 'true')],
                          indirect=True, ids=['changed', 'wrong-graph'])
-def test_quick_uses_the_executed_revision_after_library_change(tables, live_studio, tmp_path, record_property):
+def test_quick_uses_the_executed_revision_after_library_change(stale_example, live_studio, tmp_path, record_property):
     observations, resume, accounts, _ = live_studio
     assert observations.get(timeout=35) == {'lease': 'replace'}
-    shutil.copytree(LEGACY, tables / 'table.group', dirs_exist_ok=True)
+    _add_group(tmp_path)
     resume.set()
     seen = observations.get(timeout=40)
     assert 'out' in seen, seen
@@ -397,7 +427,7 @@ def test_quick_uses_the_executed_revision_after_library_change(tables, live_stud
     assert len(list(ws.capsules.glob('*/runs/*.json'))) == 2
     assert first['revision'] == second['revision'] and first['run_id'] != second['run_id']
     assert seen['calls'].count('analysis.group') == seen['calls'].count('analysis.show') == 2
-    assert out['rows'] == [['F', '2', '0', '0']]
+    assert out['rows'] == [['F', '2', '1', '0.5']]
     assert out['chart'] == second['result']['chart'] and out['report'] == second['result']['report']
     if not seen['damage']:
         assert seen['rev'] == second['revision']
@@ -414,19 +444,31 @@ MIXED_TABLES = r"""
   await wait('independent tables', () => q('#asset-plan-library').value === 'tables' && boxes().length);
   const labels = boxes().map(el => [el.value, el.closest('label').textContent]);
   check(labels.length === 4 && new Set(labels.map(row => row[0])).size === 4, 'unique tables');
-  for (const [name, version] of [['table.group','1.0.1'], ['table.m49_region','1.0.0']]) {
+  for (const name of ['table.group','table.m49_region']) {
     const el = boxes().find(item => item.value === name);
-    check(el && el.closest('label').textContent.includes(version), 'standalone version ' + name);
+    check(el && el.closest('label').textContent.includes('tables@1.0.2'), 'standalone version ' + name);
     el.click();
   }
   const button = q('#asset-resolve-library'), editor = q('#asset-plan-editor');
   const status = () => q('#asset-status').textContent;
   await observe({lease:'switch'});
   button.click();
+  await wait('missing operator', () => !button.disabled && status().includes('operator_not_found'));
+  check(editor.hidden, 'missing operator blocks saving');
+  await observe({lease:'restore'});
+  const win = doc.defaultView, send = win.fetch.bind(win);
+  win.fetch = async (url, init) => {
+    const reply = await send(url, init);
+    if (url !== '/api/execute' || JSON.parse(init.body).command !== 'asset.resolve') return reply;
+    const data = await reply.json();
+    data.result.plan.source.implementations['tables@1.0.2:table.group'].library_id = 'alternate';
+    return win.Response.json(data);
+  };
+  button.click();
   await wait('selection changed', () => !button.disabled && status().includes('operator_selection_changed'));
   check(editor.hidden && status().includes('重新选择'), 'no editor for mismatched plan');
   const refused = status();
-  await observe({lease:'restore'});
+  win.fetch = send;
   button.click();
   await wait('saved selection', () => !button.disabled && !editor.hidden);
   await observe({labels, refused, status:status()});
@@ -438,16 +480,14 @@ def test_table_plan_tracks_the_standalone_versions_only(tables, live_studio, tmp
     observations, resume, _, _ = live_studio
     data = tmp_path / 'data'
     assert observations.get(timeout=35) == {'lease': 'install'}
-    _install_group(data, LEGACY, '7.0.0')
+    _add_group(tmp_path)
     resume.set()
     assert observations.get(timeout=35) == {'lease': 'switch'}
     current = tables / 'table.group'
     original = current.rename(tmp_path / 'current')
-    shutil.copytree(LEGACY, current)
     resume.set()
     assert observations.get(timeout=35) == {'lease': 'restore'}
     assert saved_inventory(data) == ([], False)
-    current.rename(tmp_path / 'previous')
     original.rename(current)
     resume.set()
     seen = observations.get(timeout=35)
@@ -456,6 +496,60 @@ def test_table_plan_tracks_the_standalone_versions_only(tables, live_studio, tmp
     assert not incomplete and len(plans) == 1
     saved = plans[0]
     assert saved['plan_id'] in seen['status']
-    assert saved['source']['implementations'] == {'table.group': '1.0.1', 'table.m49_region': '1.0.0'}
+    assert saved['source']['implementations'] == {
+        'tables@1.0.2:' + name: _binding(name) for name in ('table.group', 'table.m49_region')}
     assert len(saved['entries']) == 1 and saved['entries'][0]['id'] == 'm49_regions'
     record_property('studio_table_plan', json.dumps(dict(view=seen, plan=saved, acceptance=False)))
+
+
+COMBINED = r"""
+  const q = s => doc.querySelector(s), picker = q('#asset-plan-library');
+  const boxes = () => [...doc.querySelectorAll('#asset-operators [data-asset-operator]')];
+  const ids = () => boxes().map(item => item.value).sort().join();
+  const select = version => {
+    const options = [...picker.options].filter(item => item.textContent === 'tables · ' + version);
+    check(options.length === 1, 'one entry per table release ' + version);
+    picker.value = options[0].value;
+    picker.dispatchEvent(new Event('change', {bubbles:true}));
+  };
+  q('#nav a[href="#/assets"]').click();
+  await wait('both releases', () => picker.options.length === 2 && boxes().length === 5);
+  select('7.0.0');
+  await wait('other table release', () => ids() === 'table.copies,table.m49_region');
+  check(boxes().every(box => box.closest('label').innerText.includes('tables@7.0.0')), 'exact release');
+  select('1.0.2');
+  await wait('combined table release', () => ids() === 'chart.bar,report.summary,table.copies,table.group,table.m49_region');
+  for (const box of boxes()) if (['table.group','table.m49_region'].includes(box.value)) box.click();
+  const button = q('#asset-resolve-library');
+  button.click();
+  await wait('confirmed mixed selection', () => !button.disabled);
+  check(!q('#asset-plan-editor').hidden, 'saved selection: ' + q('#asset-status').textContent);
+  const rows = [...doc.querySelectorAll('#asset-deps-list .asset-dep-row')];
+  check(rows.length === 2 && rows.every(r => r.innerText.includes('tables@1.0.2')), 'same release');
+  await observe({names: rows.map(r => r.querySelector('.asset-dep-id').textContent).sort()});
+"""
+
+
+@pytest.fixture
+def combined_tables(tmp_path, tables):
+    from test_library_supply_journey import _package
+
+    data = tmp_path / 'data'
+    for version in ('1.0.2', '7.0.0'):
+        install_library(data, _package(tmp_path, 'https://mirror.invalid', name='tables', version=version))
+    (tables / 'table.m49_region').rename(tmp_path / 'missing-m49')
+    return data
+
+
+@pytest.mark.parametrize('live_studio', [COMBINED], indirect=True, ids=['combined-table-sources'])
+def test_combined_table_sources_in_one_release(combined_tables, live_studio, record_property):
+    observed = live_studio[0].get(timeout=45)
+    names = ['table.group', 'table.m49_region']
+    assert observed.get('names') == names, observed
+    plans, incomplete = saved_inventory(combined_tables)
+    assert not incomplete and len(plans) == 1
+    plan, = plans
+    assert plan['source']['implementations'] == {'tables@1.0.2:' + name: _binding(name) for name in names}
+    entry, = plan['entries']
+    assert entry['id'] == 'm49_regions' and {'kind': 'https', 'url': 'https://mirror.invalid/codes.csv'} in entry['sources']
+    record_property('studio_combined_table_plan', json.dumps(plan))

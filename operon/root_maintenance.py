@@ -608,53 +608,30 @@ def operator_index(data):
     return directory, index if isinstance(index, dict) else {}
 
 
-def _operator_summary(row):
-    return {
-        "id": row["id"],
-        "name": row["id"],
-        "kind": "operator",
-        "library": row["library"],
-        "library_version": row["version"],
-        "version": row["implementation_version"],
-        "implementation_version": row["implementation_version"],
-        "entry_point": row["entry"],
-        "title": row["title"],
-    }
-
-
-def operator_list(data, library=None, *, library_version=None, implementation_version=None):
-    from .libraries import LibraryError, list_operators
+def operator_list(data, library=None, *, library_version=None):
+    from .analysis_catalog import operator_rows
+    from .libraries import LibraryError
 
     try:
-        rows = list_operators(
-            Path(data), library=library, library_version=library_version,
-            implementation_version=implementation_version,
-        )
+        return operator_rows(data, library, library_version)
     except LibraryError as error:
         raise MaintenanceError(error.code, str(error), error.detail or None) from None
-    return [_operator_summary(row) for row in rows]
 
 
-def operator_show(data, identifier, *, library_version=None, implementation_version=None):
-    if not isinstance(identifier, str) or "." not in identifier:
-        raise MaintenanceError(
-            "operator_unknown", "operator ids look like <library>.<operator>"
-        )
-    library = identifier.split(".", 1)[0]
-    from .libraries import LibraryError, show_operator
+def operator_show(data, operator_id, *, library, library_version):
+    from .analysis import AnalysisError
+    from .analysis_catalog import operator_rows
+    from .libraries import LibraryError
 
+    if not all(isinstance(item, str) and item for item in (library, library_version, operator_id)):
+        raise MaintenanceError("invalid_argument", "Select a library ID, library version and operator ID")
     try:
-        document = show_operator(
-            Path(data), library, identifier, library_version=library_version,
-            implementation_version=implementation_version,
-        )
+        row, = operator_rows(data, library, library_version, operator_id=operator_id)
+        return row
+    except AnalysisError as error:
+        raise MaintenanceError(error.code, str(error), error.details) from None
     except LibraryError as error:
         raise MaintenanceError(error.code, str(error), error.detail or None) from None
-    return {
-        **_operator_summary(document),
-        "description": document.get("description", ""),
-        **document["declaration"],
-    }
 
 
 def list_readers(data, library=None):
@@ -664,18 +641,18 @@ def list_readers(data, library=None):
     rows = []
     seen = set()
     for operator in operator_list(data, library=library):
-        version = operator.get("library_version") or operator.get("version") or ""
-        key = (operator["library"], version)
+        version = operator["library_version"]
+        key = (operator["library_id"], version)
         if key in seen:
             continue
         seen.add(key)
         payload = (
             Path(data)
             / "libraries"
-            / operator["library"]
+            / operator["library_id"]
             / version
             / "operon_library"
-            / operator["library"]
+            / operator["library_id"]
         )
         packages_path = payload / "operon" / "builtin_packages.json"
         if not packages_path.is_file():
@@ -693,8 +670,8 @@ def list_readers(data, library=None):
                     continue
                 rows.append(
                     {
-                        "id": operator["library"] + "." + short,
-                        "library": operator["library"],
+                        "id": operator["library_id"] + "." + short,
+                        "library": operator["library_id"],
                         "library_version": version,
                         "kind": "reader",
                         "title": descriptor.get("title") or short,

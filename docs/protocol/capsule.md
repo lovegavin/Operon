@@ -6,7 +6,7 @@ plan contains:
 - the frozen graph;
 - every raw input data file;
 - the complete source and metadata of each operator actually referenced by the
-  graph;
+  graph, keyed by its exact `(library_id, library_version, operator_id)`;
 - the environment requirements declared by those operators;
 - the asset requirements declared by those operators;
 - one asset plan combined from the asset plans of those operators;

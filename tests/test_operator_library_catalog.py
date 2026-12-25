@@ -20,8 +20,7 @@ from test_studio_analysis_live import _serve_studio
 
 
 OLD, NEW = "1.9.0", "1.10.0"
-COUNT = NAME + ".count"
-ORIGINAL, UPDATED = "1.2.0", "release_2+cpu"
+COUNT = "count"
 URL = "https://example.invalid"
 
 
@@ -36,7 +35,7 @@ def catalog(tmp_path, monkeypatch):
     source = tmp_path / "newer"
     doc = _source(source, URL, version=NEW)
     count, _, empty = doc["operators"]
-    count.update(version=UPDATED, title="Updated count",
+    count.update(title="Updated count",
                  parameters={"limit": {"type": "integer", "required": True}})
     doc["operators"].remove(empty)
     (source / "library.json").write_text(json.dumps(doc), encoding="utf-8")
@@ -50,33 +49,35 @@ def catalog(tmp_path, monkeypatch):
 def test_exact_declaration_selection_and_ambiguous_versions(catalog):
     data = catalog / "data"
     rows = list_operators(data, library=NAME)
-    assert [(row["version"], row["implementation_version"]) for row in rows if row["id"] == COUNT] == [
-        (OLD, ORIGINAL), (NEW, UPDATED)]
-    for name, filters in [(COUNT, {}), (NAME + ".total", {"implementation_version": ORIGINAL})]:
+    assert [(row["library_id"], row["library_version"]) for row in rows if row["operator_id"] == COUNT] == [
+        (NAME, OLD), (NAME, NEW)]
+    for operator_id in (COUNT, "total"):
         with pytest.raises(LibraryError) as exc:
-            show_operator(data, NAME, name, **filters)
+            show_operator(data, NAME, operator_id)
         assert exc.value.code == "operator_ambiguous"
         assert exc.value.detail["available"] == [OLD, NEW]
 
-    assert show_operator(data, NAME, NAME + ".empty")["version"] == OLD
-    assert show_operator(data, NAME, COUNT, implementation_version=ORIGINAL)["version"] == OLD
+    assert show_operator(data, NAME, "empty")["library_version"] == OLD
     for row in rows:
-        selected = show_operator(data, NAME, row["id"], library_version=row["version"])
+        selected = show_operator(data, NAME, row["operator_id"], library_version=row["library_version"])
         assert {key: selected[key] for key in row} == row
-        assert selected["declaration"]["version"] == row["implementation_version"]
+        for key in ("library_id", "library_version", "operator_id"):
+            assert selected["declaration"][key] == row[key]
+        for record in (row, selected, selected["declaration"]):
+            assert not {"name", "version", "implementation_version", "library", "id"}.intersection(record)
     with pytest.raises(LibraryError, match="not installed"):
-        show_operator(data, NAME, NAME + ".empty", library_version=NEW)
-    with pytest.raises(LibraryError) as exc:
-        show_operator(data, NAME, COUNT, library_version=OLD, implementation_version=UPDATED)
-    assert exc.value.code == "operator_version_unavailable"
-    assert exc.value.detail["available"] == [ORIGINAL]
+        show_operator(data, NAME, "empty", library_version=NEW)
+    with pytest.raises(LibraryError, match="not installed"):
+        show_operator(data, NAME, NAME + ".count", library_version=NEW)
+    with pytest.raises(TypeError):
+        show_operator(data, NAME, COUNT, library_version=OLD, implementation_version=NEW)
 
 
 def test_changed_package_does_not_redirect_a_selection(catalog):
     data = catalog / "data"
     package = data / "libraries" / NAME / NEW / "operon_library" / NAME
     (package / "operators/count.py").write_text("def run(inputs, params): return {}\n", encoding="utf-8")
-    assert {row["version"] for row in list_operators(data)} == {OLD}
+    assert {row["library_version"] for row in list_operators(data)} == {OLD}
     for operation, args in [(list_operators, {}), (show_operator, {"operator_id": COUNT})]:
         with pytest.raises(LibraryError) as exc:
             operation(data, library=NAME, library_version=NEW, **args)
@@ -117,32 +118,24 @@ def _cli(root, *args, code=0, text=False):
                           capture_output=True, encoding="utf-8", timeout=20)
     assert proc.returncode == code
     if text:
-        return proc.stdout
+        return proc.stderr if code else proc.stdout
     return json.loads(proc.stderr)["error"] if code else json.loads(proc.stdout)
 
 
 def test_cli_versions_and_names(catalog):
     table = _cli(catalog, "list", "--library", NAME, text=True)
     header = table.splitlines()[0]
-    assert "LIBRARY VERSION" in header and "IMPLEMENTATION VERSION" in header
-    assert any(COUNT in line and NEW in line and UPDATED in line for line in table.splitlines())
+    assert "LIBRARY VERSION" in header and "IMPLEMENTATION VERSION" not in header
+    assert any(COUNT in line and NEW in line and NAME in line for line in table.splitlines())
     assert len(_cli(catalog, "list", "--library", NAME)["operators"]) == 5
     previous = _cli(catalog, "list", "--library", NAME, "--library-version", OLD)["operators"]
     assert len(previous) == 3 and all(row["library_version"] == OLD for row in previous)
-    assert _cli(catalog, "list", "--implementation-version", "missing")["operators"] == []
-    assert _cli(catalog, "show", NAME + ".empty")["library_version"] == OLD
-    error = _cli(catalog, "show", COUNT, code=4)
-    assert error["code"] == "operator_ambiguous"
-    assert error["details"]["available"] == [OLD, NEW]
-    assert "--library-version" in error["message"]
-    selected = _cli(catalog, "show", COUNT, "--implementation-version", UPDATED)
-    assert selected["name"] == COUNT and selected["version"] == UPDATED
-    assert selected["library_version"] == NEW and selected["implementation_version"] == UPDATED
-    for name in ("count", COUNT):
-        assert _cli(catalog, "show", "--library", NAME, "--operator", name,
-                    "--library-version", NEW) == selected
-    for args in [(COUNT, "--library", NAME), ("--library", "other", "--operator", COUNT)]:
-        assert _cli(catalog, "show", *args, code=2)["code"] == "usage_error"
+    selected = _cli(catalog, "show", "--library", NAME, "--operator-id", COUNT, "--library-version", NEW)
+    assert selected["operator_id"] == COUNT and selected["library_id"] == NAME
+    assert selected["library_version"] == NEW and selected["title"] == "Updated count"
+    for args in [(COUNT,), ("--library", NAME, "--operator-id", COUNT),
+                 ("--library", NAME, "--operator", COUNT, "--library-version", NEW)]:
+        assert "usage:" in _cli(catalog, "show", *args, code=2, text=True)
     assert _cli(catalog, "list", "--library", "", code=4)["code"] == "library_name_invalid"
 
 
@@ -152,36 +145,47 @@ def test_agent_cli_http_mcp_select_the_same_declaration(catalog, record_property
     accounts.create("reader", "agent", password=password)
     command = [sys.executable, *_base(catalog), "login", "--user", "reader", "--password-stdin"]
     subprocess.run(command, input=password + "\n", capture_output=True, encoding="utf-8", timeout=20, check=True)
-    filters = {"library": NAME, "library_version": NEW, "implementation_version": UPDATED}
-    flags = ["--library", NAME, "--library-version", NEW, "--implementation-version", UPDATED]
+    filters = {"library": NAME, "library_version": NEW}
+    flags = ["--library", NAME, "--library-version", NEW]
     listed = _cli(catalog, "list", *flags)
-    row, = listed["operators"]
-    assert (row["name"], row["id"], row["version"], row["library_version"]) == (COUNT, COUNT, UPDATED, NEW)
-    detail = _cli(catalog, "show", "--operator", row["name"], *flags)
+    row, = [item for item in listed["operators"] if item["operator_id"] == COUNT]
+    assert (row["library_id"], row["library_version"]) == (NAME, NEW)
+    detail = _cli(catalog, "show", "--operator-id", row["operator_id"], *flags)
     assert all(detail[key] == value for key, value in row.items())
-    assert detail["inputs"] == {"csv": "text"} and detail["outputs"] == {"rows": "json"}
-    assert detail["parameters"] == {"limit": {"type": "integer", "required": True}}
-    assert detail["environment"] == [f["id"] for f in detail["assets"]] == ["prices", "regions"]
+    declaration = detail["declaration"]
+    assert declaration["inputs"] == {"csv": "text"} and declaration["outputs"] == {"rows": "json"}
+    assert declaration["parameters"] == {"limit": {"type": "integer", "required": True}}
+    assert declaration["environment"] == [f["id"] for f in declaration["assets"]] == ["prices", "regions"]
     assert not {"interpreter", "runtime", "source", "path"}.intersection(detail)
     all_rows = _cli(catalog, "list")
+    sales = _cli(catalog, "list", "--library", NAME)
+    tables = _cli(catalog, "list", "--library", "tables", "--library-version", "1.0.2")
+    assert {row["operator_id"] for row in tables["operators"]} == {
+        "table.group", "table.m49_region", "chart.bar", "report.summary"}
+    assert all_rows["operators"] == sales["operators"] + tables["operators"]
+    group = _cli(catalog, "show", "--library", "tables", "--library-version", "1.0.2",
+                 "--operator-id", "table.group")
+    assert group["declaration"]["operator_id"] == "table.group"
+    assert {key: value for key, value in group.items() if key != "declaration"} in tables["operators"]
     invalid = [
-        ("list", {"implementation_version": 1}),
-        ("show", {**filters, "operator": False}),
-        ("show", {**filters, "operator": COUNT, "library_version": None}),
+        ("list", {"implementation_version": "1.2.3"}),
+        ("show", {**filters, "operator": COUNT}),
+        ("show", {**filters, "operator_id": False}),
+        ("show", {**filters, "operator_id": COUNT, "library_version": None}),
+        ("show", {"library": NAME, "operator_id": COUNT}),
     ]
     cases = [
         ("list", {}, all_rows),
-        ("list", {"library": NAME}, all_rows),
+        ("list", {"library": NAME}, sales),
+        ("list", {"library": "tables", "library_version": "1.0.2"}, tables),
+        ("show", {"library": "tables", "library_version": "1.0.2", "operator_id": "table.group"}, group),
         ("list", filters, listed),
-        ("show", {**filters, "operator": row["id"]}, detail),
-        ("show", {"library": NAME, "operator": "count", "implementation_version": UPDATED}, detail),
-        ("show", {"library": NAME, "operator": COUNT}, "operator_ambiguous"),
-        ("show", {**filters, "operator": COUNT, "library_version": OLD}, "operator_version_unavailable"),
+        ("show", {**filters, "operator_id": row["operator_id"]}, detail),
+        ("show", {**filters, "operator_id": NAME + ".count"}, "library_not_installed"),
+        ("show", {**filters, "operator_id": "empty"}, "library_not_installed"),
         ("list", {"library": NAME, "library_version": "9.0.0"}, "library_version_unavailable"),
         ("list", {"library": NAME, "library_version": "--unknown"}, "library_version_invalid"),
-        ("list", {"implementation_version": ""}, "invalid_argument"),
         ("list", {"library_version": OLD}, "library_name_invalid"),
-        ("show", {"library": NAME, "operator": "total", "implementation_version": ORIGINAL}, "operator_ambiguous"),
     ]
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -197,8 +201,6 @@ def test_agent_cli_http_mcp_select_the_same_declaration(catalog, record_property
                 reply = client.post("/api/execute", json={"command": "operator." + verb, "args": args}).json()
                 if isinstance(expected, str):
                     assert not reply["ok"] and reply["error"]["code"] == expected
-                    if expected == "operator_ambiguous":
-                        assert reply["error"]["detail"]["available"] == [OLD, NEW]
                 else:
                     assert reply["ok"] and reply["result"] == expected
 
@@ -214,18 +216,16 @@ def test_agent_cli_http_mcp_select_the_same_declaration(catalog, record_property
                 assert filters.keys() <= schema["properties"].keys()
             for verb, args in invalid:
                 reply = await session.call_tool("operator__" + verb, args)
-                assert reply.isError and "string" in reply.content[0].text
+                assert reply.isError, (verb, args, reply.content)
             for verb, args, expected in cases:
                 reply = await session.call_tool("operator__" + verb, args)
                 body = json.loads(reply.content[0].text)
                 if isinstance(expected, str):
                     assert reply.isError and body["error"]["code"] == expected
-                    if expected == "operator_ambiguous":
-                        assert body["error"]["details"]["available"] == [OLD, NEW]
                 else:
                     assert not reply.isError and body == expected
 
     asyncio.run(asyncio.wait_for(via_stdio(), timeout=30))
-    record_property("operator_selection", json.dumps(filters | {"name": COUNT}))
+    record_property("operator_selection", json.dumps(filters | {"operator_id": COUNT}))
     total = len(cases) + len(invalid)
     record_property("transport_cases", json.dumps({"http": total, "mcp_stdio": total}))

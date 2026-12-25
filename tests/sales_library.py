@@ -21,7 +21,7 @@ def _requirement(name):
 def _declarations(version=VERSION):
     operators = []
     for short, files in (("count", ["prices", "regions"]), ("total", ["totals", "prices"]), ("empty", [])):
-        operators.append({"name": NAME + "." + short, "version": "1.2.0", "title": short.title(),
+        operators.append({"id": short, "title": short.title(),
                           "entry": f"operators.{short}:run", "inputs": {"csv": "text"},
                           "outputs": {"rows": "json"}, "parameters": {}, "environment": files,
                           "assets": [_requirement(name) for name in files]})
@@ -52,7 +52,7 @@ def _source(folder, url, *, version=VERSION, separate=True, union=False):
     (target / "__init__.py").write_text("", encoding="utf-8")
     entries, mapping = {}, {}
     for operator in manifest["operators"]:
-        name = operator["name"].split(".")[-1]
+        name = operator["id"]
         (target / (name + ".py")).write_text(
             'def run(inputs, params):\n    return {"rows": len(inputs["csv"].splitlines())}\n', encoding="utf-8", newline="\n")
         selected = [_entry(item["id"], url) for item in operator["assets"]]
@@ -60,9 +60,9 @@ def _source(folder, url, *, version=VERSION, separate=True, union=False):
         entries.update({entry["id"]: entry for entry in selected})
         if separate and selected:
             _write(target / (name + ".asset-plan.json"),
-                   {"type": "operator", "operator": operator["name"] if name == "total" else name}, selected)
+                   {"type": "operator", "operator": name}, selected)
     if union:
-        _write(folder / "asset-plan.json", {"type": "library", "name": NAME, "library_version": version},
+        _write(folder / "asset-plan.json", {"type": "library", "library_id": NAME, "library_version": version},
                list(entries.values()), operators=mapping)
     return manifest
 

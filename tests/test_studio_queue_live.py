@@ -442,7 +442,7 @@ def test_studio_step_progress_resume_and_full_rerun(live_studio, tmp_path, monke
     attempted = []
 
     def interrupt_second(*args):
-        attempted.append(args[1][0]['name'])
+        attempted.append(args[1][0]['operator_id'])
         if len(attempted) == 2:
             raise ValueError('second step interrupted for this test')
         if len(attempted) == 3:
@@ -469,5 +469,5 @@ def test_studio_step_progress_resume_and_full_rerun(live_studio, tmp_path, monke
     resumed, full = [json.loads((runs / (seen[key] + '.json')).read_bytes())['record'] for key in ('resumed', 'full')]
     assert resumed['resume_from'] == live['source'] and resumed['reused_steps'] == 1
     assert 'resume_from' not in full and 'reused_steps' not in full and full['steps'] == resumed['steps']
-    assert len(attempted) == 7 and attempted[-3:] == [step['operator']['name'] for step in full['steps']]
+    assert len(attempted) == 7 and attempted[-3:] == [step['operator']['operator_id'] for step in full['steps']]
     record_property('checkpoint_progress', json.dumps(dict(live=live, terminal=seen, attempted=attempted)))

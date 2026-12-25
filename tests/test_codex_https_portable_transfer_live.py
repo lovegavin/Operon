@@ -44,7 +44,7 @@ def _analyst(source, path):
 
 def _provision(peer, required):
     # Supply a separately verified file on the executing host. No transfer via the capsule.
-    peer.shell("Operon/tables install ../operon_table_library-1.0.1-py3-none-any.whl", label="install tables")
+    peer.shell("Operon/tables install ../operon_table_library-1.0.2-py3-none-any.whl", label="install tables")
     entry, = peer.cli("analysis", "assets")["files"]
     assert entry["selector"] == required["selector"] and not entry["verified"]
     digest = entry["selector"]["sha256"]

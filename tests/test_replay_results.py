@@ -163,9 +163,9 @@ def _check_outputs(plan, graph, record, bundle):
         assert step['status'] == 'succeeded'
         assert step['id'] == node['id'] and step['operator'] == node['operator']
         metadata, = [p for p, text in files.items() if p.endswith('/operator.json')
-                     and json.loads(text)['name'] == step['operator']['name']]
+                     and json.loads(text).items() >= step['operator'].items()]
         declared = json.loads(files[metadata])
-        assert declared['version'] == step['operator']['version']
+        assert {field: declared[field] for field in step['operator']} == step['operator']
         assert step['metadata_sha256'] == _digest(files[metadata])
         assert step['source_sha256'] == _digest(files[metadata.removesuffix('json') + 'py'])
         assert step['outputs'].keys() == declared['outputs'].keys()
@@ -206,7 +206,7 @@ def test_offline_revision_replay_preserves_siblings_and_failure(analysts, tmp_pa
 
     assert restart('login', '--user', 'alice', '--password-stdin', stdin='alice-Test-12345\n')['logged_in']
     graph = alice.http('discover')['example']['graph']
-    params = next(n for n in graph['nodes'] if n['operator']['name'] == 'table.group')['params']
+    params = next(n for n in graph['nodes'] if n['operator']['operator_id'] == 'table.group')['params']
     params.update(group='地区', value='金额')
     old = alice.http('save', graph=_json(graph))
     revision = old['revision']

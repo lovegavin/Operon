@@ -146,6 +146,7 @@ def test_wheel_resources_are_complete_and_separate(wheels):
                          for p in (stage / "operon/module_manifests").glob("*/*/*.json"))
         for name in set(resources) | _declared_resources(stage):
             assert bundle.read(name) == (stage / name).read_bytes()
+    assert library.name == "operon_table_library-1.0.2-py3-none-any.whl"
     with zipfile.ZipFile(library) as bundle:
         files = {name for name in bundle.namelist() if ".dist-info/" not in name}
         assert files == {f"library/tables/{op}/operator.{ext}"
@@ -153,6 +154,11 @@ def test_wheel_resources_are_complete_and_separate(wheels):
                          for ext in ("py", "json")}
         for name in files:
             assert bundle.read(name) == (stage / name).read_bytes()
+            if name.endswith("/operator.json"):
+                meta = json.loads(bundle.read(name))
+                assert (meta["library_id"], meta["library_version"], meta["operator_id"]) == (
+                    "tables", "1.0.2", Path(name).parent.name)
+                assert {"name", "version", "implementation_version"}.isdisjoint(meta)
 
 
 @pytest.mark.skipif(os.environ.get("OPERON_TEST_CLEAN_INSTALL") != "1",
@@ -187,7 +193,7 @@ def _codex_table_library_cycle(command, env, tmp_path, stage, cli, web, install,
     started = time.monotonic()
     base = ["table.group", "chart.bar", "report.summary"]
     region = "table.m49_region"
-    exact = {"name": region, "version": "1.0.0"}
+    exact = {"library_id": "tables", "library_version": "1.0.2", "operator_id": region}
     launcher = Path(command[0])
     portable = {"linux": "linux", "win32": "windows", "darwin": "macos"}[sys.platform] if len(command) == 1 else None
     prefix = launcher.parent / "python" if portable else launcher.parent.parent
@@ -200,11 +206,12 @@ def _codex_table_library_cycle(command, env, tmp_path, stage, cli, web, install,
 
     def check(state, operators, *, missing=(), invalid=()):
         expected = {"state": state, "operators": operators, "missing": list(missing),
+                    "library_id": "tables", "library_version": "1.0.2",
                     "invalid": list(invalid), "portable": portable}
         catalog = _payload(call("discover"))
-        assert [item["name"] for item in catalog["operators"]] == operators
+        assert [item["operator_id"] for item in catalog["operators"]] == operators
         assert catalog["table_library"] == expected
-        filtered = _payload(call("discover", version="nonexistent"))
+        filtered = _payload(call("discover", library_version="nonexistent"))
         assert filtered["operators"] == [] and filtered["table_library"] == expected
         assert cli("analysis", "discover") == catalog
         assert cli("library-installer", "list")["table_library"] == expected
@@ -228,7 +235,7 @@ def _codex_table_library_cycle(command, env, tmp_path, stage, cli, web, install,
             check("ready", [*base, region])
             catalog = _payload(call("discover", **exact))
             operator, = catalog["operators"]
-            assert operator["name"] == region and operator["version"] == exact["version"]
+            assert {key: operator[key] for key in exact} == exact
             assert catalog["example"]["graph"]["nodes"][0]["operator"] == exact
 
             source, = prefix.glob(f"**/site-packages/library/tables/{region}/operator.py")
@@ -375,7 +382,8 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
             server.terminate()
             server.wait(timeout=15)
 
-    example = cli("analysis", "discover", "--name", "table.m49_region")["example"]
+    example = cli("analysis", "discover", "--library-id", "tables", "--library-version", "1.0.2",
+                  "--operator-id", "table.m49_region")["example"]
     revision = cli("analysis", "save", "--graph", json.dumps(example["graph"]))["revision"]
     capsule = cli("analysis", "build", "--revision", revision, "--inputs",
                   json.dumps(example["inputs"]))["capsule_id"]

@@ -215,7 +215,7 @@ def test_canvas_queue_switches_details_and_restores_both_runs(live_studio, monke
         return execute(root, spec, args, *rest, **kwargs)
 
     def pause_each_chart(env, operator, inputs, params):
-        name = operator[0]['name']
+        name = operator[0]['operator_id']
         attempted.append(name)
         if name == 'chart.bar':
             assert release[attempted.count(name) - 1].wait(45)
@@ -301,7 +301,7 @@ def test_canvas_cancel_queued_job_keeps_first_and_clears_on_signout(live_studio,
     launch, release, attempted = interpreter._run, threading.Event(), []
 
     def pause_chart(env, operator, inputs, params):
-        attempted.append(operator[0]['name'])
+        attempted.append(operator[0]['operator_id'])
         if attempted[-1] == 'chart.bar':
             assert release.wait(45)
         return launch(env, operator, inputs, params)

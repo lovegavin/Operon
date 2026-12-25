@@ -6,13 +6,15 @@ import ast
 import hashlib
 import json
 
-from operon.graphs.bindings import normalize
+from operon.graphs.bindings import (
+    OperatorKey, _identity as operator_key, normalize, operator_ref, reference_key, validate_declaration,
+)
 
 from .sources import SourceTree, check_imports, collect, entry_text
 
 
 ASSET_PLAN = "asset-plan.json"
-_Operators = dict[tuple[str, str], tuple[dict, str | SourceTree]]
+_Operators = dict[OperatorKey, tuple[dict, str | SourceTree]]
 
 
 def _json(value) -> str:
@@ -41,12 +43,12 @@ def _input_path(key: str) -> str:
     return f"inputs/{_digest(key)}.txt"
 
 
-def _operator_dir(key: tuple[str, str]) -> str:
+def _operator_dir(key: OperatorKey) -> str:
     return f"operators/{_digest(_json(key))}"
 
 
-def _references(graph: dict) -> list[tuple[str, str]]:
-    return sorted({(node["operator"]["name"], node["operator"]["version"]) for node in graph["nodes"]})
+def _references(graph: dict) -> list[OperatorKey]:
+    return sorted({reference_key(node["operator"]) for node in graph["nodes"]})
 
 
 def _check_source(source: str) -> ast.Module:
@@ -144,7 +146,7 @@ def check_requirements(graph: dict, operators: _Operators, *, sources=None) -> d
     if normalized != graph:
         raise ValueError("saved graph is not in dependency order")
     assets = json.loads(_asset_file(selected, sources))
-    return {"operators": [{"name": name, "version": version} for name, version in selected],
+    return {"operators": [operator_ref(key) for key in selected],
             "asset_count": len(assets["entries"])}
 
 
@@ -179,8 +181,9 @@ def asset_declarations(plan: dict):
     graph = _object(files["graph.json"])
     for key in _references(graph):
         metadata = _object(files[f"{_operator_dir(key)}/operator.json"])
-        if not isinstance(metadata.get("assets"), list):
-            raise ValueError("expected asset declarations")
+        validate_declaration(metadata)
+        if operator_key(metadata) != key:
+            raise ValueError("asset declaration does not match graph operator")
         yield metadata["assets"]
 
 
@@ -204,7 +207,7 @@ def describe_verified(plan: dict, graph: dict, operators: _Operators) -> dict:
         if isinstance(source, SourceTree):
             sources.extend({"name": name, **inventory[f"{directory}/modules/{name}"]}
                            for name in sorted(source.files) if name != entry)
-        implementations.append({"name": key[0], "version": key[1], "metadata": metadata,
+        implementations.append({**operator_ref(key), "metadata": metadata,
                                 "metadata_file": inventory[f"{directory}/operator.json"], "source_files": sources})
     return {"graph": graph, "inputs": inputs, "operators": implementations,
             "asset_plan": json.loads(files[ASSET_PLAN]), "files": list(inventory.values())}

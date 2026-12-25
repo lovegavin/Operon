@@ -180,7 +180,7 @@ def test_studio_canvas_codex_failure_admin_link_and_recovery(live_studio, monkey
         assert graph['graph_id'] == 'regional_totals' and graph['node_count'] == 5
         saved = _payload(call('show', revision=revision))['graph']
         assert saved == json.loads(frozen['files']['graph.json']) and _digest(saved) == revision
-        assert [node['operator']['name'] for node in saved['nodes']] == [
+        assert [node['operator']['operator_id'] for node in saved['nodes']] == [
             'table.group', 'table.m49_region', 'table.group', 'chart.bar', 'report.summary']
         assert saved['outputs'] == {'groups': 'n3.groups', 'chart': 'n4.svg', 'report': 'n5.report'}
         missing, = _payload(call('assets', capsule=capsule))['files']

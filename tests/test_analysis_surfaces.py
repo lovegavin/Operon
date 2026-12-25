@@ -89,15 +89,15 @@ def analysts(tmp_path):
 
 def test_search_and_describe_file_operator_across_surfaces(analysts):
     alice, _ = analysts
-    criteria = dict(query="地区代码", name="table.m49_region", version="1.0.0")
+    criteria = dict(query="地区代码", library_id="tables", operator_id="table.m49_region", library_version="1.0.2")
     expected = alice.cli("discover", **criteria)
     op, = expected["operators"]
-    assert op["name"] == criteria["name"] and op["environment"] == ["m49_regions"]
-    assert expected["example"]["graph"]["nodes"][0]["operator"]["name"] == op["name"]
+    assert op["operator_id"] == criteria["operator_id"] and op["environment"] == ["m49_regions"]
+    assert expected["example"]["graph"]["nodes"][0]["operator"]["operator_id"] == op["operator_id"]
     for read in (alice.http, alice.mcp):
         assert read("discover", **criteria) == expected
         assert read("discover", query="--group")["operators"] == []
-        assert read("discover", version="2.0")["example"] is None
+        assert read("discover", library_version="2.0")["example"] is None
     assert alice.cli("list") == {"graphs": [], "capsules": []}
 
 
@@ -107,7 +107,7 @@ def test_missing_asset_admin_supply_and_same_capsule_recovery(analysts, tmp_path
     alice, bob = analysts
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
     admin = Analyst(tmp_path, accounts, alice.client, "curator", role="admin")
-    example = alice.mcp("discover", name="table.m49_region")["example"]
+    example = alice.mcp("discover", operator_id="table.m49_region")["example"]
     revision = alice.http("save", graph=json.dumps(example["graph"]))["revision"]
     capsule = alice.cli("build", revision=revision, inputs=json.dumps({"csv": "region,value\n142,7\n002,2\n142,4"}))["capsule_id"]
     required = alice.mcp("assets", capsule=capsule)
@@ -182,12 +182,12 @@ def test_analysis_wildcard_cannot_publish_assets(analysts, tmp_path):
 def test_discover_edit_freeze_run_and_reopen_across_surfaces(analysts):
     alice, _ = analysts
     discovery = alice.mcp("discover")
-    assert {op["name"] for op in discovery["operators"]} >= {
+    assert {op["operator_id"] for op in discovery["operators"]} >= {
         "table.group", "chart.bar", "report.summary",
     }
     graph = discovery["example"]["graph"]
     assert set(graph["outputs"]) == {"groups", "chart", "report"}
-    group = next(n for n in graph["nodes"] if n["operator"]["name"] == "table.group")
+    group = next(n for n in graph["nodes"] if n["operator"]["operator_id"] == "table.group")
     assert group["params"] == {"group": "group", "value": "value"}
     first = alice.http("save", graph=json.dumps(graph))
     group["params"] = {"group": "区域", "value": "金额"}
@@ -250,7 +250,7 @@ def test_invalid_graph_and_failed_runs_remain_errors_across_surfaces(analysts):
     alice, _ = analysts
     graph = alice.http("discover")["example"]["graph"]
     revision = alice.cli("save", graph=json.dumps(graph))["revision"]
-    chart = next(n for n in graph["nodes"] if n["operator"]["name"] == "chart.bar")
+    chart = next(n for n in graph["nodes"] if n["operator"]["operator_id"] == "chart.bar")
     chart["inputs"]["groups"] = "input.csv"  # Text is not the group records port.
     alice.mcp("save", graph=json.dumps(graph), error="invalid_graph")
     inputs = json.dumps({"csv": "group,value\nA,1\nB,oops\n"})
@@ -274,7 +274,7 @@ def test_failed_step_inspection_is_explicit_private_and_verified(analysts, tmp_p
 
     alice, bob = analysts
     graph = alice.http("discover")["example"]["graph"]
-    group = next(node for node in graph["nodes"] if node["operator"]["name"] == "table.group")
+    group = next(node for node in graph["nodes"] if node["operator"]["operator_id"] == "table.group")
     graph["nodes"].insert(1, {**group, "id": "invalid", "params": {"group": "group", "value": "cost"}})
     graph["outputs"]["costs"] = "invalid.groups"
     inputs = json.dumps({"csv": "group,value,cost\nA,2,1\nA,4,wrong\n"})
@@ -352,7 +352,7 @@ def test_history_matches_verified_column_pairs_without_opening_other_runs(analys
     first = alice.cli("group", csv=raw, **args)
     second = alice.http("run", capsule=first["capsule_id"])
     graph = alice.cli("show", revision=first["revision"])["graph"]
-    next(node for node in graph["nodes"] if node["operator"]["name"] == "table.group")["params"]["value"] = " 收入 "
+    next(node for node in graph["nodes"] if node["operator"]["operator_id"] == "table.group")["params"]["value"] = " 收入 "
     revision = alice.http("save", graph=json.dumps(graph))["revision"]
     built = alice.cli("build", revision=revision, inputs=json.dumps({"csv": raw}))
     spaced = alice.http("run", capsule=built["capsule_id"])

@@ -147,7 +147,7 @@ def test_recover_first_delegation_receipt_after_source_restart(
 
     def count_steps(*args):
         started.set()
-        executed.append(args[1][0]["name"])
+        executed.append(args[1][0]["operator_id"])
         return original(*args)
 
     monkeypatch.setattr(interpreter, "_run", count_steps)
@@ -218,7 +218,7 @@ def test_recover_first_delegation_receipt_after_source_restart(
         record = cli("analysis", "result", "--capsule", capsule, "--run", run)
         assert record["result"]["groups"] == [{"group": "杭州", "count": 2, "sum": 44, "mean": 22}]
 
-    assert executed == [step["operator"]["name"] for step in record["steps"]]
+    assert executed == [step["operator"]["operator_id"] for step in record["steps"]]
     assert len(executed) == 3 and all(step["status"] == "succeeded" for step in record["steps"])
     assert [digest for method, digest in wire if method == "submit"] == [_sha(frozen)]
     actions = [method for method, _ in wire if method in ("submit", "status", "fetch", "cancel")]

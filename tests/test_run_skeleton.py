@@ -35,14 +35,14 @@ def test_provenance_contains_only_used_operators_before_and_after_library_remova
     capsule, path, plan = freeze_example(ws)
     original = path.read_bytes(), path.stat().st_mtime_ns
     graph, _, operators = verify(plan)
-    assert {name for name, _ in operators} == {'table.group', 'chart.bar', 'report.summary'}
+    assert {name for _, _, name in operators} == {'table.group', 'chart.bar', 'report.summary'}
     monkeypatch.setattr(analysis, 'TABLES', ws.data / 'removed')
     assert not analysis.discover()['operators']
     run = ws.run(capsule)
     assert len(run['steps']) == len(graph['nodes']) == 3
     for node, step in zip(graph['nodes'], run['steps']):
         assert node['operator'] == step['operator']
-        key = (step['operator']['name'], step['operator']['version'])
+        key = ('tables', '1.0.2', step['operator']['operator_id'])
         meta, source = operators[key]
         assert step['source_sha256'] == hashlib.sha256(source.encode()).hexdigest()
         assert step['metadata_sha256'] == analysis._digest(meta)
@@ -53,7 +53,7 @@ def test_provenance_contains_only_used_operators_before_and_after_library_remova
 def test_repeated_operator_keeps_separate_outputs_and_single_implementation(project):
     _, _, ws = project
     graph = analysis.discover()['example']['graph']
-    node = deepcopy(next(n for n in graph['nodes'] if n['operator']['name'] == 'report.summary'))
+    node = deepcopy(next(n for n in graph['nodes'] if n['operator']['operator_id'] == 'report.summary'))
     node['id'] = 'second_report'
     graph['nodes'].append(node)
     graph['outputs']['second'] = 'second_report.report'
@@ -61,7 +61,7 @@ def test_repeated_operator_keeps_separate_outputs_and_single_implementation(proj
     assert len(verify(plan)[2]) == 3
     assert sum(name.endswith('/operator.py') for name in plan['files']) == 3
     run = ws.run(capsule)
-    reports = [step for step in run['steps'] if step['operator']['name'] == 'report.summary']
+    reports = [step for step in run['steps'] if step['operator']['operator_id'] == 'report.summary']
     assert len(reports) == 2 and reports[0]['id'] != reports[1]['id']
     assert reports[0]['source_sha256'] == reports[1]['source_sha256']
     assert run['result']['second'] == run['result']['report'] == reports[0]['outputs']['report']
@@ -99,18 +99,23 @@ def test_graph_cannot_redirect_record_storage(project, tmp_path, name):
     assert not (tmp_path / name).exists() and not ws.capsules.exists()
 
 
-def test_failed_record_publication_never_returns_success_or_replays_steps(project, monkeypatch):
+@pytest.mark.parametrize('staged', [True, False])
+def test_record_publication_recovers_only_completed_outcomes_without_replay(project, monkeypatch, staged):
     _, _, ws = project
     capsule, path, _ = freeze_example(ws)
     before = path.read_bytes()
     publish = analysis._publish
     count = 0
+    finished = []
 
     def refuse_result(dest, value):
         nonlocal count
         if dest.parent == path.parent / 'runs':
             count += 1
+            finished.append(value['record'])
             raise OSError('cannot write result')
+        if not staged and 'outcome' in value:
+            raise OSError('cannot stage result')
         return publish(dest, value)
 
     with monkeypatch.context() as patch:
@@ -120,9 +125,15 @@ def test_failed_record_publication_never_returns_success_or_replays_steps(projec
     assert count == 1 and path.read_bytes() == before
     with monkeypatch.context() as patch:
         patch.setattr(analysis.interpreter, '_run', lambda *_: pytest.fail('replayed'))
-        with pytest.raises(analysis.AnalysisError) as lost:
-            ws.run(capsule, 'lost-write')
-        assert lost.value.code == 'worker_interrupted'
+        original, = finished
+        assert original['status'] == 'succeeded' and len(original['steps']) == 3
+        if staged:
+            assert ws.run(capsule, 'lost-write') == original
+            assert ws.result(capsule, original['run_id']) == original
+        else:
+            with pytest.raises(analysis.AnalysisError) as lost:
+                ws.run(capsule, 'lost-write')
+            assert lost.value.code == 'worker_interrupted'
     assert not list((ws.base / 'cache').iterdir())
     assert ws.run(capsule, 'retry')['status'] == 'succeeded'
     assert path.read_bytes() == before

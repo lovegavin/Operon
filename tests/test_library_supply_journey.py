@@ -11,7 +11,7 @@ import pytest
 from operon import analysis
 from operon.accounts import Accounts
 from operon.assets import blob_store
-from operon.capsules import interpreter
+from operon.capsules import frozen, interpreter
 from operon.libraries import (LibraryError, build_library_wheel, deploy_assets, fetch_library_assets,
                               fetch_status, install_library, show_operator,
                               verify_library_assets)
@@ -25,7 +25,8 @@ from test_table_regions import _failed
 CODES = b"code,region\n002,Africa\n009,Oceania\n019,Americas\n142,Asia\n150,Europe\n"
 SALES = b"store,turnover\nA,31\nB,45\n"
 VERSION = "1.9.0"
-ARGS = ("--library", "table", "--version", VERSION)
+TRUSTED = "1.0.2"
+ARGS = ("--library", "tables", "--version", TRUSTED)
 
 
 def _file(name, mount, data):
@@ -33,23 +34,24 @@ def _file(name, mount, data):
             "selector": {"sha256": _sha(data), "min_bytes": len(data), "max_bytes": len(data)}}
 
 
-def _package(tmp_path, url, *, version=VERSION, sales=SALES):
+def _package(tmp_path, url, *, name="table", version=VERSION, sales=SALES):
     root = tmp_path / ("source-" + version)
     folder = root / "operators"
     folder.mkdir(parents=True)
     (folder / "__init__.py").write_text("", encoding="utf-8")
-    declared, source = analysis._catalog()["table.m49_region", "1.0.0"]
+    declared, source = analysis._catalog()["tables", TRUSTED, "table.m49_region"]
     assert declared["assets"][0]["selector"]["sha256"] == _sha(CODES)
     (folder / "region.py").write_text(source, encoding="utf-8", newline="")
     (folder / "copies.py").write_text(
         'def run(inputs, params):\n    return {"csv": inputs["csv"]}\n', encoding="utf-8")
-    library = {"name": "table", "version": version}
-    extra = {"name": "table.copies", "title": "Copies", "version": version, "entry": "operators.copies:run",
+    library = {"name": name, "version": version}
+    extra = {"id": "table.copies", "title": "Copies", "entry": "operators.copies:run",
              "inputs": {"csv": "text"}, "outputs": {"csv": "text"}, "parameters": {},
              "environment": ["copy", "local", "report"],
              "assets": [_file("copy", "副本.csv", CODES), _file("local", "门店.csv", sales),
                         _file("report", "report.csv", sales)]}
-    operators = [{**declared, "title": "Lookup", "entry": "operators.region:run"}, extra]
+    contract = {field: declared[field] for field in ("inputs", "outputs", "parameters", "environment", "assets")}
+    operators = [{**contract, "id": "table.m49_region", "title": "Lookup", "entry": "operators.region:run"}, extra]
     document = {"library": library, "operators": operators}
     (root / "library.json").write_text(json.dumps(document), encoding="utf-8")
     locations = {
@@ -62,8 +64,8 @@ def _package(tmp_path, url, *, version=VERSION, sales=SALES):
         entries = [{"id": item["id"], "version": version, "platform": "any", "kind": "resource",
                     "unpack": "none", "sha256": item["selector"]["sha256"],
                     "sources": [locations[item["id"]]]} for item in operator["assets"]]
-        _write(folder / (operator["name"] + ".asset-plan.json"),
-               {"type": "operator", "operator": operator["name"]}, entries)
+        _write(folder / (operator["id"] + ".asset-plan.json"),
+               {"type": "operator", "operator": operator["id"]}, entries)
     return build_library_wheel(root)
 
 
@@ -82,6 +84,30 @@ def _local(data, raw=SALES):
     return local
 
 
+def test_matching_source_in_another_library_is_not_the_approved_operator(tmp_path):
+    data = tmp_path / "data"
+    _, _, reader = _users(tmp_path)
+    install_library(data, _package(tmp_path, "https://mirror.invalid"))
+    key = ("table", VERSION, "table.m49_region")
+    ref = {"library_id": "table", "library_version": VERSION, "operator_id": "table.m49_region"}
+    report = analysis.discover(data=data, **ref)
+    assert report["unsupported_operators"] == [ref] and report["example"] is None
+    assert not interpreter.has_approved_identity(key)
+    graph = analysis.discover(library_id="tables", library_version=TRUSTED, operator_id=key[2])["example"]["graph"]
+    graph["nodes"][0]["operator"] = ref
+    ws = analysis.Workspace(data, reader["account"])
+    saved = ws.save(json.dumps(graph))
+    capsule = ws.build(saved["revision"], json.dumps({"csv": "region,value\n002,1\n"}))["capsule_id"]
+    operators = frozen.verify(json.loads((ws.capsules / capsule / "plan.json").read_bytes()))[2]
+    assert key in operators and ("tables", TRUSTED, key[2]) not in operators
+    assert operators[key][1] == analysis._catalog()["tables", TRUSTED, key[2]][1]
+    assert ws.preview(capsule)["unsupported_operators"] == [ref]
+    with pytest.raises(analysis.AnalysisError) as rejected:
+        ws.run(capsule)
+    assert rejected.value.code == "invalid_plan"
+    assert not (ws.capsules / capsule / "runs").exists()
+
+
 def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
         tmp_path, local_mirror, monkeypatch, record_property):
     import test_library_supply_routes as routes
@@ -92,7 +118,7 @@ def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
     root = tmp_path / "root"
     data = root / "data"
     _, password, reader = _users(root)
-    package = _package(tmp_path, base)
+    package = _package(tmp_path, base, name="tables", version=TRUSTED)
     # Use a client with only the three basic operators. M49 must come from this wheel.
     app = tmp_path / "app"
     for folder in ("operon", "operon_sdk", "src"):
@@ -112,21 +138,36 @@ def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
         return _invoke(root, "library-installer", verb, *args, ticket=ticket)
 
     def lookup():
-        return _invoke(root, "analysis", "discover", "--name", "table.m49_region", "--version", "1.0.0")
+        return _invoke(root, "analysis", "discover", "--library-id", "tables",
+                       "--operator-id", "table.m49_region", "--library-version", TRUSTED)
 
     login("supplier", password)
     assert not lookup()["operators"]
-    assert command("install", "--file", package)["version"] == VERSION
+    assert command("install", "--file", package)["version"] == TRUSTED
     assert _invoke(root, "logout")["exit"] == 0
     login("reader", reader["password"])
-    region = show_operator(data, "table", "table.m49_region")["declaration"]
+    region = show_operator(data, "tables", "table.m49_region", library_version=TRUSTED)["declaration"]
     report = lookup()
     assert report["operators"] == [region]
     assert set(report["table_library"]["operators"]) == {"table.group", "chart.bar", "report.summary"}
+    mixed = _invoke(root, "asset", "resolve", *ARGS, "--operators", "table.group,table.m49_region", "--save")
+    combined = mixed["receipt"]["detail"]["plan"]
+    assert combined["source"]["packaged"] is True
+    assert combined["source"]["implementations"] == {
+        f"tables@{TRUSTED}:{op}": {"library_id": "tables", "library_version": TRUSTED, "operator_id": op}
+        for op in ("table.m49_region", "table.group")}
+    entry, = combined["entries"]
+    assert entry["id"] == "m49_regions" and entry["sources"][0]["url"] == base + "/codes.csv"
+    listed = _invoke(root, "asset", "list")["receipt"]["detail"]
+    assert not listed.get("plans_incomplete")
+    assert {"plan_id": combined["plan_id"], "library": "tables", "library_version": TRUSTED,
+            "operators": ["table.group", "table.m49_region"]} in listed["library_plans"]
     selection = _invoke(root, "asset", "resolve", *ARGS, "--operators", "table.m49_region,table.copies", "--save")
     document = selection["receipt"]["detail"]["plan"]
-    assert document["source"]["implementations"] == {"table.m49_region": "1.0.0", "table.copies": VERSION}
-    assert document["source"]["library_version"] == VERSION and len(document["entries"]) == 4
+    assert document["source"]["implementations"] == {
+        f"tables@{TRUSTED}:{op}": {"library_id": "tables", "library_version": TRUSTED, "operator_id": op}
+        for op in ("table.m49_region", "table.copies")}
+    assert document["source"]["packaged"] is True and len(document["entries"]) == 4
     ref = _approved(document)
     verified = []
 
@@ -147,8 +188,8 @@ def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
     frozen = plan.read_bytes()
     _, inputs, operators = workspace._verified(capsule)
     assert inputs == {"csv": csv_text} and len(operators) == 4
-    assert operators["table.m49_region", "1.0.0"][0] == region
-    assert ("table.copies", VERSION) not in operators
+    assert operators["tables", TRUSTED, "table.m49_region"][0] == region
+    assert ("tables", TRUSTED, "table.copies") not in operators
 
     def run(key):
         return _invoke(root, "analysis", "run", "--capsule", capsule, "--request-id", key)
@@ -194,7 +235,7 @@ def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
     for path in (*codes, report_csv):
         path.unlink()
     local.unlink()
-    assert command("uninstall", "table", VERSION)["exit"] == 0
+    assert command("uninstall", "tables", TRUSTED)["exit"] == 0
     assert _invoke(root, "logout")["exit"] == 0
     login("reader", reader["password"])
     assert not lookup()["operators"]
@@ -222,7 +263,7 @@ def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
     assert not calls and plan.read_bytes() == frozen and not list((workspace.base / "cache").iterdir())
     assert workspace._verified(capsule)[1] == {"csv": csv_text}
     record_property("offline_run", json.dumps({
-        "version": VERSION, "revision": saved["revision"], "capsule": capsule, "frozen_sha256": _sha(frozen),
+        "library_version": TRUSTED, "revision": saved["revision"], "capsule": capsule, "frozen_sha256": _sha(frozen),
         "reader_plan": ref, "verified": verified, "rerun": replay["run_id"], "damaged_run": failed_again["run_id"],
         "asset_plan": fetched["plan_id"], "calls": addresses, "attempts": fetched["transfers"],
         "downloads": fetched["fetched"], "linked": fetched["linked"], "asset_sha256": _sha(CODES),
@@ -274,7 +315,7 @@ def test_same_paths_and_lengths_across_two_library_versions_keep_frozen_bytes(tm
     options = {"library": "table", "dest": destination}
     deployment = {"library": "table", "account": supplier, "fetched_dir": destination}
     install_library(data, _package(tmp_path, base))
-    old = show_operator(data, "table", "table.copies")["declaration"]
+    old = show_operator(data, "table", "table.copies", library_version=VERSION)["declaration"]
     local = _local(data)
     first = fetch_library_assets(data, version=VERSION, **options)
     assert first["verified"] and first["library_version"] == VERSION
@@ -284,7 +325,7 @@ def test_same_paths_and_lengths_across_two_library_versions_keep_frozen_bytes(tm
     initial = (data / "assets/store.json").read_bytes()
     install_library(data, _package(tmp_path, base, version=next_version, sales=revised))
     current = show_operator(data, "table", "table.copies", library_version=next_version)["declaration"]
-    assert old["version"] == VERSION and current["version"] == next_version
+    assert old["library_version"] == VERSION and current["library_version"] == next_version
     calls.clear()
     checked = verify_library_assets(data, **options)
     assert checked["library_version"] == next_version and checked["counts"]["digest_mismatch"] == 1
@@ -317,7 +358,7 @@ def test_same_paths_and_lengths_across_two_library_versions_keep_frozen_bytes(tm
         path.unlink()
     local.unlink()
     for declaration, raw in ((old, SALES), (current, revised)):
-        cache = tmp_path / declaration["version"]
+        cache = tmp_path / declaration["library_version"]
         interpreter._prepare(cache, declaration, data)
         assert {p.name: p.read_bytes() for p in cache.iterdir()} == {
             "副本.csv": CODES, "门店.csv": raw, "report.csv": raw}

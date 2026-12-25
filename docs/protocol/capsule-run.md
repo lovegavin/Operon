@@ -53,8 +53,8 @@ step stops subsequent steps. Partial outputs are never reported as success.
 
 Only when every step has succeeded may the root write a successful record into the
 capsule's run directory. The record contains each step's actual output, the final
-result, the operator implementation versions actually executed, digests, and the
-success status. A failed run records its real failure state instead.
+result, the exact `(library_id, library_version, operator_id)` used for each step,
+digests, and the success status. A failed run records its real failure state instead.
 
 When the run finishes, whether it succeeded or failed, the root deletes the
 environment cache assembled for that run. The cache is never retained for a later

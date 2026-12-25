@@ -104,7 +104,7 @@ def plan_origin(plan: Mapping[str, Any], origin: Mapping[str, Any] | None = None
     source = plan.get("source") or {}
     if source.get("type") == "library":
         kind = "library"
-        name = _slug(source.get("library_name") or "library")
+        name = _slug(source.get("library_id") if "files" in source else source.get("library_name"), "library")
         version = source.get("library_version")
     elif source.get("type") == "capsule":
         kind = "capsule"
@@ -301,7 +301,7 @@ def finalize_plan_edit(document: Mapping[str, Any], existing: Mapping[str, Any],
     candidate["bytes_total"] = _entry_bytes(candidate.get("entries"))
     checked = finalize_plan(candidate, created_at=existing.get("created_at"),
                             require_complete=require_complete)
-    if "files" in checked["source"] and (checked["source"].get("library_version")
+    if "files" in checked["source"] and (checked["source"].get("packaged")
                                          or checked["source"]["type"] == "capsule"):
         from .library_files import source_choices
 

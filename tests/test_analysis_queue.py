@@ -18,7 +18,7 @@ from operon.capsules import interpreter
 
 
 def build(ws, *, csv=None, name=None):
-    example = analysis.discover(name=name)['example']
+    example = analysis.discover(operator_id=name)['example']
     revision = ws.save(json.dumps(example['graph']))['revision']
     inputs = example['inputs'] if csv is None else {'csv': csv}
     return ws.build(revision, json.dumps(inputs))['capsule_id']
@@ -424,7 +424,7 @@ work_once(accounts)
     row = {'capsule_id': capsule, 'run_id': run, 'state': 'started'}
     assert queue.jobs() == {'jobs': [row]}
     assert queue.status(run) == {**row, 'progress': dict(completed=0, total=3, current=1,
-                                                         operator='table.group', reused=0)}
+                                                         operator={'library_id': 'tables', 'library_version': '1.0.2', 'operator_id': 'table.group'}, reused=0)}
     assert snapshot(accounts.data_root) == before
     monkeypatch.setattr(interpreter, 'execute', lambda *a, **k: pytest.fail('must not replay'))
     assert work_once(reopened)

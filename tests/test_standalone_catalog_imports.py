@@ -38,7 +38,7 @@ def test_discovery_with_an_empty_data_root(tmp_path, empty_libraries):
         from operon import analysis
 
         found = analysis.discover(data=Path.cwd())
-        assert {op['name'] for op in found['operators']} == {
+        assert {op['operator_id'] for op in found['operators']} == {
             'table.group', 'chart.bar', 'report.summary', 'table.m49_region',
         }
     """)
@@ -49,11 +49,13 @@ def test_installed_operator_can_be_discovered_and_frozen_without_site_packages(t
 
     operator = ROOT / "library/tables/table.group"
     metadata = json.loads((operator / "operator.json").read_bytes())
+    metadata["id"] = metadata.pop("operator_id")
+    release = {"name": metadata.pop("library_id"), "version": metadata.pop("library_version")}
     folder = tmp_path / "table"
     (folder / "operators").mkdir(parents=True)
     (folder / "operators/group.py").write_bytes((operator / "operator.py").read_bytes())
     manifest = {
-        "library": {"name": "table", "version": "7.0.0"},
+        "library": release,
         "operators": [{**metadata, "title": "Group", "entry": "operators.group:run"}],
     }
     (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -67,8 +69,9 @@ def test_installed_operator_can_be_discovered_and_frozen_without_site_packages(t
         analysis.TABLES = Path.cwd() / "absent"
         data = Path.cwd() / "data"
         found = analysis.discover(data=data)
-        identity = {"name": "table.group", "version": "1.0.1"}
-        assert [(op["name"], op["version"]) for op in found["operators"]] == [("table.group", "1.0.1")]
+        identity = {"library_id": "tables", "library_version": "1.0.2", "operator_id": "table.group"}
+        op, = found["operators"]
+        assert {k: op[k] for k in identity} == identity
         assert not found.get("unsupported_operators")
         ws = analysis.Workspace(data, {"username": "reader", "created_at": "fixture"})
         graph = {

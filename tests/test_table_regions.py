@@ -22,8 +22,8 @@ _ACCOUNT = {"username": "alice", "created_at": "test"}
 
 
 def _names(payload):
-    names = {item["name"] for item in payload["operators"]}
-    assert names == set(payload["descriptions"])
+    names = {item["operator_id"] for item in payload["operators"]}
+    assert names == {item["operator_id"] for item in payload["operator_descriptions"]}
     return names
 
 
@@ -35,24 +35,24 @@ def test_catalog_search_description_and_complete_examples():
     assert _names(analysis.discover("地区代码")) == {_NAME}
     assert _names(analysis.discover("bar SVG")) == {"chart.bar"}
     assert _names(analysis.discover("报告")) == {"report.summary"}
-    assert _names(analysis.discover(version="1.0.0")) == {"report.summary", "chart.bar", _NAME}
-    assert _names(analysis.discover(version="1.0.1")) == {"table.group"}
-    exact = analysis.discover("m49 column", name=_NAME, version="1.0.0")
+    assert _names(analysis.discover(library_version="1.0.2")) == _BASE | {_NAME}
+    assert _names(analysis.discover(library_version="1.0.1")) == set()
+    exact = analysis.discover("m49 column", operator_id=_NAME, library_version="1.0.2", library_id="tables")
     assert _names(exact) == {_NAME}
-    description = exact["descriptions"][_NAME]
+    description = exact["operator_descriptions"][0]
     assert all("m49-regions.csv" in description[lang] for lang in ("en", "zh"))
-    assert exact["operators"] == [analysis._catalog()[_NAME, "1.0.0"][0]]
+    assert exact["operators"] == [analysis._catalog()["tables", "1.0.2", _NAME][0]]
     assert exact["example"]["graph"] == analysis._region_graph("region", "value")
     assert "source" not in exact["operators"][0]
     description.clear()
-    assert analysis.discover(name=_NAME)["descriptions"][_NAME]["zh"]
-    for criteria in ({"name": _NAME.upper()}, {"name": _NAME, "version": "1.0.1"},
-                     {"name": _NAME, "query": "chart"}, {"query": "no such operator"}):
+    assert analysis.discover(operator_id=_NAME)["operator_descriptions"][0]["zh"]
+    for criteria in ({"operator_id": _NAME.upper()}, {"operator_id": _NAME, "library_version": "1.0.1"},
+                     {"operator_id": _NAME, "query": "chart"}, {"query": "no such operator"}):
         lookup = analysis.discover(**criteria)
         assert _names(lookup) == set() and lookup["example"] is None
 
 
-@pytest.mark.parametrize("filters", [{"query": ""}, {"name": " "}, {"version": 1}, {"query": []}])
+@pytest.mark.parametrize("filters", [{"query": ""}, {"operator_id": " "}, {"library_id": ""}, {"library_version": 1}, {"query": []}])
 def test_invalid_search_arguments(filters):
     with pytest.raises(AnalysisError) as exc:
         analysis.discover(**filters)
@@ -68,7 +68,7 @@ def test_missing_implementation_cannot_trigger_incomplete_examples(tmp_path, mon
     full = analysis.discover()
     assert _names(full) == (_BASE | {_NAME}) - {missing}
     assert bool(full["example"]) == (missing == _NAME)
-    assert analysis.discover(name=_NAME)["example"] is None
+    assert analysis.discover(operator_id=_NAME)["example"] is None
     if missing == _NAME:
         result = Workspace(tmp_path / "data", _ACCOUNT).group("key,n\nA,2", "key", "n")
         assert result["result"]["groups"][0]["sum"] == 2
@@ -87,7 +87,7 @@ def test_catalog_rejects_changed_source_or_requirement(tmp_path, monkeypatch, fi
         path.write_bytes(path.read_bytes() + b"\n")
     monkeypatch.setattr(analysis, "TABLES", library)
     with pytest.raises(AnalysisError) as exc:
-        analysis.discover(name=_NAME)
+        analysis.discover(operator_id=_NAME)
     assert exc.value.code == "library_invalid"
 
 
@@ -114,7 +114,7 @@ def _failed(workspace, capsule, code):
 
 
 def test_real_lookup_missing_asset_install_uninstall_replay_and_export(workspace, monkeypatch):
-    example = analysis.discover(name=_NAME)["example"]
+    example = analysis.discover(operator_id=_NAME)["example"]
     capsule = _build(workspace, example["graph"], example["inputs"]["csv"])
     file = workspace.capsules / capsule / "plan.json"
     before = file.read_bytes()
@@ -275,7 +275,7 @@ def test_long_working_directory_keeps_the_mounted_file_and_run_cache_private(tmp
     queue = LocalQueue(accounts, accounts.create("alice")["account"])
     workspace = queue.workspace
     blob_store.add_asset(data, str(_REGIONS))
-    example = analysis.discover(name=_NAME)["example"]
+    example = analysis.discover(operator_id=_NAME)["example"]
     capsule = _build(workspace, example["graph"], example["inputs"]["csv"])
     plan = workspace.capsules / capsule / "plan.json"
     original = plan.read_bytes()

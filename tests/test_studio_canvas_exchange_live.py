@@ -165,7 +165,8 @@ EXCHANGE = SETUP + r"""
       const here = original.steps[i]?.outputs_sha256 || await digest(JSON.stringify(original.result.chart));
       const there = incoming.steps[i]?.outputs_sha256 || await digest(JSON.stringify(incoming.result.chart));
       const summary = row.querySelector('summary');
-      if (i < 2) check(summary.innerText.includes(original.steps[i].operator.name), 'step label');
+      if (i < 2) check(summary.innerText.includes(original.steps[i].operator.operator_id) &&
+        summary.innerText.includes('tables@1.0.2'), 'step label');
       else check(['chart','n2.svg'].every(name => summary.innerText.includes(name)), 'graph output and source');
       summary.click();
       const pre = row.querySelector('pre');

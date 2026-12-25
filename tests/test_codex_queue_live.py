@@ -125,7 +125,7 @@ def test_codex_queue_disconnection_restart_and_retry(tmp_path, record_property):
 
     cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
     graph = cli("analysis", "discover")["example"]["graph"]
-    node, = [item for item in graph["nodes"] if item["operator"]["name"] == "table.group"]
+    node, = [item for item in graph["nodes"] if item["operator"]["operator_id"] == "table.group"]
     node["params"] = {"group": "门店", "value": "实收"}
     revision = cli("analysis", "save", "--graph", json.dumps(graph))["revision"]
 

@@ -29,8 +29,8 @@ def _json(value):
 
 
 def _node(name, operator, inputs, **params):
-    version = '1.0.1' if operator == 'table.group' else '1.0.0'
-    return {'id': name, 'operator': {'name': operator, 'version': version}, 'inputs': inputs, 'params': params}
+    ref = {'library_id': 'tables', 'library_version': '1.0.2', 'operator_id': operator}
+    return {'id': name, 'operator': ref, 'inputs': inputs, 'params': params}
 
 
 def _graph():
@@ -660,7 +660,7 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
         for r in sorted(all_runs, key=lambda item: item['capsule_id'])]
     assert record['status'] == 'succeeded' and _sha(_json(record['result'])) == record['result_sha256']
     grouped, chart, summary = record['steps']
-    assert [s['operator']['name'] for s in record['steps']] == ['table.group', 'chart.bar', 'report.summary']
+    assert [s['operator']['operator_id'] for s in record['steps']] == ['table.group', 'chart.bar', 'report.summary']
     for step in record['steps']:
         assert step['status'] == 'succeeded' and _sha(_json(step['outputs'])) == step['outputs_sha256']
     result = dict(groups=grouped['outputs']['groups'], chart=chart['outputs']['svg'],
@@ -707,7 +707,7 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
     record_property('native_group_precision', _json(dict(
         synthetic=True, model_judgement=False, acceptance=False, sessions=sessions, analysis_input_csv=raw,
         failures=failures, grouped=grouped, export=bundle, observations=observations, history_unchanged=True)))
-    assert grouped['operator']['version'] == '1.0.1'
+    assert grouped['operator'] == {'library_id': 'tables', 'library_version': '1.0.2', 'operator_id': 'table.group'}
     assert set(observations) == set('ABCFG')
     assert not any(any(row['differs'].values()) for row in observations.values())
     assert observations['F']['width'] == '230.000' and observations['F']['recorded']['mean'] == '0.5'
@@ -716,4 +716,4 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
     description = sessions['@results']['analysis__result']
     assert '精确' in description and '输入原文' in description and '零宽' in description
     hint = sessions['@analysis']['analysis__group']
-    assert all(term in hint for term in ('1.0.0', '1.0.1', '浮点', '十进制', '下溢'))
+    assert all(term in hint for term in ('tables', '1.0.2', '浮点', '十进制', '下溢'))

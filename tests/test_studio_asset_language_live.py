@@ -29,7 +29,12 @@ PLAN_PROGRESS = CHECK_VIEW + r"""
       const item = el(name);
       if (!item || !item.getClientRects().length) continue;
       const attrs = [...item.querySelectorAll('[title], [aria-label]')].flatMap(n => [n.title, n.ariaLabel]);
-      const text = [item.innerText, item.title, ...attrs].join(' ');
+      // The selected filename is user content; its visible name and tooltip must survive translation.
+      const text = [item.innerText, item.title, ...attrs].join(' ').replaceAll('下载 (1).csv', '');
+      if (name === 'resources-list' && phase === 'selection') {
+        const file = item.querySelector('.canvas-file-status');
+        check(file.innerText === '下载 (1).csv' && file.title === file.innerText, 'preserve the original filename');
+      }
       if (lang === 'en' && /[\u3400-\u9fff]/.test(text)) left.push(name);
     }
     findings.push({phase,lang,left, checked:picker===operator() && picker.checked,

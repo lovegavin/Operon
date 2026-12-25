@@ -45,7 +45,7 @@ SELECT = PICK + r"""
   const choose = async version => {
     selectLibrary(version);
     await loaded();
-    boxes().find(box => box.value === 'sample-sales.count').click();
+    boxes().find(box => box.value === 'count').click();
     q('#asset-resolve-library').click();
     await wait('saved selection', () => !q('#asset-plan-editor').hidden &&
       !q('#asset-resolve-library').disabled && q('#asset-plan-edit-summary').textContent.includes(version));
@@ -171,7 +171,7 @@ def test_studio_subset_deploys_only_selected_downloads(two_versions, live_studio
     first = events.get(timeout=45)
     assert first.get("probe") == "selected", first
     _, document = saved_match(data, first["id"])
-    assert document["origin"]["publisher"] == "alice" and set(document["operators"]) == {NAME + ".count"}
+    assert document["origin"]["publisher"] == "alice" and set(document["operators"]) == {NAME + "@1.9.0:count"}
     accounts.create("curator", "admin", password="Curator-Test-12345")
     workspace = Accounts.workspace_directory(data, "curator")
     local = workspace / "现有/regions.csv"

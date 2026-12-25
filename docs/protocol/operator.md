@@ -7,14 +7,17 @@ required to build with it and execute it.
 
 The metadata declares:
 
-- the operator name and its implementation version;
+- the operator ID, unique within one version of its library;
 - every input and output port and its type;
 - every parameter, its type, and whether it is required;
 - the environment requirements needed to execute the operator;
 - the external assets the computation needs.
 
-Operator implementation versions identify the implementation in a graph and a
-capsule. They are not protocol version numbers.
+An operator has no version of its own. Its complete identity is the triple
+`(library_id, library_version, operator_id)`. The library supplies the first
+two fields. A graph, capsule, or run record identifying an operator must use
+the complete triple. Neither a display name nor a content digest substitutes
+for any of the three fields.
 
 ## Execution contract
 

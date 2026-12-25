@@ -24,6 +24,8 @@ from test_install_wheels import check_portable_resources, wheels
 from test_studio_analysis_live import studio_chrome, wait_for_downloads
 
 
+TABLE_BINDINGS = [dict(library_id="tables", library_version="1.0.2", operator_id=op)
+                  for op in ("table.group", "chart.bar", "report.summary")]
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = Path(__file__).with_name("studio_restart_live.mjs")
 
@@ -290,8 +292,7 @@ assert browser.open('http://127.0.0.1/')
                     assert record["status"] == "succeeded" and record["revision"] == original["revision"]
                     assert (record["capsule_id"], record["run_id"]) == (ids["capsule"], ids["run"])
                     assert len(record["steps"]) == 3 and all(step["status"] == "succeeded" for step in record["steps"])
-                    assert {step["operator"]["name"]: step["operator"]["version"] for step in record["steps"]} == {
-                        "table.group": "1.0.1", "chart.bar": "1.0.0", "report.summary": "1.0.0"}
+                    assert [step["operator"] for step in record["steps"]] == TABLE_BINDINGS
                     assert exported["result_sha256"] == record["result_sha256"]
                     plan, = (root / "data/analysis").glob("*/capsules/" + ids["capsule"] + "/plan.json")
                     graph = plan.parents[2] / "graphs" / (record["revision"] + ".json")
@@ -549,7 +550,7 @@ def test_portable_studio_rebuilds_saved_named_input(tmp_path, record_property, s
     try:
         graph = app.call("analysis", "discover")["example"]["graph"]
         graph["inputs"] = {"orders": {"file": "原始订单.csv", "type": "text"}}
-        group, = [n for n in graph["nodes"] if n["operator"]["name"] == "table.group"]
+        group, = [n for n in graph["nodes"] if n["operator"] == TABLE_BINDINGS[0]]
         group.update(inputs={"csv": "input.orders"}, params={"group": "门店", "value": "净额"})
         saved = app.call("analysis", "save", "--graph-stdin", stdin=json.dumps(graph))
         rev = saved["revision"]
@@ -597,8 +598,7 @@ def test_portable_studio_rebuilds_saved_named_input(tmp_path, record_property, s
     assert (result["capsule_id"], result["run_id"]) == (seen["capsule"], seen["run"])
     assert result["result_sha256"] == exported["result_sha256"]
     assert all(s["status"] == "succeeded" for s in result["steps"])
-    assert [(s["operator"]["name"], s["operator"]["version"]) for s in result["steps"]] == [
-        ("table.group", "1.0.1"), ("chart.bar", "1.0.0"), ("report.summary", "1.0.0")]
+    assert [s["operator"] for s in result["steps"]] == TABLE_BINDINGS
     new_plan = base / "capsules" / seen["capsule"] / "plan.json"
     plan = json.loads(new_plan.read_bytes())
     assert plan["capsule_id"] == seen["capsule"]
@@ -671,7 +671,7 @@ def test_grouped_chart_precision_and_downloads(tmp_path, record_property, studio
     assert len(history["capsules"]) == 3
     assert {r["capsule_id"]: r["runs"] for r in history["capsules"]} == {v["capsule"]: [v["run"]] for v in views.values()}
     assert record["revision"] == seen["revision"] and record["result_sha256"] == bundle["result_sha256"]
-    assert [s["operator"]["version"] for s in record["steps"]] == ["1.0.1", "1.0.0", "1.0.0"]
+    assert [s["operator"] for s in record["steps"]] == TABLE_BINDINGS
     assert set(hashes) == set(bundle["files"]) == {"groups.json", "chart.svg", "report.txt"}
     for name, item in bundle["files"].items():
         assert hashes[name] == item["sha256"] and (files / name).read_bytes() == item["content"].encode()

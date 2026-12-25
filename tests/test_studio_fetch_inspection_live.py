@@ -43,10 +43,10 @@ def downloads(tmp_path, local_mirror, live_studio):
                          "media_type": "text/csv"},
         })
         operator["environment"].append(identifier)
-    plan = finalize_plan({"schema": "asset-plan", "source": {"type": "library", "name": name,
+    plan = finalize_plan({"schema": "asset-plan", "source": {"type": "library", "library_id": name,
                                                                  "library_version": "1.0.0"},
                           "entries": entries, "operators": {
-                              operator["name"]: [item["id"] + "@any@1" for item in entries]}})
+                              operator["id"]: [item["id"] + "@any@1" for item in entries]}})
     source = _make_source(tmp_path / "source", name, operators=[operator])
     (source / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
     install_library(root, Path(build_library_wheel(source)))
@@ -375,8 +375,8 @@ def versions(tmp_path, downloads, live_studio):
         source = _make_source(tmp_path / version, name, version, operators=[operator])
         if index != 5:
             # Version 4 has a source for a file the operator never declared.
-            plan = finalize_plan({"schema": "asset-plan", "source": {"type": "library", "name": name},
-                                  "entries": [entry], "operators": {operator["name"]: [identifier + "@any@1"]}})
+            plan = finalize_plan({"schema": "asset-plan", "source": {"type": "library", "library_id": name},
+                                  "entries": [entry], "operators": {operator["id"]: [identifier + "@any@1"]}})
             (source / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
         install_library(root, Path(build_library_wheel(source)))
         if index in (2, 3):

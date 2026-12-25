@@ -15,8 +15,7 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests/fixtures/observations"
 FIELDS = ("sepal_length", "sepal_width", "petal_length", "petal_width")
-PORTS = {"groups": ("table.group", "1.0.1"), "svg": ("chart.bar", "1.0.0"),
-         "report": ("report.summary", "1.0.0")}
+PORTS = {"groups": "table.group", "svg": "chart.bar", "report": "report.summary"}
 SVG = "{http://www.w3.org/2000/svg}"
 
 
@@ -31,10 +30,10 @@ def _digest(text):
 def _graph():
     nodes, outputs = [], {}
     for field in FIELDS:
-        for port, (name, version) in PORTS.items():
+        for port, name in PORTS.items():
             key = field + "_" + port
             grouped = port == "groups"
-            nodes.append(dict(id=key, operator=dict(name=name, version=version),
+            nodes.append(dict(id=key, operator=dict(library_id="tables", library_version="1.0.2", operator_id=name),
                               inputs={"csv": "input.iris"} if grouped else {"groups": field + "_groups.groups"},
                               params={"group": "species", "value": field} if grouped else {}))
             outputs[key] = key + "." + port
@@ -133,9 +132,10 @@ def _verify(directory, evidence):
         for port, expected in _expected(reference[field]).items():
             key = field + "_" + port
             step = steps[key]
-            name, version = PORTS[port]
+            name = PORTS[port]
             folder = ROOT / "library/tables" / name
-            assert step["operator"] == {"name": name, "version": version} and step["status"] == "succeeded"
+            assert step["operator"] == {"library_id": "tables", "library_version": "1.0.2", "operator_id": name}
+            assert step["status"] == "succeeded"
             assert step["source_sha256"] == sha256((folder / "operator.py").read_bytes()).hexdigest()
             assert step["metadata_sha256"] == _digest(_json(json.loads((folder / "operator.json").read_bytes())))
             output = record["result"][key]

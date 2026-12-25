@@ -1290,10 +1290,10 @@ async function exercise() {
     await click('capsule-files');
     check(field('file-list').textContent.includes('无需额外文件') && field('link-controls').hidden, 'no files in plain plan');
     field('library').open = true;
-    input('query', '地区代码'); input('name', 'table.m49_region'); input('version', '2.0.0');
+    input('query', '地区代码'); input('library_id', 'tables'); input('operator_id', 'table.m49_region'); input('library_version', '2.0.0');
     await click('search');
     check(!options('operator').length && !field('operator-meta').textContent, 'no exact match');
-    input('version', '1.0.0'); await click('search');
+    input('library_version', '1.0.2'); await click('search');
     check(options('operator').length === 1 && field('description').textContent.includes('地区代码') &&
           field('operator-meta').textContent.includes('m49-regions.csv'), 'operator details');
     const lang = doc.querySelector('#lang');
@@ -1305,7 +1305,7 @@ async function exercise() {
           field('quick').disabled && field('result').hidden && !field('capsule').value, 'choose M49');
     input('group','临时');
     const temp = JSON.parse(field('graph').textContent);
-    check(temp.nodes.find(n => n.operator.name === 'table.m49_region').params.column === '临时', 'region binding');
+    check(temp.nodes.find(n => n.operator.operator_id === 'table.m49_region').params.column === '临时', 'region binding');
     input('group','大区');
     const revision = await save();
     await click('build');
@@ -2039,7 +2039,7 @@ def test_studio_edit_one_column_keeps_the_other_quoted_header(live_studio, tmp_p
   function capture() {
     shown(field('group'),group); shown(field('value'),'null');
     const nodes = JSON.parse(field('graph').textContent).nodes;
-    const params = name => nodes.find(n => n.operator.name === name)?.params;
+    const params = name => nodes.find(n => n.operator.operator_id === name)?.params;
     views.push({columns:params('table.group'), region:params('table.m49_region')?.column});
   }
   capture();

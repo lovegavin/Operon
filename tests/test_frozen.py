@@ -5,7 +5,7 @@ import json
 import unittest
 from copy import deepcopy
 
-from operon.capsules.frozen import freeze, verify
+from operon.capsules.frozen import asset_declarations, check_requirements, describe_verified, freeze, verify
 
 
 def canonical(value):
@@ -21,21 +21,21 @@ def repack(files):
     return {"files": files, "manifest": manifest, "capsule_id": "cap_" + digest(canonical(manifest))}
 
 
-KEY = ("table.copy", "1.0.0")
+KEY = ("prices", "1.0.0", "table.copy")
 SOURCE = ('raise AssertionError("source executed")\r\n'
           'def run(inputs, params):\r\n    return {"out": inputs["csv"]}\r\n')
 
 
 class FrozenTests(unittest.TestCase):
     def setUp(self):
-        self.metadata = {"name": KEY[0], "version": KEY[1], "inputs": {"csv": "text"},
+        self.metadata = {"library_id": KEY[0], "library_version": KEY[1], "operator_id": KEY[2], "inputs": {"csv": "text"},
                          "outputs": {"out": "text"}, "parameters": {}, "environment": [], "assets": []}
-        self.operators = {KEY: (self.metadata, SOURCE), ("unused", "7"): ({}, "not python")}
+        self.operators = {KEY: (self.metadata, SOURCE), ("other", "7.0.0", "unused"): ({}, "not python")}
         self.inputs = {"data": "\ufeffitem,price\r\n\u8336,2\r\n", "DATA": "item,price\nwater,3\n"}
         self.graph = {
             "graph_id": "prices", "name": "\u4ef7\u683c",
             "inputs": {key: {"type": "text", "file": "prices.csv"} for key in self.inputs},
-            "nodes": [{"id": node, "operator": {"name": KEY[0], "version": KEY[1]},
+            "nodes": [{"id": node, "operator": {"library_id": KEY[0], "library_version": KEY[1], "operator_id": KEY[2]},
                        "inputs": {"csv": "input." + key}, "params": {}}
                       for node, key in zip(("b", "a"), self.inputs)],
             "outputs": {"first": "b.out", "second": "a.out"},
@@ -49,7 +49,7 @@ class FrozenTests(unittest.TestCase):
         self.assertEqual(self.plan, repack(self.files))
         self.assertEqual(len(self.files), 6)
         self.assertEqual(len({path.casefold() for path in self.files}), 6)
-        self.assertEqual(json.loads(self.files["asset-plan.json"])["operators"], {KEY[0]: []})
+        self.assertEqual(json.loads(self.files["asset-plan.json"])["operators"], {"prices@1.0.0:table.copy": []})
         self.assertEqual(self.files[self.meta], canonical(self.metadata))
         self.assertEqual(self.files[self.source], SOURCE)
         self.assertEqual([n["id"] for n in self.graph["nodes"]], ["b", "a"])
@@ -86,11 +86,51 @@ class FrozenTests(unittest.TestCase):
         self.assertNotEqual(revised["manifest"]["graph.json"], self.plan["manifest"]["graph.json"])
 
     def test_distinct_versions_are_not_collapsed(self):
-        self.graph["nodes"][0]["operator"]["version"] = "2"
-        key = (KEY[0], "2")
-        self.operators[key] = ({**self.metadata, "version": "2"}, SOURCE + "# revised")
+        self.graph["nodes"][0]["operator"]["library_version"] = "2.0.0"
+        key = (KEY[0], "2.0.0", KEY[2])
+        self.operators[key] = ({**self.metadata, "library_version": "2.0.0"}, SOURCE + "# revised")
         plan = freeze(self.graph, self.inputs, self.operators)
         self.assertEqual(verify(plan)[2], {k: self.operators[k] for k in (KEY, key)})
+
+    def test_same_operator_id_in_two_libraries_keeps_exact_source_and_asset_bindings(self):
+        other = ("other", KEY[1], KEY[2])
+        self.graph["nodes"][0]["operator"]["library_id"] = other[0]
+        self.operators[other] = ({**self.metadata, "library_id": other[0]}, SOURCE + "# second library")
+        plan = freeze(self.graph, self.inputs, self.operators)
+        graph, _, selected = verify(plan)
+        self.assertEqual(selected, {k: self.operators[k] for k in (KEY, other)})
+        for key, pair in selected.items():
+            prefix = "operators/" + digest(canonical(key))
+            self.assertEqual(plan["files"][prefix + "/operator.json"], canonical(pair[0]))
+            self.assertEqual(plan["files"][prefix + "/operator.py"], pair[1])
+        requirements = check_requirements(graph, self.operators)
+        refs = [node["operator"] for node in reversed(graph["nodes"])]
+        self.assertEqual(requirements["operators"], refs)
+        preview = describe_verified(plan, graph, selected)
+        self.assertEqual(preview["asset_plan"]["source"]["implementations"], {
+            "other@1.0.0:table.copy": refs[0], "prices@1.0.0:table.copy": refs[1]})
+        for item, ref in zip(preview["operators"], refs, strict=True):
+            self.assertEqual({k: v for k, v in item.items() if k not in (
+                "metadata", "metadata_file", "source_files")}, ref)
+            self.assertEqual({k: item["metadata"][k] for k in ref}, ref)
+
+    def test_legacy_or_forged_reference_rejected_despite_recalculated_digests(self):
+        for ref in ({"name": KEY[2], "version": KEY[1]},
+                    {"library_id": KEY[0], "library_version": KEY[1], "operator_id": KEY[2], "version": "1"},
+                    {"library_id": "other", "library_version": KEY[1], "operator_id": KEY[2]}):
+            graph = json.loads(self.files["graph.json"])
+            graph["nodes"][0]["operator"] = ref
+            with self.subTest(ref=ref), self.assertRaises(ValueError):
+                verify(repack({**self.files, "graph.json": canonical(graph)}))
+
+    def test_inventory_rejects_mismatched_identity_despite_recalculated_digests(self):
+        self.assertEqual(list(asset_declarations(self.plan)), [[]])
+        for change in ({"library_id": "other"}, {"library_version": "2.0.0"}, {"operator_id": "copy"},
+                       {"version": KEY[1]}):
+            invalid = repack({**self.files, self.meta: canonical({**self.metadata, **change})})
+            for check in (verify, lambda plan: list(asset_declarations(plan))):
+                with self.subTest(change=change, check=check), self.assertRaises(ValueError):
+                    check(invalid)
 
     def test_reject_bad_inputs_missing_or_invalid_required_operators(self):
         for inputs in [None, {}, {**self.inputs, "extra": "x"}, {**self.inputs, "DATA": b"x"},
@@ -98,7 +138,7 @@ class FrozenTests(unittest.TestCase):
             with self.subTest(inputs=inputs), self.assertRaises(ValueError):
                 freeze(self.graph, inputs, self.operators)
         for operators in [None, {}, {KEY: None}, {KEY: (self.metadata,)}, {KEY: [self.metadata, SOURCE]},
-                          {KEY: ({**self.metadata, "version": "2"}, SOURCE)},
+                          {KEY: ({**self.metadata, "library_version": "2.0.0"}, SOURCE)},
                           {KEY: ({**self.metadata, "environment": ["unexpected"]}, SOURCE)}]:
             with self.subTest(operators=operators), self.assertRaises(ValueError):
                 freeze(self.graph, self.inputs, operators)
@@ -151,7 +191,7 @@ class FrozenTests(unittest.TestCase):
                            ("graph.json", graph.replace("input.DATA", "a.out")),
                            ("graph.json", "null"), ("graph.json", '{"inputs":{},"nodes":[{}]}'),
                            (self.meta, metadata.replace('"assets":[]', '"assets":[1],"assets":[]')),
-                           (self.meta, canonical({**self.metadata, "name": "other"})),
+                           (self.meta, canonical({**self.metadata, "operator_id": "other"})),
                            (self.meta, canonical({**self.metadata, "slot": "x"})),
                            (self.source, "def run(:")]:
             with self.subTest(path=path, text=text), self.assertRaises(ValueError):

@@ -24,7 +24,7 @@ def _fail_at(monkeypatch, number):
     called = []
 
     def run(*args):
-        called.append(args[1][0]['name'])
+        called.append(args[1][0]['operator_id'])
         if len(called) == number:
             raise ValueError('stopped for checkpoint test')
         return execute(*args)
@@ -94,7 +94,7 @@ def pause():
     time.sleep(120)
 original = interpreter._run
 def start(*args):
-    if args[1][0]['name'] == 'chart.bar':
+    if args[1][0]['operator_id'] == 'chart.bar':
         pause()
     return original(*args)
 interpreter._run = start
@@ -132,7 +132,7 @@ def test_worker_killed_restart_and_explicit_resume(local, mode, preparing, tmp_p
                 if preparing:
                     assert 'progress' not in status
                 else:
-                    assert status['progress'] == dict(completed=1, total=3, current=2, operator='chart.bar', reused=0)
+                    assert status['progress'] == dict(completed=1, total=3, current=2, operator={'library_id': 'tables', 'library_version': '1.0.2', 'operator_id': 'chart.bar'}, reused=0)
             assert not work_once(accounts)
             assert not (directory / 'runs' / (run + '.json')).exists()
         finally:
@@ -162,7 +162,7 @@ def test_worker_killed_restart_and_explicit_resume(local, mode, preparing, tmp_p
     prepared = []
 
     def observe(*args):
-        prepared.append(args[1]['name'])
+        prepared.append(args[1]['operator_id'])
         assert not calls
         return prepare(*args)
 
@@ -372,7 +372,7 @@ def test_revalidate_after_admission_and_reassemble_all_environments(local, monke
     path.write_bytes(before)
 
     def deny(directory, metadata, data):
-        if metadata['name'] == 'table.group':
+        if metadata['operator_id'] == 'table.group':
             raise ValueError('missing environment for reused operator')
         return prepare(directory, metadata, data)
 
@@ -498,7 +498,8 @@ def test_progress_between_steps(local, monkeypatch, resume, record_property):
     expected = []
     for i, name in enumerate(names):
         if i >= reused:
-            expected.append((i, True, dict(completed=i, total=3, reused=reused, current=i + 1, operator=name)))
+            ref = {'library_id': 'tables', 'library_version': '1.0.2', 'operator_id': name}
+            expected.append((i, True, dict(completed=i, total=3, reused=reused, current=i + 1, operator=ref)))
         gap = dict(completed=i + 1, total=3, reused=reused, current=None, operator=None)
         expected.append((i + 1, False, gap if i + 1 >= reused else None))
     assert samples == expected

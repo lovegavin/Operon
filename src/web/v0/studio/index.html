@@ -209,9 +209,10 @@ operon account bootstrap</pre>
             <p id="analysis-installed" class="small muted" data-no-i18n></p>
             <label>Search terms<input id="analysis-query" type="search" autocomplete="off"></label>
             <div class="analysis-columns">
-              <label>Exact operator name<input id="analysis-name" autocomplete="off" spellcheck="false"></label>
-              <label>Exact version<input id="analysis-version" autocomplete="off" spellcheck="false"></label>
+              <label>Exact library ID<input id="analysis-library_id" autocomplete="off" spellcheck="false"></label>
+              <label>Exact library version<input id="analysis-library_version" autocomplete="off" spellcheck="false"></label>
             </div>
+            <label>Exact operator ID<input id="analysis-operator_id" autocomplete="off" spellcheck="false"></label>
             <button type="button" class="ghost" id="analysis-search">Search operators</button>
             <label>Installed operators<select id="analysis-operator" data-no-i18n></select></label>
             <p class="small" id="analysis-description" role="status" data-no-i18n></p>
@@ -353,7 +354,7 @@ operon account bootstrap</pre>
           <button id="analysis-load-steps" type="button" class="ghost" data-no-i18n
                   aria-controls="analysis-step-detail" aria-expanded="false">View steps</button>
         </div>
-        <p class="small muted">View the operator versions and outputs recorded for this run. Intermediate outputs may include input data.</p>
+        <p class="small muted">View each operator's library, version and outputs for this run. Intermediate outputs may include input data.</p>
         <p id="analysis-step-status" role="status" data-no-i18n></p>
         <div id="analysis-step-detail" hidden>
           <p id="analysis-step-resume" class="small" data-no-i18n hidden></p>
@@ -363,7 +364,7 @@ operon account bootstrap</pre>
           </div>
           <div class="step-identity">
             <code id="analysis-step-operator"></code>
-            <span>Implementation version</span><code id="analysis-step-version"></code>
+            <span>Library and version</span><code id="analysis-step-version"></code>
           </div>
           <div class="analysis-scroll">
             <p id="analysis-step-chart-error" class="small muted" role="status" hidden>Chart preview unavailable. Values are shown below.</p>
@@ -418,7 +419,7 @@ operon account bootstrap</pre>
     <section id="page-operators" class="card" hidden>
       <h2>Operators</h2>
       <div class="row">
-        <label>Implementation version
+        <label>Library and version
           <select id="operator-version" data-no-i18n disabled></select>
         </label>
         <button id="refresh-operators" class="ghost" type="button">Refresh</button>

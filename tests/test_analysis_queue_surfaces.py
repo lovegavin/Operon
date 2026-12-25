@@ -16,7 +16,7 @@ from test_analysis_stdio_live import CSV, live_root, stdio
 def _build(api):
     graph = api("discover")["example"]["graph"]
     for node in graph["nodes"]:
-        if node["operator"]["name"] == "table.group":
+        if node["operator"]["operator_id"] == "table.group":
             node["params"] = {"group": "门店", "value": "收入"}
     saved = api("save", graph=json.dumps(graph))
     return api("build", revision=saved["revision"], inputs=json.dumps({"csv": CSV}))["capsule_id"]

@@ -76,9 +76,15 @@ def _valid_progress(value, request, graph=None):
         return False
     if value['current'] is None:
         return done > 0 and value['operator'] is None
+    from .graphs.bindings import _identity, operator_ref
+
+    try:
+        if operator_ref(_identity(value['operator'])) != value['operator']:
+            return False
+    except (ValueError, TypeError, KeyError):
+        return False
     return (done < total and type(value['current']) is int and value['current'] == done + 1
-            and isinstance(value['operator'], str) and bool(value['operator'])
-            and (graph is None or value['operator'] == graph['nodes'][done]['operator']['name']))
+            and (graph is None or value['operator'] == graph['nodes'][done]['operator']))
 
 
 def _check_claim(base, request):

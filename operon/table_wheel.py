@@ -12,6 +12,7 @@ import zlib
 from . import analysis_files as files
 from .analysis import parse_table_metadata
 from .capsules.interpreter import check_trusted
+from .graphs.bindings import _identity
 
 
 BASE = {"table.group", "chart.bar", "report.summary"}
@@ -102,7 +103,10 @@ def _contents(archive: zipfile.ZipFile) -> dict[str, bytes]:
     for name in names:
         metadata = parse_table_metadata(content[name + "/operator.json"])
         source = content[name + "/operator.py"].decode("utf-8")
-        operators[(name, metadata["version"])] = (metadata, source)
+        key = _identity(metadata)
+        if key != ("tables", version, name):
+            raise ValueError("operator identity does not match the table wheel")
+        operators[key] = (metadata, source)
     check_trusted(operators)
     return content
 

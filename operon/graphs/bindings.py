@@ -10,6 +10,8 @@ from ..assets import AssetError, requirements
 
 
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
+_IDENTITY_FIELDS = ("library_id", "library_version", "operator_id")
+OperatorKey = tuple[str, str, str]
 _VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_]*(?:[.+-][A-Za-z0-9_]+)*")
 _DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]", re.I)
 _INVALID_FILE = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
@@ -34,13 +36,29 @@ def _identifier(value, where: str) -> None:
         raise ValueError(f"{where}: invalid identifier {value!r}")
 
 
-def _identity(ref: dict) -> tuple[str, str]:
-    name, version = ref["name"], ref["version"]
-    if not isinstance(name, str) or not all(_IDENTIFIER.fullmatch(s) for s in name.split(".")):
-        raise ValueError(f"invalid operator name {name!r}")
+def _identity(ref: dict) -> OperatorKey:
+    """Read the binding from an operator reference or its full declaration."""
+    fields = _mapping(ref, "operator")
+    library, version, operator = (fields.get(key) for key in _IDENTITY_FIELDS)
+    _identifier(library, "operator.library_id")
     if not isinstance(version, str) or not _VERSION.fullmatch(version):
-        raise ValueError(f"invalid implementation version for {name}")
-    return name, version
+        raise ValueError(f"invalid library version for {library}")
+    if not isinstance(operator, str) or not all(_IDENTIFIER.fullmatch(s) for s in operator.split(".")):
+        raise ValueError(f"invalid operator ID {operator!r}")
+    return library, version, operator
+
+
+def operator_ref(key: OperatorKey) -> dict[str, str]:
+    if not isinstance(key, tuple) or len(key) != 3:
+        raise ValueError("expected an operator identity triple")
+    ref = dict(zip(_IDENTITY_FIELDS, key, strict=True))
+    _identity(ref)
+    return ref
+
+
+def reference_key(ref: dict, where: str = "operator") -> OperatorKey:
+    _fields(ref, where, set(_IDENTITY_FIELDS))
+    return _identity(ref)
 
 
 def _filename(value, where: str) -> None:
@@ -77,9 +95,9 @@ def validate_files(entries: list) -> None:
 
 def validate_declaration(metadata: dict) -> None:
     """Reject incomplete declarations and requirements this executor cannot honor."""
-    _fields(metadata, "declaration", {"name", "version", "inputs", "outputs", "parameters",
+    _fields(metadata, "declaration", {*_IDENTITY_FIELDS, "inputs", "outputs", "parameters",
                                       "environment", "assets"})
-    name, _ = _identity(metadata)
+    _, _, name = _identity(metadata)
     validate_files(metadata["assets"])
     environment = metadata["environment"]
     if (not isinstance(environment, list) or not all(isinstance(item, str) for item in environment)
@@ -124,7 +142,7 @@ def _source(value, where: str) -> tuple[str, str]:
     return owner, port
 
 
-def normalize(graph: dict, declarations: dict[tuple[str, str], dict]) -> dict:
+def normalize(graph: dict, declarations: dict[OperatorKey, dict]) -> dict:
     """Return an independent graph ordered by dependency level, then by node ID."""
     _fields(graph, "graph", {"graph_id", "inputs", "nodes", "outputs"}, {"name"})
     _identifier(graph["graph_id"], "graph_id")
@@ -151,8 +169,7 @@ def normalize(graph: dict, declarations: dict[tuple[str, str], dict]) -> dict:
         _identifier(node, f"nodes[{index}].id")
         if node == "input" or node in nodes:
             raise ValueError(f"duplicate or reserved node ID {node}")
-        _fields(item["operator"], f"{node}.operator", {"name", "version"})
-        key = _identity(item["operator"])
+        key = reference_key(item["operator"], f"{node}.operator")
         if key not in declarations:
             raise ValueError(f"{node}: unavailable operator {key}")
         declaration = declarations[key]

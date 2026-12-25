@@ -1,6 +1,7 @@
 {
-  "name": "table.m49_region",
-  "version": "1.0.0",
+  "library_id": "tables",
+  "library_version": "1.0.2",
+  "operator_id": "table.m49_region",
   "inputs": {"csv": "text"},
   "outputs": {"csv": "text"},
   "parameters": {

@@ -93,7 +93,8 @@ def test_expanded_live_progress_cancellation_and_reuse(local, monkeypatch):
     live, = samples
     assert live['state'] == 'started' and live['compute_node'] == 'roomy'
     assert live['progress']['completed'] == live['completed'] == 0
-    assert live['progress']['operator'] == 'table.group'
+    assert live['progress']['operator'] == {
+        'library_id': 'tables', 'library_version': '1.0.2', 'operator_id': 'table.group'}
     cancelled, = queue.jobs(expanded=True)['jobs']
     assert cancelled['state'] == 'cancelled' and cancelled['completed'] == 1
     assert 'progress' not in cancelled

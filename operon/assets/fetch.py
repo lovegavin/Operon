@@ -900,13 +900,13 @@ def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
     source = plan.get("source") or {}
     if not dry_run and "files" in source and source.get("type") == "capsule":
         raise AssetError("permission_denied", "Deploy capsule files with administrator approval")
-    if not dry_run and "files" in source and source.get("library_version"):
+    if not dry_run and "files" in source and source.get("packaged"):
         if installed_data is None:
             raise AssetError("permission_denied", "Deploy selected files with administrator approval")
         from .library_files import installed_selection
 
         # Only the current installed library can supply a complete, unsaved download list.
-        current = installed_selection(installed_data, source["name"], source["library_version"], None, None)
+        current = installed_selection(installed_data, source["library_id"], source["library_version"], None, None)
         if current != {**plan, "created_at": current["created_at"]}:
             raise AssetError("asset_plan_changed", "The installed library changed before download")
         plan = current

@@ -183,7 +183,7 @@ def test_codex_client_calls_live_operon(gateway, tmp_path_factory, record_proper
     columns = {"group": "门店", "value": "实收"}
     with _codex(config, directory / "首次连接") as (tools, call):
         assert set(tools) == {"analysis__" + verb for verb in "discover group list result export".split()}
-        assert {op["name"] for op in _payload(call("discover"))["operators"]} >= {
+        assert {op["operator_id"] for op in _payload(call("discover"))["operators"]} >= {
             "table.group", "chart.bar", "report.summary"}
         bad = call("group", csv=CSV, group="门店", value="销售额")
         assert bad["isError"] and "invalid_inputs" in bad["content"][0]["text"]
@@ -260,7 +260,7 @@ def test_codex_builds_then_recovers_after_admin_supplies_asset(gateway, tmp_path
     with _codex(config, directory / "建图") as (tools, call):
         assert {"analysis__assets", "analysis__save", "analysis__build", "analysis__run"} <= tools.keys()
         assert not {"analysis__link", "analysis__review", "asset__add"}.intersection(tools)
-        catalog = _payload(call("discover", name="table.m49_region", version="1.0.0"))
+        catalog = _payload(call("discover", library_id="tables", library_version="1.0.2", operator_id="table.m49_region"))
         graph = catalog["example"]["graph"]
         graph["nodes"][0]["params"]["column"] = "大区"
         graph["nodes"][1]["params"] = {"group": "大区", "value": "实收"}

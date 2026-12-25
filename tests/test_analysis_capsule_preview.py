@@ -29,7 +29,7 @@ def test_check_revalidates_exact_revision_without_inputs_or_publication(workspac
     assert checked == {"revision": revision, "valid": True, "inputs_checked": False,
                        "node_count": 4, "asset_count": 1,
                        "operators": sorted([n["operator"] for n in first["graph"]["nodes"]],
-                                           key=lambda op: op["name"])}
+                                           key=lambda op: op["operator_id"])}
     monkeypatch.setattr(analysis, "TABLES", workspace.data / "uninstalled")
     with pytest.raises(analysis.AnalysisError, match="unavailable operator"):
         workspace.check(revision)
@@ -68,7 +68,8 @@ def test_preview_uses_only_verified_frozen_files(workspace, monkeypatch):
     item, = details["inputs"]
     assert item == {"id": "csv", "type": "text", "file": "data.csv", **files[item["path"]]}
     assert plan["files"][item["path"]] == raw
-    assert [{"name": op["name"], "version": op["version"]} for op in details["operators"]] == summary["operators"]
+    assert [{k: op[k] for k in ("library_id", "library_version", "operator_id")}
+            for op in details["operators"]] == summary["operators"]
     for operator in details["operators"]:
         assert operator["metadata"] == json.loads(plan["files"][operator["metadata_file"]["path"]])
         source, = operator["source_files"]
@@ -86,7 +87,7 @@ def test_preview_uses_only_verified_frozen_files(workspace, monkeypatch):
 def test_check_rejects_missing_module_and_preview_lists_real_sources(workspace, monkeypatch):
     graph = analysis._group_graph("team", "amount")
     revision = workspace.save(json.dumps(graph))["revision"]
-    key = ("table.group", graph["nodes"][0]["operator"]["version"])
+    key = ("tables", "1.0.2", "table.group")
     catalog = analysis._catalog()
     source = SourceTree("count.py", {"count.py": "import helper\ndef run(inputs, params): return {}\n"})
     catalog[key] = catalog[key][0], source
@@ -99,7 +100,7 @@ def test_check_rejects_missing_module_and_preview_lists_real_sources(workspace, 
     assert checked["asset_count"] == 0 and checked["node_count"] == 3
     capsule = workspace.build(revision, '{"csv":"private rows"}')["capsule_id"]
     details = workspace.preview(capsule, expanded=True)
-    entry, helper = next(op["source_files"] for op in details["operators"] if op["name"] == key[0])
+    entry, helper = next(op["source_files"] for op in details["operators"] if op["operator_id"] == key[2])
     assert entry["name"] == "count.py" and entry["path"].endswith("/operator.py")
     assert helper["name"] == "helper.py" and helper["path"].endswith("/modules/helper.py")
     assert helper["sha256"] == hashlib.sha256(source.files["helper.py"].encode()).hexdigest()

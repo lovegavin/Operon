@@ -58,7 +58,8 @@ def test_untrusted_or_incomplete_tables_never_replace_a_library(wheels, tmp_path
     with pytest.raises(ValueError):
         portable_tables.install(app, target)
     with zipfile.ZipFile(library) as wheel:
-        for change in ("extra", "missing", "modified", "duplicate"):
+        for change in ("extra", "missing", "modified", "duplicate", "legacy", "library_id", "operator_id",
+                       "library_version", "distribution_version"):
             bad = tmp_path / (change + ".whl")
             with zipfile.ZipFile(bad, "w") as item:
                 for name in wheel.namelist():
@@ -68,8 +69,22 @@ def test_untrusted_or_incomplete_tables_never_replace_a_library(wheels, tmp_path
                             continue
                         if change == "modified":
                             payload += b"\n# changed"
-                    if change == "duplicate" and name == "library/tables/table.group/operator.json":
-                        payload = payload.replace(b"{", b'{"name":"duplicate",', 1)
+                    if name == "library/tables/table.group/operator.json":
+                        if change == "duplicate":
+                            payload = payload.replace(b"{", b'{"operator_id":"duplicate",', 1)
+                        elif change == "legacy":
+                            meta = json.loads(payload)
+                            meta["name"] = meta.pop("operator_id")
+                            meta["version"] = meta.pop("library_version")
+                            del meta["library_id"]
+                            payload = json.dumps(meta).encode()
+                        elif change in ("library_id", "operator_id", "library_version"):
+                            value = {"library_id": "other", "operator_id": "chart.bar", "library_version": "1.0.1"}
+                            payload = json.dumps({**json.loads(payload), change: value[change]}).encode()
+                    if change == "distribution_version":
+                        name = name.replace("-1.0.2.dist-info/", "-1.0.3.dist-info/")
+                        if name.endswith("/METADATA"):
+                            payload = payload.replace(b"Version: 1.0.2", b"Version: 1.0.3")
                     item.writestr(name, payload)
                 if change == "extra":
                     item.writestr("library/tables/data.csv", "x,y\n")

@@ -503,7 +503,7 @@ def _pid_alive(pid):
 COMMAND_TREE = """Operon root commands:
 
   version [--json]
-  analysis discover [--query TERMS] [--name OPERATOR] [--version VERSION]
+  analysis discover [--query TERMS] [--library-id NAME] [--library-version VERSION] [--operator-id ID]
   analysis assets [--capsule ID]
   analysis verify-assets --plan-id ID --content-sha256 SHA256  (read installed bytes for a saved plan)
   analysis stage-file --path RELATIVE.csv --sha256 SHA256 --csv-stdin  (admin prepares M49 before linking)
@@ -596,9 +596,8 @@ COMMAND_TREE = """Operon root commands:
   library-installer search [--name N] [--query TEXT] [--id ID] [--registries P] [--limit N]
   library-installer uninstall NAME VERSION
   library-installer list
-  operator list [--library NAME [--library-version VERSION]] [--implementation-version VERSION]
-  operator show (<library>.<operator> | --library NAME --operator NAME)
-                [--library-version VERSION] [--implementation-version VERSION]
+  operator list [--library NAME [--library-version VERSION]]
+  operator show --library NAME --library-version VERSION --operator-id ID
   remote add --name NAME [--channel https] --target HTTPS_ORIGIN  (save compute service address only)
   remote add --name NAME --channel ssh --ssh-host HOST [--ssh-user USER] [--identity FILE] [--remote-root DIR] [--account USER]
   remote list
@@ -1027,15 +1026,13 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     operator_sub = operator.add_subparsers(dest="operator_command", metavar="<action>")
     operator_sub.required = True
     operator_list = operator_sub.add_parser(
-        "list", help="list installed operators, optionally for one library"
+        "list", allow_abbrev=False, help="list installed operators, optionally for one library"
     )
-    operator_show = operator_sub.add_parser("show", help="show one installed operator")
+    operator_show = operator_sub.add_parser("show", allow_abbrev=False, help="show one installed operator")
     for action in (operator_list, operator_show):
-        action.add_argument("--library", help="installed library name")
-        action.add_argument("--library-version", help="exact installed library version")
-        action.add_argument("--implementation-version", help="exact operator implementation version")
-    operator_show.add_argument("identifier", nargs="?", help="full operator name from operator list")
-    operator_show.add_argument("--operator", help="full or short name within --library")
+        action.add_argument("--library", required=action is operator_show, help="installed library ID")
+        action.add_argument("--library-version", required=action is operator_show, help="exact library version")
+    operator_show.add_argument("--operator-id", required=True, help="operator ID within the library")
 
     operator_readers = operator_sub.add_parser(
         "readers", help="list installed readers, optionally for one library"
@@ -1233,7 +1230,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
 _ANALYSIS_JSON_STDIN = {"graph": "65536 bytes", "inputs": "1 MiB", "plan": "8 MiB", "reference": "32 MiB"}
 
 _ANALYSIS_ARGS = {
-    "discover": ("query", "name", "version"),
+    "discover": ("query", "operator_id", "library_id", "library_version"),
     "assets": ("capsule",),
     "verify-assets": ("plan_id", "content_sha256"),
     "stage-file": ("path", "sha256", "csv"),
@@ -1879,20 +1876,18 @@ class RootApp:
         try:
             rows = maintenance.operator_list(
                 self.data, library=args.library, library_version=args.library_version,
-                implementation_version=args.implementation_version,
             )
         except maintenance.MaintenanceError as error:
             raise CLIError(error.code, str(error), EXIT_TARGET, error.details) from None
         payload = {"action": "operator_list", "operators": rows}
         text = _table(
-            ["OPERATOR", "LIBRARY", "LIBRARY VERSION", "IMPLEMENTATION VERSION", "ENTRY"],
+            ["OPERATOR", "LIBRARY", "LIBRARY VERSION", "ENTRY"],
             [
                 [
-                    row.get("id", ""),
-                    row.get("library", ""),
+                    row.get("operator_id", ""),
+                    row.get("library_id", ""),
                     row.get("library_version", ""),
-                    row.get("implementation_version", ""),
-                    row.get("entry_point", ""),
+                    row.get("entry", ""),
                 ]
                 for row in rows
             ],
@@ -1910,21 +1905,9 @@ class RootApp:
         return EXIT_OK
 
     def cmd_operator_show(self, args):
-        identifier = args.identifier
-        if identifier is None and args.library and args.operator:
-            if "." in args.operator and not args.operator.startswith(args.library + "."):
-                raise CLIError("usage_error", "operator name does not match --library", EXIT_USAGE)
-            identifier = args.operator if "." in args.operator else f"{args.library}.{args.operator}"
-        elif not identifier or args.library is not None or args.operator is not None:
-            raise CLIError(
-                "usage_error",
-                "use operator show <library>.<operator> or operator show --library NAME --operator NAME",
-                EXIT_USAGE,
-            )
         try:
             row = maintenance.operator_show(
-                self.data, identifier, library_version=args.library_version,
-                implementation_version=args.implementation_version,
+                self.data, args.operator_id, library=args.library, library_version=args.library_version,
             )
         except maintenance.MaintenanceError as error:
             raise CLIError(error.code, str(error), EXIT_TARGET, error.details) from None

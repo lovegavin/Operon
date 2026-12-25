@@ -49,8 +49,7 @@ def _manifest(name: str = NAME, version: str = VERSION, **overrides) -> dict:
         "library": {"name": name, "version": version},
         "operators": [
             {
-                "name": f"{name}.count",
-                "version": "1.2.0",
+                "id": f"{name}.count",
                 "title": "Count rows",
                 "entry": "operators.count:run",
                 "inputs": {"csv": "text"},
@@ -92,7 +91,7 @@ def _install_versions(root: Path, tmp_path: Path, versions) -> None:
 
 
 def _library_ref(name: str, version: str) -> dict:
-    return {"library": name, "version": version}
+    return {"library_id": name, "library_version": version, "operator_id": f"{name}.count"}
 
 
 def test_wheel_filename_and_paths() -> None:
@@ -175,18 +174,18 @@ _MANIFEST_CASES = [
         "library.version",
     ),
     (
-        "operator_id",
+        "legacy_operator_name",
         lambda d: d["operators"][0].update(name="other.count"),
         "library_manifest_invalid",
         "operators[0].name",
     ),
     (
-        "operator_id_case",
-        lambda d: d["operators"][0].update(name="operon-core.Count"),
+        "operator_id",
+        lambda d: d["operators"][0].update(id=""),
         "library_manifest_invalid",
-        "operators[0].name",
+        "operators[0].id",
     ),
-    ("duplicate_id", _duplicate_operator, "library_manifest_invalid", "operators[1].name"),
+    ("duplicate_id", _duplicate_operator, "library_manifest_invalid", "operators[1].id"),
     (
         "missing_environment",
         lambda d: d["operators"][0].pop("environment"),
@@ -393,7 +392,7 @@ def test_uninstall_refuses_in_use_from_capsule(tmp_path: Path) -> None:
     node = root / "capsules" / "cap-2" / "manifest.json"
     node.parent.mkdir(parents=True)
     node.write_text(
-        json.dumps({"nodes": [{"library": NAME, "library_version": VERSION}]}),
+        json.dumps({"nodes": [{"operator": _library_ref(NAME, VERSION)}]}),
         encoding="utf-8",
     )
     with pytest.raises(LibraryError):
@@ -453,28 +452,27 @@ def test_operators_listing_and_show(tmp_path: Path) -> None:
     install_library(root, _build(tmp_path))
     install_library(root, _build(tmp_path, name="alpha-tools", version="0.1.0"))
     rows = list_operators(root)
-    assert [(row["library"], row["id"]) for row in rows] == [
+    assert [(row["library_id"], row["operator_id"]) for row in rows] == [
         ("alpha-tools", "alpha-tools.count"),
         (NAME, f"{NAME}.count"),
     ]
     for row in rows:
         assert set(row) == {
-            "library",
-            "version",
-            "id",
+            "library_id",
+            "library_version",
+            "operator_id",
             "title",
             "entry",
             "parameters",
-            "implementation_version",
         }
-    assert [row["id"] for row in list_operators(root, library=NAME)] == [
+    assert [row["operator_id"] for row in list_operators(root, library=NAME)] == [
         f"{NAME}.count"
     ]
     detail = show_operator(root, NAME, f"{NAME}.count")
     assert detail["title"] == "Count rows"
     assert detail["entry"] == "operators.count.run"
     assert "runtime" not in detail
-    assert detail["implementation_version"] == "1.2.0"
+    assert detail["library_version"] == VERSION
     assert detail["declaration"]["outputs"] == {"rows": "json"}
     assert detail["declaration"]["parameters"] == {"limit": {"type": "integer", "required": True}}
     with pytest.raises(LibraryError) as caught:
@@ -536,8 +534,8 @@ def _install_file_library(tmp_path: Path, files: dict[str, tuple[str, bytes]]) -
     folder = _write_source(tmp_path / "source", manifest)
     plan = finalize_plan({
         "schema": "asset-plan",
-        "source": {"type": "library", "name": NAME, "library_version": VERSION},
-        "operators": {operator["name"]: [name + "@any@1" for name in files]},
+        "source": {"type": "library", "library_id": NAME, "library_version": VERSION},
+        "operators": {operator["id"]: [name + "@any@1" for name in files]},
         "entries": entries,
     })
     (folder / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
@@ -578,7 +576,7 @@ def test_packaged_location_cannot_add_an_undeclared_file(tmp_path: Path, referen
     folder = _make_source(tmp_path / "source")
     plan = finalize_plan({
         "schema": "asset-plan",
-        "source": {"type": "library", "name": NAME},
+        "source": {"type": "library", "library_id": NAME},
         "operators": {f"{NAME}.count": ["extra@any@1"] if referenced else []},
         "entries": [{"id": "extra", "version": "1", "kind": "resource", "platform": "any",
                      "unpack": "none", "sources": [{"kind": "https", "url": "https://example.invalid/extra.bin"}]}],

@@ -279,6 +279,6 @@ def test_studio_distinguishes_incomplete_history_from_no_matches(other_client, t
     assert done.get('checked') and done.get('run') == seen['run'], done
     assert before == api('list') and len(api('list', **columns)['matches']) == 3
     trace = [c for c in done['trace'] if c.startswith('analysis.')]
-    assert set(trace) <= {'analysis.discover', 'analysis.list', 'analysis.result', 'analysis.export'}
+    assert set(trace) <= {'analysis.discover', 'analysis.list', 'analysis.jobs', 'analysis.result', 'analysis.export'}
     assert trace.count('analysis.export') == 1 and 'analysis.result' not in trace
     record_property('partial_studio', json.dumps({'run': seen['run'], 'capsule': seen['capsule'], 'trace': trace}))

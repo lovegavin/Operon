@@ -21,7 +21,7 @@ def test_csv_analysis_in_browser(tmp_path):
     workspace = Workspace(tmp_path, {'username': 'Alice', 'created_at': '2026-01-01'})
     catalog = discover()
     graph = deepcopy(catalog['example']['graph'])
-    node = next(row for row in graph['nodes'] if row['operator']['name'] == 'table.group')
+    node = next(row for row in graph['nodes'] if row['operator']['operator_id'] == 'table.group')
     node['params'] = {'group': 'team', 'value': 'cost'}
     csv = 'team,cost\n<img onerror=alert(1)>,2\nB,4\nB,6\n'
     saved = workspace.save(json.dumps(graph))
@@ -87,7 +87,7 @@ async function verifyAnalysis() {
   inputA('value','cost'); inputA('csv', records.csv);
   fieldA('save').click(); await settled();
   const graph = JSON.parse(last('save').graph);
-  const params = graph.nodes.find(row => row.operator.name === 'table.group').params;
+  const params = graph.nodes.find(row => row.operator.operator_id === 'table.group').params;
   check(params.group === 'team' && params.value === 'cost' && !last('save').graph.includes('onerror'), 'graph');
   check(fieldA('revision').textContent === revision && !last('build'), 'revision');
   inputA('value','other'); check(fieldA('build').disabled, 'draft cannot build');

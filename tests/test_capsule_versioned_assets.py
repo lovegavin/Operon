@@ -14,28 +14,30 @@ from operon.libraries import LibraryError, build_library_wheel, deploy_assets, i
 from sales_library import FILES, NAME, _requirement, _source
 
 
-COUNT = NAME + ".count"
-EMPTY = NAME + ".empty"
-OLD, NEW = COUNT + "@1.2.0", COUNT + "@1.3.0"
+OLD, NEW = NAME + "@2.0.0:count", NAME + "@3.0.0:count"
+EMPTY = NAME + "@2.0.0:empty"
+
+
+def _operator(version, operator="count"):
+    return {"library_id": NAME, "library_version": version, "operator_id": operator}
 
 
 def _frozen_versions(root, actor, *, assets=True):
     ws = analysis.Workspace(root / "data", actor)
-    for release, version, second in [("2.0.0", "1.2.0", "regions"), ("3.0.0", "1.3.0", "totals")]:
+    for release, second in [("2.0.0", "regions"), ("3.0.0", "totals")]:
         source = root / release
         manifest = _source(source, "https://example.invalid", version=release, separate=False)
         names = ["prices", second] if assets else []
-        manifest["operators"][0].update(version=version, environment=names,
-                                        assets=[_requirement(name) for name in names])
+        manifest["operators"][0].update(environment=names, assets=[_requirement(name) for name in names])
         (source / "library.json").write_bytes(json.dumps(manifest).encode())
         install_library(ws.data, build_library_wheel(source))
 
     def node(key, operator, version):
-        return {"id": key, "operator": {"name": operator, "version": version},
+        return {"id": key, "operator": _operator(version, operator),
                 "params": {}, "inputs": {"csv": "input.csv"}}
 
-    nodes = [node("new", COUNT, "1.3.0"), node("old", COUNT, "1.2.0"),
-             node("repeat", COUNT, "1.3.0"), node("empty", EMPTY, "1.2.0")]
+    nodes = [node("new", "count", "3.0.0"), node("old", "count", "2.0.0"),
+             node("repeat", "count", "3.0.0"), node("empty", "empty", "2.0.0")]
     graph = {"graph_id": "sales", "inputs": {"csv": {"file": "private.csv", "type": "text"}},
              "nodes": nodes, "outputs": {n["id"]: n["id"] + ".rows" for n in nodes}}
     revision = ws.save(json.dumps(graph))["revision"]
@@ -65,7 +67,7 @@ def test_extract_supply_and_recheck_two_versions_from_own_capsule(tmp_path, monk
     path = ws.capsules / capsule / "plan.json"
     before = path.read_bytes()
     _, _, operators = frozen.verify(json.loads(before))
-    assert set(operators) == {(COUNT, "1.2.0"), (COUNT, "1.3.0"), (EMPTY, "1.2.0")}
+    assert set(operators) == {(NAME, "2.0.0", "count"), (NAME, "3.0.0", "count"), (NAME, "2.0.0", "empty")}
 
     def forbidden(*args, **kwargs):
         pytest.fail("unexpected catalog or interpreter access during requirement extraction")
@@ -82,7 +84,8 @@ def test_extract_supply_and_recheck_two_versions_from_own_capsule(tmp_path, monk
     assert document["capsule_id"] == capsule and document["created_by"] == access.creator()
     assert document["origin"]["kind"] == "capsule" and document["origin"]["publisher"] == "alice"
     assert document["source"] == preview["plan"]["source"] == {
-        "type": "capsule", "implementations": {OLD: "1.2.0", NEW: "1.3.0", EMPTY: "1.2.0"},
+        "type": "capsule", "implementations": {
+            OLD: _operator("2.0.0"), NEW: _operator("3.0.0"), EMPTY: _operator("2.0.0", "empty")},
         "files": [_requirement(name) for name in sorted(FILES)]}
     assert document["operators"] == {OLD: [_ref("prices"), _ref("regions")],
                                      NEW: [_ref("prices"), _ref("totals")], EMPTY: []}
@@ -157,14 +160,16 @@ def test_frozen_versions_without_assets_keep_distinct_empty_references(tmp_path)
 
 @pytest.mark.parametrize("versions", [
     {OLD: "1.2.0"},
-    {OLD: "1.2.0", COUNT: "1.3.0"},
-    {OLD: "1.2.0", COUNT: "1.2.0"},
-    {OLD: "1.2.0", NEW: "1.2.0"},
-    {OLD: "1.3.0", NEW: "1.2.0"},
-    {OLD: "1.2.0", NEW + "@1.3.0": "1.3.0"},
-    {OLD: "1.2.0", COUNT + "@bad/version": "bad/version"},
-    {"@1.2.0": "1.2.0", "@1.3.0": "1.3.0"},
-    {COUNT + ".@1.2.0": "1.2.0", COUNT + ".@1.3.0": "1.3.0"},
+    {OLD: {"name": "count", "version": "2.0.0"}},
+    {OLD: {"operator_id": "count", "library_id": NAME}},
+    {OLD: _operator("2.0.0"), "count": _operator("3.0.0")},
+    {OLD: _operator("2.0.0"), NEW: _operator("2.0.0")},
+    {OLD: _operator("3.0.0"), NEW: _operator("2.0.0")},
+    {OLD: _operator("2.0.0"), NEW + "@3.0.0": _operator("3.0.0")},
+    {OLD: _operator("bad/version")},
+    {OLD: _operator("2.0.0", "empty")},
+    {OLD: {**_operator("2.0.0"), "library_id": "other"}},
+    {OLD: {**_operator("2.0.0"), "version": "2.0.0"}},
 ])
 def test_checked_selection_rejects_inconsistent_or_ambiguous_implementation_keys(versions):
     with pytest.raises(AssetError) as invalid:
@@ -175,16 +180,16 @@ def test_checked_selection_rejects_inconsistent_or_ambiguous_implementation_keys
 
 
 def test_only_frozen_graphs_disambiguate_operator_keys():
-    versions = {OLD: "1.2.0", NEW: "1.3.0"}
+    versions = {OLD: _operator("2.0.0"), NEW: _operator("3.0.0")}
     with pytest.raises(AssetError) as invalid:
         plan.finalize_plan({"schema": "asset-plan", "entries": [], "operators": dict.fromkeys(versions, []),
-                            "source": {"type": "library", "name": NAME, "library_version": "2.0.0",
+                            "source": {"type": "library", "library_id": NAME, "library_version": "2.0.0", "packaged": True,
                                        "implementations": versions, "files": []}})
     assert invalid.value.code == "asset_plan_invalid"
 
 
 def test_non_text_implementation_keys_are_rejected_before_sorting_or_splitting():
-    versions = {42: "1.2.0"}
+    versions = {42: _operator("2.0.0")}
     document = {"schema": "asset-plan", "capsule_id": "cap_" + "c" * 64, "entries": [],
                 "source": {"type": "capsule", "implementations": versions, "files": []},
                 "operators": dict.fromkeys(versions, [])}

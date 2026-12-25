@@ -14,7 +14,7 @@ from operon.accounts import Accounts
 from operon.assets import plan, saved
 from sales_library import NAME, VERSION, _install, _source
 from test_analysis_surfaces import analysts
-from test_selected_library_assets import _resolve, accounts
+from test_selected_library_assets import _label as _operator_label, _rebind, _resolve, accounts
 from test_verify_saved_assets import ref
 
 
@@ -31,7 +31,7 @@ def _list(root, username="alice", role="agent"):
 def _label(doc):
     source = doc["source"]
     return {"plan_id": doc["plan_id"], "library": NAME, "library_version": source["library_version"],
-            "operators": source["implementations"]}
+            "operators": sorted(ref["operator_id"] for ref in source["implementations"].values())}
 
 
 def _reports(alice, accounts):
@@ -57,7 +57,7 @@ def _reports(alice, accounts):
             asyncio.run(read())["receipt"]["detail"]]
 
 
-def test_exact_library_and_implementation_versions_on_all_surfaces(analysts, tmp_path, record_property):
+def test_exact_library_release_and_operator_ids_on_all_surfaces(analysts, tmp_path, record_property):
     alice, _ = analysts
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
     versions = ["1.9.0", "1.10.0"]
@@ -67,7 +67,7 @@ def test_exact_library_and_implementation_versions_on_all_surfaces(analysts, tmp
     assert first["entries"] == second["entries"] and first["plan_id"] != second["plan_id"]
     empty = _resolve(tmp_path, version=versions[0], operators="empty")["plan"]
     assert not empty["entries"]
-    hidden = _resolve(tmp_path, user="bob", operators="total")["plan"]
+    hidden = _resolve(tmp_path, user="bob", version=versions[1], operators="total")["plan"]
     actor, = accounts.list(only="alice")
     access = saved.PlanAccess(accounts, actor, saved.local_identity(tmp_path, accounts.data_root))
     edited = deepcopy(first)
@@ -84,7 +84,7 @@ def test_exact_library_and_implementation_versions_on_all_surfaces(analysts, tmp
             "alice", "bob", hidden["plan_id"], str(tmp_path), "修订", URL, "regions.csv", "prices.csv"))
     matching, = [row for row in records[-1]["library_plans"]
                  if row["library"] == NAME and row["library_version"] == "1.9.0"
-                 and row["operators"] == {NAME + ".count": "1.2.0"}]
+                 and row["operators"] == ["count"]]
     pair, = [r for r in records[-1]["verification_refs"] if r["plan_id"] == matching["plan_id"]]
     assert pair == ref(current)
     report = alice.mcp("verify_assets", **pair)
@@ -111,11 +111,11 @@ def test_fabricated_origin_never_becomes_a_library_match(tmp_path, accounts, cha
     data = accounts.data_root
     good = _resolve(tmp_path, operators="total")["plan"]
     fake = _resolve(tmp_path, operators="count,total", save=False)["plan"]
-    count, total = NAME + ".count", NAME + ".total"
+    count, total = _operator_label("count"), _operator_label("total")
     if change == "operator":
-        fake["source"]["implementations"][count] = "9.8.7"
+        _rebind(fake, renamed={"count": "different"})
     elif change == "version":
-        fake["source"]["library_version"] = "9.8.7"
+        _rebind(fake, version="9.8.7")
     elif change == "location":
         fake["entries"][0]["sources"][0]["url"] = "https://unapproved.invalid/secret"
     elif change == "empty":
@@ -212,7 +212,7 @@ def test_manual_metadata_and_older_sources_do_not_claim_a_match(tmp_path, accoun
     older.write_text(json.dumps({**earlier, "source": expected["source"], "operators": expected["operators"]}),
                      encoding="utf-8")
     table = root_modules.handle({"module": "asset", "kind": "resolve", "save": True, "library": "tables",
-                                 "operators": "table.group"},
+                                 "operators": "table.group", "version": "1.0.2"},
                                 {"root": tmp_path, "data": data, "account": "alice", "role": "agent"})["plan"]
     result = _list(tmp_path)
     assert result["library_plans"] == [_label(expected)] and not result.get("plans_incomplete")
@@ -240,18 +240,23 @@ def test_account_reuse_and_overlapping_visible_choices(tmp_path, accounts):
     assert _list(tmp_path, "admin", "admin")["library_plans"] == result["library_plans"]
 
 
-def test_each_operator_keeps_its_own_declared_version(tmp_path, accounts):
-    from operon.libraries import build_library_wheel, install_library
+def test_operator_versions_are_rejected_and_labels_use_the_library_release(tmp_path, accounts):
+    from operon.libraries import LibraryError, build_library_wheel, install_library
 
     folder = tmp_path / "distribution"
     manifest = _source(folder, URL)
     manifest["operators"][1]["version"] = "3.2.1"
     (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(LibraryError) as error:
+        build_library_wheel(folder)
+    assert error.value.code == "library_manifest_invalid"
+    del manifest["operators"][1]["version"]
+    (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
     install_library(accounts.data_root, build_library_wheel(folder))
     doc = _resolve(tmp_path, operators="total,count")["plan"]
     assert _list(tmp_path)["library_plans"] == [{
         "plan_id": doc["plan_id"], "library": NAME, "library_version": VERSION,
-        "operators": {NAME + ".count": "1.2.0", NAME + ".total": "3.2.1"},
+        "operators": ["count", "total"],
     }]
 
 

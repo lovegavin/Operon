@@ -23,7 +23,7 @@ from .assets import AssetError, blob_store, local_files
 from .assets.plan import _exclusive as _asset_writer
 from .authorization import is_admin
 from .capsules import frozen, interpreter
-from .graphs.bindings import _identifier, normalize
+from .graphs.bindings import _identifier, _identity, normalize, operator_ref
 from .nodes import placement_fields
 
 
@@ -275,8 +275,7 @@ def _read(path):
         raise AnalysisError('integrity_error', 'Damaged analysis record') from exc
 
 
-_TABLE_VERSION = '1.0.0'
-_GROUP_VERSION = '1.0.1'
+_TABLE_VERSION = '1.0.2'
 _REGION = 'table.m49_region'
 _DESCRIPTIONS = {
     'table.group': {
@@ -326,7 +325,7 @@ def _library_file(path) -> bytes:
 def parse_table_metadata(data: bytes) -> dict:
     # Match the installed catalog before publishing or replacing a table library.
     metadata = json.loads(data.decode('utf-8'), object_pairs_hook=_unique)
-    if not isinstance(metadata, dict) or not isinstance(metadata.get('version'), str):
+    if not isinstance(metadata, dict) or _identity(metadata)[:2] != ('tables', _TABLE_VERSION):
         raise ValueError('invalid operator metadata')
     return metadata
 
@@ -372,7 +371,9 @@ class _Catalog(dict):
                     continue
                 metadata = parse_table_metadata(_library_file(directory / 'operator.json'))
                 source = _library_file(directory / 'operator.py').decode('utf-8')
-                key = (name, metadata['version'])
+                key = _table_key(name)
+                if _identity(metadata) != key:
+                    raise ValueError('Mismatched table operator')
                 interpreter.check_trusted({key: (metadata, source)})
             except FileNotFoundError:
                 self.missing.append(name)
@@ -382,18 +383,14 @@ class _Catalog(dict):
                 self[key] = (metadata, source)
         self.state = 'invalid' if self.invalid else 'incomplete' if self.missing else 'ready'
 
-    def check(self, name, available, version=None):
-        default = _GROUP_VERSION if name == 'table.group' else _TABLE_VERSION
-        if name not in self.invalid or version not in (None, _TABLE_VERSION, default):
-            return
-        if version is None and any(op == name and impl != default for op, impl in available):
-            return
-        key = name, version or default
-        if key not in available or not _supported(key, available[key]):
-            raise AnalysisError('library_invalid', f'Cannot verify installed operator {name}')
+    def check(self, key, available):
+        if key == _table_key(key[2]) and key[2] in self.invalid:
+            if key not in available or not _supported(key, available[key]):
+                raise AnalysisError('library_invalid', f'Cannot verify installed operator {key[2]}')
 
     def public(self):
-        return {'state': self.state, 'operators': [key for key, _ in self],
+        return {'state': self.state, 'operators': [key[2] for key in self],
+                'library_id': 'tables', 'library_version': _TABLE_VERSION,
                 'missing': self.missing, 'invalid': self.invalid, 'portable': _portable() if self.local else None}
 
 
@@ -406,20 +403,13 @@ def table_library(tables: Path | None = None):
     return (_catalog() if tables is None else _Catalog(tables)).public()
 
 
-def _group_version(tables, catalog, conflicts):
-    # A damaged, unsupported or ambiguous current installation must not select older code.
-    current = ('table.group', _GROUP_VERSION)
-    previous = ('table.group', _TABLE_VERSION)
-    if (current not in catalog and current not in conflicts and 'table.group' not in tables.invalid
-            and previous in catalog and _supported(previous, catalog[previous])):
-        return _TABLE_VERSION
-    return _GROUP_VERSION
+def _table_key(operator_id):
+    return 'tables', _TABLE_VERSION, operator_id
 
 
-def _group_graph(group, value, group_version=_GROUP_VERSION):
+def _group_graph(group, value):
     def node(key, name, inputs, **params):
-        version = group_version if name == 'table.group' else _TABLE_VERSION
-        return {'id': key, 'operator': {'name': name, 'version': version},
+        return {'id': key, 'operator': operator_ref(_table_key(name)),
                 'params': params, 'inputs': inputs}
 
     return {'graph_id': 'grouped_csv', 'name': 'Grouped CSV',
@@ -430,12 +420,12 @@ def _group_graph(group, value, group_version=_GROUP_VERSION):
              'outputs': {'groups': 'grouped.groups', 'chart': 'chart.svg', 'report': 'summary.report'}}
 
 
-def _region_graph(group, value, group_version=_GROUP_VERSION):
-    graph = _group_graph(group, value, group_version)
+def _region_graph(group, value):
+    graph = _group_graph(group, value)
     graph.update(graph_id='grouped_m49_csv', name='Grouped CSV by UN M49 region')
     graph['nodes'][0]['inputs']['csv'] = 'regions.csv'
     graph['nodes'].insert(0, {
-        'id': 'regions', 'operator': {'name': _REGION, 'version': _TABLE_VERSION},
+        'id': 'regions', 'operator': operator_ref(_table_key(_REGION)),
         'params': {'column': group}, 'inputs': {'csv': 'input.csv'},
     })
     return graph
@@ -456,10 +446,9 @@ def _supported(key, pair):
     return True
 
 
-def _ambiguous(name, version):
+def _ambiguous(key):
     return AnalysisError('operator_ambiguous',
-                         f'Conflicting installed implementations for {name} {version}',
-                         {'name': name, 'version': version})
+                         f'Conflicting installations for {key[0]}@{key[1]}:{key[2]}', operator_ref(key))
 
 
 def _graph_catalog(graph, *, data, building=False, sources=None, require_approved=False):
@@ -468,98 +457,92 @@ def _graph_catalog(graph, *, data, building=False, sources=None, require_approve
     if isinstance(graph.get('nodes'), list):
         for node in graph['nodes']:
             ref = node.get('operator') if isinstance(node, dict) else None
-            if isinstance(ref, dict) and all(isinstance(ref.get(k), str) for k in ('name', 'version')):
-                requested.add((ref['name'], ref['version']))
+            if isinstance(ref, dict):
+                try:
+                    requested.add(_identity(ref))
+                except (KeyError, ValueError, TypeError):
+                    pass  # normalize() reports invalid bindings, never substitutes a release.
     catalog, _, conflicts = _available(data, tables, requested=requested, building=building, sources=sources)
     for key in sorted(requested):
         if key in conflicts:
-            raise _ambiguous(*key)
-        tables.check(key[0], catalog, key[1])
+            raise _ambiguous(key)
+        tables.check(key, catalog)
         if require_approved and key in catalog and not _supported(key, catalog[key]):
-            raise AnalysisError('invalid_plan', f'Unapproved operator {key[0]} {key[1]}')
+            raise AnalysisError('invalid_plan', f'Unapproved operator {key[0]}@{key[1]}:{key[2]}')
     return catalog
 
 
 def _table_assets(data, names=None, version=None):
     tables = _catalog()
     available, _, conflicts = _available(data, tables)
-    # Named selections are published as "tables" (docs/protocol/asset-plan.md).
-    # Keep workspace conflicts, but never borrow a different library's source.
     if names is not None:
+        if version != _TABLE_VERSION:
+            raise AnalysisError('operator_not_found', 'Select the exact installed table library version')
         available = tables
-        conflicts = conflicts.intersection(tables)
-    for name in tables.invalid if names is None else names:
-        default = _GROUP_VERSION if name == 'table.group' else _TABLE_VERSION
-        tables.check(name, available, (version if names is not None else None) or default)
-    for key in sorted(conflicts):
-        if key[0] in (names or _DESCRIPTIONS) and (version is None or key[1] == version):
-            raise _ambiguous(*key)
+    requested = {_table_key(name) for name in (names or _DESCRIPTIONS)}
+    for key in sorted(requested):
+        if key in conflicts:
+            raise _ambiguous(key)
+        tables.check(key, available)
     return {key: pair for key, pair in available.items()
-            if (names is None or key[0] in names) and (version is None or key[1] == version)
-            and _supported(key, pair)}
+            if key in requested and _supported(key, pair)}
 
 
-def discover(query=None, name=None, version=None, *, data=None):
-    """Find installed declarations. Keep admission and display fields out of metadata."""
-    for field, value in (('query', query), ('name', name), ('version', version)):
+def discover(query=None, operator_id=None, library_version=None, *, library_id=None, data=None):
+    """Find declarations by library release and local ID (docs/protocol/operator-library.md)."""
+    filters = (library_id, library_version, operator_id)
+    for field, value in zip(('query', 'library_id', 'library_version', 'operator_id'), (query, *filters)):
         if value is not None and (not isinstance(value, str) or not value.strip()):
             raise AnalysisError('invalid_argument', f'Expected a nonempty {field}')
+
+    def matches(key):
+        return all(selection is None or selection == item for selection, item in zip(filters, key))
+
     words = (query or '').casefold().split()
     tables = _catalog()
     catalog, titles, conflicts = _available(data, tables)
-    if (name, version) in conflicts:
-        raise _ambiguous(name, version)
-    tables.check(name, catalog, version)
-    operators, descriptions, unsupported = [], {}, []
-    versions = {}
+    if filters in conflicts:
+        raise _ambiguous(filters)
+    if operator_id and matches(_table_key(operator_id)):
+        tables.check(_table_key(operator_id), catalog)
+    operators, descriptions, unsupported = [], [], []
     supported = set()
-    for identity, pair in catalog.items():
-        key, implementation = identity
-        approved = _supported(identity, pair)
+    for key, pair in catalog.items():
+        approved = _supported(key, pair)
         if approved:
-            supported.add(identity)
-        elif key in tables.invalid and (implementation == _TABLE_VERSION
-                                       or identity == ('table.group', _GROUP_VERSION)):
+            supported.add(key)
+        elif key == _table_key(key[2]) and key[2] in tables.invalid:
             continue
-        if (name is not None and key != name) or (version is not None and implementation != version):
+        if not matches(key):
             continue
         meta, _ = pair
-        title = titles.get(identity, key)
-        description = _DESCRIPTIONS[key] if approved and key in _DESCRIPTIONS else {'en': title, 'zh': title}
-        text = ' '.join([key, implementation, *description.values(), *meta['inputs'],
+        title = titles.get(key, key[2])
+        description = (_DESCRIPTIONS[key[2]] if approved and key == _table_key(key[2]) and key[2] in _DESCRIPTIONS
+                       else {'en': title, 'zh': title})
+        text = ' '.join([*key, *description.values(), *meta['inputs'],
                          *meta['outputs'], *meta['parameters'], *meta['environment']]).casefold()
         if all(word in text for word in words):
             operators.append(meta)
-            versions.setdefault(key, {})[implementation] = description.copy()
-            if approved or key not in descriptions:
-                descriptions[key] = description.copy()
+            descriptions.append({**operator_ref(key), **description})
             if not approved:
-                unsupported.append({'name': key, 'version': implementation})
+                unsupported.append(operator_ref(key))
 
     example = None
-    group_version = _group_version(tables, catalog, conflicts)
-    if version and any(op['name'] == 'table.group' for op in operators):
-        group_version = version
-    if name == _REGION:
-        graph = _region_graph('region', 'value', group_version)
+    if operator_id == _REGION:
+        graph = _region_graph('region', 'value')
         sample = 'region,value\n002,1\n142,4\n002,3\n'
     else:
-        graph = _group_graph('group', 'value', group_version)
+        graph = _group_graph('group', 'value')
         sample = 'group,value\nA,1\nB,4\nA,3\n'
-    required = {(node['operator']['name'], node['operator']['version']) for node in graph['nodes']}
-    if required <= supported and any((op['name'], op['version']) in required for op in operators):
+    required = {_identity(node['operator']) for node in graph['nodes']}
+    if required <= supported and any(_identity(op) in required for op in operators):
         example = {'graph': graph, 'inputs': {'csv': sample}}
-    result = {'operators': operators, 'descriptions': descriptions, 'target': 'local',
-              'max_inputs_json_bytes': _MAX_INPUT, 'example': example, 'table_library': tables.public(),
-              'table_implementations': dict(tables.keys())}
-    multiple = {key: values for key, values in versions.items() if len(values) > 1}
-    if multiple:
-        result['descriptions_by_version'] = multiple
+    result = {'operators': operators, 'operator_descriptions': descriptions, 'target': 'local',
+              'max_inputs_json_bytes': _MAX_INPUT, 'example': example, 'table_library': tables.public()}
     if unsupported:
         result['unsupported_operators'] = unsupported
-    ambiguous = [{'name': key, 'version': impl} for key, impl in sorted(conflicts)
-                 if (name is None or key == name) and (version is None or impl == version)
-                 and all(word in f'{key} {impl}'.casefold() for word in words)]
+    ambiguous = [operator_ref(key) for key in sorted(conflicts)
+                 if matches(key) and all(word in ' '.join(key).casefold() for word in words)]
     if ambiguous:
         result['ambiguous_operators'] = ambiguous
     return result
@@ -624,7 +607,7 @@ def _group_outputs(graph):
     for name, (operator, port) in expected.items():
         owner, output = outputs[name].split('.')
         node = nodes[owner]
-        if node['operator']['name'] != operator or output != port:
+        if _identity(node['operator']) != _table_key(operator) or output != port:
             return False
         if name != 'groups' and node['inputs']['groups'] != outputs['groups']:
             return False
@@ -664,7 +647,7 @@ def _matching_groups(graph, group, value):
         if node['id'] not in needed:
             continue
         needed.update(ref.split('.')[0] for ref in node['inputs'].values())
-        if node['operator']['name'] == 'table.group':
+        if _identity(node['operator']) == _table_key('table.group'):
             params = node['params']
             if params['group'].strip() == group and params['value'].strip() == value:
                 matches.append(node['id'])
@@ -675,11 +658,11 @@ def _check_table_columns(graph, catalog):
     """Validate input-independent selectors for approved implementations (docs/protocol/graph.md)."""
     for node in graph['nodes']:
         ref = node['operator']
-        key = ref['name'], ref['version']
-        if key[0] not in ('table.group', _REGION) or not _supported(key, catalog[key]):
+        key = _identity(ref)
+        if key not in (_table_key('table.group'), _table_key(_REGION)) or not _supported(key, catalog[key]):
             continue
         params = node['params']
-        if key[0] == _REGION:
+        if key[2] == _REGION:
             if not params['column'].strip():
                 raise ValueError(f"{node['id']}.params.column: expected an M49 region column")
         else:
@@ -845,7 +828,7 @@ class _RunStorage:
             return None
         progress = {'completed': completed, 'total': total, 'reused': record.get('reused_steps', 0),
                     'current': completed + 1 if running else None,
-                    'operator': graph['nodes'][completed]['operator']['name'] if running else None}
+                    'operator': graph['nodes'][completed]['operator'] if running else None}
         return {'progress': progress, **placement_fields(record)}
 
     def _lost(self, capsule, run, graph, operators, binding, request):
@@ -953,11 +936,7 @@ class Workspace(_RunStorage):
             raise AnalysisError('invalid_inputs', str(exc)) from exc
 
         def build():
-            tables = _catalog()
-            catalog, _, conflicts = _available(self.data, tables, requested={
-                ('table.group', _GROUP_VERSION), ('table.group', _TABLE_VERSION)})
-            selected = _group_version(tables, catalog, conflicts)
-            graph = _group_graph(group, value, selected)
+            graph = _group_graph(group, value)
             saved = self.save(_encode(graph).decode('utf-8'), _require_approved=True)
             return self.build(saved['revision'], inputs.decode('utf-8'), _require_approved=True)['capsule_id']
 
@@ -1087,7 +1066,7 @@ class Workspace(_RunStorage):
         if not names or len(names) != len(set(names)):
             raise AnalysisError('invalid_argument', 'Select distinct installed operators')
         operators = _table_assets(self.data, names, version)
-        if len(operators) != len(names) or {key[0] for key in operators} != set(names):
+        if len(operators) != len(names) or {key[2] for key in operators} != set(names):
             raise AnalysisError('operator_not_found', 'Selected operator or implementation is unavailable')
         return local_files.selection(operators, creator)
 
@@ -1181,12 +1160,12 @@ class Workspace(_RunStorage):
         result = {
             'capsule_id': capsule, 'revision': _digest(graph), 'plan_bytes': len(_encode(plan)),
             'inputs': inputs, 'input_bytes': sum(item['bytes'] for item in inputs),
-            'operators': [{'name': name, 'version': version} for name, version in sorted(operators)],
+            'operators': [operator_ref(key) for key in sorted(operators)],
             'includes': ['graph', 'raw_inputs', 'operator_source', 'operator_metadata', 'asset_plan', 'manifest'],
             'excludes': ['run_results', 'asset_contents', 'environments', 'interpreter'],
             'sent': False, 'target': None, 'cost': None,
         }
-        unsupported = [{'name': key[0], 'version': key[1]} for key, pair in operators.items()
+        unsupported = [operator_ref(key) for key, pair in operators.items()
                        if not _supported(key, pair)]
         if unsupported:
             result['unsupported_operators'] = unsupported
@@ -1714,7 +1693,7 @@ class Workspace(_RunStorage):
                         continue
                     # Even a standard table, chart and report can come from one of several groups.
                     show_steps = not _group_outputs(graph) or sum(
-                        node['operator']['name'] == 'table.group' for node in graph['nodes']) > 1
+                        _identity(node['operator']) == _table_key('table.group') for node in graph['nodes']) > 1
             except (AnalysisError, OSError):
                 unavailable += 1
                 continue

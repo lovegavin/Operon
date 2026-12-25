@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ..graphs.bindings import _identity, reference_key
 from ..libraries.installer import _installed_manifest, resolve_library
 from ..libraries.manifest import LibraryError, operator_declaration, validate_library_name, validate_library_version
 from ..libraries.package import WHEEL_DIST
@@ -13,10 +14,6 @@ from .errors import AssetError
 from .manifest import strict_loads
 from .media import guess_media_type
 from .sources import declared_size, entry_sources
-
-
-def _operator(library, name):
-    return name if "." in name else f"{library}.{name}"
 
 
 def _conflict():
@@ -95,27 +92,29 @@ def _project(declaration, entries, *, frozen=False):
     return result
 
 
-def _projections(library, metadata, documents, *, frozen=False):
-    name = library["name"]
+def _projections(library, metadata, available, documents, *, frozen=False):
+    release = library["name"], library["version"]
     for union, document in documents:
         origin = document["source"]
-        if origin["type"] == "operator":
-            mapping = {_operator(name, origin["operator"]): document["entries"]}
+        if origin["type"] == "operator" and origin.keys() == {"type", "operator"}:
+            mapping = {(*release, origin["operator"]): document["entries"]}
         elif (origin["type"] == "library" and union
-              and origin.get("name", name) == name
-              and origin.get("library_version", library["version"]) == library["version"]
-              and isinstance(document.get("operators"), dict) and "files" not in origin):
+              and origin.keys() <= {"type", "library_id", "library_version"}
+              and origin.get("library_id", release[0]) == release[0]
+              and origin.get("library_version", release[1]) == release[1]
+              and isinstance(document.get("operators"), dict)):
             by_key = {"@".join([entry["id"], entry["platform"], entry["version"]]): entry
                       for entry in document["entries"]}
             mapping = {}
-            for short, refs in document["operators"].items():
-                full = _operator(name, short)
-                if full in mapping or len(refs) != len(set(refs)):
+            for identifier, refs in document["operators"].items():
+                if len(refs) != len(set(refs)):
                     raise _conflict()
-                mapping[full] = [by_key[key] for key in refs]
+                mapping[(*release, identifier)] = [by_key[key] for key in refs]
             if any(record["assets"] and full not in mapping for full, record in metadata.items()):
                 raise _conflict()
         else:
+            raise _conflict()
+        if mapping.keys() - available:
             raise _conflict()
         for full in sorted(metadata.keys() & mapping.keys()):
             for identifier, (size, alternatives) in _project(metadata[full], mapping[full], frozen=frozen).items():
@@ -132,24 +131,23 @@ def _merge(sources, identifier, size, alternatives):
             choices.append(source)
 
 
-def _packaged_sources(root, library, selected):
+def _packaged_sources(root, library, selected, available):
     union = root / plan.OPERATOR_PLAN_NAME
     paths = plan.library_operator_plans(root)
     if union.is_file():
         paths.append(union)
-    metadata = {key[0]: record[0] for key, record in selected.items()}
+    metadata = {key: record[0] for key, record in selected.items()}
     documents = ((path == union, plan.load_plan(path)) for path in paths)
     sources = {}
-    for _, identifier, size, alternatives in _projections(library, metadata, documents):
+    for _, identifier, size, alternatives in _projections(library, metadata, available, documents):
         _merge(sources, identifier, size, alternatives)
     return sources
 
 
 def snapshot_sources(payload, library, snapshot, requested):
     """Project the same verified wheel bytes as the selected source, without reopening the installation."""
-    available = {item["name"]: item for item, _, _ in snapshot}
-    metadata = {name: item for name, item in available.items()
-                if requested is None or (name, item["version"]) in requested}
+    available = {_identity(item): item for item, _, _ in snapshot}
+    metadata = {key: item for key, item in available.items() if requested is None or key in requested}
     if not metadata:
         return {}
 
@@ -163,15 +161,15 @@ def snapshot_sources(payload, library, snapshot, requested):
             document = strict_loads(payload[path])
             origin = document.get("source") if isinstance(document, dict) else None
             if isinstance(origin, dict) and origin.get("type") == "operator":
-                short = origin.get("operator")
-                if not isinstance(short, str) or _operator(library["name"], short) not in available:
+                key = library["name"], library["version"], origin.get("operator")
+                if not isinstance(key[2], str) or key not in available:
                     raise _conflict()
-                if _operator(library["name"], short) not in metadata:
+                if key not in metadata:
                     continue
             yield path == union, plan.validate_plan(document)
 
     result = {name: {} for name in metadata}
-    for full, identifier, size, alternatives in _projections(library, metadata, documents(), frozen=True):
+    for full, identifier, size, alternatives in _projections(library, metadata, available.keys(), documents(), frozen=True):
         _merge(result[full], identifier, size, alternatives)
     return result
 
@@ -193,20 +191,30 @@ def combine_sources(catalog, projections):
     return sources
 
 
-def selection(folder, manifest, names, creator):
+def selection(folder, manifest, names, creator, *, standalone=None):
     from ..graphs.bindings import validate_declaration
 
     library = manifest["library"]
-    requested = [_operator(library["name"], name) for name in names]
-    catalog = {item["name"]: item for item in manifest["operators"]}
-    if not requested or len(requested) != len(set(requested)) or set(requested) - catalog.keys():
+    requested = list(names)
+    catalog = {item["id"]: item for item in manifest["operators"]}
+    supplemental = {key[2]: pair for key, pair in (standalone or {}).items()
+                    if key[:2] == (library["name"], library["version"]) and key[2] not in catalog}
+    if (not requested or not all(isinstance(name, str) for name in requested)
+            or len(requested) != len(set(requested)) or set(requested) - catalog.keys() - supplemental.keys()
+            or not catalog.keys() & set(requested)):
         raise AssetError("operator_not_found", "Select distinct installed operators from this library")
     selected = {}
-    for name in sorted(requested):
-        record = operator_declaration(catalog[name])
+    for name in sorted(catalog.keys() & set(requested)):
+        record = operator_declaration(catalog[name], library)
         validate_declaration(record)
-        selected[name, record["version"]] = (record, None)
-    sources = _packaged_sources(Path(folder), library, selected)
+        selected[_identity(record)] = (record, None)
+    available = {(library["name"], library["version"], identifier) for identifier in catalog}
+    sources = _packaged_sources(Path(folder), library, selected, available)
+    # The package may declare download sources only for its own operators.
+    for name in sorted(supplemental.keys() & set(requested)):
+        record, code = supplemental[name]
+        validate_declaration(record)
+        selected[_identity(record)] = (record, code)
     return local_files.selection(selected, creator, library=library, sources=sources)
 
 
@@ -216,8 +224,13 @@ def installed_selection(data, name, version, names, creator):
         folder = Path(entry["path"]) / WHEEL_DIST / name
         manifest = _installed_manifest(entry)
         if names is None:
-            names = [operator["name"] for operator in manifest["operators"]]
-        document = selection(folder, manifest, names, creator)
+            names = [operator["id"] for operator in manifest["operators"]]
+        standalone = None
+        if name == "tables" and set(names) - {item["id"] for item in manifest["operators"]}:
+            from ..analysis import _catalog
+
+            standalone = _catalog()
+        document = selection(folder, manifest, names, creator, standalone=standalone)
         _installed_manifest(entry)  # Check the same payload after reading its source plans.
         return document
     except LibraryError as exc:
@@ -231,11 +244,13 @@ def installed_selection(data, name, version, names, creator):
 
 def validate_origin(source):
     try:
-        name = validate_library_name(source.get("name"))
-        validate_library_version(source.get("library_version"))
-        if name != "tables" and all(full.startswith(name + ".") for full in source["implementations"]):
+        name = validate_library_name(source.get("library_id"))
+        version = validate_library_version(source.get("library_version"))
+        implementations = source["implementations"]
+        if (source.get("packaged") is True and implementations
+                and all(reference_key(ref)[:2] == (name, version) for ref in implementations.values())):
             return
-    except LibraryError:
+    except (LibraryError, KeyError, ValueError, TypeError, AttributeError):
         pass
     raise AssetError("asset_plan_invalid", "Expected a concrete library selection")
 
@@ -277,8 +292,10 @@ def source_choices(document):
 
 def check_provenance(data, document):
     source = document["source"]
-    approved = installed_selection(data, source["name"], source["library_version"],
-                                   list(document["operators"]), document.get("created_by"))
+    validate_origin(source)
+    operators = [ref["operator_id"] for ref in source["implementations"].values()]
+    approved = installed_selection(data, source["library_id"], source["library_version"],
+                                   operators, document.get("created_by"))
     if (approved["source"] != source or approved["operators"] != document["operators"]
             or source_choices(approved) != source_choices(document)):
         raise _conflict()

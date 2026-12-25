@@ -20,7 +20,7 @@ from test_studio_analysis_live import studio_chrome
 
 def _tables(app, action):
     archive = Path(os.environ['OPERON_TEST_INITIATOR_ARCHIVE'])
-    wheel = 'operon_table_library-1.0.1-py3-none-any.whl'
+    wheel = 'operon_table_library-1.0.2-py3-none-any.whl'
     sums = (archive.parent / 'SHA256SUMS').read_text(encoding='ascii').splitlines()
     checksum, = [line.split()[0] for line in sums if line.endswith('  ' + wheel)]
     source = archive.parent / wheel
@@ -60,7 +60,7 @@ def _interrupt(call, server, directory, args):
 
 def _freeze(cli):
     graph = cli('analysis', 'discover')['example']['graph']
-    group, = [node for node in graph['nodes'] if node['operator']['name'] == 'table.group']
+    group, = [node for node in graph['nodes'] if node['operator']['operator_id'] == 'table.group']
     group['params'] = {'group': '地区', 'value': '净额'}
     graph['nodes'].extend({**group, 'id': 'crosscheck_' + str(i)} for i in range(10))
     saved = cli('analysis', 'save', '--graph-stdin', stdin=json.dumps(graph))
@@ -287,7 +287,7 @@ def test_remote_simultaneous_cli_loss_and_codex_recovery(tmp_path, record_proper
     live = os.environ['OPERON_TEST_SSH_BROWSER']
     login('alice', password)
     assert cli('analysis', 'discover')['operators'] == []
-    peer.shell('Operon/tables install ../operon_table_library-1.0.1-py3-none-any.whl', label='install')
+    peer.shell('Operon/tables install ../operon_table_library-1.0.2-py3-none-any.whl', label='install')
     saved, capsule = _freeze(cli)
     peer.shell('Operon/tables remove', label='remove')
     assert cli('analysis', 'discover')['operators'] == []

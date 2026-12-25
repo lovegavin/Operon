@@ -9,13 +9,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PROTOCOL = {
     "README.md": "eaaf724c50a454a5362bb38d656db0eb0cfe66a651748cc8d6003bf5192e1114",
-    "operator.md": "96f120047c2d56256a6f7c1771504ade151fdd8af79584864affbdc2e8956d1e",
-    "operator-library.md": "f5be6dac6d35051ecee43f020d1f86863dba848a3264ed109fedcc586111e15a",
-    "graph.md": "268085ef3c8be73bb61b967c41bcb91979844325e504e9f5105bdab3ad4c61c7",
-    "capsule.md": "79ccc26436cdebf1cb547565321126c1d0d127af44d9287da8daaebd1db68521",
+    "operator.md": "9e7192dd5e643ab30c75d4bc151ac6e26b33e72ad9b5892cf15fcb16bc28d481",
+    "operator-library.md": "7c1862991adfd65a841a921f8661e394246ec78ba8e22240008de996c641cbc6",
+    "graph.md": "dba512199583ea4047a7473ac0b5dc879efcaeb24953a1bd50df5c7a114f8630",
+    "capsule.md": "4d639db2f2caf4bc6c2639f650c8ae607fd32d069870bdf75fbaf54726c40ece",
     "asset-library.md": "93d989f7b4ddc2b630971787954193c3965d1c5abfb06769b49f961ba702b094",
     "asset-plan.md": "699ca3cd3c58a83c2198eec88343df1b9f6917f00fa2fb2c37902d34808ea557",
-    "capsule-run.md": "5ac6cd3d4c391f081f69eab20c540ae3a21309c277e292aaa49908f2e2adce9a",
+    "capsule-run.md": "9b2e62a70828ca9c546344862e15d2e14d7086e4beb90d889c21daa6becfa468",
 }
 DOC_SUFFIXES = {".md", ".mdx", ".rst", ".adoc"}
 ALLOWED_NONPROTOCOL = {"AGENTS.md", "README.md", "THIRD_PARTY_NOTICES/PGENLIB-WINDOWS.md"}

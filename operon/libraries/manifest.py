@@ -20,7 +20,6 @@ SEMVER_RE = re.compile(
     r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
     r"(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$"
 )
-OPERATOR_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 SLOT_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -134,13 +133,25 @@ def _check_keys(record, allowed, field):
         raise invalid(f"unsupported field: {key}", f"{field}.{key}" if field else str(key))
 
 
-def operator_declaration(operator: Mapping[str, Any]) -> dict:
-    """Only the metadata in docs/protocol/operator.md belongs in a capsule."""
-    return {key: value for key, value in operator.items() if key not in {"title", "entry"}}
+def operator_declaration(operator: Mapping[str, Any], library: Mapping[str, str]) -> dict:
+    """Bind a manifest entry to its enclosing release per docs/protocol/operator.md."""
+    return {
+        "library_id": library["name"], "library_version": library["version"],
+        "operator_id": operator["id"],
+        **{key: operator[key] for key in ("inputs", "outputs", "parameters", "environment", "assets")},
+    }
+
+
+def operator_entries(manifest, payload):
+    """Resolve the module paths already checked by _operator_entry."""
+    for item in manifest["operators"]:
+        module = item["entry"].rsplit(".", 1)[0].replace(".", "/")
+        entry = module + ".py" if module + ".py" in payload else module + "/__init__.py"
+        yield operator_declaration(item, manifest["library"]), entry, item
 
 
 def _operators(
-    value: Any, library_name: str, payload_files: Mapping[str, bytes] | None
+    value: Any, library: Mapping[str, str], payload_files: Mapping[str, bytes] | None
 ) -> list[dict]:
     from ..graphs.bindings import validate_declaration
 
@@ -152,26 +163,23 @@ def _operators(
         field = f"operators[{index}]"
         if not isinstance(item, Mapping):
             raise invalid("operator must be an object", field)
-        _check_keys(item, {"name", "version", "title", "entry", "inputs", "outputs", "parameters",
+        _check_keys(item, {"id", "title", "entry", "inputs", "outputs", "parameters",
                            "environment", "assets"}, field)
-        name = item.get("name")
-        prefix = f"{library_name}."
-        if (not isinstance(name, str) or not name.startswith(prefix) or
-                not OPERATOR_ID_RE.fullmatch(name[len(prefix):])):
-            raise invalid(f"expected an operator name under {prefix}", f"{field}.name")
-        if name in seen:
-            raise invalid(f"duplicate operator: {name}", f"{field}.name")
-        seen.add(name)
+        identifier = item.get("id")
+        if not isinstance(identifier, str) or not identifier:
+            raise invalid("expected an operator ID", f"{field}.id")
+        if identifier in seen:
+            raise invalid(f"duplicate operator: {identifier}", f"{field}.id")
+        seen.add(identifier)
         title = item.get("title")
         if not isinstance(title, str) or not title.strip():
             raise invalid("operator title must be a non-empty string", f"{field}.title")
-        declaration = operator_declaration(item)
         try:
-            validate_declaration(declaration)
+            validate_declaration(operator_declaration(item, library))
         except (TypeError, ValueError, KeyError, RecursionError) as error:
             raise invalid(f"{field}: {error}", field) from None
         operators.append({
-            **deepcopy(declaration), "title": title.strip(),
+            **deepcopy(item), "title": title.strip(),
             "entry": _operator_entry(item.get("entry"), f"{field}.entry", payload_files),
         })
     return operators
@@ -197,7 +205,7 @@ def validate_manifest(
         raise invalid("supply dependencies through the asset library", "vendor")
     return {
         "library": {"name": name, "version": version},
-        "operators": _operators(document.get("operators"), name, payload_files),
+        "operators": _operators(document.get("operators"), library, payload_files),
     }
 
 

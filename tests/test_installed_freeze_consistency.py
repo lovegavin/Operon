@@ -8,7 +8,7 @@ import pytest
 from operon import analysis
 from operon.capsules import frozen, interpreter
 from operon.capsules.sources import collect
-from operon.libraries import build_library_wheel, install_library, uninstall_library
+from operon.libraries import LibraryError, build_library_wheel, install_library, uninstall_library
 from test_fixed_library_package import make_package
 from test_library_graph_binding import RAW, TABLES, _graph, _install, _install_table_packages, ws
 
@@ -38,16 +38,19 @@ def _attempt(ws, saved):
 
 
 @pytest.mark.parametrize("helper_release", ["2.0.0", "3.0.0"])
-def test_dependency_check_covers_both_copies_of_a_shared_entry(ws, helper_release, record_property):
+def test_dependency_check_uses_only_the_requested_release(ws, helper_release, record_property):
     for release in ("2.0.0", "3.0.0"):
         _install_entry(ws, release, "from operators.helper import count", include=release == helper_release)
-    saved = ws.save(json.dumps(_graph()))
-    both = _attempt(ws, saved)
+    other = "3.0.0" if helper_release == "2.0.0" else "2.0.0"
+    incomplete = ws.save(json.dumps(_graph(other)))
+    assert _attempt(ws, incomplete) == {"error": "build_failed"}
     assert not ws.capsules.exists()
-    uninstall_library(ws.data, "prices", "3.0.0" if helper_release == "2.0.0" else "2.0.0")
+    saved = ws.save(json.dumps(_graph(helper_release)))
+    both = _attempt(ws, saved)
+    uninstall_library(ws.data, "prices", other)
     single = _attempt(ws, saved)
     record_property("shared_entry", json.dumps({"helper_release": helper_release, "both": both, "single": single}))
-    assert both == {"error": "build_failed"}
+    assert both == single and single["operators"] == [("prices", helper_release, "prices.count")]
     assert single["approved"] is False and len(single["sources"]) == 2
     assert any(n.endswith("/operators/helper.py") for n in single["sources"])
     assert ws.preview(single["capsule"])["unsupported_operators"]
@@ -75,14 +78,16 @@ def test_explicit_library_lookup_cannot_freeze_only_the_entry(ws, statement, rec
 def test_damaged_standalone_installation_does_not_shadow_a_distinct_version(ws, monkeypatch, record_property):
     example = analysis.discover()["example"]
     original = ws.save(json.dumps(example["graph"]))
-    _install_table_packages(ws, change="source")
-    root, doc = make_package(ws.data.parent, library="table")
-    doc["operators"][0].update(name="table.group", version="2.5.0")
+    with pytest.raises(LibraryError) as conflict:
+        _install_table_packages(ws, change="source")
+    assert conflict.value.code == "library_identity_conflict"
+    root, doc = make_package(ws.data.parent, library="tables", version="2.5.0")
+    doc["operators"][0]["id"] = "table.group"
     (root / "library.json").write_text(json.dumps(doc), encoding="utf-8")
     install_library(ws.data, build_library_wheel(root))
     graph = _graph("2.5.0")
     identity = graph["nodes"][0]["operator"]
-    identity["name"] = "table.group"
+    identity.update(library_id="tables", operator_id="table.group")
     saved = ws.save(json.dumps(graph))
     damaged = ws.data.parent / "damaged"
     shutil.copytree(TABLES, damaged)
@@ -91,13 +96,13 @@ def test_damaged_standalone_installation_does_not_shadow_a_distinct_version(ws, 
     report = analysis.discover(data=ws.data)
     assert "table.group" in report["table_library"]["invalid"]
     assert identity in report["unsupported_operators"]
-    for call in (lambda: analysis.discover(data=ws.data, name="table.group", version="1.0.1"),
+    for call in (lambda: analysis.discover(data=ws.data, library_id="tables", operator_id="table.group", library_version="1.0.2"),
                  lambda: ws.save(json.dumps(example["graph"])),
                  lambda: ws.build(original["revision"], json.dumps(example["inputs"]))):
         with pytest.raises(analysis.AnalysisError) as rejected:
             call()
         assert rejected.value.code == "library_invalid"
-    assert analysis.discover(data=ws.data, name=identity["name"])["unsupported_operators"] == [identity]
+    assert analysis.discover(data=ws.data, operator_id=identity["operator_id"], library_version="2.5.0")["unsupported_operators"] == [identity]
     actions = {}
     for name, call in (
         ("exact", lambda: analysis.discover(data=ws.data, **identity)),
@@ -138,37 +143,26 @@ def test_unrelated_names_do_not_match_a_local_dependency(statement):
     }, assets=[{"id": "independent", "mount": "independent.whl"}]) == code
 
 
-def test_conflict_precedes_incomplete_source_and_does_not_cross_versions(ws, record_property):
+def test_different_releases_do_not_merge_or_shadow_source(ws, record_property):
     _install_entry(ws, "2.0.0", "from operators.helper import count")
     saved = ws.save(json.dumps(_graph()))
     _install(ws, "3.0.0")
-    _install(ws, "4.0.0", "1.3.0")
-    identity = _graph()["nodes"][0]["operator"]
-    actions = {}
-    for name, call in (
-        ("exact", lambda: analysis.discover(data=ws.data, **identity)),
-        ("save", lambda: ws.save(json.dumps(_graph()))),
-        ("build", lambda: ws.build(saved["revision"], json.dumps(RAW))),
-    ):
-        with pytest.raises(analysis.AnalysisError) as error:
-            call()
-        actions[name] = error.value.code
-        assert error.value.code == "operator_ambiguous"
-    assert not ws.capsules.exists()
-    other = ws.save(json.dumps(_graph("1.3.0")))
+    _install(ws, "4.0.0", changed="source")
+    original = _attempt(ws, saved)
+    assert original["operators"] == [("prices", "2.0.0", "prices.count")]
+    assert len(original["sources"]) == 2
+    other = ws.save(json.dumps(_graph("4.0.0")))
     unaffected = _attempt(ws, other)
-    assert unaffected["operators"] == [("prices.count", "1.3.0")]
+    assert unaffected["operators"] == [("prices", "4.0.0", "prices.count")]
+    assert len(unaffected["sources"]) == 1
     uninstall_library(ws.data, "prices", "2.0.0")
-    restored = _attempt(ws, saved)
-    assert restored["operators"] == [("prices.count", "1.2.0")]
-    uninstall_library(ws.data, "prices", "3.0.0")
     assert _attempt(ws, saved) == {"error": "build_failed"}
     assert ws.show(saved["revision"]) == saved and ws.show(other["revision"]) == other
     assert _attempt(ws, other) == unaffected
-    for result in (unaffected, restored):
-        assert result["approved"] is False and len(result["sources"]) == 1
+    for result in (unaffected, original):
+        assert result["approved"] is False
         assert ws.preview(result["capsule"])["unsupported_operators"]
-    record_property("conflict", json.dumps({"rejections": actions, "other": unaffected, "restored": restored}))
+    record_property("distinct_releases", json.dumps({"other": unaffected, "original": original}))
 
 
 @pytest.mark.parametrize("statement", [
@@ -197,9 +191,9 @@ def test_missing_module_in_installed_namespace_cannot_freeze(ws, statement, reco
     assert not ws.capsules.exists() and ws.show(saved["revision"]) == saved
 
     # An unreferenced operator's incomplete source cannot block this independent choice.
-    other = _graph("2.3.2")
-    other["nodes"][0]["operator"]["name"] = "prices.length"
-    assert _attempt(ws, ws.save(json.dumps(other)))["operators"] == [("prices.length", "2.3.2")]
+    other = _graph()
+    other["nodes"][0]["operator"]["operator_id"] = "prices.length"
+    assert _attempt(ws, ws.save(json.dumps(other)))["operators"] == [("prices", "2.0.0", "prices.length")]
 
 
 def test_declared_external_namespace_and_stdlib_do_not_require_library_source(ws):

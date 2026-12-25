@@ -109,7 +109,7 @@ def test_canvas_zero_steps_then_admin_supplies_and_user_reruns(live_studio, tmp_
     execute, attempted = interpreter._run, []
 
     def track(env, operator, inputs, params):
-        attempted.append(operator[0]['name'])
+        attempted.append(operator[0]['operator_id'])
         return execute(env, operator, inputs, params)
 
     monkeypatch.setattr(interpreter, '_run', track)

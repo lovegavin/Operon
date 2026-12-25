@@ -133,7 +133,7 @@ def test_codex_current_graph_with_same_id_can_be_saved_and_run_independently(
         assert json.loads(rejected["content"][0]["text"])["error"]["code"] == "invalid_graph"
         graph = _payload(call("discover"))["example"]["graph"]
         graph.update(graph_id=historical["graph_id"], name="门店实收")
-        group, = [node for node in graph["nodes"] if node["operator"]["name"] == "table.group"]
+        group, = [node for node in graph["nodes"] if node["operator"]["operator_id"] == "table.group"]
         group["params"] = {"group": "门店", "value": "实收"}
         saved = _payload(call("save", graph=json.dumps(graph), create_only=True))
         revision = saved["revision"]

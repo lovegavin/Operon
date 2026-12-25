@@ -34,14 +34,14 @@ def listing(client):
 
 def test_index_separates_the_declared_reference_from_the_two_packages(release, monkeypatch, inputs):
     client, folder = release
-    operator, = analysis.discover(name='table.m49_region')['operators']
+    operator, = analysis.discover(operator_id='table.m49_region')['operators']
     item, = operator['assets']
     assert NAME == item['mount']
     selector = item['selector']
     content = REFERENCE.read_bytes()
     assert selector['min_bytes'] == selector['max_bytes'] == len(content)
     assert selector['sha256'] == hashlib.sha256(content).hexdigest()
-    packages = ['operon-1.0.0-portable-linux-x86_64.tar.gz', 'operon_table_library-1.0.1-py3-none-any.whl']
+    packages = ['operon-1.0.0-portable-linux-x86_64.tar.gz', 'operon_table_library-1.0.2-py3-none-any.whl']
     (folder / packages[0]).write_bytes(packages[0].encode())
     (folder / packages[1]).write_bytes((inputs / WHEEL).read_bytes())
     assert [row['name'] for row in listing(client)] == packages

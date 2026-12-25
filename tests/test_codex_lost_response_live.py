@@ -208,7 +208,7 @@ def test_codex_request_id_survives_lost_reply(gateway, verb, phase, tmp_path, tm
                 flags = ("--csv", CSV, "--group", "门店", "--value", "实收")
             else:
                 graph = _payload(call("discover"))["example"]["graph"]
-                node, = [item for item in graph["nodes"] if item["operator"]["name"] == "table.group"]
+                node, = [item for item in graph["nodes"] if item["operator"]["operator_id"] == "table.group"]
                 node["params"] = columns
                 saved = _payload(call("save", graph=json.dumps(graph)))
 

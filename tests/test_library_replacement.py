@@ -4,36 +4,112 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import json
 import multiprocessing
 import os
+import zipfile
 from pathlib import Path
 from threading import Barrier
 
 import pytest
 
+from operon import analysis
 from operon.libraries import (
     LibraryError, build_library_wheel, install_library, installer, library_path,
-    list_libraries, list_operators, show_operator, uninstall_library,
+    list_libraries, list_operators, read_library_wheel, resolve_library, show_operator, uninstall_library,
 )
 from test_fixed_library_package import make_package
 
 
-def _wheel(folder, implementation, version="2.0.0"):
+def _wheel(folder, label, version="2.0.0", *, changed=False):
     folder.mkdir()
-    source, manifest = make_package(folder, version=version)
-    manifest["operators"][0]["version"] = implementation
-    entry = source / "operators/count.py"
-    entry.write_bytes(f"# {implementation}\n".encode() + entry.read_bytes())
-    (source / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
-    return Path(build_library_wheel(source))
+    source, _ = make_package(folder, version=version)
+    if changed:
+        entry = source / "operators/count.py"
+        entry.write_bytes(b"# changed implementation\n" + entry.read_bytes())
+    wheel = Path(build_library_wheel(source))
+    # Distinct distribution bytes, the same declared and digested payload.
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.comment = label.encode()
+    return wheel
 
 
 @pytest.fixture
 def wheels(tmp_path):
-    return _wheel(tmp_path / "one", "1.2.0"), _wheel(tmp_path / "two", "1.2.1")
+    return _wheel(tmp_path / "one", "first"), _wheel(tmp_path / "two", "second")
 
 
 def _tree(folder):
     return {p.relative_to(folder): p.read_bytes() if p.is_file() else None
             for p in folder.rglob("*")}
+
+
+@pytest.mark.parametrize("prior", ["current", "without-history", "missing-index"])
+def test_uninstall_preserves_release_identity_for_reinstallation(tmp_path, wheels, prior):
+    root = tmp_path / "data"
+    first = install_library(root, wheels[0])
+    index = root / "libraries/index.json"
+    if prior == "without-history":
+        document = json.loads(index.read_bytes())
+        del document["releases"]
+        index.write_bytes(json.dumps(document).encode())
+    elif prior == "missing-index":
+        index.unlink()
+    uninstall_library(root, "prices", "2.0.0")
+    assert not list_libraries(root)
+    history = json.loads(index.read_bytes())["releases"]
+    assert history == [{"name": "prices", "version": "2.0.0", "package_sha256": first["package_sha256"]}]
+    install_library(root, _wheel(tmp_path / "other", "later", "2.1.0", changed=True))
+    before = index.read_bytes()
+    changed = _wheel(tmp_path / "changed", "different", changed=True)
+    for replace in (False, True):
+        with pytest.raises(LibraryError) as error:
+            install_library(root, changed, replace=replace)
+        assert error.value.code == "library_identity_conflict"
+        assert not library_path(root, "prices", "2.0.0").exists()
+        assert index.read_bytes() == before
+    restored = install_library(root, wheels[1])
+    assert restored["digest"] != first["digest"]
+    assert restored["package_sha256"] == first["package_sha256"]
+    assert [row["version"] for row in list_libraries(root)] == ["2.0.0", "2.1.0"]
+
+
+def test_unreadable_release_history_cannot_be_overwritten(tmp_path, wheels):
+    root = tmp_path / "data"
+    install_library(root, wheels[0])
+    index = root / "libraries/index.json"
+    document = json.loads(index.read_bytes())
+    document["releases"][0]["package_sha256"] = "broken"
+    index.write_bytes(json.dumps(document).encode())
+    previous = _tree(root / "libraries")
+    with pytest.raises(LibraryError) as error:
+        uninstall_library(root, "prices", "2.0.0")
+    assert error.value.code == "library_index_invalid"
+    assert _tree(root / "libraries") == previous
+
+
+@pytest.mark.parametrize("defect", ["swapped-package", "bad-digest", "conflicting-pins"])
+def test_catalog_quarantines_only_the_release_that_breaks_its_pin(tmp_path, wheels, defect):
+    root = tmp_path / "data"
+    install_library(root, wheels[0])
+    install_library(root, _wheel(tmp_path / "sibling", "new", "2.1.0"))
+    if defect == "swapped-package":
+        target = library_path(root, "prices", "2.0.0")
+        changed = read_library_wheel(_wheel(tmp_path / "changed", "changed", changed=True))
+        installer._write_payload(target, changed)
+        assert installer._installed_state(target, "prices", "2.0.0")["package_sha256"] == changed["package_sha256"]
+    else:
+        index = root / "libraries/index.json"
+        document = json.loads(index.read_bytes())
+        document["releases"][0]["package_sha256"] = "bad" if defect == "bad-digest" else "f" * 64
+        index.write_bytes(json.dumps(document).encode())
+    before = _tree(root / "libraries")
+    assert [row["version"] for row in list_libraries(root)] == ["2.1.0"]
+    assert [row["library_version"] for row in list_operators(root)] == ["2.1.0", "2.1.0"]
+    with pytest.raises(LibraryError):
+        resolve_library(root, "prices", version="2.0.0")
+    with pytest.raises(LibraryError):
+        show_operator(root, "prices", "prices.count", library_version="2.0.0")
+    report = analysis.discover(data=root, library_id="prices", operator_id="prices.count")
+    assert [row["library_version"] for row in report["operators"]] == ["2.1.0"]
+    assert _tree(root / "libraries") == before
 
 
 def _change(root, wheel, action):
@@ -94,7 +170,7 @@ def test_swap_failure_preserves_every_byte_of_the_previous_version(tmp_path, whe
         backup.rename(target)
     _check_index(root)
     assert install_library(root, new, replace=True)["replaced"]
-    assert list_operators(root)[0]["implementation_version"] == "1.2.1"
+    assert list_libraries(root)[0]["digest"] == installer.file_sha256(new)
     _check_index(root)
 
 
@@ -272,10 +348,10 @@ def test_replacement_rollback_and_removal_leave_saved_work_unchanged(tmp_path, w
         patch.setattr(installer, "_write_index", reject_index)
         with pytest.raises(PermissionError):
             install_library(root, wheels[1], replace=True)
-    assert list_operators(root)[0]["implementation_version"] == "1.2.0"
+    assert list_libraries(root)[0]["digest"] == installer.file_sha256(wheels[0])
     assert snapshot() == before
     install_library(root, wheels[1], replace=True)
-    assert list_operators(root)[0]["implementation_version"] == "1.2.1"
+    assert list_libraries(root)[0]["digest"] == installer.file_sha256(wheels[1])
     assert snapshot() == before
     uninstall_library(root, "prices", "2.0.0")
     assert not list_libraries(root)
@@ -317,7 +393,7 @@ def test_failure_to_read_the_just_published_install_cannot_commit_an_empty_index
     previous = _tree(target)
     scan = installer._scan_libraries
     with monkeypatch.context() as patch:
-        patch.setattr(installer, "_scan_libraries", lambda root: [])
+        patch.setattr(installer, "_scan_libraries", lambda root, **kwargs: [])
         with pytest.raises(LibraryError):
             install_library(root, wheels[1], replace=True)
     assert _tree(target) == previous
@@ -342,7 +418,7 @@ def test_uninstall_still_requires_an_explicit_override_for_a_live_reference(tmp_
     target = Path(install_library(root, wheels[0])["path"])
     journal = root / "runs" / "pending" / "journal.json"
     journal.parent.mkdir(parents=True)
-    reference = b'{"library":"prices","version":"2.0.0"}'
+    reference = b'{"library_id":"prices","library_version":"2.0.0","operator_id":"prices.count"}'
     journal.write_bytes(reference)
     with pytest.raises(LibraryError) as failure:
         uninstall_library(root, "prices", "2.0.0")
@@ -361,10 +437,11 @@ def test_frozen_operator_keeps_its_original_metadata_and_source_after_removal(tm
     entry = install / "operon_library/prices/operators/count.py"
     source = entry.read_bytes().decode("utf-8")
     declaration = show_operator(root, "prices", "prices.count")["declaration"]
-    key = ("prices.count", "1.2.0")
+    key = ("prices", "2.0.0", "prices.count")
     graph = {
         "graph_id": "counts", "inputs": {"csv": {"type": "text", "file": "items.csv"}},
-        "nodes": [{"id": "count", "operator": {"name": key[0], "version": key[1]},
+        "nodes": [{"id": "count", "operator": {"library_id": key[0], "library_version": key[1],
+                                            "operator_id": key[2]},
                    "params": {}, "inputs": {"csv": "input.csv"}}],
         "outputs": {"count": "count.rows"},
     }
@@ -375,9 +452,14 @@ def test_frozen_operator_keeps_its_original_metadata_and_source_after_removal(tm
     saved.parent.mkdir(parents=True)
     saved.write_bytes(json.dumps(plan).encode())
     original = saved.read_bytes()
-    install_library(root, wheels[1], replace=True)
-    assert entry.read_bytes() != source.encode("utf-8")
-    assert show_operator(root, "prices", "prices.count")["declaration"]["version"] == "1.2.1"
+    with pytest.raises(LibraryError) as failure:
+        install_library(root, _wheel(tmp_path / "changed", "changed", changed=True), replace=True)
+    assert failure.value.code == "library_identity_conflict"
+    assert entry.read_bytes() == source.encode("utf-8")
+    install_library(root, _wheel(tmp_path / "next", "next", "2.1.0", changed=True))
+    assert [row["library_version"] for row in list_operators(root) if row["operator_id"] == "prices.count"] == [
+        "2.0.0", "2.1.0"]
+    assert show_operator(root, "prices", "prices.count", library_version="2.0.0")["declaration"] == declaration
     assert saved.read_bytes() == original
     uninstall_library(root, "prices", "2.0.0")
     assert saved.read_bytes() == original

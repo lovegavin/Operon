@@ -2,9 +2,8 @@
 
 Installed libraries live under ``<root>/libraries/<name>/<version>/`` and hold a
 canonical ``operon_library/<name>/`` payload plus ``wheel.sha256``.  An index
-(``library-index/1``) records the installed set for cheap listing; the
-filesystem remains the source of truth and the index is regenerated after every
-successful mutation.
+(``library-index/1``) retains release digests even after uninstall. Listing
+still scans the installed files; a retained digest never supplies an operator.
 
 Installation is staged under ``libraries/.staging/`` and swapped in with
 ``os.replace``; a replacement moves the previous version into ``.trash/`` and
@@ -36,6 +35,7 @@ from .manifest import (
     LibraryError,
     canonical_library,
     operator_declaration,
+    operator_entries,
     read_manifest_document,
     validate_library_name,
     validate_library_version,
@@ -130,43 +130,61 @@ def _satisfies(version, predicates: list) -> bool:
     return True
 
 
-def _index_timestamps(root: str | Path) -> dict[tuple[str, str], str]:
-    """Read the recorded install timestamps (best effort; index is disposable)."""
+def _remember_release(releases, entry):
+    name = validate_library_name(entry["name"])
+    version = validate_library_version(entry["version"])
+    digest = entry["package_sha256"]
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise LibraryError("library_index_invalid", "Invalid library release digest", "package_sha256")
+    if releases.setdefault((name, version), digest) != digest:
+        raise LibraryError(
+            "library_identity_conflict",
+            f"library {name} {version} already has different contents; publish a new library version",
+            "library.version",
+        )
 
+
+def _index_records(document, *, read_only=False):
+    timestamps, releases = {}, {}
+    installed = document["libraries"]
+    history = document.get("releases", [])
+    if (document["schema"] != INDEX_SCHEMA or not isinstance(installed, list)
+            or not isinstance(history, list)):
+        raise ValueError
+    for entry in [*history, *installed]:
+        try:
+            _remember_release(releases, entry)
+        except (KeyError, TypeError, LibraryError):
+            if not read_only:
+                raise
+            # Conflicting pins cannot hide independent releases from a catalog.
+            if isinstance(entry, dict) and all(isinstance(entry.get(k), str) for k in ("name", "version")):
+                releases[entry["name"], entry["version"]] = None
+    if not read_only:
+        timestamps = {(entry["name"], entry["version"]): entry["installed_at"]
+                      for entry in installed if isinstance(entry.get("installed_at"), str)}
+    return timestamps, releases
+
+
+def _index_snapshot(root: str | Path, *, read_only=False):
+    """Carry existing release pins forward, including the first uninstall of an indexed library."""
     path = libraries_root(root) / INDEX_FILE
+    if not _entry(path, directory=False):
+        return {}, {}
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(document, Mapping) or document.get("schema") != INDEX_SCHEMA:
-        return {}
-    entries = document.get("libraries")
-    if not isinstance(entries, list):
-        return {}
-    timestamps: dict[tuple[str, str], str] = {}
-    for entry in entries:
-        if (
-            isinstance(entry, Mapping)
-            and isinstance(entry.get("name"), str)
-            and isinstance(entry.get("version"), str)
-            and isinstance(entry.get("installed_at"), str)
-            and entry.get("installed_at")
-        ):
-            timestamps[(entry["name"], entry["version"])] = entry["installed_at"]
-    return timestamps
+        return _index_records(read_manifest_document(path), read_only=read_only)
+    except (KeyError, TypeError, ValueError, LibraryError) as error:
+        if isinstance(error, LibraryError) and error.code == "library_identity_conflict":
+            raise
+        raise LibraryError("library_index_invalid", "Cannot read the library release history", "path") from error
 
 
-def _write_index(
-    root: str | Path, fresh: Mapping[tuple[str, str], str] | None = None
-) -> None:
-    """Rewrite ``index.json`` from the filesystem, preserving timestamps."""
-
+def _write_index(root: str | Path, previous, releases, fresh) -> None:
+    """Publish the installed set and immutable release pins in the same rename."""
     base = libraries_root(root)
-    base.mkdir(parents=True, exist_ok=True)
-    previous = _index_timestamps(root)
-    fresh = fresh or {}
     libraries = []
-    for entry in _scan_libraries(root):
+    for entry in _scan_libraries(root, releases=releases):
+        _remember_release(releases, entry)
         key = (entry["name"], entry["version"])
         libraries.append(
             {
@@ -179,7 +197,9 @@ def _write_index(
         )
     if fresh.keys() - {(item["name"], item["version"]) for item in libraries}:
         raise LibraryError("library_not_installed", "Cannot index the published library", "path")
-    document = {"schema": INDEX_SCHEMA, "libraries": libraries}
+    history = [{"name": name, "version": version, "package_sha256": digest}
+               for (name, version), digest in sorted(releases.items())]
+    document = {"schema": INDEX_SCHEMA, "libraries": libraries, "releases": history}
     temporary = tempfile.NamedTemporaryFile(dir=base, prefix=f".{INDEX_FILE}.", suffix=".tmp", delete=False)
     try:
         with temporary:
@@ -224,17 +244,22 @@ def _installed_state(directory: Path, name: str, version: str) -> dict:
         "version": version,
         "digest": digest,
         "package_sha256": computed,
-        "operators": [operator["name"] for operator in manifest["operators"]],
+        "operators": [operator["id"] for operator in manifest["operators"]],
         "path": str(directory),
     }
 
 
-def _scan_libraries(root: str | Path, name: str | None = None) -> list[dict]:
+def _scan_libraries(root: str | Path, name: str | None = None, *, releases=None) -> list[dict]:
     """Walk installed libraries, skipping staging and trash directories."""
 
     base = libraries_root(root)
     if not base.is_dir():
         return []
+    if releases is None:
+        try:
+            _, releases = _index_snapshot(root, read_only=True)
+        except (LibraryError, OSError):
+            return []
     entries: list[dict] = []
     try:
         name_dirs = sorted(base.iterdir())
@@ -263,9 +288,10 @@ def _scan_libraries(root: str | Path, name: str | None = None) -> list[dict]:
             except LibraryError:
                 continue
             try:
-                entries.append(
-                    _installed_state(version_dir, name_dir.name, version_dir.name)
-                )
+                entry = _installed_state(version_dir, name_dir.name, version_dir.name)
+                pin = releases.get((name_dir.name, version_dir.name), entry["package_sha256"])
+                if pin == entry["package_sha256"]:
+                    entries.append(entry)
             except (LibraryError, OSError, UnicodeError, ValueError):
                 # A partial or tampered install is not an installed library.
                 # Read-only catalog views must remain usable while it is repaired.
@@ -380,17 +406,21 @@ def _discard(path: Path, identity, previous=None) -> None:
         pass
 
 
-def _commit_version(root, target: Path, *, staging: Path | None, replace: bool) -> None:
+def _commit_version(root, target: Path, *, staging: Path | None, replace: bool,
+                    package_sha256: str | None = None) -> None:
     """Keep the old directory recoverable until the index rename succeeds."""
     base = libraries_root(root)
     name, version = target.parent.name, target.name
+    timestamps, releases = _index_snapshot(root)
     backup = None
     published = False
     if staging is not None:
+        _remember_release(releases, {"name": name, "version": version, "package_sha256": package_sha256})
         prepared = staging.lstat()
     if replace:
         original = target.lstat()
         previous = _managed_version(target, name, version)
+        _remember_release(releases, previous)
         backup = base / TRASH_DIR / uuid.uuid4().hex
         backup.parent.mkdir(exist_ok=True)
         if os.path.lexists(backup):
@@ -402,7 +432,7 @@ def _commit_version(root, target: Path, *, staging: Path | None, replace: bool) 
                 raise _unexpected(target)
             os.replace(staging, target)
             published = True
-        _write_index(root, fresh={(name, version): _now()} if published else None)
+        _write_index(root, timestamps, releases, fresh={(name, version): _now()} if published else {})
     except BaseException:
         try:
             if published:
@@ -425,6 +455,25 @@ def _commit_version(root, target: Path, *, staging: Path | None, replace: bool) 
         _discard(backup, original, previous)
 
 
+def _check_registered_identities(manifest, files):
+    """A library cannot change a known operator's source or declaration under its existing key."""
+    from ..capsules import interpreter
+    from ..capsules.sources import collect
+    from ..graphs.bindings import _identity
+
+    declarations = list(operator_entries(manifest, files))
+    entries = {entry for _, entry, _ in declarations}
+    for metadata, entry, _ in declarations:
+        key = _identity(metadata)
+        if interpreter.has_approved_identity(key):
+            try:
+                source = collect(entry, files, assets=metadata["assets"], other_entries=entries)
+                interpreter.check_trusted({key: (metadata, source)})
+            except ValueError as error:
+                raise LibraryError("library_identity_conflict",
+                                   f"Operator {key} already has different contents", "operators") from error
+
+
 def install_library(
     root: str | Path,
     wheel: str | Path,
@@ -436,7 +485,7 @@ def install_library(
 
     ``expected_sha256`` pins the wheel artifact hash (the ``digest`` field); it
     is checked before anything is staged.  Installing an existing pair fails
-    with ``library_exists`` unless ``replace=True``.
+    with ``library_exists`` unless ``replace=True`` reinstalls the same payload.
     """
 
     path = Path(wheel)
@@ -457,6 +506,7 @@ def install_library(
     package = read_library_wheel(path)
     if package["digest"] != digest or file_sha256(path) != digest:
         raise LibraryError("library_digest_mismatch", "Wheel changed while reading it", "sha256")
+    _check_registered_identities(package["manifest"], package["files"])
     name = package["name"]
     version = package["version"]
     expected_name = wheel_filename(name, version)
@@ -488,7 +538,8 @@ def install_library(
             if staged["digest"] != digest or staged["package_sha256"] != package["package_sha256"]:
                 raise LibraryError("library_digest_mismatch", "Staged library changed", "package_sha256")
             final.parent.mkdir(exist_ok=True)
-            _commit_version(root, final, staging=staging, replace=replaced)
+            _commit_version(root, final, staging=staging, replace=replaced,
+                            package_sha256=package["package_sha256"])
         finally:
             _discard(staging, identity)
     return {
@@ -502,17 +553,11 @@ def install_library(
 
 
 def _document_references(node: Any, name: str, version: str) -> bool:
-    """Find any nested ``{library: name, version: version}`` pair.
-
-    Capsule manifests produced by the 1.0.0 capsule service name the pinned
-    version ``library_version``; both spellings count as a live reference.
-    """
+    """Find a bound operator from the selected library release."""
 
     if isinstance(node, Mapping):
-        if node.get("library") == name and version in (
-            node.get("version"),
-            node.get("library_version"),
-        ):
+        if (node.get("library_id") == name and node.get("library_version") == version
+                and isinstance(node.get("operator_id"), str) and node["operator_id"]):
             return True
         return any(
             _document_references(value, name, version) for value in node.values()
@@ -529,7 +574,8 @@ def _referenced(root: str | Path, name: str, version: str) -> bool:
     paths: list[Path] = []
     capsules = base / "capsules"
     if capsules.is_dir():
-        paths.extend(sorted(capsules.rglob("*.json")))
+        # Frozen plans carry their own source (docs/protocol/operator-library.md).
+        paths.extend(sorted(capsules.rglob("manifest.json")))
     runs = base / "runs"
     if runs.is_dir():
         paths.extend(sorted(runs.glob("*/journal.json")))
@@ -636,11 +682,7 @@ def resolve_library(
     return dict(max(candidates, key=lambda entry: _parse_version(entry["version"])))
 
 
-def _operator_entries(root, library, library_version, implementation_version):
-    if implementation_version is not None and (
-        not isinstance(implementation_version, str) or not implementation_version.strip()
-    ):
-        raise LibraryError("invalid_argument", "expected an implementation version", "implementation_version")
+def _operator_entries(root, library, library_version):
     if library is not None:
         validate_library_name(library, "library")
     if library_version is None:
@@ -659,81 +701,64 @@ def _operator_rows(entry):
         ) from None
     for operator in operators:
         yield {
-            "library": entry["name"],
-            "version": entry["version"],
-            "id": operator["name"],
+            "library_id": entry["name"],
+            "library_version": entry["version"],
+            "operator_id": operator["id"],
             "title": operator["title"],
             "entry": operator["entry"],
             "parameters": operator["parameters"],
-            "implementation_version": operator["version"],
         }, operator
 
 
 def list_operators(
     root: str | Path, *, library: str | None = None, library_version: str | None = None,
-    implementation_version: str | None = None,
 ) -> list[dict]:
-    """List installed declarations, keeping package and implementation versions separate."""
+    """List installed operators by library, release and operator ID."""
 
     rows = [
         row
-        for entry in _operator_entries(root, library, library_version, implementation_version)
+        for entry in _operator_entries(root, library, library_version)
         for row, _ in _operator_rows(entry)
-        if implementation_version is None or row["implementation_version"] == implementation_version
     ]
     rows.sort(
-        key=lambda row: (row["library"], _parse_version(row["version"]), row["id"])
+        key=lambda row: (row["library_id"], _parse_version(row["library_version"]), row["operator_id"])
     )
     return rows
 
 
 def show_operator(
     root: str | Path, library: str, operator_id: str, *, library_version: str | None = None,
-    implementation_version: str | None = None,
 ) -> dict:
     """Return the unique matching declaration per docs/protocol/operator-library.md."""
 
     name = validate_library_name(library, "library")
-    entries = _operator_entries(root, name, library_version, implementation_version)
+    entries = _operator_entries(root, name, library_version)
     if not entries:
         raise LibraryError(
             "library_not_installed", f"library {name} is not installed", "library"
         )
     candidates = [
-        (row, operator)
+        (row, operator, entry)
         for entry in entries if operator_id in entry["operators"]
-        for row, operator in _operator_rows(entry) if row["id"] == operator_id
+        for row, operator in _operator_rows(entry) if row["operator_id"] == operator_id
     ]
     if not candidates:
         raise LibraryError(
             "library_not_installed",
             f"operator {operator_id!r} is not installed by library {name}",
-            "operator",
+            "operator_id",
             {"available": sorted({item for entry in entries for item in entry["operators"]})},
         )
-    if implementation_version is not None:
-        matching = [
-            pair for pair in candidates if pair[0]["implementation_version"] == implementation_version
-        ]
-        if not matching:
-            versions = sorted({row["implementation_version"] for row, _ in candidates})
-            raise LibraryError(
-                "operator_version_unavailable",
-                f"no implementation {implementation_version!r} for {operator_id}. "
-                f"Available versions include {', '.join(versions)}.",
-                "implementation_version", {"available": versions},
-            )
-        candidates = matching
     if len(candidates) > 1:
-        versions = [row["version"] for row, _ in candidates]
+        versions = [row["library_version"] for row, _, _ in candidates]
         raise LibraryError(
             "operator_ambiguous",
             f"{operator_id} occurs in multiple library versions. "
             f"Select --library-version from {', '.join(versions)}.",
             "library_version", {"available": versions},
         )
-    row, operator = candidates[0]
-    return {**row, "declaration": operator_declaration(operator)}
+    row, operator, entry = candidates[0]
+    return {**row, "declaration": operator_declaration(operator, entry)}
 
 
 def _read_asset_plan(path: Path) -> dict:
@@ -979,7 +1004,7 @@ def deploy_assets(
     if selected_files and (store is not None or mode not in ("link", "auto") or force):
         raise LibraryError("invalid_argument", "Use the root's shared library and hardlinks", "plan")
     if fetched_dir is not None and path is not None:
-        if selected_files and not document["source"].get("library_version"):
+        if selected_files and not document["source"].get("packaged"):
             raise LibraryError("invalid_argument", "Choose a saved selection from an installed library", "plan")
         if not selected_files and expected_plan and expected_plan.get("request_sha256"):
             raise LibraryError("invalid_argument", "Offline tasks need a saved library selection", "plan")

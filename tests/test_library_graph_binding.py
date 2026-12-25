@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from operon import analysis, analysis_catalog as catalog, root_cli
+from operon import analysis, analysis_catalog as catalog, root_cli, root_maintenance
 from operon.accounts import Accounts
 from operon.capsules import frozen, interpreter
 from operon.graphs.bindings import normalize
@@ -29,14 +29,13 @@ def ws(tmp_path, monkeypatch):
     return analysis.Workspace(tmp_path / "data", {"username": "reader", "created_at": "fixture"})
 
 
-def _install(ws, release="2.0.0", implementation="1.2.0", *, changed=None):
+def _install(ws, release="2.0.0", *, changed=None):
     folder, doc = make_package(ws.data.parent, version=release)
-    doc["operators"][0]["version"] = implementation
     if changed == "metadata":
         doc["operators"][0]["parameters"]["limit"]["required"] = True
     (folder / "library.json").write_text(json.dumps(doc), encoding="utf-8")
     source = folder / "operators/count.py"
-    body = f"# {implementation}\r\n".encode() + source.read_bytes()
+    body = b"# price count\r\n" + source.read_bytes()
     source.write_bytes(body + (b"# different implementation\n" if changed == "source" else b""))
     if changed == "package":
         module = source.with_suffix("")
@@ -46,10 +45,11 @@ def _install(ws, release="2.0.0", implementation="1.2.0", *, changed=None):
     return source.read_bytes().decode("utf-8")
 
 
-def _graph(version="1.2.0"):
+def _graph(version="2.0.0"):
     return {
         "graph_id": "count_items", "inputs": {"csv": {"file": "items.csv", "type": "text"}},
-        "nodes": [{"id": "count", "operator": {"name": "prices.count", "version": version},
+        "nodes": [{"id": "count", "operator": {"library_id": "prices", "library_version": version,
+                                               "operator_id": "prices.count"},
                    "params": {"limit": 8}, "inputs": {"csv": "input.csv"}}],
         "outputs": {"rows": "count.rows"},
     }
@@ -84,33 +84,33 @@ def _cli(root, role="agent"):
     return call
 
 
-def test_discovery_matches_installed_implementation_versions_in_this_root_only(ws):
+def test_discovery_matches_installed_library_releases_in_this_root_only(ws):
     other = _cli(ws.data.parent / "other")
     cli = _cli(ws.data.parent)
     _install(ws)
-    _install(ws, "3.0.0", "1.3.0")
-    selection = ("analysis", "discover", "--name", "prices.count")
+    _install(ws, "3.0.0", changed="source")
+    selection = ("analysis", "discover", "--library-id", "prices", "--operator-id", "prices.count")
     assert not other(*selection)["operators"]
-    expected = {("2.0.0", "1.2.0"), ("3.0.0", "1.3.0")}
-    assert {(row["library_version"], row["version"]) for row in cli("operator", "list")["operators"]
-            if row["id"] == "prices.count"} == expected
-    assert not cli(*selection, "--version", "2.0.0")["operators"]
-    for _, implementation in sorted(expected):
-        found = cli(*selection, "--version", implementation)
-        assert found["operators"] == [declaration(version=implementation)]
-        assert found["unsupported_operators"] == [{"name": "prices.count", "version": implementation}]
+    expected = {"2.0.0", "3.0.0"}
+    assert {row["library_version"] for row in cli("operator", "list")["operators"]
+            if row["operator_id"] == "prices.count" and row["library_id"] == "prices"} == expected
+    assert not cli(*selection, "--library-version", "1.2.0")["operators"]
+    for version in sorted(expected):
+        found = cli(*selection, "--library-version", version)
+        assert found["operators"] == [declaration(version=version)]
+        assert found["unsupported_operators"] == [_graph(version)["nodes"][0]["operator"]]
         assert "source" not in found and "entry" not in found["operators"][0]
     uninstall_library(ws.data, "prices", "2.0.0")
-    assert cli(*selection)["operators"] == [declaration(version="1.3.0")]
+    assert cli(*selection)["operators"] == [declaration(version="3.0.0")]
 
 
-def test_two_saved_revisions_bind_implementation_versions_without_granting_execution(ws):
+def test_two_saved_revisions_bind_library_versions_without_granting_execution(ws):
     _install(ws)
-    _install(ws, "3.0.0", "1.3.0")
+    _install(ws, "3.0.0", changed="source")
     first = ws.save(json.dumps(_graph()), create_only=True)
-    second = ws.save(json.dumps(_graph("1.3.0")), base_revision=first["revision"])
+    second = ws.save(json.dumps(_graph("3.0.0")), base_revision=first["revision"])
     assert first["revision"] != second["revision"]
-    for saved, version in ((first, "1.2.0"), (second, "1.3.0")):
+    for saved, version in ((first, "2.0.0"), (second, "3.0.0")):
         assert saved["graph"] == _graph(version)
         _review_only(ws, saved)
     uninstall_library(ws.data, "prices", "2.0.0")
@@ -126,7 +126,7 @@ def test_two_saved_revisions_bind_implementation_versions_without_granting_execu
 def test_verified_package_can_be_frozen_without_granting_execution(ws, monkeypatch):
     source = _install(ws)
     detail = show_operator(ws.data, "prices", "prices.count")
-    key = ("prices.count", "1.2.0")
+    key = ("prices", "2.0.0", "prices.count")
     assert detail["declaration"] == declaration()
     assert normalize(_graph(), {key: detail["declaration"]}) == _graph()
     mapping = {key: (detail["declaration"], source)}
@@ -151,51 +151,53 @@ def test_verified_package_can_be_frozen_without_granting_execution(ws, monkeypat
 
 
 @pytest.mark.parametrize("changed", ["metadata", "source"])
-def test_ambiguous_implementation_cannot_silently_switch_an_earlier_revision(ws, changed):
-    _install(ws)
+def test_different_library_version_cannot_silently_switch_an_earlier_revision(ws, changed):
+    first = _install(ws)
     saved = ws.save(json.dumps(_graph()))
     _install(ws, "3.0.0", changed=changed)
-    report = analysis.discover(data=ws.data)
-    identity = {"name": "prices.count", "version": "1.2.0"}
-    assert report["ambiguous_operators"] == [identity]
-    assert [op for op in report["operators"] if op["name"].startswith("prices.")] == [
-        declaration(name="length", version="2.3.2")]
-    for call in (lambda: ws.save(json.dumps(_graph())),
-                 lambda: ws.build(saved["revision"], json.dumps(RAW)),
-                 lambda: analysis.discover(data=ws.data, **identity)):
-        with pytest.raises(analysis.AnalysisError) as failure:
-            call()
-        assert failure.value.code == "operator_ambiguous"
-    assert not ws.capsules.exists()
+    report = analysis.discover(data=ws.data, operator_id="prices.count")
+    assert "ambiguous_operators" not in report
+    assert [op["library_version"] for op in report["operators"]] == ["2.0.0", "3.0.0"]
+    assert analysis.discover(data=ws.data, **_graph()["nodes"][0]["operator"])["operators"] == [declaration()]
+    capsule = _review_only(ws, saved)
+    plan = json.loads((ws.capsules / capsule / "plan.json").read_bytes())
+    assert frozen.verify(plan)[2] == {("prices", "2.0.0", "prices.count"): (declaration(), first)}
+    uninstall_library(ws.data, "prices", "2.0.0")
+    with pytest.raises(analysis.AnalysisError) as failure:
+        ws.build(saved["revision"], json.dumps(RAW))
+    assert failure.value.code == "build_failed"
     assert ws.show(saved["revision"]) == saved
-    uninstall_library(ws.data, "prices", "3.0.0")
-    _review_only(ws, saved)
 
 
-def _install_table_packages(ws, *, change=None):
+def _install_table_packages(ws, *, change=None, library="tables", version="1.0.2"):
     approved = {}
-    for library, names in (("table", ["group", "m49_region"]), ("chart", ["bar"]), ("report", ["summary"])):
-        folder = ws.data.parent / library
-        (folder / "operators").mkdir(parents=True)
-        declarations = []
-        for name in names:
-            identifier = f"{library}.{name}"
-            payload = TABLES / identifier
-            meta = json.loads((payload / "operator.json").read_bytes())
-            source = (payload / "operator.py").read_bytes()
-            approved[identifier, meta["version"]] = meta.copy(), source.decode("utf-8")
-            if identifier == "table.group":
-                if change == "source":
-                    source += b"# different bytes\n"
-                elif change == "metadata":
-                    meta["parameters"] = {**meta["parameters"], "additional": {"required": False, "type": "string"}}
-            (folder / "operators" / f"{name}.py").write_bytes(source)
-            declarations.append({**meta, "title": identifier, "entry": f"operators.{name}:run"})
-        manifest = {"library": {"name": library, "version": "7.0.0"}, "operators": declarations}
-        (folder / "library.json").write_bytes(json.dumps(manifest).encode())
-        install_library(ws.data, build_library_wheel(folder))
+    folder = ws.data.parent / library
+    (folder / "operators").mkdir(parents=True)
+    if change == "initializer":
+        (folder / "operators/__init__.py").write_bytes(b"extra = True\n")
+    declarations = []
+    for identifier in ("table.group", "table.m49_region", "chart.bar", "report.summary"):
+        name = identifier.split(".")[1]
+        payload = TABLES / identifier
+        meta = json.loads((payload / "operator.json").read_bytes())
+        source = (payload / "operator.py").read_bytes()
+        approved["tables", "1.0.2", identifier] = meta.copy(), source.decode("utf-8")
+        assert meta.pop("library_id") == "tables" and meta.pop("library_version") == "1.0.2"
+        assert meta.pop("operator_id") == identifier
+        if identifier == "table.group":
+            if change == "source":
+                source += b"# different bytes\n"
+            elif change == "metadata":
+                meta["parameters"] = {**meta["parameters"], "additional": {"required": False, "type": "string"}}
+        (folder / "operators" / f"{name}.py").write_bytes(source)
+        declarations.append({**meta, "id": identifier, "title": identifier, "entry": f"operators.{name}:run"})
+    manifest = {"library": {"name": library, "version": version}, "operators": declarations}
+    (folder / "library.json").write_bytes(json.dumps(manifest).encode())
+    install_library(ws.data, build_library_wheel(folder))
     interpreter.check_trusted(approved)
-    assert {(row["id"], row["implementation_version"]) for row in list_operators(ws.data)} == approved.keys()
+    assert {(row["library_id"], row["library_version"], row["operator_id"])
+            for row in list_operators(ws.data, library=library, library_version=version)} == {
+        (library, version, key[2]) for key in approved}
     return approved
 
 
@@ -215,11 +217,10 @@ def test_exact_approved_source_in_wheels_is_selectable_and_replays_after_uninsta
     path = ws.capsules / capsule / "plan.json"
     original = path.read_bytes()
     _, _, selected = frozen.verify(json.loads(original), check_operators=interpreter.check_trusted)
-    assert selected == {k: v for k, v in approved.items() if k[0] != "table.m49_region"}
+    assert selected == {k: v for k, v in approved.items() if k[2] != "table.m49_region"}
     first = ws.run(capsule, "first")
     files = ws.export(capsule, first["run_id"])["files"]
-    for library in ("table", "chart", "report"):
-        uninstall_library(ws.data, library, "7.0.0")
+    uninstall_library(ws.data, "tables", "1.0.2")
     monkeypatch.setattr(analysis, "TABLES", missing)
     assert not list_operators(ws.data)
     with pytest.raises(analysis.AnalysisError):
@@ -233,38 +234,59 @@ def test_exact_approved_source_in_wheels_is_selectable_and_replays_after_uninsta
     assert not list((ws.base / "cache").iterdir())
 
 
-def test_identical_implementation_in_two_releases_does_not_require_package_pins(ws):
+def test_identical_implementation_in_two_releases_preserves_distinct_pins(ws):
     source = _install(ws)
     assert _install(ws, "3.0.0") == source
     saved = ws.save(json.dumps(_graph()))
-    assert analysis.discover(data=ws.data, name="prices.count")["operators"] == [declaration()]
+    assert analysis.discover(data=ws.data, operator_id="prices.count")["operators"] == [
+        declaration(), declaration(version="3.0.0")]
     _review_only(ws, saved)
     uninstall_library(ws.data, "prices", "3.0.0")
     assert ws.save(json.dumps(_graph())) == saved
     _review_only(ws, saved)
 
 
+def test_root_operator_catalog_merges_exact_table_copies_and_keeps_distinct_releases(ws, monkeypatch):
+    rows = root_maintenance.operator_list(ws.data, "tables", library_version="1.0.2")
+    assert len(rows) == 4 and not list_operators(ws.data)
+    approved = _install_table_packages(ws)
+    _install_table_packages(ws, library="table", version="7.0.0")
+    assert root_maintenance.operator_list(ws.data, "tables") == rows
+    assert [row["library_id"] for row in root_maintenance.operator_list(ws.data)] == ["table"] * 4 + ["tables"] * 4
+    for (library, release, identifier), (declaration, _) in approved.items():
+        selected = root_maintenance.operator_show(ws.data, identifier, library=library, library_version=release)
+        assert selected["declaration"] == declaration
+    with pytest.raises(root_maintenance.MaintenanceError) as unavailable:
+        root_maintenance.operator_show(ws.data, "table.group", library="tables", library_version="7.0.0")
+    assert unavailable.value.code == "library_version_unavailable"
+    assert unavailable.value.details == {"available": ["1.0.2"]}
+    monkeypatch.setattr(analysis, "TABLES", ws.data.parent / "absent")
+    assert root_maintenance.operator_list(ws.data, "tables") == list_operators(ws.data, library="tables")
+    assert root_maintenance.operator_show(ws.data, "table.group", library="tables", library_version="1.0.2") == (
+        show_operator(ws.data, "tables", "table.group", library_version="1.0.2"))
+
+
 def test_explicit_tables_selection_does_not_follow_a_workspace_package(ws, monkeypatch):
     approved = _install_table_packages(ws)
     _install(ws)
     creator = {"username": ws.username}
-    selected = ws.asset_plan(creator, names=["table.m49_region"], version="1.0.0")
-    assert selected["source"]["files"] == approved["table.m49_region", "1.0.0"][0]["assets"]
+    selected = ws.asset_plan(creator, names=["table.m49_region"], version="1.0.2")
+    assert selected["source"]["files"] == approved["tables", "1.0.2", "table.m49_region"][0]["assets"]
     monkeypatch.setattr(analysis, "TABLES", ws.data.parent / "absent")
-    report = analysis.discover(data=ws.data, name="table.m49_region", version="1.0.0")
+    report = analysis.discover(data=ws.data, library_id="tables", operator_id="table.m49_region", library_version="1.0.2")
     assert "unsupported_operators" not in report
     assert report["example"] and report["table_library"]["state"] == "absent"
     assert [row["mount"] for row in ws.assets()["files"]] == ["m49-regions.csv"]
-    for version in (None, "1.0.0"):
+    for version in (None, "1.0.0", "1.0.2"):
         with pytest.raises(analysis.AnalysisError) as error:
             ws.asset_plan(creator, names=["table.m49_region"], version=version)
         assert error.value.code == "operator_not_found"
     with pytest.raises(analysis.AnalysisError):
-        ws.asset_plan(creator, names=["prices.count"], version="1.2.0")
+        ws.asset_plan(creator, names=["prices.count"], version="2.0.0")
 
 
 @pytest.mark.parametrize("damaged", [False, True])
-def test_stale_table_selection_never_republishes_a_workspace_source(ws, monkeypatch, damaged):
+def test_stale_table_selection_can_only_use_a_matching_verified_release(ws, monkeypatch, damaged):
     import shutil
 
     from operon.assets import plan
@@ -272,12 +294,12 @@ def test_stale_table_selection_never_republishes_a_workspace_source(ws, monkeypa
 
     root = ws.data.parent
     Accounts(ws.data, root / "secrets").create("alice", "agent")
-    _install_table_packages(ws)
+    _install_table_packages(ws, library="table", version="7.0.0")
     name = "table.m49_region"
     standalone = root / "standalone"
     shutil.copytree(TABLES, standalone)
     monkeypatch.setattr(analysis, "TABLES", standalone)
-    choice = {"library": "tables", "operators": name, "version": "1.0.0"}
+    choice = {"library": "tables", "operators": name, "version": "1.0.2"}
     selected = _resolve(root, **choice)["plan"]
     workspace = _resolve(root, library="table", operators=name, version="7.0.0")["plan"]
     assert workspace["source"]["library_version"] == "7.0.0"
@@ -289,23 +311,54 @@ def test_stale_table_selection_never_republishes_a_workspace_source(ws, monkeypa
         (standalone / name).rename(root / "removed")
     for names in (name, "table.group," + name):
         failed = (_resolve(root, **choice) if names == name else
-                  _resolve(root, library="tables", operators=names))
+                  _resolve(root, library="tables", operators=names, version="1.0.2"))
         assert failed["status"] == "failed"
         assert failed["code"] == ("library_invalid" if damaged else "operator_not_found")
     assert _resolve(root, library="table", operators=name, version="7.0.0")["plan"] == workspace
     assert {path: path.read_bytes() for path in plan._plan_files(ws.data)} == before
+    _install_table_packages(ws)
+    restored = _resolve(root, **choice)["plan"]
+    assert restored["source"]["packaged"] is True
+    assert restored["source"]["implementations"] == selected["source"]["implementations"]
+    assert restored["plan_id"] not in {workspace["plan_id"], selected["plan_id"]}
     assert [row["mount"] for row in ws.assets()["files"]] == ["m49-regions.csv"]
 
 
+def test_known_identity_cannot_gain_a_package_initializer(ws):
+    from operon.libraries import LibraryError
+
+    with pytest.raises(LibraryError) as conflict:
+        _install_table_packages(ws, change="initializer")
+    assert conflict.value.code == "library_identity_conflict"
+    assert not list_operators(ws.data)
+
+
 @pytest.mark.parametrize("change", ["source", "metadata"])
-def test_package_identity_alone_never_grants_table_approval(ws, monkeypatch, change):
+def test_conflicting_known_identity_cannot_be_installed_or_selected(ws, monkeypatch, change):
+    from operon.libraries import LibraryError
+
     example = analysis.discover()["example"]
-    _install_table_packages(ws, change=change)
-    identity = {"name": "table.group", "version": "1.0.1"}
-    conflict = analysis.discover(data=ws.data)
-    assert conflict["ambiguous_operators"] == [identity] and conflict["example"] is None
+    with pytest.raises(LibraryError) as conflict:
+        _install_table_packages(ws, change=change)
+    assert conflict.value.code == "library_identity_conflict"
+    assert not list_operators(ws.data)
+    # An out-of-band conflicting snapshot still cannot shadow a graph's selected release.
+    from operon.libraries import installer, read_library_wheel
+
+    package = read_library_wheel(build_library_wheel(ws.data.parent / "tables"))
+    folder = ws.data / "libraries/tables/1.0.2"
+    folder.mkdir(parents=True)
+    installer._write_payload(folder, package)
+    identity = {"library_id": "tables", "library_version": "1.0.2", "operator_id": "table.group"}
+    report = analysis.discover(data=ws.data)
+    assert report["ambiguous_operators"] == [identity] and report["example"] is None
+    assert {row["operator_id"] for row in root_maintenance.operator_list(ws.data, "tables")} == {
+        "chart.bar", "report.summary", "table.m49_region"}
+    with pytest.raises(root_maintenance.MaintenanceError) as lookup:
+        root_maintenance.operator_show(ws.data, "table.group", library="tables", library_version="1.0.2")
+    assert lookup.value.code == "operator_ambiguous" and lookup.value.details == identity
     with pytest.raises(analysis.AnalysisError) as error:
-        ws.asset_plan({"username": ws.username}, names=["table.group"], version="1.0.1")
+        ws.asset_plan({"username": ws.username}, names=["table.group"], version="1.0.2")
     assert error.value.code == "operator_ambiguous"
     with pytest.raises(analysis.AnalysisError) as error:
         ws.save(json.dumps(example["graph"]))
@@ -339,7 +392,7 @@ def test_no_redirected_package_or_shared_file_can_supply_an_implementation(ws, e
         _winapi.CreateJunction(str(outside), str(path))
     else:
         path.symlink_to(outside, target_is_directory=True)
-    assert analysis.discover(data=ws.data, name="prices.count")["operators"] == []
+    assert analysis.discover(data=ws.data, operator_id="prices.count")["operators"] == []
     with pytest.raises(analysis.AnalysisError):
         ws.save(json.dumps(_graph()))
     assert not ws.graphs.exists()
@@ -357,7 +410,7 @@ def test_entry_bytes_and_line_endings_are_retained_without_writing_a_cache(ws, c
     before = snapshot()
     selected, _, conflicts = catalog.select(ws.data, {})
     assert not conflicts and "\r\n" in source
-    assert selected["prices.count", "1.2.0"] == (declaration(), source)
+    assert selected["prices", "2.0.0", "prices.count"] == (declaration(), source)
     assert snapshot() == before
 
 
@@ -366,12 +419,12 @@ def test_source_is_not_reopened_after_its_package_is_verified(ws, monkeypatch):
     approved = _install_table_packages(ws)
     monkeypatch.setattr(analysis, "TABLES", ws.data.parent / "absent")
     saved = ws.save(json.dumps(example["graph"]))
-    source = ws.data / "libraries/table/7.0.0/operon_library/table/operators/group.py"
+    source = ws.data / "libraries/tables/1.0.2/operon_library/tables/operators/group.py"
     validate = catalog.validate_manifest
 
     def update_after_snapshot(document, payload):
         manifest = validate(document, payload)
-        if manifest["library"]["name"] == "table":
+        if manifest["library"]["name"] == "tables":
             source.write_bytes(source.read_bytes() + b"# changed on disk\n")
         return manifest
 
@@ -380,10 +433,10 @@ def test_source_is_not_reopened_after_its_package_is_verified(ws, monkeypatch):
         built = ws.build(saved["revision"], json.dumps(example["inputs"]))
     path = ws.capsules / built["capsule_id"] / "plan.json"
     _, _, selected = frozen.verify(json.loads(path.read_bytes()), check_operators=interpreter.check_trusted)
-    assert selected["table.group", "1.0.1"] == approved["table.group", "1.0.1"]
+    assert selected["tables", "1.0.2", "table.group"] == approved["tables", "1.0.2", "table.group"]
     with pytest.raises(analysis.AnalysisError):
         ws.build(saved["revision"], json.dumps(example["inputs"]))
-    assert analysis.discover(data=ws.data, name="table.group")["operators"] == []
+    assert analysis.discover(data=ws.data, operator_id="table.group")["operators"] == []
 
 
 def test_cli_freezes_all_four_approved_operators_and_replays_without_the_catalog(ws, monkeypatch, record_property):
@@ -395,7 +448,7 @@ def test_cli_freezes_all_four_approved_operators_and_replays_without_the_catalog
         argv = [item for name, value in fields.items() for item in ("--" + name.replace("_", "-"), value)]
         return cli("analysis", verb, *argv)
 
-    discovery = call("discover", name="table.m49_region", version="1.0.0")
+    discovery = call("discover", library_id="tables", operator_id="table.m49_region", library_version="1.0.2")
     assert discovery["table_library"]["state"] == "absent"
     example = discovery["example"]
     example["inputs"]["csv"] = "region,value\n002,2\n142,4\n002,3\n"
@@ -409,8 +462,7 @@ def test_cli_freezes_all_four_approved_operators_and_replays_without_the_catalog
     before = path.read_bytes()
     assert frozen.verify(json.loads(before), check_operators=interpreter.check_trusted) == (
         saved["graph"], example["inputs"], approved)
-    for name in ("table", "chart", "report"):
-        uninstall_library(ws.data, name, "7.0.0")
+    uninstall_library(ws.data, "tables", "1.0.2")
     assert call("discover")["operators"] == []
     monkeypatch.setattr(catalog, "select", lambda *args: pytest.fail("unexpected installed library lookup"))
     assert call("show", revision=edited["revision"]) == edited
@@ -449,14 +501,14 @@ def test_damaged_standalone_table_is_reported_but_verified_equivalent_package_is
     shutil.copytree(TABLES, damaged)
     (damaged / "table.group/operator.py").write_bytes(b"# damaged\n")
     monkeypatch.setattr(analysis, "TABLES", damaged)
-    report = analysis.discover(name="table.group", version="1.0.1", data=ws.data)
+    report = analysis.discover(library_id="tables", operator_id="table.group", library_version="1.0.2", data=ws.data)
     assert report["table_library"]["invalid"] == ["table.group"]
-    assert [op["name"] for op in report["operators"]] == ["table.group"]
+    assert [op["operator_id"] for op in report["operators"]] == ["table.group"]
     assert report["example"] == example
     saved = ws.save(json.dumps(example["graph"]))
     built = ws.build(saved["revision"], json.dumps(example["inputs"]))
     assert ws.preview(built["capsule_id"])["revision"] == saved["revision"]
-    uninstall_library(ws.data, "table", "7.0.0")
+    uninstall_library(ws.data, "tables", "1.0.2")
     with pytest.raises(analysis.AnalysisError) as failure:
         ws.save(json.dumps(example["graph"]))
     assert failure.value.code == "library_invalid"
@@ -465,7 +517,7 @@ def test_damaged_standalone_table_is_reported_but_verified_equivalent_package_is
 def test_declared_only_versions_have_the_same_limits_over_cli_http_and_mcp(ws, analysts):
     reader, _ = analysts
     _install(ws)
-    identity = {"name": "prices.count", "version": "1.2.0"}
+    identity = _graph()["nodes"][0]["operator"]
     found = reader.cli("discover", **identity)
     assert found["operators"] == [declaration()]
     assert found["unsupported_operators"] == [identity] and found["example"] is None
@@ -499,7 +551,7 @@ def test_unapproved_freeze_keeps_only_referenced_assets_and_cannot_enter_either_
     entry.write_bytes(b'raise RuntimeError("source was imported")\n' + entry.read_bytes())
     install_library(data, build_library_wheel(folder))
     graph = _graph()
-    identity = {"name": "sample-sales.count", "version": "1.2.0"}
+    identity = {"library_id": "sample-sales", "library_version": "1.0.0", "operator_id": "count"}
     graph["nodes"][0].update(operator=identity, params={})
     saved = ws.save(json.dumps(graph))
     capsule = ws.build(saved["revision"], json.dumps(RAW))["capsule_id"]
@@ -507,8 +559,8 @@ def test_unapproved_freeze_keeps_only_referenced_assets_and_cannot_enter_either_
     before = plan.read_bytes()
     uninstall_library(data, "sample-sales", "1.0.0")
     _, _, operators = frozen.verify(json.loads(before))
-    assert list(operators) == [("sample-sales.count", "1.2.0")]
-    assert operators["sample-sales.count", "1.2.0"][1].encode() == entry.read_bytes()
+    assert list(operators) == [("sample-sales", "1.0.0", "count")]
+    assert operators["sample-sales", "1.0.0", "count"][1].encode() == entry.read_bytes()
 
     def forbidden(*args, **kwargs):
         pytest.fail("unexpected library read or execution")
@@ -520,10 +572,10 @@ def test_unapproved_freeze_keeps_only_referenced_assets_and_cannot_enter_either_
     assert "source was imported" not in str(preview)
     document = ws.asset_plan({"username": "reader"}, capsule=capsule)
     assert [a["id"] for a in document["source"]["files"]] == ["prices", "regions"]
-    assert document["source"]["implementations"] == {"sample-sales.count": "1.2.0"}
+    assert document["source"]["implementations"] == {"sample-sales@1.0.0:count": identity}
     assert document["entries"] == json.loads(json.loads(before)["files"]["asset-plan.json"])["entries"]
     assert document["entries"][0]["sources"] == [{"kind": "https", "url": "https://example.invalid/prices.csv"}]
-    assert set(document["operators"]) == {"sample-sales.count"}
+    assert set(document["operators"]) == {"sample-sales@1.0.0:count"}
     assert "source was imported" not in str(document)
     assert not (data / "assets/blobs").exists()
     outbox = Outbox(ws)
@@ -569,8 +621,8 @@ def test_entry_with_library_imports_requires_complete_source(ws, dependency, pre
             ws.build(saved["revision"], json.dumps(RAW))
         assert failure.value.code == "build_failed"
         assert not ws.capsules.exists()
-    other = _graph("2.3.2")
-    other["nodes"][0]["operator"]["name"] = "prices.length"
+    other = _graph()
+    other["nodes"][0]["operator"]["operator_id"] = "prices.length"
     assert ws.build(ws.save(json.dumps(other))["revision"], json.dumps(RAW))["capsule_id"]
 
 
@@ -590,7 +642,7 @@ def test_review_only_local_capsule_does_not_break_restricted_peer_history(tmp_pa
     check = frozen._check_source
 
     def restricted(source):
-        assert "# 1.2.0" not in source
+        assert "# price count" not in source
         return check(source)
 
     monkeypatch.setattr(frozen, "_check_source", restricted)
@@ -622,32 +674,29 @@ def test_review_only_capsule_never_reaches_remote_access_check(ws, analysts, mon
     assert not attempts
 
 
-def test_frozen_operator_source_keeps_the_installed_line_endings_across_replacement(ws):
+def test_frozen_operator_source_keeps_the_installed_line_endings_across_releases(ws):
     from sales_library import NAME, VERSION, _source
 
-    folder = ws.data.parent / "line-endings"
-    manifest = _source(folder, "https://example.invalid")
-    identity = {key: manifest["operators"][0][key] for key in ("name", "version")}
-    graph = _graph()
-    graph["nodes"][0].update(operator=identity, params={})
-    path = folder / "operators/count.py"
-    lf = path.read_bytes()
-    assert b"\n" in lf and b"\r" not in lf
-    revision = None
     cases = {}
-    for source in (lf, lf.replace(b"\n", b"\r\n")):
+    for version, newline in ((VERSION, b"\n"), ("1.1.0", b"\r\n")):
+        folder = ws.data.parent / ("line-endings-" + version)
+        _source(folder, "https://example.invalid", version=version)
+        identity = {"library_id": NAME, "library_version": version, "operator_id": "count"}
+        graph = _graph()
+        graph["nodes"][0].update(operator=identity, params={})
+        path = folder / "operators/count.py"
+        lf = path.read_bytes()
+        assert b"\n" in lf and b"\r" not in lf
+        source = lf.replace(b"\n", newline)
         path.write_bytes(source)
         install_library(ws.data, build_library_wheel(folder))
         saved = ws.save(json.dumps(graph))
-        if revision is None:
-            revision = saved["revision"]
-        assert saved["revision"] == revision
-        capsule = ws.build(revision, json.dumps(RAW))["capsule_id"]
-        cases[capsule] = source
-        uninstall_library(ws.data, NAME, VERSION)
+        capsule = ws.build(saved["revision"], json.dumps(RAW))["capsule_id"]
+        cases[capsule] = version, source
+        uninstall_library(ws.data, NAME, version)
     assert len(cases) == 2
-    for capsule, expected in cases.items():
+    for capsule, (version, expected) in cases.items():
         plan = json.loads((ws.capsules / capsule / "plan.json").read_bytes())
         _, inputs, operators = frozen.verify(plan)
         assert inputs == RAW
-        assert operators[identity["name"], identity["version"]][1].encode() == expected
+        assert operators[NAME, version, "count"][1].encode() == expected

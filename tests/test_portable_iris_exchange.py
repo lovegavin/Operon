@@ -12,10 +12,14 @@ from test_analysis_exchange_flow import analysis_cli, compare_cli, replay_cli
 from test_codex_portable_peer_live import Initiator, _browser
 from test_iris_table_capsule import _json
 from test_studio_analysis_live import studio_chrome
-from test_studio_portable_canvas_live import OUTPUTS, _check_cards, _check_comparison, _check_frames, _check_selection
+from test_studio_portable_canvas_live import (
+    OUTPUTS, _check_bindings, _check_cards, _check_comparison, _check_frames, _check_selection,
+)
 
 
 def _check_outputs(comparison, record):
+    _check_bindings(record["steps"])
+    _check_bindings(comparison["steps"])
     expected = []
     for name, source in OUTPUTS.items():
         digest = hashlib.sha256(_json(record["result"][name]).encode()).hexdigest()
@@ -59,6 +63,7 @@ def test_replay_peer_iris_plans_without_library(tmp_path, record_property):
             assert digest == proof["plans"][name]
             record = reference(original)
             result, report = replay_cli(app, original, plan, record)
+            _check_bindings(result["steps"])
             assert result["run_id"] not in peer_runs
             _check_outputs(report["comparison"], original)
             if original is first:
@@ -137,6 +142,7 @@ def _receive_iris(app, peer, proof, studio_chrome, tmp_path, record_property):
         assert analysis_cli(app, "list") == {"graphs": [], "capsules": [
             {"capsule_id": capsule, "revision": first["revision"], "runs": [received["run"]]}]}
         record = analysis_cli(app, "result", "--capsule", capsule, "--run", received["run"])
+        _check_bindings(record["steps"])
         comparison = compare_cli(app, record, first, reference.read_bytes())
         _check_outputs(comparison, first)
     finally:

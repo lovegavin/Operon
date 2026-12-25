@@ -1,4 +1,4 @@
-"""Native Codex and independent wheels per docs/protocol/operator-library.md and capsule-run.md."""
+"""Native Codex and an installed library per docs/protocol/operator-library.md and capsule-run.md."""
 
 import hashlib
 import json
@@ -22,7 +22,34 @@ from test_supplied_library_live import _execute, approved_supply
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RELEASE = "7.0.0"
+LIBRARY = "tables"
+RELEASE = "1.0.2"
+OPERATOR_IDS = ("table.m49_region", "table.group", "chart.bar", "report.summary")
+
+
+def _ref(identifier):
+    return {"library_id": LIBRARY, "library_version": RELEASE, "operator_id": identifier}
+
+
+def _references():
+    return {f"{LIBRARY}@{RELEASE}:{identifier}": _ref(identifier) for identifier in OPERATOR_IDS}
+
+
+def _assert_discovery(found, catalog):
+    assert found["table_library"]["state"] == "absent"
+    assert "unsupported_operators" not in found and "ambiguous_operators" not in found
+    assert len(found["operators"]) == len(OPERATOR_IDS)
+    assert {(o["library_id"], o["library_version"], o["operator_id"]): o for o in found["operators"]} == {
+        identity: meta for identity, (meta, _) in catalog.items()}
+
+
+def _region_graph(found):
+    assert len(found["operators"]) == 1
+    ref = _ref("table.m49_region")
+    assert {key: found["operators"][0][key] for key in ref} == ref
+    graph = found["example"]["graph"]
+    assert [node["operator"] for node in graph["nodes"]] == [_ref(op) for op in OPERATOR_IDS]
+    return graph
 
 
 def _application(tmp_path, record_property):
@@ -45,19 +72,56 @@ def _change(app, verb, *args):
 
 
 def _wheels(tmp_path, catalog):
+    assert set(catalog) == {(LIBRARY, RELEASE, op) for op in OPERATOR_IDS}
     interpreter.check_trusted(catalog)
-    for library in ("table", "chart", "report"):
-        folder = tmp_path / library
-        (folder / "operators").mkdir(parents=True)
-        operators = []
-        for (name, _), (meta, source) in catalog.items():
-            prefix, short = name.split(".")
-            if prefix == library:
-                (folder / "operators" / (short + ".py")).write_bytes(source.encode())
-                operators.append({**meta, "title": name, "entry": f"operators.{short}:run"})
-        document = {"library": {"name": library, "version": RELEASE}, "operators": operators}
-        (folder / "library.json").write_bytes(json.dumps(document).encode())
-        yield library, build_library_wheel(folder)
+    folder = tmp_path / LIBRARY
+    (folder / "operators").mkdir(parents=True)
+    operators = []
+    for identifier in OPERATOR_IDS:
+        meta, source = catalog[LIBRARY, RELEASE, identifier]
+        module = identifier.replace(".", "_")
+        (folder / "operators" / (module + ".py")).write_bytes(source.encode())
+        contract = {field: value for field, value in meta.items() if field not in _ref(identifier)}
+        operators.append({**contract, "id": identifier, "title": identifier, "entry": f"operators.{module}:run"})
+    document = {"library": {"name": LIBRARY, "version": RELEASE}, "operators": operators}
+    (folder / "library.json").write_bytes(json.dumps(document).encode())
+    yield LIBRARY, build_library_wheel(folder)
+
+
+def test_tables_fixture_is_a_single_offline_release(tmp_path, monkeypatch, record_property):
+    from operon.libraries import install_library, uninstall_library
+
+    data = tmp_path / "data"
+    catalog = dict(analysis._catalog())
+    (name, wheel), = _wheels(tmp_path, catalog)
+    assert name == LIBRARY
+    monkeypatch.setattr(analysis, "TABLES", tmp_path / "absent")
+    assert analysis.discover(data=data)["operators"] == []
+    installed = install_library(data, wheel)
+    assert (installed["name"], installed["version"]) == (LIBRARY, RELEASE)
+    assert installed["digest"] == hashlib.sha256(Path(wheel).read_bytes()).hexdigest()
+    _assert_discovery(analysis.discover(data=data), catalog)
+    region = analysis.discover(data=data, **_ref("table.m49_region"))
+    graph = _region_graph(region)
+    workspace = analysis.Workspace(data, {"username": "reader", "created_at": "fixture"})
+    revision = workspace.save(json.dumps(graph))["revision"]
+    inputs = region["example"]["inputs"]
+    capsule = workspace.build(revision, json.dumps(inputs))["capsule_id"]
+    path = workspace.capsules / capsule / "plan.json"
+    before = path.read_bytes()
+    assert frozen.verify(json.loads(before), check_operators=interpreter.check_trusted) == (graph, inputs, catalog)
+    uninstall_library(data, LIBRARY, RELEASE)
+    assert analysis.discover(data=data)["operators"] == []
+    with pytest.raises(analysis.AnalysisError) as missing:
+        workspace.build(revision, json.dumps(inputs))
+    assert missing.value.code == "build_failed"
+    doc = workspace.asset_plan({"username": "reader"}, capsule=capsule)
+    assert doc["source"]["implementations"] == _references()
+    assert doc["operators"].keys() == _references().keys() and path.read_bytes() == before
+    record_property("offline_wheel", json.dumps({
+        "package_sha256": installed["package_sha256"], "wheel_sha256": installed["digest"],
+        "capsule_id": capsule, "operators": doc["source"]["implementations"], "native_client": False,
+    }))
 
 
 def _rejected(reply, code):
@@ -77,8 +141,7 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
     data = app.root / "data"
     cli = app.call
     catalog = analysis._catalog()
-    versions = {name: version for name, version in catalog}
-    assert set(versions) == {"table.group", "table.m49_region", "chart.bar", "report.summary"}
+    references = _references()
     packages = {}
     verbs = "discover save show build preview run list result export verify-assets".split()
     scope = ",".join(["analysis." + verb for verb in verbs] + ["asset.resolve"])
@@ -95,13 +158,11 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
                 assert installed["name"] == name and installed["version"] == RELEASE
                 assert installed["digest"] == hashlib.sha256(Path(wheel).read_bytes()).hexdigest()
                 packages[name] = installed["package_sha256"]
+            assert list(packages) == [LIBRARY]
             found = _payload(call("discover"))
             assert found == cli("analysis", "discover") == _execute(alice, "analysis.discover")
-            assert found["table_library"]["state"] == "absent" and "unsupported_operators" not in found
-            assert {(o["name"], o["version"]): o for o in found["operators"]} == {
-                identity: meta for identity, (meta, _) in catalog.items()}
-            region = _payload(call("discover", name="table.m49_region", version="1.0.0"))
-            graph = region["example"]["graph"]
+            _assert_discovery(found, catalog)
+            graph = _region_graph(_payload(call("discover", **_ref("table.m49_region"))))
             graph["nodes"][0]["params"] = {"column": "区域"}
             graph["nodes"][1]["params"] = {"group": "区域", "value": "净额"}
             raw = {"csv": "区域,净额,备注\n142,8,合成明细\n002,-2,合成明细\n142,5,合成明细\n"}
@@ -129,7 +190,8 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
 
         with _codex(config, tmp_path / "提取", family="asset") as (_, call):
             document = _detail(call("resolve", capsule=capsule, save=True), app.root)["plan"]
-            assert document["source"]["implementations"] == versions
+            assert document["source"]["implementations"] == references
+            assert document["operators"].keys() == references.keys()
             assert document["capsule_id"] == capsule and "合成明细" not in json.dumps(document, ensure_ascii=False)
             entry, = document["entries"]
             assert entry["id"] == "m49_regions"
@@ -206,7 +268,7 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
     record_property("codex_wheel_replay", json.dumps({
         "steps": [{k: step[k] for k in ("operator", "metadata_sha256", "source_sha256", "outputs_sha256")}
                   for step in first["steps"]],
-        "packages": packages, "versions": versions, "revision": revision, "newer": changed["revision"],
+        "packages": packages, "operators": references, "revision": revision, "newer": changed["revision"],
         "capsule": capsule, "plan_sha256": hashlib.sha256(before).hexdigest(), "asset_plan": ref,
         "asset": entry["sha256"], "staged_stdin": staged, "receipt": task["receipt_id"],
         "network_downloads": task["result"]["network_downloads"],
@@ -231,7 +293,7 @@ def test_codex_can_freeze_unapproved_declarations_but_cannot_run_or_queue(tmp_pa
     helper.write_bytes(b'raise AssertionError("unapproved module executed")\r\n')
     (modules / "unused.py").write_bytes(b"# not imported\n")
     installed = _change(app, "install", "--file", build_library_wheel(folder))
-    identity = {"name": NAME + ".count", "version": "1.2.0"}
+    identity = {"library_id": NAME, "library_version": VERSION, "operator_id": "count"}
     verbs = "discover save build preview run list submit jobs".split()
     with app.serve() as admin:
         _login(admin, "owner", app.owner)
@@ -263,7 +325,7 @@ def test_codex_can_freeze_unapproved_declarations_but_cannot_run_or_queue(tmp_pa
                 "regions": {"sources": [{"kind": "local", "mode": "hardlink", "path": "现有/regions.csv"}]},
             }
             assert frozen.freeze(*frozen.verify(plan), sources=sources) == plan
-            assert list(selected) == [(identity["name"], identity["version"])]
+            assert list(selected) == [(NAME, VERSION, "count")]
             with pytest.raises(ValueError, match="unapproved operator"):
                 interpreter.check_trusted(selected)
             preview = _payload(call("preview", capsule=capsule))

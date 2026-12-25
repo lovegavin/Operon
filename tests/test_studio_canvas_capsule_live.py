@@ -203,7 +203,7 @@ def test_canvas_check_build_submit_progress_and_rerun(live_studio, tmp_path, mon
     release, attempted = threading.Event(), []
 
     def pause_chart(env, operator, inputs, params):
-        attempted.append(operator[0]['name'])
+        attempted.append(operator[0]['operator_id'])
         if len(attempted) == 2:
             assert release.wait(30)
         return execute(env, operator, inputs, params)

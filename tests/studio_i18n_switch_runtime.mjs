@@ -37,7 +37,9 @@ class FakeElement {
     this.listeners = new Map();
     this.children = [];
     if (selector === "#analysis-group" || selector === "#analysis-value") this.nextElementSibling = new FakeElement("code");
-    this.files = undefined;
+    this.files = [];
+    this.firstElementChild = {textContent: ""};
+    this.previousSibling = {};
     this.className = "";
     this.style = { setProperty() {}, removeProperty() {}, getPropertyValue() { return ""; } };
     this.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
@@ -56,9 +58,11 @@ class FakeElement {
   getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; }
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
   removeAttribute(name) { this.attributes.delete(name); }
-  querySelector() { return null; }
+  querySelector(selector) {
+    return ["input",".canvas-file-status"].includes(selector) ? new FakeElement(selector) : null;
+  }
   querySelectorAll() { return []; }
-  closest() { return null; }
+  closest(selector) { return ["label",".canvas-file-control"].includes(selector) ? this : null; }
   contains(node) { return this === node || this.children.some(child => child === node || child.contains?.(node)); }
   appendChild(child) { this.children.push(child); return child; }
   replaceChildren(...children) { this.children = children; }

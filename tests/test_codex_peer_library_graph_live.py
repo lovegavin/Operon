@@ -1,4 +1,4 @@
-"""Dedicated Linux root with independent operator wheels per docs/protocol/operator-library.md."""
+"""Dedicated Linux root with an installed operator library per docs/protocol/operator-library.md."""
 
 from contextlib import contextmanager
 import hashlib
@@ -12,7 +12,9 @@ import pytest
 from operon import analysis
 from operon.capsules import frozen
 from test_codex_asset_plan_live import _detail
-from test_codex_library_graph_live import RELEASE, _rejected, _wheels
+from test_codex_library_graph_live import (
+    LIBRARY, RELEASE, _assert_discovery, _ref, _references, _region_graph, _rejected, _wheels,
+)
 from test_codex_mcp_live import _codex, _payload, native_client
 from test_codex_portable_peer_live import BUNDLE, HOST, SHA, Peer, _login, _prepare_file
 from test_remote_installed_library_live import _approve, _scope
@@ -57,14 +59,16 @@ def _install(client, admin, password, root, tmp_path, catalog):
         assert result["digest"] == hashlib.sha256(payload).hexdigest()
         packages[library] = {"wheel_sha256": result["digest"], "package_sha256": result["package_sha256"],
                              "installed": receipt}
+    assert list(packages) == [LIBRARY]
     return packages
 
 
 def _receipts(admin, packages, task):
+    assert list(packages) == [LIBRARY]
     expected = {item["installed"]: "install" for item in packages.values()}
     expected.update({item["removed"]: "uninstall" for item in packages.values()})
     expected[task["receipt_id"]] = "deploy-assets"
-    assert len(expected) == 7
+    assert len(expected) == 3 and set(expected.values()) == {"install", "uninstall", "deploy-assets"}
     digests = {}
     for identifier, verb in expected.items():
         receipt = admin.get("/api/receipts/" + identifier).raise_for_status().json()
@@ -141,8 +145,7 @@ def test_codex_peer_freezes_wheels_and_runs_without_catalog(tmp_path, record_pro
 
     supplier, analyst = create("supplier", "admin"), create("analyst", "agent")
     catalog = dict(analysis._catalog())
-    versions = {name: version for name, version in catalog}
-    assert set(versions) == {"table.group", "table.m49_region", "chart.bar", "report.summary"}
+    references = _references()
     with peer.gateway() as (web, root), _signed_in(web, "owner", owner):
         with httpx.Client(base_url=web.base_url, timeout=30, trust_env=False) as admin, \
                 httpx.Client(base_url=web.base_url, timeout=30, trust_env=False) as user, \
@@ -155,10 +158,8 @@ def test_codex_peer_freezes_wheels_and_runs_without_catalog(tmp_path, record_pro
                 packages = _install(user, admin, supplier, root, tmp_path, catalog)
                 found = _payload(call("discover"))
                 assert found == _execute(user, "analysis.discover")
-                assert found["table_library"]["state"] == "absent" and "unsupported_operators" not in found
-                assert {(op["name"], op["version"]): op for op in found["operators"]} == {
-                    key: meta for key, (meta, _) in catalog.items()}
-                graph = _payload(call("discover", name="table.m49_region", version="1.0.0"))["example"]["graph"]
+                _assert_discovery(found, catalog)
+                graph = _region_graph(_payload(call("discover", **_ref("table.m49_region"))))
                 raw = {"csv": "region,value,note\n142,7,synthetic-only\n002,-3,\n142,4,\n"}
                 saved = _payload(call("save", graph=json.dumps(graph), create_only=True))
                 revision = saved["revision"]
@@ -182,7 +183,8 @@ def test_codex_peer_freezes_wheels_and_runs_without_catalog(tmp_path, record_pro
                     _codex(config, tmp_path / "提取", family="asset") as (tools, call):
                 assert set(tools) == {"asset__list", "asset__resolve"}
                 document = _detail(call("resolve", capsule=capsule, save=True), root)["plan"]
-                assert document["source"]["implementations"] == versions and document["capsule_id"] == capsule
+                assert document["source"]["implementations"] == references and document["capsule_id"] == capsule
+                assert document["operators"].keys() == references.keys()
                 assert "synthetic-only" not in str(document)
                 ref, = _detail(call("list"), root)["verification_refs"]
                 assert ref == _approved(document)
@@ -242,7 +244,7 @@ def test_codex_peer_freezes_wheels_and_runs_without_catalog(tmp_path, record_pro
     proof = _snapshot(peer, expected, first, again)
     record_property("peer_wheel_replay", json.dumps({
         **proof, "revision": revision, "newer": later["revision"], "wheels": packages,
-        "operators": versions, "asset_plan": ref, "asset": entry["sha256"], "receipt": task["receipt_id"],
+        "operators": references, "asset_plan": ref, "asset": entry["sha256"], "receipt": task["receipt_id"],
         "verified": [before["verified_count"], verified["verified_count"]], "gateway_restart": True,
         "runs": [first["run_id"], again["run_id"]], "result_sha256": first["result_sha256"],
         "step_outputs_sha256": {s["id"]: s["outputs_sha256"] for s in first["steps"]},

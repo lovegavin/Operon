@@ -32,7 +32,8 @@ PICK = OPEN + r"""
   };
   const loaded = async () => {
     await wait('installed operators', () => boxes().length === 3);
-    check(boxes().every(n => n.closest('label').textContent.includes('1.2.0')), 'implementation versions');
+    const release = picker.selectedOptions[0].textContent.replace(' · ', '@');
+    check(boxes().every(n => n.closest('label').textContent.includes(release)), 'library releases');
     check(boxes().every(n => !n.checked), 'fresh selection');
     check(new Set(boxes().map(n => n.value)).size === 3, 'unique operator names');
   };
@@ -138,7 +139,7 @@ def test_studio_approves_selected_release_and_protects_declared_sources(two_vers
     assert done.get("id") == cancelled["id"] and done["approvals"] == 1, done
     request, = done["picks"]
     assert request["library"] == NAME and request["version"] == "1.9.0" and request["save"]
-    assert sorted(request["operators"].split(",")) == ["sample-sales." + key for key in ("count", "empty", "total")]
+    assert sorted(request["operators"].split(",")) == ["count", "empty", "total"]
     assert sorted(calls) == ["/prices.csv", "/totals.csv"]
     assert stock.read_bytes() == FILES["regions"] and stock.stat().st_nlink == 2
     record_property("pinned_release", json.dumps({**done, "downloads": sorted(calls)}))

@@ -519,7 +519,7 @@ def _library_plan_labels(data, documents):
     for doc in documents:
         source = doc.get("source")
         if (historical_record(doc) or not isinstance(source, Mapping)
-                or source.get("type") != "library" or "files" not in source or "library_version" not in source):
+                or source.get("type") != "library" or "files" not in source or source.get("packaged") is not True):
             continue
         try:
             check_provenance(data, doc)
@@ -527,8 +527,9 @@ def _library_plan_labels(data, documents):
             # Keep the saved reference usable by ID, without inferring a match from a partial catalog.
             incomplete = True
             continue
-        labels.append({"plan_id": doc["plan_id"], "library": source["name"],
-                       "library_version": source["library_version"], "operators": dict(source["implementations"])})
+        labels.append({"plan_id": doc["plan_id"], "library": source["library_id"],
+                       "library_version": source["library_version"],
+                       "operators": sorted(ref["operator_id"] for ref in source["implementations"].values())})
     return labels, incomplete
 
 
@@ -602,19 +603,13 @@ def _table_asset_plan(ctx, payload, *, names=None, capsule=None):
             detail.update(frozen_asset_plan=original, local_edits=False)
         else:
             document = workspace.asset_plan(creator, names=names, version=payload.get("version"))
-            expected = payload.get("expected_implementations")
-            if expected is not None:
-                from .analysis import _parse
-
-                if (not isinstance(expected, str)
-                        or _parse(expected, 4096, "invalid_plan") != document["source"]["implementations"]):
-                    raise AssetError("operator_selection_changed", "Selected table implementations changed")
         if persist:
             current = _asset_access(ctx, create=True)
             if current.created_at != access.created_at:
                 raise AssetError("permission_denied", "Account changed during extraction")
             document = finalize_plan({**document, "created_by": current.creator()})
-            origin = {"kind": "capsule", "name": capsule} if capsule else {"kind": "library", "name": "tables"}
+            origin = {"kind": "capsule", "name": capsule} if capsule else {
+                "kind": "library", "name": "tables", "library_version": document["source"]["library_version"]}
             path = publish_plan(ctx["data"], document, origin=origin, publisher=access.username)
             record = saved_match(ctx["data"], document["plan_id"])
             if not record or record[0] != path:
@@ -646,17 +641,19 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     capsule_id = payload.get("capsule")
     if ("requirements" in payload or "requirements_sha256" in payload
             or "schema" in payload
-            or (payload.get("expected_implementations") is not None and library_name != "tables")
+            or "expected_implementations" in payload
             or (library_name is not None and capsule_id is not None)):
         return failure("asset", "resolve", "invalid_plan", "Choose a frozen capsule or an installed library")
     if isinstance(capsule_id, str) and capsule_id.startswith("cap_"):
-        if payload.get("operators") is not None:
+        if payload.get("operators") is not None or payload.get("version") is not None:
             return failure("asset", "resolve", "invalid_plan", "A frozen capsule selects its own operators")
         return _table_asset_plan(ctx, payload, capsule=capsule_id)
     if library_name is not None:
         if not isinstance(library_name, str) or not library_name.strip():
             raise _Invalid("invalid_plan", "plan.library must be a library name")
         library_name = library_name.strip()
+        if not isinstance(payload.get("version"), str) or not payload["version"].strip():
+            return failure("asset", "resolve", "invalid_plan", "Specify the installed library version")
         requested_operators = payload.get("operators")
         if isinstance(requested_operators, str):
             selected = [
@@ -674,7 +671,19 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
             return failure("asset", "resolve", "invalid_plan",
                            "library asset resolution needs at least one operator")
         if library_name == "tables":
-            return _table_asset_plan(ctx, payload, names=selected)
+            from .analysis import _TABLE_VERSION, _available, _catalog
+
+            # A separately installed package can supply the exact same release.
+            # Keep its verified file sources when the standalone wheel lacks a requested ID.
+            release = payload["version"].strip()
+            if release == _TABLE_VERSION:
+                requested = {(library_name, release, item) for item in selected}
+                standalone = _catalog()
+                _, installed, conflicts = _available(data, standalone, requested=requested)
+                if conflicts & requested:
+                    return failure("asset", "resolve", "operator_ambiguous", "Conflicting operator sources")
+                if not requested.intersection(installed):
+                    return _table_asset_plan(ctx, payload, names=selected)
         from .assets import library_files, plan as plan_lib
         from .assets.inspection import saved_match
 

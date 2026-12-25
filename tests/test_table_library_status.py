@@ -26,14 +26,15 @@ def tables(tmp_path, monkeypatch):
 
 
 def status(state='ready', *, operators=ALL, missing=(), invalid=(), portable=None):
-    return {'state': state, 'operators': list(operators), 'missing': list(missing),
+    return {'state': state, 'library_id': 'tables', 'library_version': '1.0.2',
+            'operators': list(operators), 'missing': list(missing),
             'invalid': list(invalid), 'portable': portable}
 
 
 def test_filter_does_not_hide_library_state_and_updates_do_not_need_a_restart(tables, tmp_path, monkeypatch):
     assert analysis.table_library() == status()
     assert analysis.discover(query='地区代码')['table_library'] == status()
-    results = analysis.discover(version='nonexistent')
+    results = analysis.discover(library_version='nonexistent')
     assert results['operators'] == [] and results['table_library'] == status()
     results['table_library']['operators'].clear()
     assert analysis.table_library() == status()
@@ -49,7 +50,7 @@ def test_filter_does_not_hide_library_state_and_updates_do_not_need_a_restart(ta
     for name in BASE:
         (removed / name).rename(tables / name)
     assert analysis.table_library() == status(operators=BASE)
-    assert analysis.discover()['example'] and analysis.discover(name=REGION)['example'] is None
+    assert analysis.discover()['example'] and analysis.discover(operator_id=REGION)['example'] is None
     (removed / REGION).rename(tables / REGION)
     assert analysis.discover()['table_library'] == status()
 
@@ -75,7 +76,7 @@ def test_missing_required_member_is_distinct_from_missing_optional_directory(tab
     path.unlink()
     expected = status('incomplete', operators=[n for n in ALL if n != name], missing=[name])
     assert analysis.table_library() == expected
-    filtered = analysis.discover(name=name)
+    filtered = analysis.discover(operator_id=name)
     assert filtered['operators'] == [] and filtered['example'] is None
     assert filtered['table_library'] == expected
     assert bool(analysis.discover()['example']) == (name == REGION)
@@ -85,7 +86,7 @@ def test_missing_required_member_is_distinct_from_missing_optional_directory(tab
 
 @pytest.mark.parametrize('damage', ['source', 'version', 'duplicate', 'oversize', 'directory'])
 def test_unrelated_bad_m49_does_not_block_grouping_and_cannot_be_frozen(tables, tmp_path, damage):
-    example = analysis.discover(name=REGION)['example']
+    example = analysis.discover(operator_id=REGION)['example']
     ws = analysis.Workspace(tmp_path / 'data', {'username': 'alice', 'created_at': 'test'})
     graph, inputs = json.dumps(example['graph']), json.dumps(example['inputs'])
     saved = ws.save(graph)
@@ -100,14 +101,14 @@ def test_unrelated_bad_m49_does_not_block_grouping_and_cannot_be_frozen(tables, 
             meta['version'] = '2.0.0'
             path.write_bytes(analysis._encode(meta))
         elif damage == 'duplicate':
-            path.write_bytes(path.read_bytes().replace(b'{', b'{"name":"duplicate",', 1))
+            path.write_bytes(path.read_bytes().replace(b'{', b'{"operator_id":"duplicate",', 1))
         else:
             path.unlink()
             path.mkdir()
 
     expected = status('invalid', operators=BASE, invalid=[REGION])
     assert analysis.table_library() == expected
-    assert analysis.discover(name='table.group')['table_library'] == expected
+    assert analysis.discover(operator_id='table.group')['table_library'] == expected
     assert analysis.discover()['example']['graph']['graph_id'] == 'grouped_csv'
     assert analysis.discover(query='M49')['operators'] == []
     for method, args in ((analysis.discover, (None, REGION)), (ws.save, (graph,)),
@@ -149,7 +150,7 @@ def test_links_never_substitute_for_installed_members(tables, level, tmp_path):
     assert analysis.table_library() == expected
     assert analysis.discover()['table_library'] == expected
     with pytest.raises(analysis.AnalysisError) as error:
-        analysis.discover(name=REGION)
+        analysis.discover(operator_id=REGION)
     assert error.value.code == 'library_invalid'
 
 
@@ -162,10 +163,10 @@ def test_same_health_and_live_repair_across_http_mcp_cli(tables, analysts):
     (tables / REGION / 'operator.json').unlink()
     expected = status('invalid', operators=['table.group', 'report.summary'], missing=[REGION], invalid=['chart.bar'])
     for read in (alice.cli, alice.http, alice.mcp):
-        report = read('discover', name='table.group')
+        report = read('discover', operator_id='table.group')
         assert report['example'] is None and report['table_library'] == expected
         assert str(tables) not in json.dumps(report)
-        read('discover', name='chart.bar', error='library_invalid')
+        read('discover', operator_id='chart.bar', error='library_invalid')
         read('group', csv='a,b\n1,3', group='a', value='b', error='library_invalid')
     assert alice.http('run', capsule=first['capsule_id'])['result'] == first['result']
     assert alice.cli('result', capsule=first['capsule_id'], run=first['run_id']) == first

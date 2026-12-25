@@ -12,7 +12,9 @@ Operon 面向生命科学数据分析与科学计算。研究者可以在一张�
 | --- | --- |
 | Windows x64 计算根与 Studio | `operon-1.0.0-portable-windows-x86_64.zip` |
 | Linux x64 计算根与 Studio | `operon-1.0.0-portable-linux-x86_64.tar.gz` |
-| 表格算子库 | `operon_table_library-1.0.1-py3-none-any.whl` |
+| 表格算子库 | `operon_table_library-1.0.2-py3-none-any.whl` |
+
+算子按“库 ID + 库版本 + 库内唯一算子 ID”识别，例如 `tables@1.0.2:table.group`。算子没有独立版本。打包时缺少指定版本，须安装原库或明确修改计算图；系统不会自动换用其他版本。
 
 ## 首次启动
 
@@ -23,7 +25,7 @@ Windows（PowerShell）
 ```powershell
 .\operon.cmd account bootstrap-token
 .\operon.cmd account bootstrap
-.\tables.cmd install operon_table_library-1.0.1-py3-none-any.whl
+.\tables.cmd install operon_table_library-1.0.2-py3-none-any.whl
 .\studio.cmd
 ```
 
@@ -32,7 +34,7 @@ Linux
 ```sh
 ./operon account bootstrap-token
 ./operon account bootstrap
-./tables install operon_table_library-1.0.1-py3-none-any.whl
+./tables install operon_table_library-1.0.2-py3-none-any.whl
 ./studio
 ```
 
@@ -86,7 +88,9 @@ The current development line is an **MVP**. The root and table operator library 
 | --- | --- |
 | Windows x64 root and Studio | `operon-1.0.0-portable-windows-x86_64.zip` |
 | Linux x64 root and Studio | `operon-1.0.0-portable-linux-x86_64.tar.gz` |
-| Table operator library | `operon_table_library-1.0.1-py3-none-any.whl` |
+| Table operator library | `operon_table_library-1.0.2-py3-none-any.whl` |
+
+An operator is identified by its library ID, library version and ID within that release, for example `tables@1.0.2:table.group`. Operators have no separate version. If the required release is missing at build time, install it or explicitly edit the graph. No other version is substituted.
 
 ## First launch
 
@@ -97,7 +101,7 @@ Windows (PowerShell)
 ```powershell
 .\operon.cmd account bootstrap-token
 .\operon.cmd account bootstrap
-.\tables.cmd install operon_table_library-1.0.1-py3-none-any.whl
+.\tables.cmd install operon_table_library-1.0.2-py3-none-any.whl
 .\studio.cmd
 ```
 
@@ -106,7 +110,7 @@ Linux
 ```sh
 ./operon account bootstrap-token
 ./operon account bootstrap
-./tables install operon_table_library-1.0.1-py3-none-any.whl
+./tables install operon_table_library-1.0.2-py3-none-any.whl
 ./studio
 ```
 

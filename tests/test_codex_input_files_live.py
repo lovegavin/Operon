@@ -35,7 +35,7 @@ def test_codex_file_access_lost_reply_and_independent_readback(gateway, tmp_path
         _denied(call, "files")
         _denied(call, "import_csv", path=PATH, csv=TEXT)
         graph = _payload(call("discover"))["example"]["graph"]
-        node, = [item for item in graph["nodes"] if item["operator"]["name"] == "table.group"]
+        node, = [item for item in graph["nodes"] if item["operator"]["operator_id"] == "table.group"]
         node["params"] = {"group": "门店", "value": "实收"}
         revision = _payload(call("save", graph=json.dumps(graph), create_only=True))["revision"]
     assert not list((tmp_path / "data/analysis").glob("*/inputs"))

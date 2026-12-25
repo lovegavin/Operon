@@ -280,7 +280,7 @@ def test_studio_review_delegate_collect_and_revoke(live_studio, receiver, tmp_pa
             return result
 
         def pause_step(*args):
-            attempted.append(args[1][0]['name'])
+            attempted.append(args[1][0]['operator_id'])
             if len(attempted) == 1:
                 assert start.wait(30)
             if len(attempted) == 2:
@@ -299,8 +299,9 @@ def test_studio_review_delegate_collect_and_revoke(live_studio, receiver, tmp_pa
             path, = (tmp_path / 'data/analysis').glob(f'*/outgoing/{run}.progress')
             receipt = json.loads(path.read_bytes())
             assert receipt['state'] == 'started'
-            assert receipt['progress'] == dict(completed=count, total=3, reused=reused, operator=operator,
-                                               current=count + 1 if operator else None)
+            assert receipt['progress'] == dict(completed=count, total=3, reused=reused, operator=(
+                dict(library_id='tables', library_version='1.0.2', operator_id=operator) if operator else None),
+                current=count + 1 if operator else None)
             caption = seen['caption']
             assert f'Completed {count}/3 · Reused {reused}' in caption and 'Connection lost' not in caption
             if probe == 'between':

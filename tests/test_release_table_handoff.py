@@ -56,7 +56,7 @@ def test_release_and_portable_outputs_feed_a_clean_install_without_manual_restag
     password = "Offline-Test-8675309"
     install_server.create_admin(root, "alice", password)
     assert _cli(root, "login", "--user", "alice", "--password-stdin", stdin=password + "\n")["logged_in"]
-    example = _cli(root, "analysis", "discover", "--name", "table.m49_region")["example"]
+    example = _cli(root, "analysis", "discover", "--operator-id", "table.m49_region")["example"]
     saved = _cli(root, "analysis", "save", "--graph", json.dumps(example["graph"]))
     built = _cli(root, "analysis", "build", "--revision", saved["revision"], "--inputs",
                  json.dumps(example["inputs"]))

@@ -188,7 +188,7 @@ def test_canvas_only_retries_missing_remote_run_after_confirmation(
             raise
 
     def pause_chart(env, operator, inputs, params):
-        if operator[0]['name'] == 'chart.bar':
+        if operator[0]['operator_id'] == 'chart.bar':
             assert release.wait(45)
         return execute(env, operator, inputs, params)
 
@@ -213,7 +213,8 @@ def test_canvas_only_retries_missing_remote_run_after_confirmation(
         cached = step('cached')
         assert cached['trace'] == running
         progress = json.loads((outgoing / (run + '.progress')).read_bytes())['progress']
-        assert progress == dict(completed=1, total=3, current=2, operator='chart.bar', reused=0)
+        assert progress == dict(completed=1, total=3, current=2, reused=0, operator=dict(
+            library_id='tables', library_version='1.0.2', operator_id='chart.bar'))
         reconnected = step('live')['trace']
         assert len(reconnected) == len(running) + 1 and reconnected[-1]['command'] == 'analysis.collect'
         interrupt_poll.set()

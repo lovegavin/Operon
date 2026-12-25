@@ -20,6 +20,7 @@ from test_frozen import canonical, repack
 
 
 FILE = "asset-plan.json"
+COUNT = f"{NAME}@{VERSION}:count"
 
 
 def _sha(raw):
@@ -49,7 +50,7 @@ def _build(ws, graph):
 
 def _sales(root, ws, url="https://example.invalid", *, separate=True, union=False):
     _install(root, url, separate=separate, union=union)
-    node = {"operator": {"name": NAME + ".count", "version": "1.2.0"}, "params": {},
+    node = {"operator": {"library_id": NAME, "library_version": VERSION, "operator_id": "count"}, "params": {},
             "inputs": {"csv": "input.csv"}}
     graph = {"graph_id": "count", "inputs": {"csv": {"file": "private.csv", "type": "text"}},
              "nodes": [dict(node, id=key) for key in ("first", "again")],
@@ -74,7 +75,9 @@ def test_extract_original_after_uninstall_and_keep_edits_separate(
     body = json.loads(original)
     assert canonical(body) == original and set(body) == {"schema", "source", "entries", "operators", "bytes_total"}
     assert body["schema"] == "asset-plan" and body["source"]["type"] == "capsule"
-    assert set(body["operators"]) == {NAME + ".count"} and len(body["operators"][NAME + ".count"]) == 2
+    assert set(body["operators"]) == {COUNT} and len(body["operators"][COUNT]) == 2
+    assert body["source"]["implementations"] == {
+        COUNT: {"library_id": NAME, "library_version": VERSION, "operator_id": "count"}}
     assert [e["id"] for e in body["entries"]] == ["prices", "regions"]
     assert not any(s in original for s in ("alice", "private", "def run", "totals", cap, "created_at"))
     prices, regions = body["entries"]
@@ -137,8 +140,10 @@ def test_original_cannot_be_replaced_by_repacking_invalid_instructions(actors, t
     for mutate in (
         lambda b: b.update(created_by="someone"),
         lambda b: b.update(bytes_total=True),
-        lambda b: b["operators"].update({NAME + ".count": []}),
-        lambda b: b["source"]["implementations"].update({NAME + ".count": "2.0.0"}),
+        lambda b: b["operators"].update({COUNT: []}),
+        lambda b: b["source"]["implementations"][COUNT].update(library_version="2.0.0"),
+        lambda b: b["source"]["implementations"][COUNT].update(library_id="other"),
+        lambda b: b["source"]["implementations"][COUNT].update(operator_id="total"),
         lambda b: b["source"]["files"][0].update(mount="another.csv"),
         lambda b: b["entries"][0].update(placement="../wrong"),
         lambda b: b["entries"][0].update(size=0),

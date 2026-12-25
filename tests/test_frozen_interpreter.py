@@ -17,21 +17,25 @@ def plan():
     for name in ("table.group", "report.summary", "chart.bar"):
         folder = Path(__file__).resolve().parents[1] / "library" / "tables" / name
         metadata = json.loads((folder / "operator.json").read_bytes())
-        operators[name, metadata["version"]] = metadata, (folder / "operator.py").read_bytes().decode()
+        operators["tables", "1.0.2", name] = metadata, (folder / "operator.py").read_bytes().decode()
     graph = {
         "graph_id": "sales",
         "inputs": {"sales": {"type": "text", "file": "monthly.csv"}},
         "nodes": [
-            {"id": "report", "operator": {"name": "report.summary", "version": "1.0.0"},
+            {"id": "report", "operator": _table("report.summary"),
              "params": {}, "inputs": {"groups": "totals.groups"}},
-            {"id": "plot", "operator": {"name": "chart.bar", "version": "1.0.0"},
+            {"id": "plot", "operator": _table("chart.bar"),
              "params": {}, "inputs": {"groups": "totals.groups"}},
-            {"id": "totals", "operator": {"name": "table.group", "version": "1.0.1"},
+            {"id": "totals", "operator": _table("table.group"),
              "params": {"group": "store", "value": "price"}, "inputs": {"csv": "input.sales"}},
         ],
         "outputs": {"chart": "plot.svg", "summary": "report.report"},
     }
     return graph, {"sales": "store,price\nA,2\nB,1\nA,4\nA,\n"}, operators
+
+
+def _table(operator):
+    return {"library_id": "tables", "library_version": "1.0.2", "operator_id": operator}
 
 
 def _digest(data):
@@ -73,10 +77,9 @@ def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path):
     assert calls[0][1]["params"] == graph["nodes"][2]["params"]
     for index, step in enumerate(steps):
         assert step["status"] == "succeeded"
-        name = step["operator"]["name"]
-        expected_version = "1.0.1" if name == "table.group" else "1.0.0"
-        assert step["operator"]["version"] == expected_version
-        metadata, source = operators[name, expected_version]
+        name = ("table.group", "chart.bar", "report.summary")[index]
+        assert step["operator"] == _table(name)
+        metadata, source = operators["tables", "1.0.2", name]
         assert calls[index][1]["source"] == source
         if index:
             assert calls[index][1]["inputs"] == {"groups": groups}
@@ -90,17 +93,21 @@ def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path):
     assert first["result_sha256"] == _digest(first["result"])
 
 
-@pytest.mark.parametrize("change", ["metadata", "source", "identity", "assets", "environment"])
+@pytest.mark.parametrize("change", ["metadata", "source", "identity", "library", "operator", "assets", "environment"])
 def test_reject_before_assembly(plan, change, tmp_path):
     _, _, operators = plan
-    key = ("chart.bar", "1.0.0")
+    key = ("tables", "1.0.2", "chart.bar")
     metadata, source = operators[key]
     if change == "metadata":
         metadata["outputs"]["svg"] = "json"
     elif change == "source":
         operators[key] = metadata, source + "\n# edited\n"
     elif change == "identity":
-        operators["chart.bar", "1.0.1"] = operators.pop(key)
+        operators["tables", "1.0.3", "chart.bar"] = operators.pop(key)
+    elif change == "library":
+        metadata["library_id"] = "other"
+    elif change == "operator":
+        metadata["operator_id"] = "report.summary"
     else:
         metadata[change] = ["unsupported"]
     with pytest.raises(ValueError):
@@ -108,6 +115,28 @@ def test_reject_before_assembly(plan, change, tmp_path):
     result = interpreter.execute(*plan, tmp_path / "cache")
     assert result["status"] == "failed" and result["steps"] == []
     assert result["error"]["code"] == "invalid_plan" and "result" not in result
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("ref", [
+    {"name": "table.group", "version": "1.0.1"},
+    {**_table("table.group"), "version": "1.0.1"},
+    {**_table("table.group"), "library_id": "other"},
+    {**_table("table.group"), "library_version": "1.0.3"},
+    _table("report.summary"),
+])
+def test_mismatched_run_identity_cannot_be_verified_or_reused(plan, tmp_path, monkeypatch, ref):
+    graph, inputs, operators = plan
+    record = interpreter.execute(*plan, tmp_path)
+    record.update(capsule_id="cap_" + "0" * 64, revision=_digest(graph), run_id="run_" + "0" * 32)
+    interpreter.verify_record(record, graph, operators)
+    record["steps"][0]["operator"] = ref
+    with pytest.raises(ValueError, match="inconsistent run step"):
+        interpreter.verify_record(record, graph, operators)
+    monkeypatch.setattr(interpreter, "_run", lambda *a: pytest.fail("unexpected step"))
+    result = interpreter.execute(graph, inputs, operators, tmp_path, reuse=record["steps"][:1])
+    assert result["status"] == "failed" and not result["steps"]
+    assert result["error"]["code"] == "resume_unavailable"
     assert not list(tmp_path.iterdir())
 
 

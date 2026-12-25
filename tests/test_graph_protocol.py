@@ -52,14 +52,16 @@ def test_graph_digest_is_recomputed_and_tamper_is_rejected_before_build(workspac
 
 @pytest.mark.parametrize("binding", [
     {"name": "table.group"},
-    {"name": "table.group", "library_version": "1.0.0"},
-    {"name": "table.group", "library_version": "1.0.1"},
+    {"name": "table.group", "version": "1.0.1"},
+    {"operator_id": "table.group", "library_version": "1.0.2"},
+    {"operator_id": "table.group", "library_id": "tables"},
+    {"operator_id": "table.group", "library_id": "tables", "library_version": "1.0.2", "version": "1.0.2"},
     {"name": "table.group", "version": "latest"},
     {"name": "table.group", "version": "1.0.0", "library": "tables"},
     {"name": "table.group", "version": "1.0.1", "library": "tables"},
     "table.group",
 ])
-def test_unbound_or_library_bound_nodes_are_rejected(workspace, binding):
+def test_incomplete_or_legacy_bindings_are_rejected(workspace, binding):
     document = graph()
     document["nodes"][0]["operator"] = binding
     with pytest.raises(analysis.AnalysisError) as error:
@@ -97,7 +99,8 @@ def test_changed_parameters_get_their_own_revision_and_freeze_only_the_selected_
         before = path.read_bytes()
         saved_graph, inputs, operators = frozen.verify(json.loads(before))
         assert saved_graph == selected["graph"] and inputs == data
-        assert set(operators) == {(node["operator"]["name"], node["operator"]["version"])
+        assert set(operators) == {(node["operator"]["library_id"], node["operator"]["library_version"],
+                                   node["operator"]["operator_id"])
                                   for node in saved_graph["nodes"]}
         result = workspace.run(capsule)
         assert result["revision"] == selected["revision"]
@@ -165,14 +168,14 @@ def test_group_column_missing_only_in_the_input_is_still_a_step_failure(workspac
 
 def test_unapproved_source_with_same_identity_does_not_inherit_column_rules(workspace, monkeypatch):
     catalog = dict(analysis._catalog())
-    key = "table.group", "1.0.1"
+    key = "tables", "1.0.2", "table.group"
     meta, _ = catalog[key]
     catalog[key] = (meta, "def run(inputs, params):\n    return {'groups': []}\n")
     monkeypatch.setattr(analysis, "_graph_catalog", lambda *args, **kwargs: catalog)
     saved = save(workspace, analysis._group_graph("", ""))
     selected = workspace.build(saved["revision"], json.dumps({"csv": "item,price\nA,2\n"}))
     assert workspace.preview(selected["capsule_id"])["unsupported_operators"] == [
-        {"name": key[0], "version": key[1]}]
+        {"library_id": key[0], "library_version": key[1], "operator_id": key[2]}]
     with pytest.raises(analysis.AnalysisError) as error:
         workspace.run(selected["capsule_id"])
     assert error.value.code == "invalid_plan"

@@ -35,8 +35,8 @@ def _install(ws, release="2.0.0", **changes):
     install_library(ws.data, build_library_wheel(folder))
 
 
-def _build(ws):
-    saved = ws.save(json.dumps(_graph()))
+def _build(ws, release="2.0.0"):
+    saved = ws.save(json.dumps(_graph(release)))
     built = ws.build(saved["revision"], json.dumps(RAW))
     return json.loads((ws.capsules / built["capsule_id"] / "plan.json").read_bytes())
 
@@ -60,8 +60,8 @@ def test_operator_sources_survive_uninstall_between_interfaces(ws, analysts, mon
     plan = json.loads(raw)
     graph, inputs, operators = frozen.verify(plan)
     assert graph == _graph() and inputs == RAW and frozen.freeze(graph, inputs, operators) == plan
-    assert list(operators) == [("prices.count", "1.2.0")]
-    source = operators["prices.count", "1.2.0"][1]
+    assert list(operators) == [("prices", "2.0.0", "prices.count")]
+    source = operators["prices", "2.0.0", "prices.count"][1]
     assert source.entry == "operators/count.py"
     assert {p: text.encode() for p, text in source.files.items()} == {
         "operators/" + path: content for path, content in SOURCES.items()}
@@ -81,20 +81,21 @@ def test_operator_sources_survive_uninstall_between_interfaces(ws, analysts, mon
 
 
 @pytest.mark.parametrize("member", ["nested/values.py", "__init__.py", "constants.py", "other.py"])
-def test_conflicts_and_identity_follow_only_referenced_source(ws, member):
+def test_library_upgrade_never_rebinds_existing_source(ws, member):
     _install(ws)
     plan = _build(ws)
     _install(ws, "3.0.0", **{member: SOURCES.get(member, b"") + b"# new bytes\n"})
-    if member == "other.py":
-        assert _build(ws) == plan
-    else:
-        with pytest.raises(analysis.AnalysisError) as error:
-            ws.build(plan["manifest"]["graph.json"], json.dumps(RAW))
-        assert error.value.code == "operator_ambiguous"
+    assert _build(ws) == plan
     uninstall_library(ws.data, "prices", "2.0.0")
-    other = _build(ws)
-    assert (other["capsule_id"] == plan["capsule_id"]) is (member == "other.py")
-    assert other["manifest"]["graph.json"] == plan["manifest"]["graph.json"]
+    with pytest.raises(analysis.AnalysisError) as error:
+        ws.build(plan["manifest"]["graph.json"], json.dumps(RAW))
+    assert error.value.code == "build_failed"
+    other = _build(ws, "3.0.0")
+    assert other["capsule_id"] != plan["capsule_id"]
+    assert other["manifest"]["graph.json"] != plan["manifest"]["graph.json"]
+    original, = frozen.verify(plan)[2].values()
+    upgraded, = frozen.verify(other)[2].values()
+    assert (original[1] == upgraded[1]) is (member == "other.py")
     assert frozen.freeze(*frozen.verify(plan)) == plan
 
 

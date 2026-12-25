@@ -25,7 +25,7 @@ from test_studio_analysis_live import _serve_studio
 from test_supplied_library_live import _execute, approved_supply
 
 
-ALL = [NAME + "." + op for op in ("count", "empty", "total")]
+ALL = ["count", "empty", "total"]
 LIBRARY = ("--library", NAME, "--version", VERSION)
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -102,7 +102,8 @@ def route(tmp_path, local_mirror, request, record_property):
     selection = cli("asset", "resolve", *LIBRARY, "--operators", ",".join(ALL), "--save")
     document = selection["receipt"]["detail"]["plan"]
     ref = _approved(document)
-    assert sorted(document["operators"]) == ALL and len(document["entries"]) == len(FILES)
+    assert sorted(document["operators"]) == [f"{NAME}@{VERSION}:{op}" for op in ALL]
+    assert len(document["entries"]) == len(FILES)
     saved = plan.plan_path(data, ref["plan_id"])
     assert plan.load_plan(saved) == document
     workspace = Accounts.workspace_directory(data, "supplier")

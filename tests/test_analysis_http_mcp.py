@@ -144,7 +144,7 @@ def test_published_config_to_live_analysis_and_reconnect(gateway):
             assert "account__create" not in names
             assert {"analysis__" + verb for verb in "discover group save show build run list result export".split()} <= names
             graph = (await call("discover"))["example"]["graph"]
-            node = next(n for n in graph["nodes"] if n["operator"]["name"] == "table.group")
+            node = next(n for n in graph["nodes"] if n["operator"]["operator_id"] == "table.group")
             node["params"] = {"group": "地区", "value": "净额"}
             saved = await call("save", graph=json.dumps(graph, ensure_ascii=False))
             raw = {"csv": '地区,净额\n"南,区",9\n北,-2\n北,\n北,6\n'}

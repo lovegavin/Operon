@@ -98,14 +98,7 @@
           "flag": "--version",
           "required": false,
           "type": "string",
-          "help": "Installed library version, or a common operator version for tables."
-        },
-        {
-          "name": "expected_implementations",
-          "flag": "--expected-implementations",
-          "required": false,
-          "type": "string",
-          "help": "For tables, require the selected operator names and versions to match this JSON object before saving."
+          "help": "Exact library version, required when selecting a library."
         },
         {
           "name": "save",
