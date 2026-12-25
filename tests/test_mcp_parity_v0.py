@@ -97,7 +97,9 @@ def test_tools_list_tracks_effective_account_role(tmp_path: Path):
         result = asyncio.run(handler(ListToolsRequest(method="tools/list")))
         return {tool.name for tool in result.root.tools}
 
-    commands = command_catalog.load_catalog().commands
+    # Neither an owner nor an admin inherits offline exchange through "*".
+    exchange = {"analysis.export-capsule", "analysis.inspect-capsule", "analysis.import-capsule", "analysis.compare"}
+    commands = [c for c in command_catalog.load_catalog().commands if c.id not in exchange]
     owner_names = names()
     assert owner_names == {mcp_server.tool_name(c.id) for c in commands}
     assert "account__create" in owner_names

@@ -325,11 +325,14 @@ UPLOAD = r"""
   await assets();
   el('upload-panel').querySelector('summary').click();
   const file = el('upload-file'), submit = el('upload-submit'), notice = el('upload-status');
+  const fileName = file.closest('label').querySelector('.canvas-file-status');
+  check(fileName.innerText === '未选择文件', 'empty upload');
   const pick = plan => {
     const transfer = new win.DataTransfer();
     transfer.items.add(new win.File([JSON.stringify(plan)], '表资产.json', {type:'application/json'}));
     file.files = transfer.files;
     file.dispatchEvent(new win.Event('change', {bubbles:true}));
+    check(fileName.innerText === '表资产.json', 'local plan filename');
     check(!submit.disabled && notice.hidden, 'can submit');
     submit.click();
   };
@@ -344,6 +347,7 @@ UPLOAD = r"""
   check(el('plan-editor').hidden && !el('saved-rows').querySelector('button'), 'invalid not saved');
   pick(original);
   const saved = await uploaded('alice');
+  check(fileName.textContent === '未选择文件', 'successful upload clears filename');
   check(!file.value && !el('plan-editor').hidden && el('plan-run').disabled && !el('plan-save').disabled,
         'own file can be edited but not deployed');
   pick(original);
@@ -373,6 +377,7 @@ UPLOAD = r"""
   check(!file.value && !submit.disabled && notice.hidden && !notice.textContent &&
         el('plan-editor').hidden && !el('saved-rows').querySelector('button') &&
         !doc.querySelector('#page-assets').textContent.includes(received.plan.plan_id), 'account changed');
+  check(fileName.textContent === '未选择文件' && fileName.title === '未选择文件', 'logout clears filename');
   await observe({invalid, saved, duplicate, late:received.plan.plan_id});
 """.replace("__FIRST__", json.dumps(_upload("first"))).replace("__SECOND__", json.dumps(_upload("second")))
 

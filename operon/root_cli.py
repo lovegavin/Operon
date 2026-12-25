@@ -515,8 +515,13 @@ COMMAND_TREE = """Operon root commands:
   analysis build-files --revision REVISION --files JSON  (use the path, bytes and sha256 from inspect)
   analysis save (--graph JSON | --graph-stdin) [--create-only | --base-revision REVISION]
   analysis show --revision REVISION
+  analysis check --revision REVISION
   analysis build --revision REVISION (--inputs JSON | --inputs-stdin | --csv-stdin)
-  analysis preview --capsule ID
+  analysis preview --capsule ID [--expanded]
+  analysis export-capsule --capsule ID [--run ID]  (includes raw inputs and operator source)
+  analysis inspect-capsule (--plan JSON | --plan-stdin)
+  analysis import-capsule --capsule ID (--plan JSON | --plan-stdin)
+  analysis compare --capsule ID --run ID (--reference JSON | --reference-stdin)
   analysis review --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT [--resume-from RUN_ID]
   analysis delegate --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT --confirmation DIGEST (--request-id ID | --run PENDING_ID) [--resume-from RUN_ID]
   analysis collect --run ID --target NAME --expected-root-id ID --expected-account ACCOUNT
@@ -526,10 +531,10 @@ COMMAND_TREE = """Operon root commands:
   analysis cancel-remote --run ID --target NAME --expected-root-id ID --expected-account ACCOUNT
   analysis run --capsule ID [--request-id ID] [--resume-from RUN_ID]
   analysis submit --capsule ID --request-id ID [--resume-from RUN_ID]  (local queue, processed by host serve)
-  analysis jobs
+  analysis jobs [--expanded]
   analysis status --run ID
   analysis cancel --run ID
-  analysis result --capsule ID --run ID
+  analysis result --capsule ID --run ID [--include-failed]
   analysis export --capsule ID --run ID [--format json] [--output-dir DIR]
   analysis list [--group COLUMN --value COLUMN]
   workspace ACTION --target NAME --expected-root-id ID --expected-account ACCOUNT
@@ -715,11 +720,11 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
         if verb == "export":
             add_output_dir(action)
         for field in fields:
-            if field in ("csv", "inputs", "graph"):
+            if field == "csv" or field in _ANALYSIS_JSON_STDIN:
                 source = action.add_mutually_exclusive_group(required=True)
                 source.add_argument("--" + field)
-                if field in ("graph", "inputs"):
-                    size = "65536 bytes" if field == "graph" else "1 MiB"
+                if field in _ANALYSIS_JSON_STDIN:
+                    size = _ANALYSIS_JSON_STDIN[field]
                     source.add_argument(f"--{field}-stdin", action="store_true",
                                         help=f"read UTF-8 {field} JSON from stdin (up to {size} including BOM)")
                 if field in ("csv", "inputs"):
@@ -730,6 +735,14 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
             elif field == "create_only":
                 action.add_argument("--create-only", action="store_true",
                                     help="reject an existing graph ID, incompatible with --base-revision")
+            elif field == "expanded":
+                action.add_argument("--expanded", action="store_true",
+                                    help=("include progress and saved outgoing jobs without contacting peers"
+                                          if verb == "jobs" else
+                                          "include the frozen graph, operator declarations, asset plan and file digests"))
+            elif field == "include_failed":
+                action.add_argument("--include-failed", action="store_true",
+                                    help="return a record envelope, including completed steps on verified failure")
             elif field == "format":
                 action.add_argument("--format", help="use json for all named outputs in outputs.json")
             elif field == "resume_from":
@@ -740,7 +753,8 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
                                     help="reuse on retry only, choose a new ID to rerun")
             else:
                 required = (verb not in ("list", "discover", "assets", "files", "asset-requests")
-                            and (verb, field) not in (("link", "capsule"), ("save", "base_revision"), ("delegate", "run")))
+                            and (verb, field) not in (("link", "capsule"), ("save", "base_revision"),
+                                                     ("delegate", "run"), ("export-capsule", "run")))
                 action.add_argument("--" + field.replace("_", "-"), required=required)
 
     workspace = subparsers.add_parser("workspace", help="work with files already in an SSH workspace")
@@ -887,7 +901,9 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
         default="*",
         help="@results (list, read and export this account's analysis results), "
              "@analysis (also discover and run local CSV grouping), or comma-separated "
-             "command patterns; default: * (all commands allowed by the role)",
+             "command patterns. Default: *. Even with *, name analysis.export-capsule, "
+             "analysis.inspect-capsule, analysis.import-capsule or analysis.compare individually. "
+             "Comparing or exporting a run also requires analysis.result.",
     )
     mcp_issue.add_argument(
         "--expires", default="7d", help="key lifetime: 7d, 12h, 30m, 3600, or never"
@@ -1214,6 +1230,8 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     return parser
 
 
+_ANALYSIS_JSON_STDIN = {"graph": "65536 bytes", "inputs": "1 MiB", "plan": "8 MiB", "reference": "32 MiB"}
+
 _ANALYSIS_ARGS = {
     "discover": ("query", "name", "version"),
     "assets": ("capsule",),
@@ -1227,8 +1245,13 @@ _ANALYSIS_ARGS = {
     "build-files": ("revision", "files"),
     "save": ("graph", "base_revision", "create_only"),
     "show": ("revision",),
+    "check": ("revision",),
     "build": ("revision", "inputs"),
-    "preview": ("capsule",),
+    "preview": ("capsule", "expanded"),
+    "export-capsule": ("capsule", "run"),
+    "inspect-capsule": ("plan",),
+    "import-capsule": ("plan", "capsule"),
+    "compare": ("capsule", "run", "reference"),
     "review": ("capsule", "target", "expected_root_id", "expected_account", "resume_from"),
     "delegate": ("capsule", "target", "expected_root_id", "expected_account", "confirmation", "request_id", "run", "resume_from"),
     "collect": ("run", "target", "expected_root_id", "expected_account"),
@@ -1238,10 +1261,10 @@ _ANALYSIS_ARGS = {
     "cancel-remote": ("run", "target", "expected_root_id", "expected_account"),
     "run": ("capsule", "request_id", "resume_from"),
     "submit": ("capsule", "request_id", "resume_from"),
-    "jobs": (),
+    "jobs": ("expanded",),
     "status": ("run",),
     "cancel": ("run",),
-    "result": ("capsule", "run"),
+    "result": ("capsule", "run", "include_failed"),
     "export": ("capsule", "run", "format"),
     "list": ("group", "value"),
 }
@@ -3556,17 +3579,19 @@ class RootApp:
         try:
             workspace = Workspace(self.data, account)
             fields = {field: getattr(args, field) for field in _ANALYSIS_ARGS[verb]}
-            if getattr(args, "graph_stdin", False) or getattr(args, "inputs_stdin", False):
-                from .analysis import _MAX_GRAPH, _MAX_INPUT
+            field = next((key for key in _ANALYSIS_JSON_STDIN if getattr(args, key + "_stdin", False)), None)
+            if field is not None:
+                from .analysis import _MAX_EXCHANGE_PLAN, _MAX_EXCHANGE_RECORD, _MAX_GRAPH, _MAX_INPUT
 
-                field, limit = ("graph", _MAX_GRAPH) if verb == "save" else ("inputs", _MAX_INPUT)
+                limit = {"graph": _MAX_GRAPH, "inputs": _MAX_INPUT, "plan": _MAX_EXCHANGE_PLAN,
+                         "reference": _MAX_EXCHANGE_RECORD}[field]
                 try:
                     raw = getattr(self.stdin, "buffer", self.stdin).read(limit + 1)
                     data = raw.encode("utf-8") if isinstance(raw, str) else raw
                     if len(data) > limit:
                         raise AnalysisError("invalid_" + field, f"JSON exceeds {limit} bytes")
-                    # Strip only a leading JSON BOM, preserving BOMs and CRLF inside CSV values.
-                    fields[field] = data.decode("utf-8-sig")
+                    # Exchange verification accounts for a single leading BOM itself.
+                    fields[field] = data.decode("utf-8" if field in ("plan", "reference") else "utf-8-sig")
                 except (OSError, ValueError) as error:
                     raise AnalysisError("invalid_" + field, f"Cannot read UTF-8 {field} JSON from stdin") from error
             elif getattr(args, "csv_stdin", False) and verb == "stage-file":
@@ -3631,6 +3656,14 @@ class RootApp:
                 from .analysis_queue import LocalQueue
 
                 payload = getattr(LocalQueue(self.accounts, account), verb)(**fields)
+                if verb == "jobs" and fields["expanded"] and self.remote_adapter.actor == account["username"]:
+                    targets = [row["target"] for row in payload["jobs"] if "target" in row]
+                    if targets:
+                        aliases = self.remote_adapter.saved_https_aliases()
+                        for target in targets:
+                            name = aliases.get((target["root_id"], target["account"]))
+                            if name:
+                                target["name"] = name
             elif verb in ("review", "delegate", "collect", "cancel-remote", "request-assets"):
                 from .analysis_delegation import Outbox
 
@@ -3639,7 +3672,8 @@ class RootApp:
                 action = "request_assets" if verb == "request-assets" else verb
                 payload = Outbox(workspace).transfer(self.remote_adapter, action, **fields)
             else:
-                payload = discover(data=self.data, **fields) if verb == "discover" else getattr(workspace, verb)(**fields)
+                payload = (discover(data=self.data, **fields) if verb == "discover"
+                           else getattr(workspace, verb.replace("-", "_"))(**fields))
         except RemoteError as error:
             raise _map_remote_error(error) from error
         except AnalysisError as error:
@@ -4337,6 +4371,9 @@ _READ_ONLY_COMMANDS = frozenset(
         "analysis.status",
         "analysis.files",
         "analysis.inspect",
+        "analysis.export-capsule",
+        "analysis.inspect-capsule",
+        "analysis.compare",
         "asset.list",
         "asset.status",
         "capsule.list",

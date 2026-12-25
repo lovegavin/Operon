@@ -25,7 +25,6 @@ from src.task.step.steps.esm_embedding_umap_projection import (
 ROOT = Path(__file__).resolve().parents[1]
 STEPS = ROOT / "library" / "seed" / "src" / "task" / "step" / "steps"
 PARAMETERS = STEPS / "esm_embedding_umap_projection.EsmEmbeddingUmapProjectionStep.parameters.json"
-DOC = STEPS / "esm_embedding_umap_projection.EsmEmbeddingUmapProjectionStep.md"
 EMBEDDINGS = Path(
     r"D:/Operon Studio/Operon/workspace/T68-esm-protein-language-model/data/emb11.npy"
 )
@@ -138,10 +137,11 @@ def test_documentation_and_schema_are_honest():
     assert "umap" not in json.dumps(schema).lower() or "not umap" in json.dumps(schema).lower()
     assert "min_dist" not in schema["properties"]
     assert schema["properties"]["n_neighbors"]["default"] == 8
-    doc = DOC.read_text(encoding="utf-8")
-    assert "This is not UMAP" in doc
-    assert "esm_embedding_graph_embedding" in doc
-    assert "umap-learn" in doc
+    index = json.loads((ROOT / "library/seed/operator_index.json").read_text(encoding="utf-8"))
+    entry, = (item for item in index if item["id"] == definition["id"])
+    assert entry["description"] == definition["description"]
+    assert "esm_embedding_graph_embedding" in entry["description"]
+    assert not any(name.startswith("umap-learn") for name in definition["dependencies"])
 
 
 def test_knn_graph_is_symmetric_without_self_loops():

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from functools import wraps
+from functools import lru_cache, wraps
 import time
 import uuid
 
 from .accounts import AccountsError, _peer_generation
 from .analysis import (AnalysisError, Workspace, _CAPSULE, _REQUEST, _REVISION, _RUN, _create, _digest,
                        _id, _local_paths, _publish, _read, _retire_cache, _run_cache, _valid_resume, _worker_lease)
+from .nodes import placement_fields
 
 
 def _api(method):
@@ -36,6 +37,17 @@ def _present(path):
 
 def _entries(directory):
     return list(directory.iterdir()) if _present(directory) else []
+
+
+def _expanded(status, graph, *, record=None, submitted=None):
+    completed = status.get('progress', {}).get('completed')
+    if record is not None:
+        completed = sum(step['status'] == 'succeeded' for step in record['steps'])
+    elif status['state'] == 'queued':
+        completed = 0
+    return {**status, 'revision': _digest(graph), 'graph_id': graph['graph_id'],
+            'name': graph.get('name', graph['graph_id']), 'total': len(graph['nodes']),
+            'completed': completed, 'submitted_ms': submitted // 1_000_000 if submitted is not None else None}
 
 
 def _ticket(path, owner):
@@ -171,8 +183,14 @@ class LocalQueue:
         _local_paths(self.base.parent, self.base, directory.parent, directory, result.parent, result)
         return result
 
-    def _status(self, entry, *, include_progress=True):
+    def _status(self, entry, *, include_progress=True, details=None):
         capsule, run = entry['capsule_id'], entry['run_id']
+        placement = {}
+        record = None
+        if details is not None:
+            graph, operators = details
+            if _digest(graph) != entry['revision']:
+                _damaged()
         job = self._job(entry['key'])
         result = self._result(entry)
         # Publication can race a read of the transient pending index.
@@ -203,9 +221,11 @@ class LocalQueue:
                 if obj == _invalid(entry):
                     state = 'failed'
                 else:
-                    graph, _, operators = self.workspace._plan(capsule, history=True)[1]
+                    if details is None:
+                        graph, _, operators = self.workspace._plan(capsule, history=True)[1]
                     record = self.workspace._verify_record(capsule, run, graph, operators, obj)
                     self.workspace._verify_reuse(record, graph, operators, entry)
+                    placement = placement_fields(record)
                     state = record['status']
                     if record.get('error', {}).get('code') == 'cancelled':
                         state = 'cancelled'
@@ -213,12 +233,13 @@ class LocalQueue:
                 state = 'cancel_requested'
             else:
                 state = 'started'
-        status = {'capsule_id': capsule, 'run_id': run, 'state': state}
+        status = {'capsule_id': capsule, 'run_id': run, 'state': state, **placement}
         if include_progress and state in ('started', 'cancel_requested') and self.workspace._progress(run).exists():
-            graph, _, operators = self.workspace._verified(capsule)
-            progress = self.workspace._live(capsule, run, graph, operators, entry)
-            if progress is not None:
-                status['progress'] = progress
+            if details is None:
+                graph, _, operators = self.workspace._verified(capsule)
+            status.update(self.workspace._live(capsule, run, graph, operators, entry) or {})
+        if details is not None:
+            return _expanded(status, graph, record=record, submitted=entry['submitted'])
         return status
 
     @_api
@@ -226,9 +247,52 @@ class LocalQueue:
         self._generation()
         return self._status(self._lookup(run))
 
+    def _outgoing_status(self, outbox, request, details):
+        from .analysis_delegation import _result_state
+
+        graph, operators = details
+        capsule, run = request['capsule_id'], request['run_id']
+        target = request['target']
+        if (target.keys() != {'root_id', 'account', 'binding'}
+                or not all(isinstance(v, str) and v.strip() for v in target.values())):
+            _damaged()
+        result = self._result(request)
+        checkpoint = outbox.directory / (run + '.progress')
+        index = self.base / 'queue' / (run + '.json')
+        _local_paths(index.parent, index, checkpoint)
+        if _present(index):
+            _damaged()
+        status = {'capsule_id': capsule, 'run_id': run, 'state': 'unconfirmed', 'collected': False,
+                  'target': {key: target[key] for key in ('root_id', 'account')}}
+        # A saved progress receipt is a last observation, never a live remote status.
+        if not _present(result):
+            try:
+                _, progress, placement = outbox._read_progress(checkpoint, request, graph)
+            except AnalysisError as error:
+                if error.code != 'not_found' or not _present(result):
+                    raise
+            else:
+                if not _present(result):
+                    status.update(placement)
+                    if progress is not None:
+                        status['progress'] = progress
+                    return _expanded(status, graph)
+        record = self.workspace._verify_record(capsule, run, graph, operators, self.workspace._published(result))
+        self.workspace._verify_reuse(record, graph, operators, request)
+        status.update(state=_result_state(record), collected=True, **placement_fields(record))
+        return _expanded(status, graph, record=record)
+
     @_api
-    def jobs(self):
+    def jobs(self, *, expanded=False):
         self._generation()
+        if not isinstance(expanded, bool):
+            raise AnalysisError('invalid_argument', 'expanded must be a boolean')
+
+        @lru_cache(maxsize=8)
+        def details(capsule):
+            graph, _, operators = self.workspace._plan(capsule, history=True)[1]
+            return graph, operators
+
         rows = []
         unavailable = 0
         # Only a published ticket admits a run. Ignore index files from aborted submissions.
@@ -244,10 +308,27 @@ class LocalQueue:
                     continue
                 entry = _ticket(path, self.base.name)
                 self._lookup(entry['run_id'], entry=entry)
-                rows.append((entry['submitted'], entry['run_id'], self._status(entry, include_progress=False)))
+                status = self._status(entry, include_progress=expanded,
+                                      details=details(entry['capsule_id']) if expanded else None)
+                rows.append((entry['submitted'], entry['run_id'], status))
             except (AnalysisError, OSError):
                 unavailable += 1
         result = {'jobs': [job for _, _, job in sorted(rows)]}
+        if expanded:
+            from .analysis_delegation import Outbox
+
+            outbox = Outbox(self.workspace)
+            _local_paths(self.base.parent, self.base, outbox.directory)
+            # Delegations lack a durable submission timestamp; never use filesystem mtimes.
+            for path in sorted(_entries(outbox.directory)):
+                if path.suffix != '.json' or not _RUN.fullmatch(path.stem):
+                    continue
+                try:
+                    request = outbox._outgoing(path.stem)
+                    status = self._outgoing_status(outbox, request, details(request['capsule_id']))
+                    result['jobs'].append(status)
+                except (AnalysisError, OSError):
+                    unavailable += 1
         if unavailable:
             result['unavailable_count'] = unavailable
         return result

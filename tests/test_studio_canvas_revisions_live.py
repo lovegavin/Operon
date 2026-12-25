@@ -31,14 +31,16 @@ def other_client(live_studio):
         yield observations, resume, command, login
 
 
-DRIVER = r"""
+DRIVER = r"""/* canvas */
   const win = doc.defaultView, q = selector => doc.querySelector(selector);
   const canvas = id => q('#canvas-' + id);
+  const active = id => canvas(id).getClientRects().length && !canvas(id).matches(':disabled');
   const node = id => q('.workflow-node[data-node="' + id + '"]');
   const rows = () => [...canvas('saved-rows').querySelectorAll('[data-canvas-graph-load]')];
   const load = id => rows().find(row => row.dataset.canvasGraphLoad === id);
   const counts = id => Array.from(load(id).closest('tr').cells).slice(2,5).map(cell => cell.textContent.trim()).join('|');
   const search = text => {
+    check(active('saved-search'), 'visible revision search');
     canvas('saved-search').value = text;
     canvas('saved-search').dispatchEvent(new win.Event('input', {bubbles:true}));
   };
@@ -73,16 +75,27 @@ DRIVER = r"""
     return reply;
   };
   const calls = verb => trace.filter(call => call.command === 'analysis.' + verb);
+  async function revisions() {
+    if (canvas('saved-pool').matches(':popover-open')) return;
+    const count = calls('list').length;
+    check(active('open'), 'open graph enabled');
+    canvas('open').click();
+    await wait('visible revision list', () => active('saved-search') &&
+      calls('list').length > count && calls('list').at(-1).code === 'ok');
+  }
   async function open(id, key, expected) {
-    check(hash(id) && load(id) && !load(id).disabled, 'available revision ' + id);
+    await revisions();
+    check(hash(id) && load(id)?.getClientRects().length && !load(id).disabled, 'available revision ' + id);
     load(id).click();
-    await wait('open saved graph', () => version() === id && node(key));
+    await wait('open saved graph', () => version() === id && node(key) && !canvas('saved-pool').matches(':popover-open'));
     node(key).click();
     await wait('inspect ' + key, () => param()?.value === expected);
   }
-  await observe({lease:'ready'});
-  q('#nav a[href="#/canvas"]').click();
   const palette = () => !q('#page-canvas').hidden && q('#canvas-palette [data-operator]');
+  await wait('initial canvas', palette);
+  await workspacePage('profile');
+  await observe({lease:'ready'});
+  await workspacePage('canvas');
   await wait('saved versions', () => palette() && rows().length === 1);
   const first = rows()[0].dataset.canvasGraphLoad;
   check(hash(first) && calls('discover').length && calls('list').length && !calls('show').length,
@@ -101,7 +114,6 @@ CONFLICT = DRIVER + r"""
   param().value = '实收';
   param().dispatchEvent(new win.Event('input', {bubbles:true}));
   const draft = () => param()?.value === '实收';
-  const active = id => canvas(id).getClientRects().length && !canvas(id).matches(':disabled');
   const labels = [];
   for (const [action, column, locale] of [['save','应收','zh'], ['keep','含税','en']]) {
     check(draft() && active(action), 'draft ready ' + action);
@@ -128,6 +140,7 @@ CONFLICT = DRIVER + r"""
     hash(version()) && version() !== first && load(version()) && rows().length === 4);
   const kept = version();
   check(!active('keep') && !active('compare'), 'resolved conflict');
+  await revisions();
   search(first);
   check(rows().length === 1 && load(first), 'search exact old revision');
   await open(first, 'grouped', '预算');
@@ -136,6 +149,7 @@ CONFLICT = DRIVER + r"""
   node('grouped').click();
   language('zh');
   check(version() === first && param()?.value === '预算', 'old revision survives translation');
+  await revisions();
   search('');
   check(rows().length === 4 && load(kept), 'show every revision again');
   await open(kept, 'grouped', '实收');
@@ -254,6 +268,8 @@ LATE_READ = DRIVER + r"""
       !contents.includes(first) &&
       !contents.includes('按大区收入和按店支出') && !contents.includes('支出'), 'private canvas cleared');
   };
+  await revisions();
+  check(active('saved-refresh') && load(first)?.getClientRects().length, 'can refresh or reload before logout');
   delay = 'analysis.' + verb;
   if (verb === 'list') canvas('saved-refresh').click();
   else load(first).click();

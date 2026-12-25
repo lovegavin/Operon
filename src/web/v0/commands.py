@@ -311,7 +311,7 @@ def execute(
     task_data = data_dir(root)
     store = ReceiptStore(task_data)
     task_id = command_tasks.current_task_id()
-    if task_id:
+    if task_id and spec.id != "analysis.export-capsule":
         out_buffer = _TaskConsole(task_data, task_id, "stdout")
         err_buffer = _TaskConsole(task_data, task_id, "stderr")
     else:
@@ -342,6 +342,9 @@ def execute(
         )
 
     result = _parse_result(stdout)
+    if spec.id == "analysis.export-capsule":
+        # The explicit file response carries private inputs and source. Do not copy it to a console.
+        stdout = ""
     if code == 0 and is_receipt_result(spec.id, result):
         # The query succeeded even if the recorded operation failed.
         out_error = None

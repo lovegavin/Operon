@@ -24,9 +24,17 @@ def _alice(url):
         yield api
 
 
-DRIVER = r"""
+DRIVER = r"""/* canvas */
   const win = doc.defaultView, q = selector => doc.querySelector(selector);
   const c = id => q('#canvas-' + id);
+  const enabled = el => el?.getClientRects().length && !el.matches(':disabled') && !el.closest('[inert]');
+  const menuAction = action => {
+    const menu = q('.canvas-edit-menu'), toggle = menu.querySelector('summary');
+    if (!menu.open) toggle.click();
+    check(enabled(c(action)), 'visible edit menu item ' + action);
+    c(action).click();
+    if (menu.open) toggle.click();
+  };
   const control = selector => c('inspector').querySelector(selector);
   const node = id => q('.workflow-node[data-node="' + id + '"]');
   const op = name => q('#canvas-palette [data-operator="' + name + '"]');
@@ -37,7 +45,7 @@ DRIVER = r"""
   const port = key => control('[data-connection="' + key + '"]');
   const revision = () => c('revision').textContent.trim();
   const edit = (target, text, event = 'input') => {
-    check(target && !target.matches(':disabled'), 'editable field');
+    check(enabled(target), 'editable field');
     target.value = text;
     check(target.value === text, 'available choice');
     target.dispatchEvent(new win.Event(event, {bubbles:true}));
@@ -52,7 +60,7 @@ DRIVER = r"""
     return send.call(win, url, init);
   };
   async function perform(action) {
-    check(!c(action).disabled, action + ' enabled');
+    check(enabled(c(action)) && !c('review-dialog').open, action + ' enabled');
     c(action).click();
     await wait(action, () => !q('#page-canvas').inert);
   }
@@ -63,8 +71,12 @@ DRIVER = r"""
   }
   async function build() {
     await perform('build');
-    const id = c('result').textContent.trim();
-    check(!c('use').disabled && /^cap_[a-f0-9]{64}$/.test(id), 'capsule built');
+    const id = c('result').textContent.trim(), preview = c('review-dialog');
+    check(/^cap_[a-f0-9]{64}$/.test(id) && preview.open && preview.dataset.view === 'preview' &&
+      preview.innerText.includes(id) && preview.innerText.includes(revision()) && enabled(c('close-review')),
+      'capsule built and previewed');
+    c('close-review').click();
+    check(!preview.open && enabled(c('submit')) && !c('receipt').dataset.run, 'ready but not submitted');
     return id;
   }
   function group() {
@@ -74,8 +86,7 @@ DRIVER = r"""
     edit(param('value'), '金额');
     edit(output('groups'), 'rows');
   }
-  q('#nav a[href="#/canvas"]').click();
-  await wait('enabled canvas', () => !q('#page-canvas').hidden && op('table.group'));
+  await wait('enabled canvas', () => enabled(op('table.group')));
   edit(c('graph-id'), 'branch');
   const original = '门店,金额\n旧店,1\n', replacement = '门店,金额\n新店,9\n';
   addInput();
@@ -87,25 +98,25 @@ UNDO = DRIVER + r"""
   group();
   const saved = await saveGraph();
   check(!c('build').disabled, 'original ready');
-  if (clearAll) c('clear').click();
+  if (clearAll) menuAction('clear');
   else node('input.csv1').querySelector('[data-remove]').click();
   check(!node('input.csv1') && c('build').disabled, 'removed old input');
   addInput();
   check(!raw().value, 'new input starts empty');
   edit(raw(), replacement);
-  c('undo').click();
+  menuAction('undo');
   check(!node('input.csv1'), 'undo replacement input');
-  c('undo').click();
+  menuAction('undo');
   check(node('input.csv1') && node('n1') && revision() === saved, 'restore original graph');
   node('input.csv1').click();
   check(clearAll ? !raw().value && c('build').disabled : raw().value === original && !c('build').disabled,
     'undo must never attach the new input to the original node');
-  c('redo').click();
-  c('redo').click();
+  menuAction('redo');
+  menuAction('redo');
   node('input.csv1').click();
   check(raw().value === replacement, 'redo must not attach old input to the new node');
-  c('undo').click();
-  c('undo').click();
+  menuAction('undo');
+  menuAction('undo');
   node('input.csv1').click();
   edit(raw(), original);
   const capsule = await build();
@@ -160,6 +171,7 @@ CONNECTIONS = DRIVER + r"""
   edit(param('value'), '金额');
   const editor = () => control('[data-params-json]');
   const broken = '{"group":"门店",';
+  control('.canvas-advanced summary').click();
   edit(editor(), broken);
   editor().dispatchEvent(new win.Event('change', {bubbles:true}));
   await rejected('malformed parameters');
@@ -185,7 +197,7 @@ CONNECTIONS = DRIVER + r"""
   c('edges').querySelector('path.canvas-edge[data-edge="1"]').dispatchEvent(
     new win.MouseEvent('click', {bubbles:true}));
   check(edges() === 1, 'remove edge');
-  c('undo').click();
+  menuAction('undo');
   check(edges() === 2, 'restore removed edge');
   choose('n2');
   edit(output('svg'), 'alias');
@@ -194,14 +206,17 @@ CONNECTIONS = DRIVER + r"""
   edit(output('svg'), 'chart');
   const first = await saveGraph();
   const capsule = await build();
-  const load = q('#canvas-saved-rows [data-canvas-graph-load="' + first + '"]');
-  load.click();
-  await wait('load without input', () => !q('#page-canvas').inert && c('build').disabled && c('use').disabled);
+  c('open').click();
+  const load = () => q('#canvas-saved-rows [data-canvas-graph-load="' + first + '"]');
+  await wait('visible revision', () => enabled(load()));
+  load().click();
+  await wait('load without input', () => !q('#page-canvas').inert && !c('saved-pool').matches(':popover-open') &&
+    c('build').disabled && c('submit').disabled);
   choose('n1');
   check(revision() === first && param('value').value === '金额' &&
     output('groups').value.split(',').map(x => x.trim()).sort().join() === 'alias,rows', 'reload aliases');
   edit(param('value'), '含税');
-  check(!revision() && c('build').disabled && c('use').disabled, 'editing invalidates prior plan');
+  check(!revision() && c('build').disabled && c('submit').disabled, 'editing invalidates prior plan');
   choose('input.csv1');
   check(!raw().value, 'revision does not retain raw CSV');
   edit(raw(), '门店,含税\n新店,9\n新店,5\n');
@@ -254,7 +269,7 @@ FILES = DRIVER + r"""
   for (const bytes of ['', new Uint8Array([255]), 'a\0b', 'a'.repeat(1048577)]) {
     const picker = choose(file(bytes));
     await wait('reject file', () => !picker.isConnected && c('status').textContent.includes('UTF-8'));
-    check(!raw().value && c('build').disabled && c('use').disabled && revision() === saved &&
+    check(!raw().value && c('build').disabled && c('submit').disabled && revision() === saved &&
       !c('result').textContent.includes(first), 'remove old result and invalid replacement');
     edit(raw(), original);
     check(!c('build').disabled, 'manual recovery');
@@ -282,9 +297,10 @@ FILES = DRIVER + r"""
   check(typed !== first && JSON.parse(builds[1].inputs).csv1 === replacement, 'build current value');
   const rawLimit = 'x'.repeat(1048576);
   edit(raw(), rawLimit);
-  check(c('use').disabled && !c('result').textContent.includes(typed), 'changing input clears old ID');
+  check(c('submit').disabled && !c('result').textContent.includes(typed) &&
+    !c('review-dialog').textContent.includes(typed), 'changing input clears old ID');
   await perform('build');
-  check(c('use').disabled && builds.length === 2 && c('result').textContent.includes('1 MiB') &&
+  check(c('submit').disabled && builds.length === 2 && c('result').textContent.includes('1 MiB') &&
     raw().value === rawLimit, 'size includes JSON, keep local text for revision');
   const valid = '\ufeff门店,金额\r\n确认,7\r\n';
   choose(file(valid));

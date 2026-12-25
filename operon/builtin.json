@@ -357,6 +357,28 @@
       "ticket": "none"
     },
     {
+      "name": "analysis.check",
+      "kind": "query",
+      "description": "Check a saved graph against the installed implementations, source files and asset declarations. This reads no raw inputs, publishes no capsule and prepares no environments.",
+      "args": [
+        {
+          "name": "revision",
+          "flag": "--revision",
+          "type": "string",
+          "required": true,
+          "description": "Exact revision from analysis.save or analysis.list."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
       "name": "analysis.build",
       "kind": "invoke",
       "description": "Freeze a saved revision, actual input contents and referenced operators locally. Returns capsule_id. Building does not authorize execution. Check analysis.preview for unsupported_operators before running.",
@@ -388,7 +410,7 @@
     {
       "name": "analysis.preview",
       "kind": "query",
-      "description": "Verify locally and preview what delegation would send, including all raw inputs. Returns logical input IDs, UTF-8 sizes, operator identities and canonical plan bytes, not contents. If unsupported_operators is present, this root cannot run or submit the capsule. No peer contact, approval, transfer or run. Target and cost are unknown, not free.",
+      "description": "Verify a frozen capsule locally. Returns input IDs, UTF-8 sizes, operator identities and the canonical plan size. Raw input contents and operator code stay private. If unsupported_operators is present, this root cannot run or submit the capsule. No peer contact, approval, transfer or run. Target and cost are unknown, not free.",
       "args": [
         {
           "name": "capsule",
@@ -396,6 +418,129 @@
           "type": "string",
           "required": true,
           "description": "Exact capsule_id from analysis.build or analysis.list."
+        },
+        {
+          "name": "expanded",
+          "flag": "--expanded",
+          "type": "boolean",
+          "required": false,
+          "description": "Include the frozen graph, operator declarations, source filenames, asset plan and verified file digests. MCP also requires analysis.show."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.export-capsule",
+      "kind": "query",
+      "description": "Export the exact frozen plan.json, including private raw inputs and operator source. Only with explicit permission to disclose them. Optionally include a successful run as a separate record.json. Returns UTF-8 content, size and SHA-256 per file. No transfer or rerun.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id in this account."
+        },
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": false,
+          "description": "Include this successful run's reference record and outputs. MCP also requires analysis.result. Omit to export only the plan."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.inspect-capsule",
+      "kind": "query",
+      "description": "Verify a supplied frozen plan and inspect its graph, input metadata, operator declarations, asset plan and file digests. Does not store the plan, execute operators or contact a peer.",
+      "args": [
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "type": "string",
+          "required": true,
+          "description": "Complete plan.json text, not a path or export wrapper (up to 8 MiB UTF-8)."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.import-capsule",
+      "kind": "invoke",
+      "description": "Store the verified plan in this account after the user confirms the inspected capsule_id. Does not import run records, edit a graph, obtain assets or run anything.",
+      "args": [
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "type": "string",
+          "required": true,
+          "description": "Complete inspected plan.json text, not a path (up to 8 MiB UTF-8)."
+        },
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id confirmed from analysis.inspect-capsule."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.compare",
+      "kind": "query",
+      "description": "Compare a successful run of this capsule with a supplied reference record, step by step and for the final result. Does not rerun or save the reference. MCP also requires analysis.result.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id in this account."
+        },
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Successful run_id from this account to compare."
+        },
+        {
+          "name": "reference",
+          "flag": "--reference",
+          "type": "string",
+          "required": true,
+          "description": "Complete record.json text from analysis.export-capsule, not a path (up to 32 MiB UTF-8)."
         }
       ],
       "roles": [
@@ -781,8 +926,16 @@
     {
       "name": "analysis.jobs",
       "kind": "query",
-      "description": "List only your local background submissions, including completed ones. Returns capsule_id, run_id and state. Does not start work or return outputs.",
-      "args": [],
+      "description": "List your local background submissions, including completed ones. Returns capsule_id, run_id and state. Does not start work, contact peers or return outputs.",
+      "args": [
+        {
+          "name": "expanded",
+          "flag": "--expanded",
+          "type": "boolean",
+          "required": false,
+          "description": "Include graph names, progress and locally indexed outgoing jobs. Uncollected jobs are unconfirmed, with only the last saved progress if known. MCP also requires analysis.status, analysis.show, analysis.result, root.targets and analysis.collect with remote.check."
+        }
+      ],
       "roles": [
         "owner",
         "admin",
@@ -854,6 +1007,13 @@
           "type": "string",
           "required": true,
           "description": "Exact run_id from analysis.run or analysis.list."
+        },
+        {
+          "name": "include_failed",
+          "flag": "--include-failed",
+          "type": "boolean",
+          "required": false,
+          "description": "If true, wrap the verified run in a record field, including failed or cancelled runs. Those have status failed, completed steps and no final result."
         }
       ],
       "roles": [
@@ -2450,7 +2610,7 @@
           "flag": "--scope",
           "type": "string",
           "required": true,
-          "description": "Use @results to list, read and export this account's analysis results, or @analysis to also discover and run CSV grouping locally. Use either preset alone, or provide comma-separated command patterns."
+          "description": "Use @results to list, read and export this account's analysis results, or @analysis to also discover and run CSV grouping locally. Use either preset alone, or provide comma-separated command patterns. Even with *, name analysis.export-capsule, analysis.inspect-capsule, analysis.import-capsule or analysis.compare individually. Comparing or exporting a run also requires analysis.result."
         },
         {
           "name": "expires",

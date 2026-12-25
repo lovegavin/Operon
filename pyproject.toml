@@ -26,7 +26,7 @@ operon = "operon.entry:main"
 include = ["operon*", "src*"]
 
 [tool.setuptools.package-data]
-"operon" = ["builtin.json", "bundled_history.json", "capabilities/index.json", "guides/*.md", "viewers.json", "contracts/schemas/*.json", "module_manifests/*/*/module.json", "module_manifests/*/*/ui.json"]
+"operon" = ["builtin.json", "bundled_history.json", "capabilities/index.json", "viewers.json", "contracts/schemas/*.json", "module_manifests/*/*/module.json", "module_manifests/*/*/ui.json"]
 "src.web.v0" = ["studio/index.html", "studio/app.js", "studio/style.css"]
 "operon_sdk" = ["schemas/*.json"]
 "operon.cluster" = ["migrations/*.sql"]

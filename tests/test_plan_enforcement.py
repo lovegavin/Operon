@@ -49,8 +49,7 @@ def test_source_refresh_requires_operator_asset_plans(tmp_path):
     (root / "operon/builtin_packages.json").write_text(
         json.dumps({"schema_version": 1, "protocol_version": 1, "packages": []}),
         encoding="utf-8")
-    for name in ("order_axis.py", "order_axis.parameters.json",
-                 "order_axis.OrderAxisStep.md"):
+    for name in ("order_axis.py", "order_axis.parameters.json"):
         shutil.copy(REPO / "library/seed/src/task/step/steps" / name, steps)
     manager = SimpleNamespace(source_root=str(root), directory=str(tmp_path / "profile"),
                               managed_sources=False, manifest_only=False)

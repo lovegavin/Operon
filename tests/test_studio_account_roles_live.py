@@ -186,7 +186,7 @@ SCENARIO = r"""
 DRAFT = SCENARIO + r"""
   await logout();
   await login('Owner');
-  q('#topbar-accounts').click();
+  await workspacePage('accounts');
   await wait('create form', () => visible(q('#account-create-form')) && names().length === 3);
   q('#account-name').value = 'draft-only';
   q('#account-role').value = 'admin';
@@ -466,9 +466,11 @@ def test_admin_without_catalog_unlock_sees_only_their_own_account(live_studio):
 ROOT_TOOLS = SCENARIO + r"""
   await observe({probe:'libraries'});
   const visit = async page => {
-    const link = q('#nav a[href="#/' + page + '"]');
-    check(visible(link), 'available navigation ' + page);
-    link.click();
+    if (page === 'root') {
+      // The management bookmark remains addressable, not a primary navigation item.
+      check(!visible(q('#nav a[href="#/root"]')), 'no root management link in workspace');
+      win.location.hash = '#/root';
+    } else await workspacePage(page);
     await wait(page, () => visible(q('#page-' + page)));
   };
   const listed = id => !!q('#command-list [data-id="' + id + '"]');
@@ -554,7 +556,7 @@ REMOVE_LIBRARY = SCENARIO + r"""
   await logout();
   await observe({probe:'versions'});
   await login('Curator');
-  q('#nav a[href="#/libraries"]').click();
+  await workspacePage('libraries');
   const versions = () => [...doc.querySelectorAll('#library-rows [data-uninstall="sample-sales"]')]
     .map(button => button.dataset.version).sort();
   await wait('two installed versions', () => versions().length === 2);
@@ -569,7 +571,7 @@ REMOVE_LIBRARY = SCENARIO + r"""
   check(JSON.parse(q('#library-detail').textContent).ok, 'uninstall succeeded');
   await reset();
   await login('Bob');
-  q('#nav a[href="#/libraries"]').click();
+  await workspacePage('libraries');
   await wait('ordinary list', () => q('#library-rows').innerText.includes('2.0.0'));
   check(!q('#library-rows').innerText.includes('1.0.0') && !visible(q('#library-install')) &&
         !q('[data-uninstall]') && visible(q('#library-tables')), 'ordinary view');

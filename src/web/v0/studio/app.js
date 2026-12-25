@@ -163,7 +163,7 @@ function syncAccountNav() {
   const adminPages = canAccessAdminPages();
   for (const link of document.querySelectorAll("#nav a")) {
     const href = link.getAttribute("href");
-    if (href === "#/libraries" || href === "#/root") {
+    if (href === "#/libraries") {
       link.hidden = !adminPages;
     }
   }
@@ -338,6 +338,7 @@ function resetSessionView() {
     const node = $(selector);
     if (node) node.value = "";
   }
+  syncLocalFile($("#asset-upload-file"));
   $("#token-preset").value = "analysis";
   $("#token-expires").value = "7d";
   syncTokenPreset();
@@ -477,6 +478,7 @@ const COMMAND_LABELS = {
   "analysis.inspect": ["核对已保存 CSV 的大小和摘要", "Check the size and digest of a saved CSV file"],
   "analysis.save": ["校验并保存分析图修订", "Validate and save an analysis graph revision"],
   "analysis.show": ["查看指定的分析图修订", "View a saved analysis graph revision"],
+  "analysis.check": ["检查已保存的图、算子及资产声明，不读取原始输入", "Check the saved graph, operators and asset declarations without reading raw inputs"],
   "analysis.build": ["用图修订和输入内容构建胶囊", "Build a capsule from a graph revision and supplied inputs"],
   "analysis.build-files": ["用图修订和已保存的文件构建胶囊", "Build a capsule from a graph revision and saved files"],
   "analysis.preview": ["在本地预览胶囊的输入和算子，不连接远端", "Preview capsule inputs and operators offline"],
@@ -544,7 +546,8 @@ function renderCatalog() {
   // permissions and ask for confirmation before data leaves this workspace.
   const entries = state.catalog
     .filter(({ id }) => !["analysis.delegate", "analysis.collect", "analysis.cancel-remote", "analysis.request-assets",
-      "analysis.asset-requests", "analysis.save-asset-request"].includes(id))
+      "analysis.asset-requests", "analysis.save-asset-request", "analysis.inspect-capsule",
+      "analysis.import-capsule", "analysis.export-capsule", "analysis.compare"].includes(id))
     .filter(({ id }) => !id.startsWith("workspace.") && (!id.startsWith("remote.") || id === "remote.list"))
     .map(command => ({command, labels: commandSummaries(command)}));
   const rows = entries.filter(({command, labels}) => !needle ||
@@ -1525,8 +1528,24 @@ function refreshBuildButton() {
     Array.from(inputs.values()).some(item => item.read || !item.value.trim() || item.value.includes("\0"));
 }
 
+function addLocalFile(label, attributes) {
+  label.insertAdjacentHTML("beforeend", canvasFileControl(attributes, L("未选择文件", "No file selected"),
+    label.firstElementChild.textContent));
+  const picker = label.querySelector("input");
+  picker.addEventListener("change", () => syncLocalFile(picker));
+  return picker;
+}
+
+function syncLocalFile(picker) {
+  // Keep the same input and FileList when the language changes.
+  picker.previousSibling.nodeValue = L("选择文件", "Choose file");
+  picker.setAttribute("aria-label", picker.closest("label").firstElementChild.textContent);
+  updateFileStatus(picker, picker.files[0]?.name || L("未选择文件", "No file selected"));
+}
+
 function renderCapsuleInput(item) {
   item.pickerLabel.textContent = L("选择 UTF-8 文件", "Choose a UTF-8 file");
+  syncLocalFile(item.picker);
   item.textLabel.textContent = L("输入文本", "Input text");
   item.error.textContent = item.read ? L("正在读取…", "Reading…") :
     item.failed ? L("请重新选择 1 MiB 以内的非空 UTF-8 文件。", "Choose a nonempty UTF-8 file up to 1 MiB.") : "";
@@ -1606,13 +1625,13 @@ async function chooseCapsuleGraph(revision, recheck = false) {
       wrap.className = "field";
       wrap.setAttribute("data-no-i18n", "");
       wrap.innerHTML = `<strong data-no-i18n>${esc(key)} · ${esc(input.file)}</strong>
-        <label><span></span><input type="file" data-capsule-file="${esc(key)}"></label>
+        <label><span></span></label>
         <label><span></span><textarea rows="4" spellcheck="false" autocomplete="off"
           data-capsule-input="${esc(key)}"></textarea></label><small class="error-text" role="status"></small>`;
       const area = wrap.querySelector("textarea");
-      const picker = wrap.querySelector("input");
       const [pickerLabel, textLabel] = wrap.querySelectorAll("label span");
-      const item = {key, area, pickerLabel, textLabel, error:wrap.querySelector("small"), read:null, value:""};
+      const picker = addLocalFile(pickerLabel.parentElement, `data-capsule-file="${esc(key)}"`);
+      const item = {key, area, picker, pickerLabel, textLabel, error:wrap.querySelector("small"), read:null, value:""};
       renderCapsuleInput(item);
       capsulePage.inputs.set(key, item);
       picker.onchange = () => readCapsuleFile(item, picker.files[0]);
@@ -1620,6 +1639,7 @@ async function chooseCapsuleGraph(revision, recheck = false) {
         item.read = null;
         item.failed = false;
         picker.value = item.error.textContent = result.textContent = "";
+        syncLocalFile(picker);
         item.value = area.value;
         refreshBuildButton();
       };
@@ -3524,8 +3544,8 @@ async function loadModules() {
 // ---------------------------------------------------------------- canvas (node editor)
 const canvasState = {
   nodes: [], edges: [], seq: 1, drag: null, link: null, selected: null,
-  operators: [], catalog: null, catalogRequest: 0, graphs: [], filter: "", history: [], future: [],
-  values: new WeakMap(), reads: new Map(), saved: null, conflict: null, capsule: null, busy: false, request: 0,
+  operators: [], catalog: null, catalogFailed: false, catalogRequest: 0, graphs: [], filter: "", history: [], future: [],
+  values: new WeakMap(), filenames: new WeakMap(), reads: new Map(), saved: null, conflict: null, capsule: null, busy: false, request: 0,
   view: { x: 0, y: 0, zoom: 1 }, pan: null,
 };
 
@@ -3632,10 +3652,12 @@ function canvasResult(message) {
 const canvasGraphPool = { rows: [], loaded: false, error: "", search: "", unavailable: 0 };
 
 function resetCanvasSession() {
+  canvasRuns.reset();
   canvasState.request++;
   canvasState.catalogRequest++;
   canvasState.catalog = null;
   canvasState.values = new WeakMap();
+  canvasState.filenames = new WeakMap();
   canvasState.reads.clear();
   canvasState.saved = canvasState.conflict = canvasState.capsule = canvasState.pan = null;
   canvasState.operators = [];
@@ -3707,7 +3729,9 @@ async function refreshCanvasGraphPool() {
 
 async function initCanvas() {
   const request = ++canvasState.catalogRequest;
+  canvasRuns.restore();
   canvasState.catalog = null;
+  canvasState.catalogFailed = false;
   canvasState.operators = [];
   renderCanvasPalette();
   canvasSyncActions();
@@ -3724,6 +3748,7 @@ async function initCanvas() {
     canvasState.inputLimit = catalog.max_inputs_json_bytes;
   } catch (error) {
     if (request !== canvasState.catalogRequest) return;
+    canvasState.catalogFailed = true;
     canvasResult(b80ErrorBrief(error));
   }
   renderCanvasPalette();
@@ -3734,6 +3759,11 @@ async function initCanvas() {
 function renderCanvasPalette() {
   const host = $("#canvas-palette");
   const needle = canvasState.filter.trim().toLowerCase();
+  const empty = canvasState.catalogFailed ? L("算子目录加载失败。","Could not load the operator catalog.")
+    : !canvasState.catalog ? L("正在加载算子…","Loading operators…")
+    : canvasState.operators.length ? L("未找到匹配的算子。","No matching operators.")
+    : L("暂无可选算子。可安装算子库开始编排，或打开已有胶囊复算。",
+        "No operators available. Install a library to build graphs, or open a capsule to rerun it.");
   const rows = canvasState.operators.filter(op =>
     [op.name, op.version, op.description?.zh, op.description?.en].some(word => word?.toLowerCase().includes(needle)));
   host.innerHTML = `<button type="button" class="ghost" data-add-input>${L("添加原始输入", "Add raw input")}</button>
@@ -3743,7 +3773,7 @@ function renderCanvasPalette() {
       data-library="${esc(op.version)}" title="${esc(op.description?.[currentLanguage()])}">
       <span class="palette-head">${operatorIconHtml(op)}<span class="palette-name">${esc(op.name)}</span></span>
       <span class="palette-id">${esc([op.version, operatorScope(canvasState.catalog, op)].filter(Boolean).join(" · "))}</span></button>`).join("") ||
-      `<p class="muted small">${L("未找到匹配的算子。","No matching operators.")}</p>`}`;
+      `<p class="muted small">${empty}</p>`}`;
   host.querySelector("[data-add-input]").onclick = canvasAddInput;
   for (const button of host.querySelectorAll("[data-operator]")) {
     button.onclick = () => canvasAddNode(button.dataset.operator, button.dataset.library);
@@ -3965,8 +3995,10 @@ function canvasSelect(node) {
 }
 
 function canvasDiscardBuild() {
+  canvasState.checked = null;
   if (!canvasState.capsule) return;
   canvasState.capsule = null;
+  canvasRuns.close();
   canvasResult("");
   canvasStatus("内容已更改，请重新打包。", "Content changed. Build the capsule again.");
 }
@@ -3978,12 +4010,33 @@ async function readGraphInput(file, limit) {
   return text;
 }
 
+function canvasFileControl(attributes, status, hint) {
+  return `<span class="canvas-file-control">
+    <span class="canvas-file-action"><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 14h8M8 17h5"/></svg>
+      ${L("选择文件","Choose file")}<input type="file" ${attributes} aria-label="${esc(hint)}"></span>
+    <span class="canvas-file-status" data-no-i18n aria-live="polite" title="${esc(status)}">${esc(status)}</span></span>`;
+}
+
+function updateFileStatus(field, text) {
+  const label = field.closest(".canvas-file-control").querySelector(".canvas-file-status");
+  label.textContent = label.title = text;
+}
+
+function fileStatus(node) {
+  if (canvasState.reads.has(node.key)) return L("正在读取…","Reading…");
+  const name = canvasState.filenames.get(node.inputRef);
+  if (name) return L("已载入 · ","Loaded · ") + name;
+  return canvasState.values.get(node.inputRef)?.trim() ? L("使用输入文本","Using entered text") : L("未选择文件","No file selected");
+}
+
 async function canvasReadFile(node, file) {
   if (!file) return;
   const {reads, values} = canvasState;
   const token = {};
   reads.set(node.key, token);
   values.delete(node.inputRef);
+  canvasState.filenames.delete(node.inputRef);
+  updateFileStatus($("#canvas-inspector [data-input-file]"), fileStatus(node));
   $("#canvas-inspector [data-input-text]").value = "";
   canvasDiscardBuild();
   canvasSyncActions();
@@ -3991,6 +4044,7 @@ async function canvasReadFile(node, file) {
     const value = await readGraphInput(file, canvasState.inputLimit);
     if (reads.get(node.key) !== token) return;
     values.set(node.inputRef, value);
+    canvasState.filenames.set(node.inputRef, file.name);
     canvasStatus("已在浏览器读取，打包时才会发送。", "Read locally. Building sends this input.");
   } catch {
     if (reads.get(node.key) === token) {
@@ -4020,7 +4074,8 @@ function renderCanvasInspector() {
   if (node.raw) {
     host.insertAdjacentHTML("beforeend", `<label class="field">${L("图内文件名", "Filename in graph")}
       <input data-input-name value="${esc(node.file)}" autocomplete="off"></label>
-      <label class="field">${L("选择 UTF-8 文件", "Choose a UTF-8 file")}<input type="file" data-input-file></label>
+      <label class="field">${L("本地文件 · UTF-8", "Local file · UTF-8")}
+        ${canvasFileControl("data-input-file", fileStatus(node), L("选择 UTF-8 文件","Choose a UTF-8 file"))}</label>
       <label class="field">${L("输入文本", "Input text")}<textarea data-input-text spellcheck="false" autocomplete="off"></textarea></label>
       <p class="muted small">${L("保存图不含文本。打包时所有输入合计不超过 1 MiB，含 JSON。", "Saving excludes the text. Building accepts at most 1 MiB for all inputs including JSON.")}</p>`);
     const area = host.querySelector("[data-input-text]");
@@ -4028,6 +4083,10 @@ function renderCanvasInspector() {
     area.oninput = () => {
       canvasState.reads.delete(node.key);
       canvasState.values.set(node.inputRef, area.value);
+      canvasState.filenames.delete(node.inputRef);
+      const picker = host.querySelector("[data-input-file]");
+      picker.value = "";
+      updateFileStatus(picker, fileStatus(node));
       canvasDiscardBuild();
       canvasSyncActions();
     };
@@ -4067,7 +4126,7 @@ function renderCanvasInspector() {
     ${fields.length ? `<details class="canvas-advanced"><summary>${L("用 JSON 编辑参数", "Edit parameters as JSON")}</summary>
       <textarea data-params-json rows="6" spellcheck="false">${esc(pretty(node.params))}</textarea></details>` : ""}
     <strong>${L("最终输出", "Final outputs")}</strong>
-    <p class="small muted">${L("为要保留的输出命名。多个名称用逗号分隔，留空仅供后续步骤使用。", "Name the outputs to keep. Separate aliases with commas. Leave blank for intermediate outputs.")}</p>
+    <p class="small muted">${L("给端口命名即可列为图的输出。多个名称用逗号分隔。留空仍记录该步输出。", "Name a port to include it in the graph outputs. Separate aliases with commas. Unnamed outputs remain in the step record.")}</p>
     ${outputs.join("")}</div>`);
   for (const input of host.querySelectorAll("[data-connection]")) {
     input.onchange = () => canvasConnect(node, input.dataset.connection, input.value);
@@ -4234,6 +4293,10 @@ function canvasSyncActions() {
   $("#canvas-build").disabled = busy || !valid || !pristine || Boolean(issue?.blocked) || Boolean(conflict) || reads.size > 0 ||
     nodes.some(node => node.raw && !values.get(node.inputRef)?.trim());
   $("#canvas-use").disabled = busy || !canvasState.capsule;
+  $("#canvas-check").disabled = busy || !pristine || Boolean(conflict) || reads.size > 0;
+  $("#canvas-submit").disabled = busy || !canvasState.capsule || canvasRuns.pending();
+  $("#canvas-document-state").textContent = canvasState.capsule ? L("已打包", "Frozen") :
+    canvasState.checked ? L("已检查", "Checked") : pristine ? L("已保存", "Saved") : L("草稿", "Draft");
 }
 
 async function canvasOperation(work) {
@@ -4295,6 +4358,7 @@ function saveCanvas(keep = false) {
     const {revision, graph: stored} = outcome.result;
     if (!/^[a-f0-9]{64}$/.test(revision) || stored?.graph_id !== id) throw new Error("Invalid revision");
     canvasState.saved = {id, revision, snapshot: graph};
+    canvasState.checked = null;
     canvasState.conflict = canvasState.capsule = null;
     canvasResult("");
     canvasStatus("已保存图，未发送输入文件。", "Graph saved without sending input files.");
@@ -4330,8 +4394,11 @@ function loadCanvasSavedGraph(revision) {
     }
     canvasState.reads.clear();
     canvasState.values = new WeakMap();
+    canvasState.filenames = new WeakMap();
     Object.assign(canvasState, {nodes, edges, seq:1, history:[], future:[], selected:null, link:null, drag:null,
-      capsule:null, conflict:null, saved:null});
+      capsule:null, conflict:null, saved:null, checked:null});
+    const pool = $("#canvas-saved-pool");
+    if (pool.matches(":popover-open")) pool.hidePopover();
     $("#canvas-graph-id").value = doc.graph_id;
     $("#canvas-name").value = doc.name || "";
     canvasState.saved = {id:doc.graph_id, revision, snapshot:JSON.stringify(canvasDocument())};
@@ -4352,18 +4419,989 @@ async function freezeStudioGraph(revision, entries, limit = 1024 * 1024) {
   return plan.capsule_id;
 }
 
+function canvasReviewShell(view, title, content, actions = "") {
+  const dialog = $("#canvas-review-dialog");
+  dialog.dataset.view = view;
+  dialog.innerHTML = `<header><h2 id="canvas-review-title">${esc(title)}</h2>
+    <button type="button" class="ghost" id="canvas-close-review" aria-label="${L("关闭","Close")}">×</button></header>
+    <div class="canvas-review-content">${content}</div>
+    <footer><span role="status" id="canvas-review-note"></span>${actions}</footer>`;
+  $("#canvas-close-review").onclick = canvasRuns.close;
+  dialog.scrollTop = 0;
+  if (!dialog.open) dialog.showModal();
+}
+
+async function inspectCanvas(current) {
+  const {saved, nodes, values, inputLimit} = canvasState;
+  const inputs = nodes.filter(node => node.raw).map(node => [node.title, values.get(node.inputRef)]);
+  const notes = inputs.filter(([,text]) => !text?.trim() || text.includes("\0"))
+    .map(([name]) => L(`请补充输入 ${name} 的有效内容。`, `Provide valid content for ${name}.`));
+  const filled = inputs.length - notes.length;
+  const size = new TextEncoder().encode(JSON.stringify(Object.fromEntries(inputs))).length;
+  if (size > (inputLimit || 1024 * 1024)) {
+    notes.push(L("所有输入合计超过 1 MiB，含 JSON。","Total input exceeds 1 MiB including JSON."));
+  }
+  const item = await runQuery("analysis.check", {revision:saved.revision});
+  if (!current()) return;
+  if (item?.revision !== saved.revision || item.valid !== true || item.inputs_checked !== false ||
+      item.node_count !== nodes.filter(node => !node.raw).length) throw new Error("Invalid graph check");
+  canvasState.checked = notes.length ? null : saved.revision;
+  return {inputs, filled, size, notes, item};
+}
+
+function checkCanvas() {
+  if ($("#canvas-check").disabled) return;
+  return canvasOperation(async current => {
+    canvasState.checked = null;
+    const report = await inspectCanvas(current);
+    if (!current() || $("#page-canvas").hidden) return;
+    const {inputs, filled, notes, size, item} = report;
+    canvasResult("");
+    canvasReviewShell("check", notes.length ? L("输入待补全","Inputs needed") : L("检查通过","Checks passed"),
+      `<p>${esc(canvasState.saved.id)} · <code>${esc(item.revision)}</code></p>
+      <ul class="canvas-checks">
+        <li>${L("已核对保存的修订、连接与算子参数","Verified saved revision, connections and parameters")}</li>
+        <li>${item.node_count} ${L("个计算步骤","steps")} · ${item.asset_count} ${L("项资产需求","asset requirements")}</li>
+        <li>${filled === inputs.length
+          ? `${inputs.length} ${L("份原始输入","inputs")} · ${size} B ${L("（含 JSON，仅在本机检查）","including JSON, checked locally")}`
+          : L(`已填写 ${filled} / ${inputs.length} 份原始输入`, `${filled} / ${inputs.length} inputs provided`)}</li>
+      </ul>${notes.map(note => `<p class="error-text">${esc(note)}</p>`).join("")}
+      <p>${L("打包会将全部输入发送到当前工作空间，不会提交运行。","Building sends all inputs to this workspace without submitting a run.")}</p>`,
+      `<button id="canvas-confirm-build" type="button" ${notes.length ? "disabled" : ""}>${L("打包并预览","Build and preview")}</button>`);
+    $("#canvas-confirm-build").onclick = buildCanvas;
+  });
+}
+
 function buildCanvas() {
   if ($("#canvas-build").disabled) return;
   return canvasOperation(async current => {
     const revision = canvasState.saved.revision;
+    canvasRuns.close();
+    if (canvasState.checked !== revision) {
+      const report = await inspectCanvas(current);
+      if (!current()) return;
+      if (report.notes.length) return canvasResult(report.notes.join(" "));
+    }
+    if ($("#page-canvas").hidden) return;
     const inputs = canvasState.nodes.filter(node => node.raw).map(node => [node.title, canvasState.values.get(node.inputRef)]);
     const id = await freezeStudioGraph(revision, inputs, canvasState.inputLimit);
     if (!current()) return;
     canvasState.capsule = id;
     canvasResult(id);
-    canvasStatus("已打包。可前往分析页查看冻结计划。", "Capsule built. Open it in analysis to review the frozen plan.");
+    canvasStatus("已打包，请核对冻结计划。", "Capsule built. Review the frozen plan.");
+    await canvasRuns.open(current, id, revision);
   });
 }
+
+const canvasRuns = (() => {
+  const entries = new Set();
+  let selected, plan, selection, reviewToken, replay, refreshToken, standalone;
+  const downloads = new Set();
+  const pending = (id = canvasState.capsule) => [...entries].some(item => item.capsule === id && !item.job && (item.busy || item.retry));
+  const currentRun = item => entries.has(item) && item.epoch === state.sessionEpoch && state.token;
+  const terminal = job => ["succeeded","failed","cancelled"].includes(job?.state);
+  const stepsDone = item => item.completed?.length ?? (item.job?.state === "succeeded" ? item.total :
+    item.job?.completed ?? item.progress?.completed ?? (item.job?.target ? null : 0));
+  // A retry clears the error text before a new receipt arrives, not the missed-poll count.
+  const stale = item => item.paused || item.job?.state === "unconfirmed" ||
+    (item.job && !terminal(item.job) && item.misses > 0);
+  const signedOut = error => (error.status === 401 && !error.code?.startsWith("remote_")) ||
+    ["unauthorized","not_logged_in","invalid_token"].includes(error.code);
+  const samePeer = (row, peer) => !row.local && row.root_id === peer.root_id &&
+    row.account === peer.account && row.name === peer.name;
+  const targetArgs = row => ({target:row.name, expected_root_id:row.root_id, expected_account:row.account});
+  const isVisible = () => $("#canvas-review-dialog").open && !$("#page-canvas").hidden;
+  const jsonDetail = (label, data) => `<details><summary>${esc(label)}</summary><pre>${esc(pretty(data))}</pre></details>`;
+
+  function close() {
+    const dialog = $("#canvas-review-dialog");
+    if (dialog.open) dialog.close();
+    dialog.replaceChildren();
+    for (const url of downloads) URL.revokeObjectURL(url);
+    downloads.clear();
+    plan = selection = reviewToken = replay = standalone = null;
+  }
+
+  function reset() {
+    close();
+    for (const item of entries) clearTimeout(item.timer);
+    entries.clear();
+    selected = refreshToken = null;
+    $("#canvas-job-list").replaceChildren();
+    $("#canvas-queue").hidden = true;
+    $("#canvas-queue-note").hidden = true;
+    clearDetails();
+  }
+
+  function clearDetails() {
+    const card = $("#canvas-receipt");
+    card.replaceChildren();
+    for (const key of ["state","capsule","run"]) delete card.dataset[key];
+  }
+
+  function addEntry(item, graphId, name, total, revision) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "canvas-job";
+    button.setAttribute("aria-controls","canvas-receipt");
+    button.onclick = () => choose(item);
+    Object.assign(item, {button, graphId, name:name || graphId, total, revision});
+    entries.add(item);
+    $("#canvas-job-list").prepend(button);
+    $("#canvas-queue").hidden = false;
+  }
+
+  function choose(item) {
+    if (!currentRun(item)) return;
+    selected?.button.setAttribute("aria-pressed","false");
+    selected = item;
+    $("#canvas-receipt").scrollTop = 0;
+    paint(item);
+    if (item.job && !item.busy && !item.record && !item.paused && !item.error) read(item);
+  }
+
+  function validSummary(job) {
+    return validJob(job?.state === "unconfirmed" && job.target ? {...job,state:"queued"} : job) &&
+      /^[a-f0-9]{64}$/.test(job.revision) && typeof job.graph_id === "string" && job.graph_id &&
+      Number.isSafeInteger(job.total) && job.total > 0 &&
+      (job.completed === null || (Number.isSafeInteger(job.completed) && job.completed >= 0 && job.completed <= job.total)) &&
+      (job.progress === undefined || (analysisPage.validProgress(job.progress) &&
+        job.progress.total === job.total && job.progress.completed === job.completed)) &&
+      (!job.target || (typeof job.target.root_id === "string" && typeof job.target.account === "string" &&
+        job.collected === terminal(job)));
+  }
+
+  async function restore() {
+    if (!state.token) return;
+    const token = refreshToken = {};
+    const epoch = state.sessionEpoch;
+    const current = () => token === refreshToken && state.sessionEpoch === epoch && state.token;
+    const note = $("#canvas-queue-note"), reload = $("#canvas-reload-jobs");
+    reload.disabled = true;
+    reload.onclick = restore;
+    reload.textContent = L("刷新","Refresh");
+    $("#canvas-queue-title").textContent = L("运行队列","Run queue");
+    try {
+      const data = await runQuery("analysis.jobs", {expanded:true});
+      if (!current()) return;
+      if (!Array.isArray(data.jobs) || !data.jobs.every(validSummary) ||
+          new Set(data.jobs.map(job => job.run_id)).size !== data.jobs.length) throw new Error("Invalid job list");
+      const existing = new Map([...entries].filter(i => i.job).map(i => [i.job.run_id, i]));
+      const submitting = new Set([...entries].filter(i => !i.job && i.busy).map(i => i.capsule));
+      for (const job of data.jobs) {
+        if (submitting.has(job.capsule_id)) continue;
+        const old = existing.get(job.run_id);
+        if (old) {
+          if (old.capsule !== job.capsule_id || old.revision !== job.revision || old.total !== job.total ||
+              old.row.local !== !job.target || (job.target && (old.row.root_id !== job.target.root_id ||
+              old.row.account !== job.target.account))) throw new Error("Invalid job identity");
+          old.submitted = job.submitted_ms;
+          if (!old.busy && !old.record && (terminal(job) || (!terminal(old.job) &&
+              (old.paused || old.row.local) && (job.completed ?? 0) >= (stepsDone(old) ?? 0)))) {
+            old.job = job;
+            old.progress = job.progress;
+            if (terminal(job)) {
+              clearTimeout(old.timer);
+              old.paused = old.canRetryRemote = false;
+              old.error = "";
+              if (selected === old) read(old);
+            }
+            if (selected === old) paint(old);
+          }
+          renderRow(old);
+          continue;
+        }
+        const row = job.target ? {local:false, ...job.target, name:job.target.name || job.target.root_id} : {local:true};
+        const item = {job, epoch, capsule:job.capsule_id, row, submitted:job.submitted_ms,
+          paused:!row.local && !job.collected, progress:job.progress, misses:0};
+        addEntry(item, job.graph_id, job.name, job.total, job.revision);
+        renderRow(item);
+        if (row.local && !terminal(job)) read(item);
+      }
+      note.hidden = !data.unavailable_count;
+      note.textContent = data.unavailable_count ? historyWarning(data.unavailable_count) : "";
+    } catch (error) {
+      if (!current()) return;
+      if (signedOut(error)) return signOutLocal();
+      note.hidden = false;
+      note.textContent = b80ErrorBrief(error);
+    } finally {
+      if (current()) {
+        reload.disabled = false;
+        $("#canvas-queue").hidden = !entries.size && note.hidden;
+        renderCount();
+      }
+    }
+  }
+
+  function review() {
+    if (!canvasState.capsule || pending()) return;
+    return canvasOperation(current => open(current, canvasState.capsule, canvasState.saved.revision));
+  }
+
+  function checkedPreview(frozen, id, revision, graphId) {
+    if (frozen.capsule_id !== id || frozen.revision !== revision || !analysisPage.validPreview(frozen) ||
+        !frozen.graph?.graph_id || (graphId !== null && frozen.graph.graph_id !== graphId) ||
+        !Array.isArray(frozen.graph.nodes) || !frozen.graph.nodes.length ||
+        !Array.isArray(frozen.files) || !frozen.files.length || !frozen.asset_plan ||
+        !frozen.operators.every(op => op.metadata && op.source_files?.length)) throw new Error("Invalid frozen plan");
+    return frozen;
+  }
+
+  async function loadPlan(id, revision, graphId) {
+    return checkedPreview(await runQuery("analysis.preview", {capsule:id, expanded:true}), id, revision, graphId);
+  }
+
+  async function open(current, id, revision, prior = null, detached = false) {
+    const relevant = () => current() && !$("#page-canvas").hidden &&
+      (prior ? currentRun(prior) && prior === selected : detached || id === canvasState.capsule);
+    const frozen = await loadPlan(id, revision, prior ? prior.graphId : detached ? null : canvasState.saved.id);
+    if (!relevant()) return;
+    const roots = await loadRootTargets();
+    if (!relevant()) return;
+    const local = localRootRow();
+    const locations = (roots || []).filter(row => (!prior?.canRetryRemote || samePeer(row, prior.row)) &&
+      (row.local ? canRunAt(row) : row.channel === "https" && canReviewAt(row)));
+    plan = frozen;
+    replay = prior;
+    standalone = detached ? {id, revision, epoch:state.sessionEpoch} : null;
+    renderPreview(frozen, id, revision);
+    const target = $("#canvas-target");
+    target.disabled = !!prior?.canRetryRemote;
+    for (const row of locations) target.add(new Option(runTargetLabel(row),row.local ? "local" : row.target));
+    if (prior && !prior.row.local) {
+      target.selectedIndex = locations.findIndex(r => samePeer(r, prior.row));
+    } else if (locations.includes(local)) target.value = "local";
+    target.onchange = () => selectTarget(locations[target.selectedIndex]);
+    $("#canvas-confirm-submit").onclick = submit;
+    target.onchange();
+  }
+
+  function declaredOutputs(graph) {
+    const entries = Object.entries(graph.outputs);
+    return `<div class="canvas-sources"><b>${L("图指定的输出","Graph outputs")} · ${entries.length}</b>
+      ${entries.map(([name,ref]) => `<span data-no-i18n><strong>${esc(name)}</strong> ← ${esc(ref)}</span>`).join("")}</div>`;
+  }
+
+  function frozenDetails(frozen) {
+    const names = frozen.operators.map(op => `<li><strong>${esc(op.name)}</strong> · ${esc(op.version)}
+      ${jsonDetail(L("源码与元数据", "Source files and metadata"), {source_files:op.source_files,metadata:op.metadata})}</li>`);
+    return `
+      <div class="canvas-review-key"><b>${esc(frozen.graph.name || frozen.graph.graph_id)}</b>
+        <span>${frozen.plan_bytes} B</span></div><code>${esc(frozen.capsule_id)}</code>
+      <p>${L("修订","Revision")} · <code>${esc(frozen.revision)}</code></p>
+      ${declaredOutputs(frozen.graph)}
+      <h3>${L("冻结计划", "Frozen plan")}</h3>
+      ${jsonDetail(L(`输入 · ${frozen.inputs.length} 份 / ${frozen.input_bytes} B`, `Inputs · ${frozen.inputs.length} / ${frozen.input_bytes} B`), frozen.inputs)}
+      ${jsonDetail(L(`计算图 · ${frozen.graph.nodes.length} 步`, `Graph · ${frozen.graph.nodes.length} steps`), frozen.graph)}
+      <details><summary>${L("引用算子", "Referenced operators")} · ${names.length}</summary><ul>${names.join("")}</ul></details>
+      ${jsonDetail(L("环境需求","Environment requirements"), frozen.operators.map(op => ({name:op.name,version:op.version,environment:op.metadata.environment})))}
+      ${jsonDetail(L("组合资产计划","Combined asset plan"), frozen.asset_plan)}
+      ${jsonDetail(L("文件与摘要","Files and digests"), frozen.files)}`;
+  }
+
+  function renderPreview(frozen, id, revision) {
+    canvasReviewShell("preview", L("胶囊预览", "Capsule preview"), `
+      ${frozenDetails(frozen)}
+      <div class="canvas-transfer"><button type="button" id="canvas-download-plan">${L("生成下载链接","Prepare download")}</button>
+        <span>${L("包含原始输入和算子源码，不含运行结果。","Includes raw inputs and operator source, without results.")}</span></div>
+      <div id="canvas-downloads" role="status"></div>
+      <label for="canvas-target">${L("执行根","Execution root")}</label><select id="canvas-target"></select>
+      <p id="canvas-target-summary"></p>`,
+      `<button id="canvas-confirm-submit" type="button" disabled>${L("确认提交","Confirm submission")}</button>`);
+    $("#canvas-download-plan").onclick = () => prepareExport(id, revision);
+  }
+
+  // Bind asynchronous file and network work to this particular dialog and account.
+  async function transfer(control, work, output = $("#canvas-review-note")) {
+    const epoch = state.sessionEpoch;
+    const current = () => epoch === state.sessionEpoch && state.token && isVisible() && output.isConnected;
+    if (!current() || control.disabled || output.hasAttribute("aria-busy")) return;
+    output.setAttribute("aria-busy","true");
+    const list = $("#canvas-available-plans");
+    const field = $("#canvas-transfer-file");
+    const fileAction = $("#canvas-read-file");
+    if (list) list.inert = true;
+    if (field) field.disabled = true;
+    if (fileAction) fileAction.disabled = true;
+    control.disabled = true;
+    output.textContent = L("正在核验…", "Verifying…");
+    try {
+      await work(current, output);
+    } catch (error) {
+      if (!current()) return;
+      if (signedOut(error)) return signOutLocal();
+      const messages = {
+        invalid_plan:L("胶囊、算子实现或参数未通过校验。","Capsule, operator implementation or parameters did not pass verification."),
+        invalid_reference:L("请选择同一胶囊的另一份完整成功记录。","Choose another intact successful record for this exact capsule."),
+        capsule_changed:L("胶囊已变化，请重新核对。","Capsule changed. Review it again."),
+      };
+      output.textContent = messages[error.code] || b80ErrorBrief(error);
+    } finally {
+      if (current()) {
+        output.removeAttribute("aria-busy");
+        control.disabled = false;
+        if (list) list.inert = false;
+        if (field) field.disabled = false;
+        if (fileAction) fileAction.disabled = !field.files.length;
+      }
+    }
+  }
+
+  function filePicker(label, limit, action, onRead) {
+    const field = $("#canvas-transfer-file"), button = $("#canvas-read-file");
+    $("label[for=canvas-transfer-file]").textContent = label + " · JSON ≤ " + limit + " MiB";
+    button.textContent = action;
+    field.onchange = () => {
+      updateFileStatus(field, field.files[0]?.name || L("未选择文件","No file selected"));
+      $("#canvas-review-note").textContent = "";
+      button.disabled = !field.files.length;
+    };
+    button.onclick = () => transfer(button, async (current, output) => {
+      const file = field.files[0];
+      let content;
+      try {
+        content = await readGraphInput(file, limit * 1024 * 1024);
+      } catch {
+        if (current()) output.textContent = L("请按大小限制选择非空 UTF-8 文件。","Choose a nonempty UTF-8 file within the size limit.");
+        return;
+      }
+      if (current() && file === field.files[0]) await onRead(content, current);
+    });
+  }
+
+  const picker = () => '<label for="canvas-transfer-file"></label>' +
+    canvasFileControl('id="canvas-transfer-file" accept=".json,application/json"', L("未选择文件","No file selected"), L("选择 JSON 文件","Choose a JSON file"));
+  const readButton = '<button type="button" id="canvas-read-file" disabled></button>';
+
+  function browse() {
+    if (canvasState.busy || !state.token) return;
+    close();
+    canvasReviewShell("browse", L("打开胶囊","Open capsule"), `
+      <p>${L("预览会把文件发送到当前工作空间核验。确认导入只保存胶囊，不改动画布，也不启动运行。",
+        "Preview sends the file to this workspace for verification. Import saves only the capsule. It does not change your graph or start a run.")}</p>
+      ${picker()}
+      <h3>${L("工作空间中的胶囊","Workspace capsules")}</h3>
+      <div id="canvas-available-plans" role="status"></div>`, readButton);
+    filePicker(L("胶囊文件","Capsule file"), 8, L("核验并预览","Verify and preview"), async (content, current) => {
+      const frozen = await runQuery("analysis.inspect-capsule", {plan:content});
+      if (!current()) return;
+      const {capsule_id:id, revision} = frozen;
+      checkedPreview(frozen,id,revision,null);
+      canvasReviewShell("inspect", L("导入前核对","Review before import"), frozenDetails(frozen),
+        `<button id="canvas-import-plan" type="button">${L("确认导入","Confirm import")}</button>`);
+      $("#canvas-review-note").textContent = L("仅保存胶囊。提交前还需选择执行根。","Saves only this capsule. Choose an execution root before submission.");
+      $("#canvas-import-plan").onclick = event => transfer(event.currentTarget, async active => {
+        const saved = await runQuery("analysis.import-capsule", {plan:content, capsule:id});
+        if (!active()) return;
+        if (saved.capsule_id !== id || saved.revision !== revision) throw new Error("Unexpected import");
+        await open(active, id, revision, null, true);
+      });
+    });
+    listCapsules($("#canvas-available-plans"));
+  }
+
+  async function listCapsules(box) {
+    const active = () => box.isConnected && isVisible();
+    box.textContent = L("正在读取…","Loading…");
+    try {
+      const listing = await runQuery("analysis.list");
+      if (!active()) return;
+      box.replaceChildren();
+      const unavailable = unavailableHistory(listing);
+      if (unavailable) {
+        const warning = document.createElement("span");
+        warning.className = "error-text";
+        warning.textContent = historyWarning(unavailable);
+        box.append(warning);
+      }
+      for (const row of listing.capsules) {
+        if (row.run_supported === false || !/^cap_[a-f0-9]{64}$/.test(row.capsule_id) ||
+            !/^[a-f0-9]{64}$/.test(row.revision)) continue;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.frozen = row.capsule_id;
+        btn.textContent = row.capsule_id.slice(0,16) + " · " + L("修订 ","Revision ") + row.revision.slice(0,12) +
+          L(` · ${row.runs.length} 次运行`, ` · ${row.runs.length} runs`);
+        btn.title = row.capsule_id;
+        btn.onclick = () => transfer(btn, current => open(current,row.capsule_id,row.revision,null,true));
+        box.append(btn);
+      }
+      if (!box.childElementCount) box.textContent = L("暂无可运行的胶囊。","No runnable capsules yet.");
+    } catch (error) {
+      if (!active()) return;
+      if (signedOut(error)) return signOutLocal();
+      box.textContent = b80ErrorBrief(error);
+    }
+  }
+
+  function exportRun(item) {
+    if (item !== selected || !currentRun(item)) return;
+    close();
+    canvasReviewShell("export", L("下载文件","Download files"), `
+      <p>${L("两份文件请分开保存。胶囊包含原始输入和算子源码，运行记录包含各步输出和最终结果。请确认接收方有权查看这些内容。",
+        "Save both files separately. The capsule includes raw inputs and operator source. The record includes step outputs and the final result. Share only with authorized recipients.")}</p>
+      <div id="canvas-downloads" role="status"></div>`,
+      `<button type="button" id="canvas-download-plan">${L("重新准备","Prepare again")}</button>`);
+    const button = $("#canvas-download-plan");
+    button.onclick = () => prepareExport(item.capsule,item.revision,item.job.run_id);
+    button.click();
+  }
+
+  function prepareExport(capsule, revision, run) {
+    const control = $("#canvas-download-plan");
+    return transfer(control, async (current, box) => {
+      const doc = await runQuery("analysis.export-capsule", run ? {capsule,run} : {capsule});
+      if (!current()) return;
+      if (doc.capsule_id !== capsule || doc.revision !== revision || doc.run_id !== run) throw new Error("Unexpected export");
+      const files = [["plan.json",capsule,L("下载胶囊","Download capsule")]];
+      if (run) files.push(["record.json",run,L("下载运行记录","Download record")]);
+      const verified = await Promise.all(files.map(async ([name,id,label]) => {
+        const file = doc.files[name];
+        const content = await verifiedContent(file, "application/json");
+        const data = JSON.parse(content);
+        if (name === "plan.json" ? data.capsule_id !== capsule || data.manifest?.["graph.json"] !== revision :
+            data.record?.capsule_id !== capsule || data.record.run_id !== run ||
+            data.record.revision !== revision || data.record.status !== "succeeded") throw new Error("Unexpected document");
+        return {file, content, id, label};
+      }));
+      if (!current()) return;
+      box.replaceChildren();
+      for (const {file, content, id, label} of verified) {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob([content],{type:file.media_type}));
+        downloads.add(link.href);
+        link.textContent = label + " · " + file.bytes + " B";
+        link.download = id + ".json";
+        const info = document.createElement("code");
+        info.textContent = link.download + " · SHA-256: " + file.sha256;
+        box.append(link,info);
+      }
+      control.hidden = true;
+    }, $("#canvas-downloads"));
+  }
+
+  function compareRun(item) {
+    if (item !== selected || !currentRun(item)) return;
+    close();
+    const capsule = item.capsule, run = item.job.run_id;
+    canvasReviewShell("compare", L("核对原记录","Compare with reference"), `
+      <b>${esc(item.name)} · ${esc(runTargetLabel(item.row))}</b>
+      <p><code>${esc(capsule)}</code><br><code>${esc(run)}</code></p>
+      <p>${L("选择同一胶囊的另一份成功记录。文件会发送到当前工作空间进行比对，不写入运行队列，也不会用于续算。",
+        "Choose another successful record for this capsule. The workspace compares this file without adding it to your queue or using it to resume a run.")}</p>
+      ${picker()}`, readButton);
+    filePicker(L("参考记录","Reference record"), 32, L("逐步核对","Compare step by step"), async (reference, current) => {
+      const data = await runQuery("analysis.compare", {capsule,run,reference});
+      if (!current() || selected !== item || !currentRun(item)) return;
+      const other = data.reference_run_id;
+      const sources = item.plan.graph.outputs;
+      const digest = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+      const count = n => Number.isSafeInteger(n) && n >= 0 && n <= item.total;
+      if (data.capsule_id !== capsule || data.run_id !== run || data.revision !== item.revision ||
+          data.remote !== !item.row.local || data.reference_authenticated !== false ||
+          !/^run_[a-f0-9]{32}$/.test(other) || other === run ||
+          !count(data.reference_reused_steps) || data.reused_steps !== (item.record.reused_steps ?? 0) ||
+          data.result_sha256 !== item.record.result_sha256 || !digest(data.reference_result_sha256) ||
+          data.result_match !== (data.result_sha256 === data.reference_result_sha256) ||
+          !Array.isArray(data.outputs) || data.outputs.length !== Object.keys(sources).length ||
+          new Set(data.outputs.map(o => o.name)).size !== data.outputs.length ||
+          !data.outputs.every(o => Object.hasOwn(sources, o.name) && sources[o.name] === o.source &&
+            digest(o.sha256) && digest(o.reference_sha256) && o.match === (o.sha256 === o.reference_sha256)) ||
+          data.result_match !== data.outputs.every(o => o.match) ||
+          !Array.isArray(data.steps) || data.steps.length !== item.total ||
+          !data.steps.every((s,i) => {
+            const local = item.completed[i];
+            return s.id === local.id && s.operator.name === local.operator.name &&
+              s.operator.version === local.operator.version && s.outputs_sha256 === local.outputs_sha256 &&
+              digest(s.reference_sha256) && s.match === (s.outputs_sha256 === s.reference_sha256);
+          }) || data.match !== (data.result_match && data.steps.every(s => s.match))) throw new Error("Invalid comparison");
+      showComparison(item, data);
+    });
+  }
+
+  function showComparison(item, data) {
+    const line = (label, match, actual, expected) => `
+      <details data-match="${match}"><summary>${esc(label)}
+        <b>${match ? L("一致","Match") : L("有差异","Different")}</b></summary>
+        <pre>${L("本次","Selected")} SHA-256: ${esc(actual)}\n${L("参考","Reference")} SHA-256: ${esc(expected)}</pre></details>`;
+    const reused = n => L(`复用 ${n} 步`,`${n} steps reused`);
+    canvasReviewShell("comparison", L("逐步核对","Step comparison"), `
+      <b>${esc(item.name)} · ${esc(runTargetLabel(item.row))}</b><br><code>${esc(item.capsule)}</code>
+      <p>${L("本次","Selected")} · <code>${esc(data.run_id)}</code> · ${reused(data.reused_steps)}<br>
+        ${L("参考","Reference")} · <code>${esc(data.reference_run_id)}</code> · ${reused(data.reference_reused_steps)}</p>
+      ${item.row.local ? "" : `<p>${L("执行根","Execution root")} · <code>${esc(item.row.root_id)}</code></p>`}
+      <div id="canvas-comparison" data-match="${data.match}"><h3>${L("逐步输出","Step outputs")}</h3>
+      ${data.steps.map(s => line(s.id + " · " + s.operator.name, s.match,s.outputs_sha256,s.reference_sha256)).join("")}
+      <h3>${L("图指定的输出","Graph outputs")} · ${data.outputs.length}</h3>
+      ${data.outputs.map(o => line(o.name + " ← " + o.source,o.match,o.sha256,o.reference_sha256)).join("")}</div>
+      ${jsonDetail(L("全部图输出的摘要","Combined output digests"), {sha256:data.result_sha256, reference_sha256:data.reference_result_sha256})}
+      <p>${L("外部记录的来源未经认证。此处仅核对两份记录中的输出，不证明执行来源或过程。",
+        "Reference origin is not authenticated. This compares recorded outputs only and does not certify how or where they were produced.")}</p>`,
+      `<button type="button" id="canvas-compare-again">${L("更换参考记录","Change reference")}</button>`);
+    $("#canvas-review-note").textContent = data.match ? L("所有步骤与最终结果一致。","All steps and final result match.") :
+      L("发现差异。展开对应条目查看摘要。","Differences found. Open a row for digests.");
+    $("#canvas-compare-again").onclick = () => compareRun(item);
+  }
+
+  function eligible(choice) {
+    const {row, identity} = choice;
+    return state.rootTargets.includes(row) && identity === analysisPage.locationIdentity(row) &&
+      (row.local ? canRunAt(row) : row.channel === "https" && canReviewAt(row));
+  }
+
+  async function selectTarget(row) {
+    const note = $("#canvas-review-note"), button = $("#canvas-confirm-submit");
+    button.disabled = true;
+    button.textContent = L("确认提交","Confirm submission");
+    selection = null;
+    const token = reviewToken = {};
+    const summary = $("#canvas-target-summary");
+    const retry = replay?.canRetryRemote ? replay.job.run_id : null;
+    if (!row || !localRootRow() || !canRunAt(localRootRow()) || (retry && !samePeer(row,replay.row))) {
+      note.textContent = L("未找到可用的执行根，请重新检查。","No execution root is available. Review again.");
+      return;
+    }
+    const choice = {row,identity:analysisPage.locationIdentity(row)};
+    summary.textContent = [row.root_id, row.account, row.service_address].filter(Boolean).join(" · ");
+    if (row.local && plan.unsupported_operators?.length) {
+      note.textContent = executionUnavailable();
+      return;
+    }
+    if (!row.local) {
+      note.textContent = L("正在核对计算授权，尚未发送胶囊…","Checking access without sending the capsule…");
+      try {
+        const data = await runQuery("analysis.review", {capsule:plan.capsule_id, ...targetArgs(row)});
+        if (reviewToken !== token || !isVisible()) return;
+        if (!analysisPage.validReview(data, row, plan.capsule_id) || data.revision !== plan.revision ||
+            data.plan_bytes !== plan.plan_bytes || !analysisPage.fitsQuota(data)) {
+          note.textContent = L("远端身份、授权或额度未通过核验。","Remote identity, compute access or quota could not be verified.");
+          return;
+        }
+        summary.textContent += " · " + accessSummary(row.account, data);
+        if (retry) {
+          if (!data.pending_runs?.includes(retry) || !replay.canRetryRemote || replay.busy) {
+            note.textContent = L("原任务已变化，请刷新队列再核对。","Run changed. Refresh the queue and review again.");
+            return;
+          }
+          choice.run = retry;
+          summary.textContent += " · " + retry;
+          button.textContent = L("确认按原运行号重试","Confirm retry with original run ID");
+        } else if (data.pending_runs?.length) {
+          summary.textContent += L(" · 待查收："," · Pending: ") + data.pending_runs.join(", ");
+          button.textContent = L("确认另发一次","Confirm a separate run");
+        }
+        choice.confirmation = data.confirmation;
+      } catch (error) {
+        if (token === reviewToken && signedOut(error)) return signOutLocal();
+        if (token === reviewToken && isVisible()) note.textContent = b80ErrorBrief(error);
+        return;
+      }
+    }
+    if (pending(plan.capsule_id) || !eligible(choice) || plan.run_supported === false) {
+      note.textContent = L("请核对目标，若上次提交未确认，请在队列中按原请求号重试。","Check the destination; retry any unconfirmed submission in the queue with its original ID.");
+      return;
+    }
+    note.textContent = retry ? L("将先查询原运行号，仅在远端仍无记录时重新发送全部输入、图、算子源码和资产计划。",
+      "Checks the original run first. Sends all inputs, graph, operator source and asset plan again only if the remote root still has no record.") :
+      row.local ? L("若有多个开放节点，自动选择合格且评分最高的节点。","The highest-scoring eligible open node is chosen automatically.") :
+      L("将发送全部输入、图、算子源码和含来源的资产计划。","Sends all inputs, graph, operator source and asset plan including its sources.");
+    selection = choice;
+    button.disabled = false;
+  }
+
+  function submit() {
+    if (!selection || !isVisible() || pending(plan.capsule_id) || !eligible(selection) ||
+        (replay ? replay !== selected || !currentRun(replay) :
+          standalone ? standalone.epoch !== state.sessionEpoch || standalone.id !== plan.capsule_id ||
+            standalone.revision !== plan.revision : plan.capsule_id !== canvasState.capsule)) return;
+    const {row,confirmation,run} = selection;
+    const capsule = plan.capsule_id;
+    if (run) {
+      if (!replay?.canRetryRemote || replay.busy || replay.job.run_id !== run || !samePeer(row,replay.row)) return;
+      const item = replay;
+      Object.assign(item, {row, plan, choice:selection, args:{capsule, ...targetArgs(row), confirmation, run}});
+      close();
+      read(item,true);
+      return;
+    }
+    if (replay && !replay.finished) return;
+    const extra = row.local ? {} : {...targetArgs(row), confirmation};
+    const item = {capsule, plan, row, choice:selection, epoch:state.sessionEpoch,
+      args:{capsule,...extra,request_id:newRequestId()}, misses:0};
+    addEntry(item, plan.graph.graph_id, plan.graph.name, plan.graph.nodes.length, plan.revision);
+    selected?.button.setAttribute("aria-pressed","false");
+    selected = item;
+    $("#canvas-job-list").scrollTop = 0;
+    $("#canvas-receipt").scrollTop = 0;
+    close();
+    canvasResult("");
+    canvasStatus("请在运行队列查看回执。","See the run queue for receipts.");
+    read(item, true);
+    canvasSyncActions();
+  }
+
+  function checkReply(item, reply, sending) {
+    const p = reply?.progress;
+    const terminal = ["succeeded","failed","cancelled"].includes(reply?.state);
+    if (!validJob(reply) || reply.capsule_id !== item.capsule || (item.job && reply.run_id !== item.job.run_id) ||
+        (p !== undefined && (!analysisPage.validProgress(p) || p.total !== item.total ||
+          p.completed < (item.progress?.completed || 0) || (p.current !== null &&
+            (terminal || (item.plan && p.operator !== item.plan.graph.nodes[p.completed]?.operator.name))))) ||
+        (!item.row.local && (reply.target?.name !== item.row.name || reply.target?.root_id !== item.row.root_id ||
+          reply.target?.account !== item.row.account || (!sending && reply.collected !== terminal)))) {
+      throw new Error(L("回执与本次运行不匹配。","Receipt does not match this run."));
+    }
+    // A manual queue refresh can recover the run before a lost submit reply is retried.
+    const known = sending && [...entries].find(i => i !== item && i.job?.run_id === reply.run_id);
+    if (known) {
+      if (known.capsule !== item.capsule || known.revision !== item.revision || known.row.local !== item.row.local ||
+          (!item.row.local && (known.row.root_id !== item.row.root_id || known.row.account !== item.row.account))) {
+        throw new Error(L("运行身份不符。","Run identity mismatch."));
+      }
+      entries.delete(item);
+      item.button.remove();
+      if (selected === item) choose(known);
+      else renderCount();
+      canvasSyncActions();
+      return false;
+    }
+    item.job = reply;
+    item.paused = item.canRetryRemote = false;
+    item.progress = p || (item.progress && {...item.progress, current:null, operator:null});
+    item.misses = 0;
+    return terminal && (item.row.local || !sending);
+  }
+
+  async function fetchResult(item) {
+    const capsule = item.capsule, run = item.job.run_id;
+    const failed = item.job.state !== "succeeded";
+    const reply = await runQuery("analysis.result", failed ? {capsule,run,include_failed:true} : {capsule,run});
+    if (!currentRun(item)) return;
+    const record = failed ? reply?.record : reply;
+    const {nodes} = item.plan.graph;
+    const mismatch = () => new Error(L("结果与冻结计划或回执不符。","Result does not match the frozen plan and receipt."));
+    if (record?.capsule_id !== capsule || record.run_id !== run || record.revision !== item.plan.revision ||
+        !Array.isArray(record.steps) || record.steps.length > nodes.length) throw mismatch();
+    const completed = [];
+    for (const [index, step] of record.steps.entries()) {
+      const node = nodes[index];
+      const op = item.plan.operators.find(o => o.name === node.operator.name && o.version === node.operator.version);
+      if (!op || step?.id !== node.id || step.operator?.name !== op.name || step.operator.version !== op.version ||
+          step.metadata_sha256 !== op.metadata_file?.sha256 || step.source_sha256 !== op.source_files[0].sha256) {
+        throw mismatch();
+      }
+      if (step.status === "succeeded") {
+        if (!analysisPage.validStepOutputs(step)) throw mismatch();
+        completed.push(step);
+      } else if (!failed || step.status !== "failed" || index !== record.steps.length - 1 ||
+          "outputs" in step || "outputs_sha256" in step) throw mismatch();
+    }
+    if (completed.length < (item.progress?.completed || 0)) throw mismatch();
+    if (failed) {
+      if (record.status !== "failed" || "result" in record || "result_sha256" in record ||
+          typeof record.error?.code !== "string" || !record.error.code || typeof record.error.message !== "string" ||
+          (record.error.code === "cancelled") !== (item.job.state === "cancelled")) throw mismatch();
+      item.record = record;
+      item.completed = completed;
+      return;
+    }
+    const out = await runQuery("analysis.export", {capsule,run,format:"json"});
+    if (!currentRun(item)) return;
+    const file = out.files?.["outputs.json"];
+    const content = await verifiedContent(file, "application/json");
+    const outputs = JSON.parse(content);
+    if (!currentRun(item)) return;
+    if (out.status !== "succeeded" || out.capsule_id !== capsule || out.run_id !== run ||
+        out.revision !== item.plan.revision || file.sha256 !== out.result_sha256 ||
+        !analysisPage.matchingSteps(record, {capsule,run,revision:out.revision,result_sha256:file.sha256,outputs}) ||
+        completed.length !== nodes.length) throw mismatch();
+    const refs = Object.entries(item.plan.graph.outputs);
+    if (refs.length !== Object.keys(outputs).length || !refs.every(([name, ref]) => {
+      const [owner, port, extra] = ref.split(".");
+      const step = extra === undefined && completed.find(s => s.id === owner);
+      return step && Object.hasOwn(step.outputs, port) && Object.hasOwn(outputs, name) &&
+        JSON.stringify(step.outputs[port]) === JSON.stringify(outputs[name]);
+    })) throw mismatch();
+    item.content = content;
+    item.record = record;
+    item.completed = completed;
+  }
+
+  async function read(item, sending = false, cancel = false) {
+    if (!currentRun(item) || item.busy || item.finished) return;
+    if (sending ? item.job && !(item.canRetryRemote && item.args?.run === item.job.run_id) : !item.job) return;
+    if (cancel && (sending || item !== selected || !item.row.local || !["queued","started"].includes(item.job.state) ||
+        !window.confirm(L("取消这条本机任务？已开始的步骤会在结束后停止后续执行。","Cancel this local run after the current step?") +
+          "\n" + item.name + " · " + item.job.run_id))) return;
+    if (sending && !eligible(item.choice)) {
+      const row = state.rootTargets.find(r => analysisPage.locationIdentity(r) === item.choice.identity);
+      if (!row || !eligible({...item.choice,row})) {
+        item.error = L("执行身份已变化，请刷新队列核对原任务。","Destination changed. Refresh the queue to check the original request.");
+        item.retry = false;
+        paint(item);
+        canvasSyncActions();
+        return;
+      }
+      item.row = item.choice.row = row;
+    }
+    clearTimeout(item.timer);
+    item.error = "";
+    item.retry = item.canRetryRemote = false;
+    item.busy = true;
+    let collecting = false;
+    paint(item);
+    try {
+      const remote = !item.row.local;
+      if (item.paused && !sending) {
+        const roots = await loadRootTargets();
+        if (!currentRun(item)) return;
+        if (state.targetsError && signedOut(state.targetsError)) return signOutLocal();
+        const matches = (roots || []).filter(r => !r.local && r.channel === "https" && canReviewAt(r) &&
+          r.root_id === item.job.target.root_id && r.account === item.job.target.account &&
+          (!item.job.target.name || r.name === item.job.target.name));
+        if (matches.length !== 1) throw new Error(L("请先核对执行根与账号。","Verify the execution root and account first."));
+        item.row = matches[0];
+      }
+      if (!terminal(item.job) || (remote && !item.job.collected)) {
+        const command = cancel ? "cancel" : sending ? (remote ? "delegate" : "submit") : (remote ? "collect" : "status");
+        const args = sending ? item.args : {run:item.job.run_id, ...(remote ? targetArgs(item.row) : {})};
+        collecting = command === "collect";
+        const reply = await runQuery("analysis." + command, args);
+        collecting = false;
+        if (!currentRun(item) || !checkReply(item, reply, sending)) return;
+      }
+      if (!item.plan) {
+        if (item !== selected && item.job.completed !== undefined) return;
+        item.plan = await loadPlan(item.capsule, item.revision, item.graphId);
+        if (!currentRun(item)) return;
+        if (item.total !== item.plan.graph.nodes.length) throw new Error("Unexpected task length");
+      }
+      if (!item.record) {
+        await fetchResult(item);
+        item.finished = true;
+      }
+    } catch (error) {
+      if (!currentRun(item)) return;
+      if (signedOut(error)) return signOutLocal();
+      item.error = b80ErrorBrief(error);
+      item.misses++;
+      item.retry = analysisPage.interrupted(error);
+      if (collecting && !item.job.collected && error.code === "not_found") {
+        item.paused = item.canRetryRemote = true;
+        item.retry = false;
+        item.error = L("远端没有这条运行记录。请核对原胶囊和目标，再决定是否按原号重试。",
+          "The remote root has no record of this run. Review the original capsule and destination before retrying.");
+      }
+    } finally {
+      item.busy = false;
+      if (currentRun(item)) {
+        paint(item);
+        canvasSyncActions();
+        const waiting = !terminal(item.job) || (!item.row.local && !item.job?.collected);
+        if (!item.paused && !item.finished && item.job && (waiting || item.retry) && (!item.error || item.retry)) {
+          item.timer = setTimeout(() => read(item), Math.min(30000, 1000 * 2 ** Math.min(item.misses,5)));
+        }
+      }
+    }
+  }
+
+  function outputImage(name, data) {
+    try {
+      const svg = staticChart(data);
+      const labels = [...svg.querySelectorAll("g > title")].map(node => node.textContent);
+      if (!labels.length || !svg.querySelector("g > rect")) return;
+      const image = new Image();
+      image.alt = name + " · " + labels.join(" · ");
+      image.className = "canvas-result-chart";
+      const url = URL.createObjectURL(new Blob([data], {type:"image/svg+xml;charset=utf-8"}));
+      image.onload = image.onerror = () => URL.revokeObjectURL(url);
+      image.src = url;
+      return image;
+    } catch {
+      return null;
+    }
+  }
+
+  function displayMean(value) {
+    if (!Number.isFinite(value) || Number.isInteger(value)) return esc(value);
+    const rounded = Number(value.toPrecision(15));
+    return esc(Number.isFinite(rounded) ? rounded : value);
+  }
+
+  function showOutput(item, name, source, step, kind) {
+    if (selected !== item || !currentRun(item)) return;
+    const value = item.record.result[name];
+    const origin = [source, step.operator.name, step.operator.version].join(" · ");
+    canvasReviewShell("output", name,
+      `<p><b>${L("来源","Source")}</b> · ${esc(origin)}</p>
+       <div id="canvas-output-view" data-no-i18n></div>
+       <p><code>${esc(item.job.run_id)}</code></p>`);
+    const host = $("#canvas-output-view");
+    if (kind === "groups") {
+      const headers = [L("分组","Group"),L("数量","Count"),L("合计","Sum"),L("均值","Mean")];
+      host.innerHTML = `<table><thead><tr>${headers.map(h => `<th>${h}</th>`).join("")}</tr></thead>
+        <tbody>${value.map(row => `<tr>${[row.group,row.count,row.sum].map(v =>
+          `<td>${esc(v)}</td>`).join("")}<td title="${esc(row.mean)}">${displayMean(row.mean)}</td></tr>`).join("")}</tbody></table>`;
+    } else if (kind === "chart") {
+      const image = outputImage(name, value);
+      if (image) {
+        host.append(image, document.createTextNode(image.alt));
+        image.onerror = () => {
+          URL.revokeObjectURL(image.src);
+          image.remove();
+        };
+      }
+    }
+    const sourceText = document.createElement("pre");
+    sourceText.textContent = typeof value === "string" ? value : pretty(value);
+    if (!host.childElementCount) host.append(sourceText);
+    else {
+      const more = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = kind === "chart" ? L("查看 SVG","View SVG") : L("查看 JSON","View JSON");
+      more.append(summary,sourceText);
+      host.append(more);
+    }
+  }
+
+  function previewOutputs(item) {
+    const raw = $("#canvas-outputs");
+    raw.textContent = item.content;
+    const cards = $("#canvas-output-cards");
+    let hasImage = false;
+    for (const [name, source] of Object.entries(item.plan.graph.outputs)) {
+      const owner = source.split(".")[0];
+      const step = item.completed.find(s => s.id === owner);
+      const data = item.record.result[name];
+      const chart = step.operator.name === "chart.bar" && source === step.id + ".svg" && outputImage(name, data);
+      const groups = step.operator.name === "table.group" && source === step.id + ".groups" &&
+        Array.isArray(data) && data.length && data.every(row => typeof row?.group === "string" &&
+          Number.isInteger(row.count) && Number.isFinite(row.sum) && Number.isFinite(row.mean));
+      const kind = chart ? "chart" : groups ? "groups" : "value";
+      const card = document.createElement("button");
+      card.type = "button";
+      card.dataset.output = name;
+      card.dataset.source = source;
+      card.title = L("查看输出","View output") + " · " + name + " ← " + source;
+      card.innerHTML = `<span class="canvas-output-label"><b>${esc(name)}</b><small>← ${esc(source)}</small>
+        <svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8M10 4H4v16h16v-6"/></svg></span>`;
+      if (chart) {
+        hasImage = true;
+        card.append(chart);
+      } else if (groups) {
+        const rows = data.slice(0,3);
+        card.insertAdjacentHTML("beforeend", `<span class="canvas-output-groups"><span>${L("分组","Group")}</span>
+          <span>${L("均值","Mean")}</span>${rows.map(row => `<span>${esc(row.group)}</span><span title="${esc(row.mean)}">${displayMean(row.mean)}</span>`).join("")}</span>`);
+      } else {
+        const text = typeof data === "string" ? data : pretty(data);
+        const summary = document.createElement("span");
+        summary.className = "canvas-output-text";
+        summary.textContent = text.slice(0,350);
+        card.append(summary);
+      }
+      card.onclick = () => showOutput(item,name,source,step,kind);
+      cards.append(card);
+    }
+    raw.closest("details").open = !hasImage;
+  }
+
+  function renderCount() {
+    const active = [...entries].filter(i => !terminal(i.job)).length;
+    $("#canvas-queue").classList.toggle("has-detail", !!selected);
+    $("#canvas-job-count").textContent = L(`${active} 待完成 · 共 ${entries.size} 条`, `${active} pending · ${entries.size} total`);
+  }
+
+  function jobLabel(item) {
+    if (item.paused || item.job?.state === "unconfirmed") return L("待查收","To collect");
+    if (stale(item)) return L("待更新","Last known");
+    if (item.job) return L(...jobLabels[item.job.state]);
+    return item.error ? L("提交未确认","Unconfirmed") : L("提交中","Submitting");
+  }
+
+  function renderRow(item) {
+    const {button,job} = item, run = job?.run_id || "";
+    const id = run ? run.slice(4,12) : item.args.request_id.slice(0,8);
+    const place = item.row.local ? L("本机","Local") : item.row.name;
+    const step = stale(item) || terminal(job) ? "" : item.progress?.operator;
+    const submitted = item.submitted ?? job?.submitted_ms;
+    const time = Number.isSafeInteger(submitted) && submitted > 0 && submitted <= 8640000000000000
+      ? new Date(submitted).toLocaleString(L("zh-CN","en-US")) : "—";
+    const capsuleLabel = L("胶囊 ","Capsule ") + item.capsule.slice(4,12);
+    const revisionLabel = L("修订 ","Revision ") + item.revision.slice(0,8);
+    button.dataset.run = run;
+    button.dataset.capsule = item.capsule;
+    button.dataset.state = job?.state || "submitting";
+    button.setAttribute("aria-pressed",String(selected === item));
+    button.title = [item.name, run, item.capsule, time, item.error].filter(Boolean).join(" · ");
+    button.innerHTML = `<span class="job-dot"></span><span class="job-summary"><b>${esc(item.name)}</b>
+      <small>${esc([id,place,step].filter(Boolean).join(" · "))}${step ? "" :
+        `<span class="job-compact"> · ${esc(capsuleLabel)}</span>`}</small></span>
+      <span class="job-context">${esc(capsuleLabel)}<small>${esc(revisionLabel)}</small></span>
+      <span class="job-time">${esc(time)}</span>
+      <span class="job-status">${esc(jobLabel(item))}<small>${stepsDone(item) ?? "—"} / ${item.total}</small></span>`;
+  }
+
+  function paint(item) {
+    renderRow(item);
+    renderCount();
+    if (item !== selected) return;
+    const card = $("#canvas-receipt");
+    const {job,record,progress:p,total,completed} = item;
+    const done = stepsDone(item);
+    const success = record?.status === "succeeded";
+    const label = job?.state === "succeeded" && !record ? L("正在核验结果","Verifying result") : jobLabel(item);
+    const location = [runTargetLabel(item.row),job?.compute_node || record?.compute_node].filter(Boolean).join(" · ");
+    const failure = record?.steps.find(step => step.status === "failed");
+    const reason = item.error || (record?.error ? [failure?.id, record.error.code, record.error.message].filter(Boolean).join(" · ") : job?.reason);
+    card.dataset.capsule = item.capsule;
+    card.dataset.run = job?.run_id || "";
+    card.dataset.state = !record && job?.state === "succeeded" ? "verifying" : job?.state || "submitting";
+    card.innerHTML = `<div class="canvas-run-head"><strong>${esc(label)}</strong>
+      <span>${esc(location)}</span><progress id="canvas-progress" max="${total}" ${done === null ? "" : `value="${done}"`}></progress>
+      <b>${done ?? "—"} / ${total}</b><span>${esc(stale(item) && done !== null ? L("上次已知","Last known") :
+        terminal(job) || stale(item) ? "" : p?.operator)}</span>
+      ${item.row.local && ["queued","started"].includes(job?.state) ?
+        `<button type="button" id="canvas-cancel-job" ${item.busy ? "disabled":""}>${L("取消运行","Cancel run")}</button>` : ""}
+      ${item.finished ? `<button id="canvas-rerun" type="button">${L("复算","Recompute")}</button>` :
+        job || item.error ? `<button class="ghost" id="canvas-refresh" type="button" ${item.busy ? "disabled":""}>
+        ${item.paused ? L("继续查收","Collect") : job ? L("刷新回执","Refresh") : L("按原请求号重试","Retry with same ID")}</button>` : ""}
+      ${success ? `<button type="button" id="canvas-export">${L("下载文件","Download files")}</button>
+        <button type="button" id="canvas-compare-record">${L("核对原记录","Compare record")}</button>` : ""}
+      ${item.canRetryRemote ? `<button type="button" id="canvas-retry-remote">${L("核对原号重试","Review retry")}</button>` : ""}
+      <button type="button" id="canvas-close-job" aria-label="${L("关闭详情","Close details")}">×</button></div>
+      <div class="canvas-run-id"><code>${esc(job?.run_id || item.args.request_id)}</code> · <code>${esc(item.capsule)}</code></div>
+      ${reason ? `<p class="error-text">${esc(reason)}</p>` : ""}
+      ${job ? jsonDetail(L("运行回执","Run receipt"),job) : ""}
+      ${record ? `<div class="canvas-run-body">
+         <div id="canvas-steps"><b>${L("逐步输出","Step outputs")}</b>
+         ${completed.map(step => `<details data-step="${esc(step.id)}"><summary>${esc(step.id)} · ${esc(step.operator.name)}
+            <small>${esc(step.operator.version)}</small></summary><pre>${esc(pretty(step.outputs))}</pre></details>`).join("")}</div>
+         ${success ? `<div id="canvas-final-outputs"><b>${L("图指定的输出","Graph outputs")} · ${Object.keys(item.plan.graph.outputs).length}</b>
+           <div id="canvas-output-cards" data-no-i18n></div>
+           <details><summary>${L("查看全部图输出 · JSON", "All graph outputs · JSON")}</summary><pre id="canvas-outputs"></pre></details></div>` : ""}
+       </div>` : ""}`;
+    if (success) {
+      previewOutputs(item);
+      $("#canvas-export").onclick = () => exportRun(item);
+      $("#canvas-compare-record").onclick = () => compareRun(item);
+    }
+    $("#canvas-close-job").onclick = () => {
+      selected = null;
+      renderRow(item);
+      renderCount();
+      clearDetails();
+      item.button.focus();
+    };
+    if ($("#canvas-cancel-job")) $("#canvas-cancel-job").onclick = () => read(item,false,true);
+    if ($("#canvas-refresh")) $("#canvas-refresh").onclick = () => read(item,!job);
+    const again = $("#canvas-rerun") || $("#canvas-retry-remote");
+    if (again) again.onclick = () =>
+      canvasOperation(current => open(current, item.capsule, item.revision, item));
+  }
+
+  return {open, close, reset, review, pending, restore, browse};
+})();
 
 async function openCanvas() {
   await refreshCanvasGraphPool();
@@ -4469,7 +5507,8 @@ function canvasClear() {
   if (canvasState.nodes.length || canvasState.edges.length) canvasPushHistory();
   canvasState.reads.clear();
   canvasState.values = new WeakMap();
-  canvasState.conflict = canvasState.capsule = null;
+  canvasState.filenames = new WeakMap();
+  canvasState.checked = canvasState.conflict = canvasState.capsule = null;
   canvasState.nodes = [];
   canvasState.edges = [];
   canvasState.seq = 1;
@@ -4589,6 +5628,9 @@ Object.assign(I18N_ZH, {
   "Operator source": "算子源码", "Operator metadata": "算子元数据",
   "Build with these inputs": "用当前输入打包", "Open capsule in analysis": "在分析页打开胶囊",
   "My saved revisions": "我的图修订", "Graph name, ID or revision": "图名、图 ID 或修订",
+  "Graph ID": "图标识", "Graph name": "图名称", "Open capsule": "打开胶囊",
+  "Computation graph": "计算图", "Operators & inputs": "算子与输入", "Add operator": "添加算子",
+  "Check graph": "检查", "Submit run": "提交运行", "Save graph": "保存修订", "Build capsule": "打包胶囊",
   "Implementation version": "实现版本", "Name, description, port or parameter": "算子名称、说明、端口或参数",
   "Inputs": "输入", "Nodes / connections": "节点 / 连接", "Outputs": "输出",
   "Download all outputs (JSON)": "下载全部输出（JSON）",
@@ -4658,7 +5700,7 @@ function applyPageTitle(name) {
   let page = name;
   if (!page) {
     const appVisible = $("#app-view") && !$("#app-view").hidden;
-    page = appVisible ? ((location.hash || "#/overview").slice(2) || "overview") : "login";
+    page = appVisible ? ((location.hash || "#/canvas").slice(2) || "canvas") : "login";
   }
   if (page === "login") {
     document.title = `${L("登录", "Sign in")} · Operon 1.0.0`;
@@ -4694,6 +5736,7 @@ function applyLanguage() {
   }
   for (const element of document.querySelectorAll("[title], [aria-label]")) {
     for (const [attr, key] of [["title", "originalTitle"], ["aria-label", "originalAriaLabel"]]) {
+      if (attr === "title" && element.hasAttribute("data-no-i18n")) continue;
       const value = element.getAttribute(attr);
       if (value === null) continue;
       if (element.dataset[key] === undefined) element.dataset[key] = value;
@@ -5082,10 +6125,10 @@ function addReferencePicker(host, file, {path, current, saved, sync, plan = fals
   const panel = document.createElement("fieldset");
   panel.className = "reference-picker";
   panel.setAttribute("data-no-i18n", "");
-  panel.innerHTML = '<label><span></span><input type="file" accept=".csv,text/csv"></label>' +
+  panel.innerHTML = '<label><span></span></label>' +
     '<p class="small muted"></p><code></code><div class="row"><button type="button"></button>' +
     '<button type="button" class="ghost"></button></div><p role="status" class="small"></p>';
-  const input = panel.querySelector("input");
+  const input = addLocalFile(panel.querySelector("label"), 'accept=".csv,text/csv"');
   const [prepare, clear] = panel.querySelectorAll("button");
   const [target, status] = panel.querySelectorAll("p");
   let generation = 0, reading = false, sending = false, selection, message, error;
@@ -5094,6 +6137,7 @@ function addReferencePicker(host, file, {path, current, saved, sync, plan = fals
   function render() {
     const dest = path();
     panel.querySelector("span").textContent = L("从此设备选择 M49 大区对照表", "Choose the M49 lookup from this device");
+    syncLocalFile(input);
     const root = localRootRow()?.root_id || location.host;
     target.textContent = L("保存位置", "Save to") + " · " + root + " / " + account + " / " + dest;
     panel.querySelector("code").textContent = "68 B · SHA-256 " + sha256;
@@ -5260,6 +6304,7 @@ const analysisPage = (() => {
   }
 
   function renderInput() {
+    syncLocalFile(field("file"));
     const saved = fromStorage();
     const select = field("input");
     field("browser").hidden = saved;
@@ -6323,6 +7368,13 @@ const analysisPage = (() => {
     renderStepOutput();
   }
 
+  function validStepOutputs(step) {
+    return [step.outputs_sha256, step.source_sha256, step.metadata_sha256].every(s =>
+      typeof s === "string" && /^[0-9a-f]{64}$/.test(s)) &&
+      step.outputs && typeof step.outputs === "object" && !Array.isArray(step.outputs) &&
+      Object.keys(step.outputs).length > 0;
+  }
+
   // The root verifies the steps against the frozen plan. Bind the reply to the verified export.
   function matchingSteps(record, selected) {
     if (record?.status !== "succeeded" || record.capsule_id !== selected.capsule || record.run_id !== selected.run ||
@@ -6339,13 +7391,9 @@ const analysisPage = (() => {
     }
     const ids = new Set();
     const text = s => typeof s === "string" && s.length > 0;
-    const digest = s => text(s) && /^[0-9a-f]{64}$/.test(s);
     for (const step of record.steps) {
       if (!text(step?.id) || ids.has(step.id) || step.status !== "succeeded" ||
-          !text(step.operator?.name) || !text(step.operator.version) ||
-          ![step.outputs_sha256, step.source_sha256, step.metadata_sha256].every(digest) ||
-          !step.outputs || typeof step.outputs !== "object" || Array.isArray(step.outputs) ||
-          !Object.keys(step.outputs).length) return false;
+          !text(step.operator?.name) || !text(step.operator.version) || !validStepOutputs(step)) return false;
       ids.add(step.id);
     }
     return !selected.matches || selected.matches.every(id => record.steps.some(step =>
@@ -6543,7 +7591,10 @@ const analysisPage = (() => {
       }
       const file = files[0];
       if (file.size > inputLimit) { notice = tooLarge; return; }
-      if (transfer) picker.files = files;
+      if (transfer) {
+        picker.files = files;
+        syncLocalFile(picker);
+      }
       const bytes = await file.arrayBuffer();
       if (!current()) return;
       const csv = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(bytes);
@@ -7238,6 +8289,7 @@ const analysisPage = (() => {
   }
 
   function bind() {
+    addLocalFile($('label[for="analysis-file"]'), 'id="analysis-file" accept=".csv,text/csv" aria-describedby="analysis-file-hint"');
     reset();
     field("source").onchange = () => {
       clearInput();
@@ -7361,7 +8413,9 @@ const analysisPage = (() => {
     } else location.hash = "#/analysis";
     return true;
   }
-  return {bind, reset, renderStatus, refreshTargets, checkRunTargets, useCapsule, leaveAssetRequest, load: () => perform("load")};
+  return {bind, reset, renderStatus, refreshTargets, checkRunTargets, useCapsule, leaveAssetRequest,
+    validReview, fitsQuota, validPreview, validProgress, validStepOutputs, matchingSteps, locationIdentity, interrupted,
+    load: () => perform("load")};
 })();
 
 function route(onAnalysis) {
@@ -7369,7 +8423,7 @@ function route(onAnalysis) {
     applyPageTitle("login");
     return;
   }
-  const page = (location.hash || "#/overview").slice(2);
+  const page = (location.hash || "#/canvas").slice(2) || "canvas";
   const names = ["overview", "analysis", "canvas", "commands", "modules", "plans", "operators", "libraries", "profile", "accounts", "root", "capsules", "remotes", "assets", "receipts"];
   let name = names.includes(page) ? page : "overview";
   if (page === "tokens") {
@@ -7393,6 +8447,7 @@ function route(onAnalysis) {
     location.hash = "#/overview";
   }
   if (name !== "analysis" && !$("#page-analysis").hidden) analysisPage.leaveAssetRequest();
+  if (name !== "canvas") canvasRuns.close();
   if (name !== "assets" && !$("#page-assets").hidden) {
     assetRequests.reset();
     resetAssetPlan();
@@ -7491,6 +8546,7 @@ function renderLocalizedSnapshots() {
   syncAccountNav();
   renderDeployment();
   analysisPage.renderStatus();
+  syncLocalFile($("#asset-upload-file"));
   // Keep the live file inputs and any unsaved path edits intact.
   if (!$("#page-assets").hidden || state.editingAssetPlan || state.assetMessages.size) {
     for (const [element, words] of state.assetMessages) element.textContent = L(...words);
@@ -7534,6 +8590,8 @@ function bind() {
   $("#login-lang").addEventListener("change", (event) => {
     try { localStorage.setItem(LANGUAGE_KEY, event.target.value); } catch (_) { /* ignore */ }
     applyLanguage();
+    syncLocalFile($("#analysis-file"));
+    syncLocalFile($("#asset-upload-file"));
   });
   $("#logout").addEventListener("click", logout);
   const profileLogout = $("#profile-logout");
@@ -7887,6 +8945,9 @@ function bind() {
     }
   });
   $("#canvas-save").addEventListener("click", () => saveCanvas());
+  $("#canvas-check").addEventListener("click", checkCanvas);
+  $("#canvas-submit").addEventListener("click", () => canvasRuns.review());
+  $("#canvas-empty-add").addEventListener("click", () => $("#canvas-search").focus());
   $("#canvas-compare").addEventListener("click", compareCanvas);
   $("#canvas-keep").addEventListener("click", () => saveCanvas(true));
   $("#canvas-build").addEventListener("click", buildCanvas);
@@ -7902,6 +8963,10 @@ function bind() {
   });
   $("#canvas-name").addEventListener("input", canvasSyncActions);
   $("#canvas-open").addEventListener("click", () => openCanvas().catch((error) => canvasResult(`${b80ErrorBrief(error)}`)));
+  $("#canvas-open-capsule").addEventListener("click", canvasRuns.browse);
+  $("#canvas-review-dialog").addEventListener("close", event => {
+    if (!event.currentTarget.open) canvasRuns.close();
+  });
   $("#canvas-clear").addEventListener("click", canvasClear);
   document.addEventListener("mousemove", (event) => {
     const pan = canvasState.pan;
@@ -10614,6 +11679,7 @@ function bindAssetPage80Events() {
     else if (action === "run") runSavedPlanRow(id, target).catch(() => {});
     else if (action === "delete") deleteSavedPlanRow(id, target).catch(() => {});
   });
+  addLocalFile($('label[for="asset-upload-file"]'), 'id="asset-upload-file" accept=".json,application/json"');
   on("#asset-upload-submit", "click", () => { uploadAssetPlanFromFile().catch(() => {}); });
   on("#asset-upload-file", "change", () => {
     const status = $("#asset-upload-status");
@@ -10665,6 +11731,7 @@ async function uploadAssetPlanFromFile() {
     show([`已保存计划 ${savedId}，归属账户为 ${owner || "未记录"}。`,
       `Saved plan ${savedId} for ${owner || "an unknown account"}.`], false);
     fileInput.value = "";
+    syncLocalFile(fileInput);
     const savedRow = (state.savedAssetPlans || []).find((row) => (row.plan_id || row.id) === savedId) || saved;
     if (savedRow && assetPlanRowCanManage(savedRow, "local")) await openAssetPlanEditor(savedRow);
   } catch (error) {

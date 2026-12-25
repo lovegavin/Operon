@@ -11,6 +11,7 @@ from .assets import blob_store
 from .assets.plan import _exclusive as _asset_writer
 from .capsules.frozen import ASSET_PLAN
 from .engine.fs import FileLock
+from .nodes import placement_fields
 from .analysis import (AnalysisError, Workspace, _CAPSULE, _REVISION, _RUN, _RunStorage, _create, _digest,
                        _encode, _id, _local_paths, _publish, _read, _regular_file, _request_claim, _retire_cache,
                        _run_cache, _worker_lease)
@@ -246,7 +247,8 @@ class Outbox:
         result['collected'] = result['state'] in terminal
         if status['state'] in terminal:
             reply = adapter.compute(target, 'fetch', request)
-            record = self.collect(request['run_id'], peer, reply, expected_state=status['state'])
+            record = self.collect(request['run_id'], peer, reply, expected_state=status['state'],
+                                  expected_placement=placement_fields(status))
             if 'reason' in record.get('error', {}):
                 result.update(_asset_failure(record, self.workspace._plan(request['capsule_id'])[0]))
         return result
@@ -365,15 +367,26 @@ class Outbox:
         return request, plan
 
     @staticmethod
+    def _progress_receipt(request, state, value, placement):
+        binding = [request, state, value]
+        if placement:
+            binding.append(placement)
+        return {'state': state, 'progress': value, **placement, 'sha256': _digest(binding)}
+
+    @staticmethod
     def _read_progress(path, request, graph):
         if not path.exists():
-            return None, None
+            return None, None, {}
         saved = _read(path)
         state, value = saved.get('state'), saved.get('progress')
+        try:
+            placement = placement_fields(saved)
+        except ValueError as exc:
+            raise AnalysisError('integrity_error', 'Damaged remote placement') from exc
         if (state not in ('started', 'cancel_requested') or (value is not None and not _valid_progress(value, request, graph))
-                or saved != {'state': state, 'progress': value, 'sha256': _digest([request, state, value])}):
+                or saved != Outbox._progress_receipt(request, state, value, placement)):
             raise AnalysisError('integrity_error', 'Damaged remote progress')
-        return state, value
+        return state, value, placement
 
     def _observe(self, request, status):
         """Retain only verified progress counters, serialized with terminal publication."""
@@ -391,22 +404,25 @@ class Outbox:
             if result.exists():
                 record = self.workspace._verify_record(capsule, run, graph, operators, self.workspace._published(result))
                 self.workspace._verify_reuse(record, graph, operators, request)
-                return {**request, 'state': _result_state(record), **_asset_failure(record, plan)}
+                return {**request, 'state': _result_state(record), **placement_fields(record), **_asset_failure(record, plan)}
             value = status.get('progress')
             if 'progress' in status and not _valid_progress(value, request, graph):
                 raise AnalysisError('integrity_error', 'Invalid remote progress')
-            previous, prior = self._read_progress(path, request, graph)
+            previous, prior, prior_placement = self._read_progress(path, request, graph)
+            placement = placement_fields(status) or prior_placement
+            if prior_placement and placement != prior_placement:
+                raise AnalysisError('integrity_error', 'Compute node changed during execution')
             if previous == 'cancel_requested' or state == 'queued':
                 state = previous
             if prior is not None and (value is None or value['completed'] < prior['completed']
                                       or (value['completed'] == prior['completed'] and prior['current'] is not None)):
                 value = prior
-            if (state, value) != (previous, prior):
-                saved = {'state': state, 'progress': value, 'sha256': _digest([request, state, value])}
+            if (state, value, placement) != (previous, prior, prior_placement):
+                saved = self._progress_receipt(request, state, value, placement)
                 _create(path, saved, replace=True)
-            return {**request, 'state': state, **({'progress': value} if value is not None else {})}
+            return {**request, 'state': state, **placement, **({'progress': value} if value is not None else {})}
 
-    def collect(self, run, verified_target, reply, *, expected_state=None):
+    def collect(self, run, verified_target, reply, *, expected_state=None, expected_placement=None):
         request = self.request(run, verified_target)
         capsule = request['capsule_id']
         verified = self.workspace._verified(capsule)
@@ -422,6 +438,8 @@ class Outbox:
                 self.workspace._resume(capsule, run, verified, scope=verified_target['binding'], obj=obj)
             if expected_state is not None and expected_state != _result_state(record):
                 raise AnalysisError('integrity_error', 'Conflicting remote status and outcome')
+            if expected_placement is not None and expected_placement != placement_fields(record):
+                raise AnalysisError('integrity_error', 'Conflicting remote compute node and outcome')
             data = _encode(obj)
         except (ValueError, TypeError, RecursionError) as exc:
             raise AnalysisError('integrity_error', 'Invalid delegated outcome') from exc
@@ -434,7 +452,9 @@ class Outbox:
                 raise AnalysisError('integrity_error', 'Run already has a local pending record')
             progress = self.directory / (run + '.progress')
             _local_paths(progress)
-            _, value = self._read_progress(progress, request, graph)
+            _, value, placement = self._read_progress(progress, request, graph)
+            if placement and placement != placement_fields(record):
+                raise AnalysisError('integrity_error', 'Terminal compute node contradicts progress')
             if value is not None and value['completed'] > sum(s['status'] == 'succeeded' for s in record['steps']):
                 raise AnalysisError('integrity_error', 'Terminal record contradicts progress')
             self._receive(path, data)
@@ -688,10 +708,10 @@ class Inbox:
         verified = Workspace._verify_plan(capsule, _read(directory / 'plan.json'))
         obj = self._terminal(request, job, directory, verified=verified)
         if obj is not None:
-            return {**request, 'state': _result_state(obj['record'])}
+            return {**request, 'state': _result_state(obj['record']), **placement_fields(obj['record'])}
         state = 'cancel_requested' if (job / 'cancel.json').exists() else 'started'
         progress = self._runs._live(capsule, run, verified[0], verified[2], request)
-        return {**request, 'state': state, **({'progress': progress} if progress is not None else {})}
+        return {**request, 'state': state, **(progress or {})}
 
     def _terminal(self, request, job, directory, *, verified=None):
         capsule, run = request['capsule_id'], request['run_id']

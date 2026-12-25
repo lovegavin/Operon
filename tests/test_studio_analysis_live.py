@@ -188,7 +188,8 @@ def live_studio(tmp_path, monkeypatch, request, studio_chrome):
     user = 'Alice'
 
     def driver():
-        signin = f'await login("{user}", true);' if setup is None else ''
+        landing = '"canvas"' if '/* canvas */' in scenario else '"analysis"'
+        signin = f'await login("{user}", {landing});' if setup is None else ''
         return '<!doctype html><meta charset="utf-8"><iframe src="/"></iframe>' + DRIVER.replace('/* scenario */', signin + scenario)
 
     def observe(data: dict):
@@ -941,10 +942,22 @@ async function exercise() {
     field(button).click();
     await wait(button, () => true);
   }
-  function login(user, overview=false, profile=false) {
-    return loginAs(user.toLowerCase(), user + '-Test-12345', overview, profile);
+  async function workspacePage(page) {
+    const menu = doc.querySelector('#workspace-navigation'), toggle = menu.querySelector('summary');
+    if (!menu.open) toggle.click();
+    const entries = [...menu.querySelectorAll('#nav a')].filter(item => item.getClientRects().length);
+    check(entries.every(item => item.innerText.trim() && !['#/overview', '#/analysis', '#/root',
+      '#/commands', '#/modules'].includes(item.hash)), 'no unnamed or legacy workspace links');
+    const link = menu.querySelector('a[href="#/' + page + '"]');
+    check(link?.getClientRects().length, 'visible workspace link: ' + page);
+    link.click();
+    if (menu.open) toggle.click();
+    await wait('workspace ' + page, () => !doc.querySelector('#page-' + page).hidden);
   }
-  async function loginAs(username, password, overview, profile=false) {
+  function login(user, landing=false, profile=false) {
+    return loginAs(user.toLowerCase(), user + '-Test-12345', landing, profile);
+  }
+  async function loginAs(username, password, landing, profile=false) {
     doc.querySelector('#login-account').value = username;
     doc.querySelector('#login-password').value = password;
     doc.querySelector('#login-form').requestSubmit();
@@ -953,9 +966,13 @@ async function exercise() {
       await wait('profile', () => !doc.querySelector('#page-profile').hidden);
       return;
     }
-    if (overview) {
-      await wait('overview', () => !doc.querySelector('#page-overview').hidden);
-      doc.querySelector('#page-overview a[href="#/analysis"]').click();
+    if (landing) {
+      await wait('canvas', () => doc.querySelector('#page-canvas').getClientRects().length);
+      check(doc.querySelector('#page-overview').hidden && doc.querySelector('#page-analysis').hidden,
+        'only the graph workspace opens on sign-in');
+      if (landing === 'canvas') return;
+      // Exercise the old CSV bookmark explicitly; it is not a workspace action.
+      doc.defaultView.location.hash = '#/analysis';
     }
     await wait('analysis', () => !doc.querySelector('#page-analysis').hidden && !field('save').disabled);
   }
@@ -990,10 +1007,12 @@ async function exercise() {
     const commands = hint.querySelector('pre').textContent.trim().split('\n');
     const response = await observe({commands, zh, en:hint.innerText});
     const {password, username} = await response.json();
-    await loginAs(username, password, true);
+    await loginAs(username, password, 'canvas');
     const owner = doc.querySelector('#whoami').textContent;
     check(!doc.querySelector('#topbar-accounts').hidden && !doc.querySelector('#login-password').value, 'first owner');
+    await workspacePage('profile');
     const lang = doc.querySelector('#lang'), identities = [];
+    check(lang.getClientRects().length, 'language picker in preferences');
     const toggle = doc.querySelector('#profile-menu-toggle'), menu = doc.querySelector('#menu-identity');
     for (const code of ['en', 'zh', 'en']) {
       lang.value = code;
@@ -1230,7 +1249,7 @@ async function exercise() {
     check(doc.querySelector('#topbar-accounts').hidden, 'agent cannot grant');
     await logout();
     await login('Owner');
-    doc.querySelector('#topbar-accounts').click();
+    await workspacePage('accounts');
     const button = action => doc.querySelector(`[data-account-action="${action}-compute"][data-account-name="alice"]`);
     const confirm = async (action, next) => {
       await wait(action, () => button(action));
@@ -1731,7 +1750,7 @@ async function exercise() {
     const ready = () => !q('#app-view').hidden && !q('#page-canvas').hidden && canvas() &&
       q('#canvas-palette [data-operator="table.group"]');
     if (page === 'canvas') {
-      q('#nav a[href="#/canvas"]').click();
+      await workspacePage('canvas');
       await wait('open canvas', ready);
     }
     const maxScroll = doc.documentElement.scrollHeight - win.innerHeight;

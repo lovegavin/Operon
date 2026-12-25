@@ -343,8 +343,15 @@ def input_schema(
     for arg in command.args:
         if _hidden_credential_control(command, arg.name):
             continue
-        if ((command.id == "analysis.list" or arg.name == "resume_from") and account is not None
+        if ((command.id == "analysis.list" or arg.name == "resume_from"
+             or (command.id == "analysis.export-capsule" and arg.name == "run")) and account is not None
                 and not _scope_allows(account.get("scope"), "analysis.result")):
+            continue
+        if (command.id == "analysis.preview" and arg.name == "expanded" and account is not None
+                and not _scope_allows(account.get("scope"), "analysis.show")):
+            continue
+        if (command.id == "analysis.jobs" and arg.name == "expanded" and account is not None
+                and not _can_expand_jobs(account.get("scope"))):
             continue
         properties[arg.name] = _argument_schema(arg)
         if command.id in ("workspace.build", "analysis.build-files") and arg.name == "files":
@@ -482,6 +489,11 @@ def _scope_allows(scope, command_id):
     if command_id in {"analysis.review", "analysis.delegate", "analysis.collect", "analysis.cancel-remote",
                       "analysis.request-assets"} and not _scope_allows(scope, "remote.check"):
         return False
+    # Do not extend existing keys (even "*") to exchange raw inputs or source.
+    if command_id in {"analysis.export-capsule", "analysis.inspect-capsule", "analysis.import-capsule",
+                      "analysis.compare"}:
+        explicit = any(part.strip() == command_id for part in str(scope or "").split(","))
+        return explicit and (command_id != "analysis.compare" or _scope_allows(scope, "analysis.result"))
     # Keep new file, queue and sign-out permissions out of existing family wildcards.
     if command_id.startswith("workspace.") or command_id in (
             "analysis.link", "analysis.stage-file", "analysis.verify-assets", SET_COMPUTE_LIMITS, "analysis.submit", "analysis.jobs",
@@ -495,6 +507,11 @@ def _scope_allows(scope, command_id):
         if pattern and (pattern == "*" or fnmatch.fnmatchcase(command_id, pattern)):
             return True
     return False
+
+
+def _can_expand_jobs(scope):
+    return all(_scope_allows(scope, command) for command in (
+        "analysis.status", "analysis.show", "analysis.result", "root.targets", "analysis.collect"))
 
 
 def _argument_names(command: CommandSpec) -> set[str]:
@@ -815,6 +832,13 @@ def dispatch_tool(
         return _error("scope_denied", "Resuming a prior run also requires analysis.result")
     if command.id == "analysis.list" and payload and not _scope_allows(scope, "analysis.result"):
         return _error("scope_denied", "Filtered history also requires analysis.result")
+    if command.id == "analysis.export-capsule" and "run" in payload and not _scope_allows(scope, "analysis.result"):
+        return _error("scope_denied", "Exporting a run record also requires analysis.result")
+    if (command.id == "analysis.preview" and "expanded" in payload
+            and not _scope_allows(scope, "analysis.show")):
+        return _error("scope_denied", "Reading the frozen graph also requires analysis.show")
+    if command.id == "analysis.jobs" and "expanded" in payload and not _can_expand_jobs(scope):
+        return _error("scope_denied", "Expanded jobs require progress, graph, result, target and collection access")
     unknown = sorted(set(payload) - _argument_names(command))
     if unknown:
         return _error(

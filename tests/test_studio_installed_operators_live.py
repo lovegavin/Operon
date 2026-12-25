@@ -42,7 +42,7 @@ def test_version_titles_and_exact_search_keep_metadata_separate(releases):
         assert operator["version"] == version and "title" not in operator and "source" not in operator
 
 
-HEAD = r"""
+HEAD = r"""/* canvas */
   const q = selector => doc.querySelector(selector), win = doc.defaultView;
   const change = (selector, value, event = 'input') => {
     const el = q(selector);
@@ -51,7 +51,10 @@ HEAD = r"""
     check(el.value === value, selector + ' ' + value);
     el.dispatchEvent(new win.Event(event, {bubbles:true}));
   };
-  const go = page => q('#nav a[href="#/' + page + '"]').click();
+  const go = async page => {
+    if (page === 'analysis') win.location.hash = '#/analysis';
+    else await workspacePage(page);
+  };
   const lang = code => change('#lang', code, 'change');
   const operator = v => q('#operator-list [data-operator="prices.count"][data-version="'+v+'"]');
   const button = v => q('#canvas-palette [data-operator="prices.count"][data-library="'+v+'"]');
@@ -75,7 +78,7 @@ HEAD = r"""
 
 CHOICE = HEAD + r"""
   {
-  go('operators');
+  await go('operators');
   await wait('two versions', () => operator('1.2.0') && operator('1.3.0'));
   const title = '按地区计数';
   check(operator('1.2.0').innerText.includes('按商品计数') && operator('1.3.0').innerText.includes(title), 'titles');
@@ -88,7 +91,7 @@ CHOICE = HEAD + r"""
   check(details.innerText.includes(title) && details.innerText.includes('未获准运行'), 'detail');
   lang('en');
   check(details.innerText.includes('Execution unavailable'), 'translated detail');
-  go('canvas');
+  await go('canvas');
   await wait('palette', () => button('1.3.0'));
   check(button('1.3.0').title.includes(title) && button('1.3.0').innerText.includes('Execution unavailable'), 'palette title');
   change('#canvas-search', title);
@@ -112,11 +115,20 @@ CHOICE = HEAD + r"""
   lang('zh');
   check(!build.disabled && note.innerText.includes('未获准运行'), 'build warning');
   build.click();
-  await wait('frozen on canvas', () => !q('#canvas-use').disabled);
+  const preview = q('#canvas-review-dialog');
+  await wait('frozen on canvas', () => preview.open && preview.dataset.view === 'preview' &&
+    !q('#page-canvas').inert && q('#canvas-confirm-submit')?.getClientRects().length);
   const capsule = q('#canvas-result').textContent;
-  check(/^cap_[a-f0-9]{64}$/.test(capsule) && rawBuilds === 1, 'explicit build');
-  q('#canvas-use').click();
+  check(/^cap_[a-f0-9]{64}$/.test(capsule) && rawBuilds === 1 && preview.innerText.includes(capsule) &&
+    preview.innerText.includes(revision), 'explicit build');
+  check(q('#canvas-target').value === 'local' && q('#canvas-confirm-submit').disabled &&
+    q('#canvas-review-note').innerText.includes('未获准运行'),
+    'unapproved operator: local submission must be disabled in canvas preview');
+  q('#canvas-close-review').click();
+  check(!preview.open && !q('#canvas-receipt').dataset.run, 'no implicit run');
+  await go('analysis');
   await wait('open frozen plan', () => !q('#page-analysis').hidden && options('capsules').includes(capsule));
+  input('capsule', capsule);
   check(field('run').disabled && field('queue').disabled && field('capsule-files').disabled &&
         field('status').innerText.includes('未获准运行'), 'review only');
   field('library').open = true;
@@ -130,7 +142,7 @@ CHOICE = HEAD + r"""
   check(field('scope').innerText.includes('未获准运行') && field('scope').innerText.includes('1.3.0'), 'preview');
   field('run').click();
   field('queue').click();
-  go('capsules');
+  await go('capsules');
   const choice = () => q('[data-capsule-graph-choice="'+revision+'"]');
   await wait('saved revision', choice);
   choice().click();
@@ -147,19 +159,19 @@ CHOICE = HEAD + r"""
   await wait('plan approved for inspection only', () => q('#capsule-detail').innerText.includes('Execution unavailable'));
   check(q('#capsule-detail').innerText.includes('prices.count') && rawBuilds === 2, 'two explicit builds');
   await observe({revision, capsule, saved, commands, leak});
-  go('analysis');
+  await go('analysis');
   await wait('after uninstall', () => !q('#page-analysis').hidden &&
     ![...field('operator').options].some(o => o.text.includes('prices.count')));
   check(options('capsules').includes(capsule) && field('run').disabled && field('queue').disabled, 'still blocked');
   await click('preview');
   check(field('scope').innerText.includes('Execution unavailable'), 'frozen decision survives removal');
-  go('capsules');
+  await go('capsules');
   await wait('reselect after removal', choice);
   choice().click();
   await wait('missing', () => q('#capsule-binding').innerText.includes('missing'));
   check(q('#build-capsule').disabled && q('[data-capsule-input]').value.includes('personal-rows-51'),
     'missing implementation blocks a new build and preserves edits');
-  go('assets');
+  await go('assets');
   await wait('library menu', () => [...q('#asset-plan-library').options].some(o => o.value === 'tables'));
   change('#asset-plan-library', 'tables', 'change');
   const boxes = () => [...doc.querySelectorAll('#asset-operators [data-asset-operator]')];
@@ -211,13 +223,13 @@ def conflict(ws):
 
 
 CONFLICT = HEAD + r"""
-  go('operators');
+  await go('operators');
   await wait('operator catalog', () => q('#operator-list [data-operator="prices.length"]'));
   const status = q('#operator-status');
   check(!operator('1.2.0') && status.innerText.includes('冲突') && status.innerText.includes('prices.count'), 'conflict');
   lang('en');
   check(status.innerText.includes('conflict') && status.innerText.includes('1.2.0'), 'version');
-  go('canvas');
+  await go('canvas');
   await wait('palette', () => q('#canvas-palette [data-operator="prices.length"]'));
   const list = q('#canvas-palette');
   check(!button('1.2.0') && list.innerText.includes('conflict') && list.innerText.includes('prices.count'), 'not selectable');

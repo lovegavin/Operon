@@ -16,7 +16,10 @@ from src.web.v0 import commands, create_app
 # shared by the HTTP and MCP catalog loaders must still fail the audit.
 COMMANDS = {
     'workspace': 'files inspect save build list submit status cancel export',
-    'analysis': 'asset-requests assets build build-files cancel cancel-remote collect delegate discover export files group import-csv inspect jobs link list preview request-assets result review run save save-asset-request show stage-file status submit verify-assets',
+    'analysis': ('asset-requests assets build build-files cancel cancel-remote check collect compare delegate '
+                 'discover export export-capsule files group import-capsule import-csv inspect inspect-capsule '
+                 'jobs link list preview request-assets result review run save save-asset-request show stage-file '
+                 'status submit verify-assets'),
     'account': ('bootstrap compute-usage create delete disable enable grant-compute list password '
                 'recover reset revoke-compute set-compute-limits unlock'),
     'auth': 'login logout profile',
@@ -39,7 +42,7 @@ COMMANDS = {
     'run': 'journal status',
 }
 IDS = {f'{family}.{verb}' for family, verbs in COMMANDS.items() for verb in verbs.split()}
-COUNTS = {'owner': 118, 'admin': 96, 'agent': 74}
+COUNTS = {'owner': 123, 'admin': 101, 'agent': 79}
 
 # The general bridge and the separately registered convenience endpoints.
 PARITY = {
@@ -103,7 +106,8 @@ def surfaces(tmp_path_factory):
             token = login.raise_for_status().json()['token']
             response = client.get('/api/catalog', headers={'Authorization': 'Bearer ' + token})
             catalog = response.raise_for_status().json()['commands']
-            key = accounts.issue_mcp_key(role)['key']
+            # Exchange tools require named grants, even with the global wildcard.
+            key = accounts.issue_mcp_key(role, scope=','.join(sorted(IDS)))['key']
             listed = asyncio.run(tools(key))
             assert len(listed) == len(catalog) == COUNTS[role]
             results[role] = ({entry['id']: entry for entry in catalog}, {item.name: item for item in listed})
@@ -111,7 +115,7 @@ def surfaces(tmp_path_factory):
 
 
 def test_api_method_count_is_pinned(surfaces):
-    assert len(IDS) == 118
+    assert len(IDS) == 123
     for role, (http, mcp) in surfaces.items():
         assert len(http) == len(mcp) == COUNTS[role]
     assert set(surfaces['owner'][0]) == IDS

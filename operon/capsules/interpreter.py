@@ -8,8 +8,10 @@ import re
 import subprocess
 import sys
 import tempfile
+from functools import partial
 from pathlib import Path
 
+from .. import nodes
 from ..assets import blob_store
 from ..graphs.bindings import normalize, validate_declaration
 
@@ -88,15 +90,27 @@ def _prepare(directory: Path, metadata: dict, data: Path | None = None) -> dict[
 # connected inputs and declared parameters are passed to the operator function.
 _WORKER = """
 import json, os, sys
-if os.name == "nt":
+node = sys.argv[1] if len(sys.argv) > 1 else None
+if node:
+    if os.environ.get("SLURMD_NODENAME") != node:
+        sys.exit(78)
+    os.chdir(sys.argv[2])
+    os.environ.clear()
+    os.environ.update(HOME=sys.argv[2], TMPDIR=sys.argv[2])
+elif os.name == "nt":
     os.chdir(os.environ["HOME"])
 request = json.loads(sys.stdin.buffer.read())
 module = {"__name__": "frozen_operator"}
 exec(compile(request["source"], "<frozen operator>", "exec"), module)
 try:
     outputs = module["run"](request["inputs"], request["params"])
+    if node:
+        outputs = {"node": node, "outputs": outputs}
     sys.stdout.buffer.write(json.dumps(outputs, allow_nan=False).encode("utf-8"))
 except ValueError as error:
+    if node:
+        sys.stdout.buffer.write(json.dumps({"node": node, "error": str(error)[:1024]}).encode("utf-8"))
+        sys.exit(0)
     sys.stderr.buffer.write(str(error)[:1024].encode("utf-8"))
     sys.exit(1)
 """
@@ -109,18 +123,40 @@ def _unique_fields(pairs):
     return fields
 
 
-def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: dict) -> dict:
+def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: dict, *, node=None) -> dict:
     _, source = operator
     directory = env["HOME"]
     # CreateProcessW can reject a deep working directory before Python starts.
     # The isolated worker enters its private cache before reading the request.
     if sys.platform == "win32" and len(directory.encode("utf-16-le")) // 2 >= 259:
         directory = None
-    process = subprocess.run(
-        [sys.executable, "-I", "-B", "-S", "-c", _WORKER],
-        env=env, cwd=directory, timeout=_TIMEOUT_SECONDS, capture_output=True,
-        input=_encode({"source": source, "inputs": inputs, "params": params}),
-    )
+    command = [sys.executable, "-I", "-B", "-S", "-c", _WORKER]
+    try:
+        if node:
+            command = nodes.srun_command([*command, node["name"], env["HOME"]], node["name"],
+                                         partition=node.get("partition", "").removesuffix("*"), immediate=True)
+        process = subprocess.run(
+            command, env=env, cwd=directory, timeout=_TIMEOUT_SECONDS, capture_output=True,
+            input=_encode({"source": source, "inputs": inputs, "params": params}),
+        )
+    except (RuntimeError, OSError) as exc:
+        if node:
+            raise nodes.ComputeNodeError("Cannot launch the selected compute node") from exc
+        raise
+    if node:
+        if process.returncode:
+            raise nodes.ComputeNodeError("The selected compute node did not complete the dispatch")
+        try:
+            reply = json.loads(process.stdout, object_pairs_hook=_unique_fields)
+        except ValueError as exc:
+            raise nodes.ComputeNodeError("Invalid compute node response") from exc
+        if not isinstance(reply, dict) or reply.get("node") != node["name"]:
+            raise nodes.ComputeNodeError("Unexpected compute node identity")
+        if reply.keys() == {"node", "error"} and isinstance(reply["error"], str):
+            raise ValueError(reply["error"])
+        if reply.keys() != {"node", "outputs"}:
+            raise nodes.ComputeNodeError("Incomplete compute node response")
+        return reply["outputs"]
     if process.returncode:
         detail = process.stderr[:4096].decode("utf-8", errors="replace").strip()
         raise ValueError(detail or f"operator exited with status {process.returncode}")
@@ -175,9 +211,10 @@ def _cleanup(cache: tempfile.TemporaryDirectory) -> None:
 
 
 def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_parent: Path,
-            *, data: Path | None = None, cancelled=None, reuse=(), checkpoint=None) -> dict:
+            *, data: Path | None = None, cancelled=None, reuse=(), checkpoint=None, on_placement=None) -> dict:
     """Execute an already verified plan. The caller owns admission and persistence."""
     steps = []
+    placement = {}
     code = "invalid_plan"
     cache = error = None
     try:
@@ -196,6 +233,16 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
             key: _prepare(Path(cache.name).absolute() / str(index), metadata, data)
             for index, (key, (metadata, _)) in enumerate(operators.items())
         }
+        run_step = _run
+        if data is not None and len(reuse) < len(keys):
+            code = "compute_node_unavailable"
+            node = nodes.select_for_run(data, Path(cache.name).absolute())
+            if node:
+                placement = {"compute_node": node["name"], "compute_node_selection": "auto",
+                             "compute_node_score": node["score"]}
+                if on_placement:
+                    on_placement(placement)
+                run_step = partial(_run, node=node)
         for index, (node, key) in enumerate(zip(graph["nodes"], keys)):
             code = "cancellation_check_failed"
             if cancelled is not None and cancelled():
@@ -216,7 +263,7 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
                     checkpoint(steps, running=True)
                 code = "step_failed"
                 steps.append(step)
-                outputs = _run(environments[key], operators[key], connected, node["params"])
+                outputs = run_step(environments[key], operators[key], connected, node["params"])
                 _complete(step, outputs, operators[key][0], values)
             code = "checkpoint_failed"
             if checkpoint is not None:
@@ -224,6 +271,11 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
         else:
             result = _connected(graph["outputs"], values)
             result_hash = _digest(result)
+    except nodes.ComputeNodeError as exc:
+        if code == "step_failed":
+            # Dispatch did not produce an operator response. Keep only the verified prefix.
+            steps.pop()
+        error = {"code": "compute_node_unavailable", "message": str(exc)}
     except subprocess.TimeoutExpired as exc:
         if code == "step_failed":
             error = {"code": "step_timeout", "message": f"operator exceeded {_TIMEOUT_SECONDS} seconds"}
@@ -249,14 +301,17 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
                     error.pop("reason", None)
                     error["message"] += f". Cache cleanup failed: {_failure_message(exc)}"
     if error is not None:
-        return {"status": "failed", "steps": steps, "error": error}
-    return {"status": "succeeded", "steps": steps, "result": result, "result_sha256": result_hash}
+        return {"status": "failed", "steps": steps, "error": error, **placement}
+    return {"status": "succeeded", "steps": steps, "result": result, "result_sha256": result_hash, **placement}
 
 
 def checkpoint_digest(record: dict) -> str:
     """Recompute the chain head from the ordered outputs and their frozen identities."""
     head = _digest([record["capsule_id"], record["revision"], record["run_id"], record["checkpoint_scope"],
                     record.get("resume_from"), record.get("resume_sha256"), record.get("reused_steps", 0)])
+    placement = nodes.placement_fields(record)
+    if placement:
+        head = _digest([head, placement])
     for index, step in enumerate(record["steps"][:record["checkpoint_count"]], 1):
         head = _digest([head, index, step])
     return head
@@ -266,6 +321,7 @@ def _completed_count(record: dict, count: int) -> int:
     if not isinstance(record, dict) or not isinstance(record.get("steps"), list):
         raise ValueError("expected a run record with steps")
     fields = {"capsule_id", "revision", "run_id", "status", "steps"}
+    fields.update(nodes.placement_fields(record))
     length = len(record["steps"])
     if "resume_from" in record:
         fields.update(("resume_from", "resume_sha256", "reused_steps"))
@@ -292,10 +348,15 @@ def _completed_count(record: dict, count: int) -> int:
     if "reason" in error and (error["reason"] != "asset_not_found" or error["code"] != "environment_failed" or length):
         raise ValueError("invalid asset failure")
     code = error["code"]
-    if "checkpoint_sha256" in record and code not in ("step_failed", "step_timeout", "worker_interrupted", "cancelled"):
+    if "checkpoint_sha256" in record and code not in (
+            "step_failed", "step_timeout", "worker_interrupted", "cancelled", "compute_node_unavailable"):
         raise ValueError("this failure cannot supply a checkpoint")
-    if code in ("invalid_plan", "environment_failed") and length == 0:
+    if code in ("invalid_plan", "environment_failed") and length == 0 and "compute_node" not in record:
         return 0
+    if code == "compute_node_unavailable" and length < count:
+        if length and ("checkpoint_sha256" not in record or "compute_node" not in record):
+            raise ValueError("unverified steps before dispatch failure")
+        return length
     if code in ("worker_interrupted", "checkpoint_failed", "resume_unavailable") and length <= count:
         if code == "worker_interrupted" and length and "checkpoint_sha256" not in record:
             raise ValueError("unverified interrupted steps")

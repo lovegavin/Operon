@@ -99,24 +99,26 @@ def _read_source(directory: str, files: dict[str, str]) -> str | SourceTree:
     return SourceTree(entry, {entry: text, **{n: files[f"{directory}/modules/{n}"] for n in modules}})
 
 
-def _build(graph: dict, inputs: dict[str, str], operators: _Operators) -> tuple[dict, dict[str, str]]:
-    if type(inputs) is not dict or type(operators) is not dict:
-        raise ValueError("expected input and operator mappings")
+def _graph_files(graph: dict, operators: _Operators) -> tuple[dict, dict[str, str], _Operators]:
+    if type(operators) is not dict:
+        raise ValueError("expected an operator mapping")
     declarations = {key: pair[0] for key, pair in operators.items()
                     if type(pair) is tuple and len(pair) == 2}
     graph = normalize(graph, declarations)
-    if inputs.keys() != graph["inputs"].keys():
-        raise ValueError("raw input keys do not match graph")
     files = {"graph.json": _json(graph)}
-    for key in sorted(inputs):
-        files[_input_path(key)] = inputs[key]
-    for key in _references(graph):
-        metadata, source = operators[key]
+    selected = {key: operators[key] for key in _references(graph)}
+    for key, (metadata, source) in selected.items():
         directory = _operator_dir(key)
         files[f"{directory}/operator.json"] = _json(metadata)
         for name, text in _source_files(source, metadata["assets"]).items():
             files[f"{directory}/{name}"] = text
-    return graph, files
+    return graph, files, selected
+
+
+def _input_files(graph: dict, inputs: dict[str, str]) -> dict[str, str]:
+    if type(inputs) is not dict or inputs.keys() != graph["inputs"].keys():
+        raise ValueError("raw input keys do not match graph")
+    return {_input_path(key): inputs[key] for key in sorted(inputs)}
 
 
 def _manifest(files: dict[str, str]) -> dict[str, str]:
@@ -136,10 +138,20 @@ def _asset_file(operators: _Operators, sources) -> str:
         raise ValueError("invalid capsule acquisition instructions") from error
 
 
+def check_requirements(graph: dict, operators: _Operators, *, sources=None) -> dict:
+    """Check docs/protocol/capsule.md declarations without reading or inventing input bytes."""
+    normalized, _, selected = _graph_files(graph, operators)
+    if normalized != graph:
+        raise ValueError("saved graph is not in dependency order")
+    assets = json.loads(_asset_file(selected, sources))
+    return {"operators": [{"name": name, "version": version} for name, version in selected],
+            "asset_count": len(assets["entries"])}
+
+
 def freeze(graph: dict, inputs: dict[str, str], operators: _Operators, *, sources=None) -> dict:
     """Snapshot only referenced implementations. The graph digest identifies its revision."""
-    graph, files = _build(graph, inputs, operators)
-    selected = {key: operators[key] for key in _references(graph)}
+    graph, files, selected = _graph_files(graph, operators)
+    files.update(_input_files(graph, inputs))
     files[ASSET_PLAN] = _asset_file(selected, sources)
     manifest = _manifest(files)
     return {"capsule_id": _identity(manifest), "manifest": manifest, "files": files}
@@ -177,6 +189,27 @@ def verify(plan: dict, *, check_operators=None) -> tuple[dict, dict[str, str], _
     return _verify_contents(_verified_files(plan), check_operators, archived=False)
 
 
+def describe_verified(plan: dict, graph: dict, operators: _Operators) -> dict:
+    """Project a verified docs/protocol/capsule.md snapshot without input or source contents."""
+    files = plan["files"]
+    inventory = {path: {"path": path, "bytes": len(files[path].encode("utf-8")), "sha256": digest}
+                 for path, digest in sorted(plan["manifest"].items())}
+    inputs = [{"id": key, **declaration, **inventory[_input_path(key)]}
+              for key, declaration in sorted(graph["inputs"].items())]
+    implementations = []
+    for key, (metadata, source) in sorted(operators.items()):
+        directory = _operator_dir(key)
+        entry = source.entry if isinstance(source, SourceTree) else "operator.py"
+        sources = [{"name": entry, **inventory[f"{directory}/operator.py"]}]
+        if isinstance(source, SourceTree):
+            sources.extend({"name": name, **inventory[f"{directory}/modules/{name}"]}
+                           for name in sorted(source.files) if name != entry)
+        implementations.append({"name": key[0], "version": key[1], "metadata": metadata,
+                                "metadata_file": inventory[f"{directory}/operator.json"], "source_files": sources})
+    return {"graph": graph, "inputs": inputs, "operators": implementations,
+            "asset_plan": json.loads(files[ASSET_PLAN]), "files": list(inventory.values())}
+
+
 def inspect_archive(plan: dict, *, check_operators=None) -> tuple[dict, dict[str, str], _Operators]:
     """Read historical records only. Never admit these plans to execution or extraction."""
     files = _verified_files(plan)
@@ -200,7 +233,8 @@ def _verify_contents(files, check_operators, *, archived):
     # A receiving root can reject unknown sources before parsing them as Python.
     if check_operators is not None:
         check_operators(operators)
-    graph, expected = _build(graph, inputs, operators)
+    graph, expected, _ = _graph_files(graph, operators)
+    expected.update(_input_files(graph, inputs))
     if not archived:
         # Only mirror locations and a narrower size can come from the packaged plan.
         # Derive every reference, placement and total again from the frozen declarations.

@@ -74,7 +74,23 @@ operon account bootstrap</pre>
   </section>
 
   <section id="app-view" hidden>
-    <nav id="nav">
+    <details id="workspace-navigation" class="workspace-navigation">
+      <summary><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>资源与管理</span><svg viewBox="0 0 24 24" class="ui-icon menu-chevron" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg></summary>
+      <nav id="nav" aria-label="Resources and management">
+        <a href="#/canvas"><svg class="nav-icon" aria-hidden="true"><use href="#nav-canvas"></use></svg><span>计算图</span></a>
+        <a href="#/operators"><svg class="nav-icon" aria-hidden="true"><use href="#nav-operators"></use></svg><span>算子</span></a>
+        <a href="#/libraries"><svg class="nav-icon" aria-hidden="true"><use href="#nav-libraries"></use></svg><span>算子库</span></a>
+        <a href="#/assets"><svg class="nav-icon" aria-hidden="true"><use href="#nav-assets"></use></svg><span>资产库</span></a>
+        <a href="#/capsules"><svg class="nav-icon" aria-hidden="true"><use href="#nav-capsules"></use></svg><span>计算胶囊</span></a>
+        <a href="#/receipts"><svg class="nav-icon" aria-hidden="true"><use href="#nav-receipts"></use></svg><span>运行回执</span></a>
+        <a href="#/remotes"><svg class="nav-icon" aria-hidden="true"><use href="#nav-remotes"></use></svg><span>执行位置</span></a>
+        <a href="#/profile"><svg class="nav-icon" aria-hidden="true"><use href="#nav-profile"></use></svg><span>账户与连接</span></a>
+        <a id="workspace-accounts-link" href="#/accounts"><svg class="nav-icon" aria-hidden="true"><use href="#nav-accounts"></use></svg><span>管理账户</span></a>
+        <a href="#/overview" hidden></a><a href="#/analysis" hidden></a><a href="#/root" hidden></a>
+        <a href="#/commands" hidden></a><a href="#/modules" hidden></a>
+      </nav>
+    </details>
+    <nav id="legacy-nav" hidden>
       <a href="#/overview"><svg class="nav-icon" aria-hidden="true"><use href="#nav-overview"></use></svg><span>总览</span></a>
       <a href="#/analysis"><svg class="nav-icon" aria-hidden="true"><use href="#nav-analysis"></use></svg><span>CSV analysis</span></a>
       <a href="#/root"><svg class="nav-icon" aria-hidden="true"><use href="#nav-root"></use></svg><span>根</span></a>
@@ -150,7 +166,7 @@ operon account bootstrap</pre>
           </label>
           <div id="analysis-browser">
             <div id="analysis-drop">
-              <label>Choose or drop one UTF-8 CSV file here<input id="analysis-file" type="file" accept=".csv,text/csv" aria-describedby="analysis-file-hint"></label>
+              <label for="analysis-file"><span>Choose or drop one UTF-8 CSV file here</span></label>
               <p id="analysis-file-hint" class="small muted">Your browser reads the file locally. Saving a copy, building or analyzing sends it to this workspace. Limit: 1 MiB including JSON.</p>
             </div>
             <label>Paste CSV with headers<textarea id="analysis-csv" spellcheck="false" autocomplete="off"></textarea></label>
@@ -600,34 +616,60 @@ operon account bootstrap</pre>
 
     <section id="page-canvas" class="card canvas-shell" hidden>
       <div class="canvas-topbar">
-        <div class="canvas-topline">
-          <h1>Canvas</h1>
-          <label class="canvas-graph-label">Graph <input id="canvas-graph-id" value="canvas_graph" size="14"></label>
-          <label class="canvas-graph-label">Name <input id="canvas-name" size="14"></label>
+        <div class="canvas-identity">
+          <span class="canvas-eyebrow">OPERON / WORKSPACE</span>
+          <div class="canvas-title-line">
+            <h1>Computation graph</h1>
+            <span class="canvas-state-indicator"><span></span><span id="canvas-document-state" data-no-i18n>Draft</span></span>
+          </div>
+          <div class="canvas-document-fields">
+            <label class="canvas-graph-label"><span>Graph ID</span><input id="canvas-graph-id" value="canvas_graph" size="14"></label>
+            <label class="canvas-graph-label"><span>Graph name</span><input id="canvas-name" size="14"></label>
+          </div>
           <div class="canvas-meta">
             <code id="canvas-revision"></code>
             <span id="canvas-meta-nodes">0 nodes</span>
-            <span class="meta-dot"></span>
             <span id="canvas-meta-edges">0 edges</span>
-            <span class="meta-dot"></span>
-            <span id="canvas-status" class="muted small"></span>
           </div>
         </div>
-        <p id="canvas-binding" class="muted small" role="status" data-no-i18n hidden></p>
         <div class="canvas-toolbar">
-          <button id="canvas-save" type="button" class="primary-button">Save revision</button>
+          <button id="canvas-open" class="canvas-action-button" type="button" popovertarget="canvas-saved-pool" title="Open graph">
+            <svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h4l2 2h6a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z"/><path d="M3.5 12H20"/></svg><span>Open graph</span>
+          </button>
+          <button id="canvas-open-capsule" class="canvas-action-button" type="button" title="Open capsule">
+            <svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="m3 7 9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10M7.5 5l9 4"/></svg><span>Open capsule</span>
+          </button>
+          <span class="canvas-action-separator" aria-hidden="true"></span>
+          <button id="canvas-save" type="button" class="canvas-action-button primary-button">
+            <svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M5 3.5h12l3.5 3.5V19A1.5 1.5 0 0 1 19 20.5H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5Z"/><path d="M7 3.5v6h9v-6M7 20.5v-7h10v7"/></svg><span>Save graph</span>
+          </button>
+          <button id="canvas-check" type="button" class="canvas-action-button" aria-describedby="canvas-status">
+            <svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="m5 12 4.5 4.5L19.5 6.5"/></svg><span>Check graph</span>
+          </button>
           <button id="canvas-compare" type="button" class="ghost" hidden>Review saved graph</button>
           <button id="canvas-keep" type="button" class="ghost" hidden>Save my draft as another revision</button>
-          <button id="canvas-build" type="button" disabled>Build with these inputs</button>
-          <button id="canvas-use" type="button" class="ghost" disabled>Open capsule in analysis</button>
-          <button id="canvas-open" class="ghost" type="button">Open saved</button>
-          <button id="canvas-undo" class="ghost" type="button" disabled title="Undo (Ctrl+Z)">Undo</button>
-          <button id="canvas-redo" class="ghost" type="button" disabled title="Redo (Ctrl+Shift+Z)">Redo</button>
-          <button id="canvas-autolayout" class="ghost" type="button" title="Lay out nodes by dependency">Auto layout</button>
-          <button id="canvas-clear" class="ghost" type="button">Clear</button>
+          <button id="canvas-build" type="button" class="canvas-action-button" disabled>
+            <svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.4"/><path d="M10.5 7h3a1.5 1.5 0 0 1 1.5 1.5v5"/></svg><span>Build capsule</span>
+          </button>
+          <button id="canvas-submit" type="button" class="canvas-action-button primary-button" disabled>
+            <svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M4 12h14M13 6l6 6-6 6"/></svg><span>Submit run</span>
+          </button>
+          <span class="canvas-action-separator" aria-hidden="true"></span>
+          <span id="canvas-status" class="canvas-status" role="status" aria-live="polite" hidden></span>
+          <span id="canvas-binding" class="canvas-binding" role="status" data-no-i18n hidden></span>
+          <button id="canvas-use" type="button" class="ghost" hidden disabled>Open capsule in analysis</button>
+          <details class="canvas-edit-menu">
+            <summary aria-label="More graph actions" title="More graph actions"><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></summary>
+            <div class="canvas-edit-menu-content">
+              <button id="canvas-undo" class="ghost" type="button" disabled><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M9 7 4 12l5 5"/><path d="M4 12h9a6 6 0 0 1 6 6"/></svg><span>Undo</span><kbd>Ctrl Z</kbd></button>
+              <button id="canvas-redo" class="ghost" type="button" disabled><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="m15 7 5 5-5 5"/><path d="M20 12h-9a6 6 0 0 0-6 6"/></svg><span>Redo</span><kbd>Ctrl ⇧ Z</kbd></button>
+              <button id="canvas-autolayout" class="ghost" type="button"><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><rect x="9" y="3.5" width="6" height="5" rx="1"/><rect x="3" y="15.5" width="6" height="5" rx="1"/><rect x="15" y="15.5" width="6" height="5" rx="1"/><path d="M12 8.5v3M6 15.5v-4h12v4"/></svg><span>Arrange graph</span></button>
+              <button id="canvas-clear" class="ghost" type="button"><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M5 7h14M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg><span>Clear graph</span></button>
+            </div>
+          </details>
         </div>
       </div>
-      <div id="canvas-saved-pool" class="canvas-saved-pool" aria-label="saved graph pool">
+      <div id="canvas-saved-pool" class="canvas-saved-pool" popover="auto" aria-label="Saved graph revisions">
         <div class="canvas-saved-head">
           <div><strong>My saved revisions</strong></div>
           <div class="canvas-saved-controls">
@@ -645,7 +687,7 @@ operon account bootstrap</pre>
       </div>
       <div class="canvas-layout">
         <aside class="palette canvas-panel">
-          <div class="panel-heading"><span>Library</span><span class="panel-hint">Drag or click</span></div>
+          <div class="panel-heading"><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="m8 7 2.6 8m5.4-8-2.6 8M8 6h8"/></svg><span>Operators &amp; inputs</span><span class="panel-hint" data-no-i18n></span></div>
           <input id="canvas-search" type="search" placeholder="Search operators" autocomplete="off">
           <div id="canvas-palette" class="palette-list"></div>
         </aside>
@@ -674,8 +716,21 @@ operon account bootstrap</pre>
         </div>
         <aside id="canvas-inspector" class="inspector canvas-panel"><p class="muted small">Select a node to edit its parameters.</p></aside>
       </div>
-      <pre id="canvas-result" hidden></pre>
+      <p id="canvas-result" class="canvas-result" hidden role="status" aria-live="polite"></p>
+      <section id="canvas-queue" aria-labelledby="canvas-queue-title" hidden data-no-i18n>
+        <div class="canvas-jobs">
+          <div class="canvas-jobs-head">
+            <strong id="canvas-queue-title"></strong>
+            <small id="canvas-job-count"></small>
+            <button type="button" id="canvas-reload-jobs" class="ghost"></button>
+          </div>
+          <p id="canvas-queue-note" role="status" hidden></p>
+          <div id="canvas-job-list"></div>
+        </div>
+        <section id="canvas-receipt" class="canvas-receipt" aria-live="polite"></section>
+      </section>
     </section>
+    <dialog id="canvas-review-dialog" class="canvas-review-dialog" aria-labelledby="canvas-review-title" data-no-i18n></dialog>
 
     <section id="page-capsules" class="card" hidden>
       <h2>Capsules</h2>
@@ -858,7 +913,7 @@ operon account bootstrap</pre>
           <summary>上传资产计划到本根</summary>
           <p class="muted small">上传 JSON 文件即可创建自己的计划。更新已有计划需要原作者、所有者或管理员权限，作者和计划编号保持不变。</p>
           <div class="asset-step-controls">
-            <label class="asset-control">计划文件（.json） <input id="asset-upload-file" type="file" accept=".json,application/json"></label>
+            <label class="asset-control" for="asset-upload-file"><span>计划文件（.json）</span></label>
             <button id="asset-upload-submit" class="ghost" type="button">上传计划到本根</button>
           </div>
           <p id="asset-upload-status" class="asset-notice small" hidden></p>

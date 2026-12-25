@@ -85,6 +85,8 @@ def build(root, *, check=False):
     from operon_sdk.documentation import relative_path
     from operon.library_location import source_root
     root = source_root(root)
+    if root.is_relative_to(ROOT):
+        raise ValueError("Only external extension directories are supported; see scripts/check_docs.py")
     changed, preserved, pages, errors = [], [], [], []
     indexes = {'operator': [], 'reader': []}
     for folder in ('src/task/step/steps', 'src/reader/readers'):
@@ -142,7 +144,7 @@ def build(root, *, check=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source-root', type=Path, default=ROOT)
+    parser.add_argument('--source-root', type=Path, required=True)
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     result = build(args.source_root.resolve(), check=args.check)

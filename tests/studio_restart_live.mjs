@@ -85,15 +85,17 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
   }
   if (["empty", "pickup", "reopen", "history", "delegate-review", "precision-open"].includes(phase) || (phase === "create" && !portable)) {
     await login();
-    await wait("overview", () => !el("page-overview").hidden);
+    await wait("canvas", () => !el("page-canvas").hidden);
     if (phase === "history") {
+      el("nav").querySelector('a[href="#/overview"]').click();
+      await wait("overview", () => !el("page-overview").hidden);
       for (const [locale, expected] of [["en", "Reopen saved analyses"], ["zh", "查回已保存的分析"]]) {
         el("lang").value = locale;
         el("lang").dispatchEvent(new Event("change", {bubbles:true}));
         await wait("overview hint " + locale, () => el("overview-analysis-hint").innerText.includes(expected));
       }
     }
-    el("page-overview").querySelector('a[href="#/analysis"]').click();
+    location.hash = "#/analysis";
     await wait("initial analysis", () => !el("page-analysis").hidden && !field("file").disabled);
   }
   async function sample(image, points) {
@@ -184,6 +186,8 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
   }
   if (["connect", "access", "recheck"].includes(phase)) {
     await login();
+    await wait("canvas", () => !el("page-canvas").hidden);
+    el("nav").querySelector('a[href="#/overview"]').click();
     await wait("overview", () => !el("page-overview").hidden && el("workspace-identity").textContent.includes(account));
     el("lang").value = "en";
     el("lang").dispatchEvent(new Event("change", {bubbles:true}));
@@ -487,11 +491,16 @@ try {
     await send("Page.reload", {ignoreCache:true});
     await loaded;
   }
-  const {profile, url, ...scenario} = inputs;
-  const expression = "(" + exercise + ")(" + JSON.stringify(scenario) + ")";
-  const response = await send("Runtime.evaluate", {expression, awaitPromise:true, returnByValue:true});
-  if (response.exceptionDetails) throw Error(response.exceptionDetails.exception?.description || "Studio check failed");
-  console.log(JSON.stringify(response.result.value));
+  if (["canvas-iris", "canvas-reopen", "canvas-receive"].includes(inputs.phase)) {
+    const {runCanvas} = await import("./studio_iris_canvas.mjs");
+    console.log(JSON.stringify(await runCanvas(send, inputs)));
+  } else {
+    const {profile, url, ...scenario} = inputs;
+    const expression = "(" + exercise + ")(" + JSON.stringify(scenario) + ")";
+    const response = await send("Runtime.evaluate", {expression, awaitPromise:true, returnByValue:true});
+    if (response.exceptionDetails) throw Error(response.exceptionDetails.exception?.description || "Studio check failed");
+    console.log(JSON.stringify(response.result.value));
+  }
 } finally {
   socket.close();
 }

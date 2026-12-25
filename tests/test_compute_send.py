@@ -265,6 +265,19 @@ def test_compute_checks_receipts_redacts_errors_and_does_not_follow_redirects(tr
     assert peer.calls[-3:] == ["root.info", "compute.access", "status"]
 
 
+def test_status_requires_complete_placement_after_dispatch(transport):
+    adapter, peer, request, _ = transport
+    selected = dict(request, state="started", compute_node="worker-02", compute_node_selection="auto",
+                    compute_node_score=0.85)
+    for status in (selected, dict(selected, state="succeeded"), dict(selected, state="failed")):
+        peer.replies.append(status)
+        assert adapter.compute("lab", "status", request) == status
+    for status in (dict(selected, state="queued"), dict(selected, compute_node_score=False),
+                   dict(selected, compute_node="../other"), dict(request, state="started", compute_node="worker-02")):
+        peer.replies.append(status)
+        refused("remote_protocol_error", adapter.compute, "lab", "status", request)
+
+
 def test_final_check_refuses_a_changed_allocation_before_sending(transport):
     adapter, peer, request, plan = transport
     limits = dict(peer.access["quota"]["limits"])

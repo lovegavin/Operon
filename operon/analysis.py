@@ -24,6 +24,7 @@ from .assets.plan import _exclusive as _asset_writer
 from .authorization import is_admin
 from .capsules import frozen, interpreter
 from .graphs.bindings import _identifier, normalize
+from .nodes import placement_fields
 
 
 TABLES = Path(__file__).resolve().parents[1] / 'library' / 'tables'
@@ -33,6 +34,8 @@ _RUN = re.compile('run_[0-9a-f]{32}')
 _REQUEST = re.compile('[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
 _MAX_INPUT = 1024 * 1024
 _MAX_GRAPH = 65536
+_MAX_EXCHANGE_PLAN = 8 * 1024 * 1024
+_MAX_EXCHANGE_RECORD = 32 * 1024 * 1024
 
 
 class AnalysisError(Exception):
@@ -91,6 +94,22 @@ def _publish(path, obj):
         raise AnalysisError('integrity_error', 'Existing record does not match its identity')
 
 
+def _exchange_file(document, limit):
+    data = _encode(document)
+    if len(data) > limit:
+        raise AnalysisError('exchange_too_large', 'Document exceeds the size allowed for offline transfer')
+    return {'media_type': 'application/json', 'content': data.decode('utf-8'),
+            'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+
+
+def _exchange_document(text, limit, code):
+    if not isinstance(text, str):
+        raise AnalysisError(code, 'Expected a UTF-8 JSON document')
+    if text.startswith('\ufeff'):
+        text, limit = text[1:], limit - 3
+    return _parse(text, limit, code)
+
+
 def _create(path, obj, *, replace=False, draft=None):
     """Link an immutable snapshot once, or update a mutable index under its writer lock."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -113,7 +132,7 @@ def _create(path, obj, *, replace=False, draft=None):
                     return True
                 except PermissionError as exc:
                     # A concurrent poll can briefly block MoveFileEx on Windows.
-                    if (os.name != 'nt' or path.parent.name != 'running' or path.suffix != '.progress'
+                    if (os.name != 'nt' or path.parent.name not in ('running', 'outgoing') or path.suffix != '.progress'
                             or getattr(exc, 'winerror', None) not in (5, 32) or attempt == 5):
                         raise
                     time.sleep(0.01 * (attempt + 1))
@@ -224,8 +243,9 @@ def _request_claim(key, signature, capsule, run, resume=None):
 
 
 def _read_snapshot(path):
-    # A worker can retire a pending receipt or progress snapshot while a poll reads it.
-    if os.name != 'nt' or path.parent.name != 'running' or path.suffix not in ('.progress', '.pending'):
+    # A worker or collection can retire a receipt or progress snapshot during a poll.
+    if os.name != 'nt' or (path.parent.name, path.suffix) not in (
+            ('running', '.progress'), ('running', '.pending'), ('outgoing', '.progress')):
         return path.read_bytes()
     import _winapi
     import msvcrt
@@ -784,14 +804,15 @@ class _RunStorage:
             record.update(resume_from=resume['run_id'], resume_sha256=resume['sha256'],
                           reused_steps=min(completed, resume['count']))
         if (completed and record['status'] == 'failed' and record['error']['code'] in
-                ('step_failed', 'step_timeout', 'worker_interrupted', 'cancelled')):
+                ('step_failed', 'step_timeout', 'worker_interrupted', 'cancelled', 'compute_node_unavailable')):
             record.update(checkpoint_scope=self._checkpoint_scope, checkpoint_count=completed)
             record['checkpoint_sha256'] = interpreter.checkpoint_digest(record)
         return {'record': record, 'sha256': _digest(record)}
 
-    def _interruption(self, capsule, run, revision, steps, resume=None):
+    def _interruption(self, capsule, run, revision, steps, resume=None, *, placement=None):
         error = {'code': 'worker_interrupted', 'message': 'Worker exited without a published result'}
-        return self._envelope(capsule, run, revision, {'status': 'failed', 'steps': steps, 'error': error}, resume)
+        outcome = {'status': 'failed', 'steps': steps, 'error': error, **(placement or {})}
+        return self._envelope(capsule, run, revision, outcome, resume)
 
     def _snapshot(self, capsule, run, graph, operators, binding, request):
         try:
@@ -822,9 +843,10 @@ class _RunStorage:
         completed, total = len(record['steps']), len(graph['nodes'])
         if not running and (not completed or completed < request.get('resume', {}).get('count', 0)):
             return None
-        return {'completed': completed, 'total': total, 'reused': record.get('reused_steps', 0),
-                'current': completed + 1 if running else None,
-                'operator': graph['nodes'][completed]['operator']['name'] if running else None}
+        progress = {'completed': completed, 'total': total, 'reused': record.get('reused_steps', 0),
+                    'current': completed + 1 if running else None,
+                    'operator': graph['nodes'][completed]['operator']['name'] if running else None}
+        return {'progress': progress, **placement_fields(record)}
 
     def _lost(self, capsule, run, graph, operators, binding, request):
         saved = self._snapshot(capsule, run, graph, operators, binding, request)
@@ -847,15 +869,17 @@ class _RunStorage:
                 error = {'code': 'resume_unavailable', 'message': 'Cannot verify prior checkpoint before execution'}
                 return self._envelope(capsule, run, revision, {'status': 'failed', 'steps': [], 'error': error}, resume)
 
+        placement = {}
+
         def checkpoint(steps, *, running):
-            obj = self._interruption(capsule, run, revision, steps, resume)
+            obj = self._interruption(capsule, run, revision, steps, resume, placement=placement)
             saved = {'outcome': obj, 'running': running, 'sha256': _digest([binding, running, obj])}
             try:
                 _create(self._progress(run), saved, replace=True, draft=self._draft(run, binding))
             except AnalysisError as exc:
                 raise ValueError('Cannot publish this step checkpoint') from exc
 
-        result = interpreter.execute(graph, raw, operators, cache, reuse=reuse,
+        result = interpreter.execute(graph, raw, operators, cache, reuse=reuse, on_placement=placement.update,
                                      checkpoint=checkpoint if binding else None, **options)
         return self._envelope(capsule, run, revision, result, resume)
 
@@ -1001,6 +1025,21 @@ class Workspace(_RunStorage):
             raise AnalysisError('integrity_error', 'Graph revision digest mismatch')
         return {'revision': revision, 'graph': graph}
 
+    def check(self, revision):
+        """Recheck a selected revision against the current library per docs/protocol/capsule.md."""
+        graph = self.show(revision)['graph']
+        try:
+            if len(_encode(graph)) > _MAX_GRAPH or (isinstance(graph.get('nodes'), list) and len(graph['nodes']) > 16):
+                raise ValueError('Analysis exceeds graph limits')
+            sources = {}
+            catalog = _graph_catalog(graph, data=self.data, building=True, sources=sources)
+            requirements = frozen.check_requirements(graph, catalog, sources=sources)
+            _check_table_columns(graph, catalog)
+        except ValueError as exc:
+            raise AnalysisError('build_failed', str(exc)) from exc
+        return {'revision': revision, 'valid': True, 'node_count': len(graph['nodes']),
+                'inputs_checked': False, **requirements}
+
     def build(self, revision, inputs, *, _require_approved=False):
         graph = self.show(revision)['graph']
         raw = _parse(inputs, _MAX_INPUT, 'invalid_inputs')
@@ -1122,8 +1161,10 @@ class Workspace(_RunStorage):
             return
         raise AnalysisError('invalid_plan', 'Archived capsules are read-only')
 
-    def preview(self, capsule, *, require_approved=False):
+    def preview(self, capsule, *, expanded=False, require_approved=False):
         """Describe the verified plan, not transport overhead or an authorization."""
+        if not isinstance(expanded, bool):
+            raise AnalysisError('invalid_argument', 'expanded must be a boolean')
         try:
             plan, (graph, raw, operators) = self._plan(capsule, review=not require_approved)
         except AnalysisError as exc:
@@ -1131,6 +1172,11 @@ class Workspace(_RunStorage):
                 raise
             # Validation errors can quote untrusted graph fields.
             raise AnalysisError('invalid_plan', 'Cannot verify the frozen plan') from exc
+        return self._describe_plan(plan, graph, raw, operators, expanded=expanded)
+
+    @staticmethod
+    def _describe_plan(plan, graph, raw, operators, *, expanded):
+        capsule = plan['capsule_id']
         inputs = [{'id': key, 'bytes': len(text.encode('utf-8'))} for key, text in sorted(raw.items())]
         result = {
             'capsule_id': capsule, 'revision': _digest(graph), 'plan_bytes': len(_encode(plan)),
@@ -1144,7 +1190,84 @@ class Workspace(_RunStorage):
                        if not _supported(key, pair)]
         if unsupported:
             result['unsupported_operators'] = unsupported
+        if expanded:
+            result.update(frozen.describe_verified(plan, graph, operators))
         return result
+
+    @staticmethod
+    def _incoming_plan(text):
+        try:
+            plan = _exchange_document(text, _MAX_EXCHANGE_PLAN, 'invalid_plan')
+            capsule = _id(_CAPSULE, plan.get('capsule_id'))
+            # As for remote admission, check source approval before parsing supplied Python.
+            verified = Workspace._verify_plan(capsule, plan)
+            graph, _, operators = verified
+            _check_table_columns(graph, operators)
+            return plan, verified
+        except (AnalysisError, ValueError, TypeError, KeyError, OverflowError, RecursionError) as exc:
+            raise AnalysisError('invalid_plan', 'Cannot verify the frozen plan or its operator implementations') from exc
+
+    def inspect_capsule(self, plan):
+        document, verified = self._incoming_plan(plan)
+        return self._describe_plan(document, *verified, expanded=True)
+
+    def import_capsule(self, plan, capsule):
+        """Publish only a verified docs/protocol/capsule.md plan. Neither edit a graph nor start a job."""
+        _id(_CAPSULE, capsule)
+        document, (graph, _, _) = self._incoming_plan(plan)
+        if document['capsule_id'] != capsule:
+            raise AnalysisError('capsule_changed', 'Review the selected capsule again before importing')
+        path = self.capsules / capsule / 'plan.json'
+        with _asset_writer(self.data):
+            _local_paths(self.base.parent, self.base, self.capsules, path.parent, path)
+            _publish(path, document)
+        return {'capsule_id': capsule, 'revision': _digest(graph)}
+
+    def export_capsule(self, capsule, run=None):
+        """Keep the optional reference record outside the immutable plan."""
+        plan, (graph, _, _) = self._plan(capsule)
+        result = {'capsule_id': capsule, 'revision': _digest(graph),
+                  'files': {'plan.json': _exchange_file(plan, _MAX_EXCHANGE_PLAN)}}
+        if run is not None:
+            _, record = self._record(capsule, run)
+            result['run_id'] = run
+            result['files']['record.json'] = _exchange_file(
+                {'record': record, 'sha256': _digest(record)}, _MAX_EXCHANGE_RECORD)
+        return result
+
+    def compare(self, capsule, run, reference):
+        """Compare verified output bytes. An external record is neither proof of origin nor a local checkpoint."""
+        _, current = self._record(capsule, run)
+        graph, _, operators = self._verified(capsule)
+        try:
+            obj = _exchange_document(reference, _MAX_EXCHANGE_RECORD, 'invalid_reference')
+            previous = _id(_RUN, obj['record']['run_id'])
+            if previous == run or obj['record'].get('status') != 'succeeded':
+                raise ValueError('expected a distinct, successful reference')
+            original = self._verify_record(capsule, previous, graph, operators, obj)
+        except (AnalysisError, ValueError, TypeError, KeyError, OverflowError, RecursionError) as exc:
+            raise AnalysisError('invalid_reference', 'Expected a different successful run of this exact capsule') from exc
+        steps = []
+        for actual, expected in zip(current['steps'], original['steps'], strict=True):
+            steps.append({'id': actual['id'], 'operator': actual['operator'],
+                          'match': _encode(actual['outputs']) == _encode(expected['outputs']),
+                          'outputs_sha256': actual['outputs_sha256'],
+                          'reference_sha256': expected['outputs_sha256']})
+        final = _encode(current['result']) == _encode(original['result'])
+        outputs = []
+        for name, port in graph['outputs'].items():
+            value = current['result'][name]
+            prior = original['result'][name]
+            outputs.append({'name': name, 'source': port, 'match': _encode(value) == _encode(prior),
+                            'sha256': _digest(value), 'reference_sha256': _digest(prior)})
+        return {'capsule_id': capsule, 'revision': current['revision'], 'run_id': run,
+                'reference_run_id': previous, 'reference_authenticated': False,
+                'remote': bool((self._indexed_request(current) or {}).get('target')),
+                'reused_steps': current.get('reused_steps', 0),
+                'reference_reused_steps': original.get('reused_steps', 0),
+                'match': final and all(item['match'] for item in steps), 'steps': steps, 'outputs': outputs,
+                'result_match': final, 'result_sha256': current['result_sha256'],
+                'reference_result_sha256': original['result_sha256']}
 
     def _request_directory(self, key):
         path = self.base / 'requests' / _id(_REVISION, key)
@@ -1357,16 +1480,21 @@ class Workspace(_RunStorage):
     def _outcome(record):
         if record['status'] == 'failed':
             details = {k: record[k] for k in ('status', 'run_id', 'capsule_id', 'revision')}
+            details.update(placement_fields(record))
             details['failed_step'] = next((s['id'] for s in record['steps'] if s['status'] == 'failed'), None)
             if record['error'].get('reason') == 'asset_not_found':
                 details['reason'] = 'asset_not_found'
             raise AnalysisError(record['error']['code'], record['error']['message'], details)
         return record
 
-    def result(self, capsule, run):
-        return self._record(capsule, run)[1]
+    def result(self, capsule, run, *, include_failed=False):
+        if type(include_failed) is not bool:
+            raise AnalysisError('invalid_argument', 'include_failed must be a boolean')
+        record = self._record(capsule, run, include_failed=include_failed)[1]
+        # Query success and execution failure are distinct on HTTP and MCP.
+        return {'record': record} if include_failed else record
 
-    def _record(self, capsule, run, *, request=None):
+    def _record(self, capsule, run, *, request=None, include_failed=False):
         plan, (graph, _, operators) = self._plan(capsule, history=True)
         path = self.capsules / capsule / 'runs' / (_id(_RUN, run) + '.json')
         _local_paths(path.parent)
@@ -1376,6 +1504,10 @@ class Workspace(_RunStorage):
         if missing and request is None:
             request = self._indexed_request(record)
         self._verify_reuse(record, graph, operators, request)
+        if include_failed and record['status'] == 'failed':
+            # An explicit inspection is not a successful export or a resumption grant.
+            fields = ('capsule_id', 'run_id', 'revision', 'status', 'steps', 'error')
+            return graph, {**{key: record[key] for key in fields}, **placement_fields(record)}
         try:
             return graph, self._outcome(record)
         except AnalysisError as exc:

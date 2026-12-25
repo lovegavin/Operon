@@ -28,8 +28,9 @@ DRIVER = r"""
   const win = doc.defaultView, q = selector => doc.querySelector(selector);
   const panel = id => q('#canvas-' + id);
   const find = attr => panel('inspector').querySelector(attr);
+  const enabled = el => el?.getClientRects().length && !el.matches(':disabled') && !el.closest('[inert]');
   const change = (element, value, type='input') => {
-    check(element && !element.matches(':disabled'), 'enabled field ' + value);
+    check(enabled(element), 'enabled field ' + value);
     element.value = value;
     check(element.value === value, 'available value ' + value);
     element.dispatchEvent(new win.Event(type, {bubbles:true}));
@@ -38,12 +39,18 @@ DRIVER = r"""
   const saved = hash => q('#canvas-saved-rows [data-canvas-graph-load="' + hash + '"]');
   const node = key => q('.workflow-node[data-node="' + key + '"]');
   const enter = async () => {
-    q('#nav a[href="#/canvas"]').click();
-    await wait('canvas palette', () => !q('#page-canvas').hidden && operator() && !operator().disabled);
+    await workspacePage('canvas');
+    await wait('canvas palette', () => enabled(operator()));
   };
-  const back = async () => {
-    q('#nav a[href="#/analysis"]').click();
-    await wait('analysis page', () => !q('#page-analysis').hidden);
+  const language = async value => {
+    await workspacePage('profile');
+    change(q('#lang'), value, 'change');
+    await enter();
+  };
+  const openHistory = async () => {
+    // The legacy download view is still addressable by bookmark.
+    win.location.hash = '#/analysis';
+    await wait('analysis page', () => !q('#page-analysis').hidden && !field('controls').disabled);
   };
   const commands = [], paths = [], send = win.fetch;
   const filename = '个人目录-非公开 2026.csv';
@@ -59,8 +66,8 @@ DRIVER = r"""
     }
     return send.call(win, url, init);
   };
-  change(q('#lang'), startLanguage, 'change');
-  await enter();
+  await wait('default canvas palette', () => enabled(operator()));
+  await language(startLanguage);
   check(!node('n1') && !node('input.csv1'), 'blank canvas');
   const saveLabel = panel('save').textContent;
   change(panel('graph-id'), 'store_accounts');
@@ -83,7 +90,7 @@ DRIVER = r"""
     change(find('[data-final="groups"]'), name);
   }
   await group(1, '门店', '实收', 'sales');
-  change(q('#lang'), startLanguage === 'zh' ? 'en' : 'zh', 'change');
+  await language(startLanguage === 'zh' ? 'en' : 'zh');
   await wait('translated canvas', () => saveLabel !== panel('save').textContent);
   check(node('n1') && panel('graph-id').value === 'store_accounts', 'draft survived language change');
   await group(2, '部门', '支出', 'costs');
@@ -93,16 +100,31 @@ DRIVER = r"""
   await wait('saved revision', () => /^[0-9a-f]{64}$/.test(version()) && !panel('build').disabled);
   const hash = version();
   check(!commands.includes('analysis.build') && !rawBeforeBuild && !sentName, 'save graph only');
-  panel('build').click();
-  await wait('verified plan', () => !panel('use').disabled && commands.includes('analysis.build'));
-  check(!sentName && !commands.includes('analysis.run'), 'no filename transfer or implicit run');
-  panel('use').click();
-  await wait('analysis handoff', () => !q('#page-analysis').hidden && field('capsule').value.startsWith('cap_'));
-  const capsule = field('capsule').value;
-  check(!field('run-id').value && field('named').hidden, 'ready to run');
-  await click('run');
-  const run = field('run-id').value;
-  check(run && !field('named').hidden && field('result').hidden, 'named outputs');
+  const dialog = panel('review-dialog'), receipt = panel('receipt');
+  panel('check').click();
+  await wait('checked revision', () => dialog.open && dialog.dataset.view === 'check' &&
+    enabled(panel('confirm-build')));
+  check(!commands.includes('analysis.build') && !rawBeforeBuild, 'check sends no input data');
+  panel('confirm-build').click();
+  await wait('verified plan', () => dialog.open && dialog.dataset.view === 'preview' &&
+    enabled(panel('confirm-submit')));
+  const capsule = panel('result').textContent;
+  check(/^cap_[a-f0-9]{64}$/.test(capsule) && dialog.innerText.includes(capsule) &&
+    dialog.innerText.includes(hash) && panel('target').value === 'local', 'review exact plan and target');
+  check(!sentName && !commands.includes('analysis.run') && !commands.includes('analysis.submit') &&
+    !receipt.dataset.run, 'no filename transfer or implicit run');
+  panel('confirm-submit').click();
+  await wait('completed in canvas', () => receipt.dataset.state === 'succeeded' && enabled(panel('outputs')));
+  const run = receipt.dataset.run, canvasOutputs = JSON.parse(panel('outputs').textContent);
+  check(run && !dialog.open && q('#page-analysis').hidden && receipt.dataset.capsule === capsule &&
+    panel('progress').value === 2 && panel('progress').max === 2, 'same capsule and complete receipt');
+  await openHistory();
+  check(options('capsules').includes(capsule), 'submitted capsule visible in history');
+  input('capsule', capsule);
+  check(options('runs').includes(run), 'submitted run visible in history');
+  input('run-id', run);
+  await click('lookup');
+  check(!field('named').hidden && field('result').hidden, 'named outputs');
   const read = () => {
     const data = {};
     for (const key of options('output-names')) {
@@ -113,21 +135,23 @@ DRIVER = r"""
   };
   const outputs = read();
   field('download-outputs').click();
-  await observe({downloading:true, hash, capsule, run, outputs});
+  await observe({downloading:true, hash, capsule, run, outputs, canvasOutputs});
   await logout();
   const privateStateGone = () => !saved(hash) && !node('n1') && !node('input.csv1') &&
     panel('graph-id').value !== 'store_accounts' && !panel('revision').textContent.includes(hash) &&
-    !q('#page-canvas').textContent.includes('西,一') && !find('[data-input-text]')?.value;
+    !q('#page-canvas').textContent.includes('西,一') && !find('[data-input-text]')?.value &&
+    !receipt.dataset.run && !receipt.dataset.capsule && !receipt.textContent;
   check(privateStateGone(), 'clear canvas on sign-out');
   await login('Bob');
   check(!options('capsules').includes(capsule) && !field('run-id').value, 'private analysis');
   await enter();
   check(privateStateGone() && !q('#canvas-saved-rows [data-canvas-graph-load]'), 'private graph history');
-  await back();
+  await openHistory();
   await logout();
   await login('Alice');
   await enter();
-  await wait('saved graph', () => saved(hash));
+  panel('open').click();
+  await wait('saved graph', () => enabled(saved(hash)));
   saved(hash).click();
   await wait('reloaded graph', () => node('n2') && version() === hash);
   node('n2').click();
@@ -136,7 +160,7 @@ DRIVER = r"""
     'reload exact bindings');
   node('input.csv1').click();
   check(!find('[data-input-text]').value && !find('[data-input-file]').files.length, 'graph stores no raw files');
-  await back();
+  await openHistory();
   input('capsule', capsule);
   input('run-id', run);
   await click('lookup');
@@ -146,14 +170,14 @@ DRIVER = r"""
 
 
 def _scenario(language):
-    return (f"const startLanguage='{language}', csv1={json.dumps(SALES)}, csv2={json.dumps(COSTS)};\n" + DRIVER)
+    return (f"/* canvas */\nconst startLanguage='{language}', csv1={json.dumps(SALES)}, csv2={json.dumps(COSTS)};\n" + DRIVER)
 
 
 @pytest.mark.parametrize('live_studio', [_scenario('zh'), _scenario('en')], indirect=True, ids=['zh-en', 'en-zh'])
 def test_canvas_two_inputs_run_download_reload_and_switch_account(live_studio, tmp_path, record_property):
     observations, resume, accounts, url = live_studio
     first = observations.get(timeout=50)
-    assert first.get('downloading') and first.get('outputs') == EXPECTED, first
+    assert first.get('downloading') and first.get('outputs') == first.get('canvasOutputs') == EXPECTED, first
     revision = first['hash']
     ids = {'capsule': first['capsule'], 'run': first['run']}
     file = tmp_path / 'Downloads/outputs.json'
@@ -166,8 +190,10 @@ def test_canvas_two_inputs_run_download_reload_and_switch_account(live_studio, t
     seen = observations.get(timeout=45)
     assert seen.get('restored') == ids['run'], seen
     commands = seen['commands']
-    for verb in ('save', 'build', 'run'):
+    for verb in ('save', 'check', 'build', 'preview', 'submit'):
         assert commands.count('analysis.' + verb) == 1, commands
+    assert 'analysis.run' not in commands and 'analysis.group' not in commands
+    assert 'analysis.status' in commands and 'analysis.result' in commands
     assert 'analysis.show' in commands and 'analysis.export' in commands
     assert not any(cmd.startswith(('graph.', 'slot.', 'slot-installer.')) for cmd in commands), commands
     assert not any(p.startswith(('/api/graphs', '/api/slots', '/api/plans')) for p in seen['paths'])

@@ -24,6 +24,7 @@ CHOOSE = r"""
   };
   const ready = card => card.querySelector('button');
   const message = card => card.querySelector('[role=status]').textContent;
+  const fileName = card => card.querySelector('.canvas-file-status').innerText;
 """
 
 
@@ -37,6 +38,7 @@ ANALYSIS = CHOOSE + r"""
   const card = picker(), source = field('sources').querySelector('[data-digest]');
   check(card && card.textContent.includes('owner / m49-regions.csv') &&
         card.textContent.includes(source.dataset.digest), 'destination and digest');
+  check(fileName(card) === '未选择文件', 'empty lookup picker');
   const send = win.fetch, calls = [];
   let lose, alter;
   win.fetch = async (url, options) => {
@@ -86,6 +88,7 @@ ANALYSIS = CHOOSE + r"""
   check(message(card).includes('unconfirmed') && !source.value && field('link').disabled, 'wrong receipt');
   ready(card).click();
   await wait('verified repeat', () => message(card).includes('reused'));
+  check(fileName(card) === 'No file selected', 'save clears the lookup filename');
   check(stages() === 3 && source.value === 'm49-regions.csv' && !field('link').disabled &&
         !calls.includes('analysis.link') && !calls.includes('analysis.run'), 'stage separately');
   check(!JSON.stringify([win.localStorage, win.sessionStorage]).includes('code,region'), 'no stored contents');
@@ -259,7 +262,9 @@ PLAN_LABELS = CHECK_VIEW + r"""
     language(lang);
     await new Promise(resolve => setTimeout(resolve, 90));
     const title = q('#asset-file-guidance')?.innerText || q('#asset-resources-list').previousElementSibling.innerText;
-    const editor = q('#asset-plan-editor').innerText;
+    check(fileName(card) === '下载 (1).csv' && fileName(card) === card.querySelector('input').files[0].name,
+      'the local filename is independent of the language');
+    const editor = q('#asset-plan-editor').innerText.replace(fileName(card), '');
     const info = q('#asset-saved-rows').innerText;
     labels.push({lang, title, count:q('#asset-res-count').textContent,
       untranslated:lang === 'en' && /[\u3400-\u9fff]/.test(editor + info),
@@ -305,6 +310,7 @@ PREPARING = CHECK_VIEW + r"""
   await wait('ready', () => !ready(card).disabled);
   const selected = formRun.disabled && rowRun().disabled;
   clear.click();
+  check(fileName(card) === '未选择文件', 'clear removes the lookup filename');
   check(!formRun.disabled && !rowRun().disabled && !prepared, 'clear local selection');
   pick(card);
   await wait('select again', () => !ready(card).disabled);

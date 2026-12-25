@@ -62,11 +62,11 @@ def _profile(**overrides):
         "name": "local gateway",
         "host": "127.0.0.1",
         "port": 8765,
-        "username": "gavin",
+        "username": "researcher",
         "auth": "password",
         "environment": "existing",
-        "app_dir": "/home/gavin/Operon",
-        "workspace": "/home/gavin/Operon",
+        "app_dir": "/home/researcher/Operon",
+        "workspace": "/home/researcher/Operon",
     }
     value.update(overrides)
     return value
@@ -91,7 +91,7 @@ def test_local_client_profile_to_own_gateway_is_allowed(tmp_path):
 
 def test_profile_pointing_at_self_is_saved_and_connected(tmp_path):
     # The peer advertises POSIX paths even when the client runs on Windows.
-    root = "/home/gavin/Operon"
+    root = "/home/researcher/Operon"
     info = {
         "workspace": root,
         "code_root": root,

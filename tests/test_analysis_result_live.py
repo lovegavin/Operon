@@ -1,0 +1,66 @@
+"""Read successful and failed runs across processes under docs/protocol/capsule-run.md."""
+
+import asyncio
+import json
+import ssl
+
+import pytest
+
+from test_analysis_http_mcp import connect, gateway
+
+
+@pytest.mark.parametrize("gateway", [("analysis.result", True)], indirect=True)
+def test_result_inspection_cli_https_and_read_only_mcp(gateway, tmp_path, record_property):
+    config, web, cli, _ = gateway
+    verify = ssl.create_default_context(cafile=str(tmp_path / "data/tls/ca.pem"))
+    login = web.post("/api/auth/login", json={"account": "alice", "password": "Alice-Test-12345"})
+    headers = {"Authorization": "Bearer " + login.raise_for_status().json()["token"]}
+
+    def post(verb, **args):
+        return web.post("/api/execute", headers=headers, json={"command": "analysis." + verb, "args": args})
+
+    def run(value):
+        return post("group", csv=f"team,total\nEast,{value}\n", group="team", value="total").raise_for_status().json()
+
+    failed = run("wrong")
+    assert not failed["ok"] and failed["error"]["code"] == "step_failed"
+    failure = failed["error"]["detail"]
+    success = run("7")["result"]
+    assert success["status"] == "succeeded"
+    assert cli("logout")["logged_out"]
+    assert cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")["logged_in"]
+    before = cli("analysis", "list")
+
+    async def inspect():
+        async with connect(config, verify) as (session, call):
+            tool, = (await session.list_tools()).tools
+            assert tool.name == "analysis__result"
+            assert set(tool.inputSchema["required"]) == {"capsule", "run"}
+            assert tool.inputSchema["properties"]["include_failed"]["type"] == "boolean"
+            for item in (failure, success):
+                lookup = {"capsule": item["capsule_id"], "run": item["run_id"]}
+                args = ("analysis", "result", "--capsule", lookup["capsule"], "--run", lookup["run"])
+                result = cli(*args, "--include-failed")
+                body = post("result", **lookup, include_failed=True).raise_for_status().json()
+                assert body["ok"] and body["exit_code"] == 0 and body["result"] == result
+                assert await call("result", **lookup, include_failed=True) == result
+                if item["status"] == "succeeded":
+                    assert result == {"record": success}
+                    assert cli(*args) == await call("result", **lookup, include_failed=False) == success
+                    continue
+                record = result["record"]
+                assert record["status"] == "failed" and record["run_id"] == failure["run_id"]
+                assert record["error"]["code"] == "step_failed" and "result" not in record
+                for value in ("true", 1, None):
+                    invalid = dict(lookup, include_failed=value)
+                    response = post("result", **invalid)
+                    assert response.status_code == 400 and response.json()["error"]["code"] == "invalid_argument"
+                    denied = await session.call_tool(tool.name, invalid)
+                    assert denied.isError and "steps" not in denied.content[0].text
+
+    asyncio.run(asyncio.wait_for(inspect(), timeout=45))
+    assert cli("analysis", "list") == before
+    record_property("live_inspection", json.dumps({
+        "failed": failure["run_id"], "succeeded": success["run_id"], "scope": "analysis.result",
+        "surfaces": ["cli", "https", "mcp"], "history_unchanged": True,
+    }))

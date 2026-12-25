@@ -6,8 +6,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for ABI .ab1 Sanger trace files.",
-    "doc": "src/reader/readers/ab1_reader.Ab1Reader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/ab1_reader.py",
+    "entry_point": "src.reader.readers.ab1_reader:Ab1Reader"
   },
   {
     "id": "AlignmentReader",
@@ -16,8 +16,8 @@
     "category": "Hi-C",
     "version": "1.0.0",
     "description": "Reference a disk dataset without loading its payload into memory.",
-    "doc": "src/reader/readers/alignment_reader.AlignmentReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/alignment_reader.py",
+    "entry_point": "src.reader.readers.alignment_reader:AlignmentReader"
   },
   {
     "id": "ArrowReader",
@@ -26,8 +26,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reads Arrow IPC, Feather and ORC columnar tables with pyarrow.",
-    "doc": "src/reader/readers/arrow_reader.ArrowReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/arrow_reader.py",
+    "entry_point": "src.reader.readers.arrow_reader:ArrowReader"
   },
   {
     "id": "BamFileReader",
@@ -36,8 +36,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reference a BAM file without loading or decoding its records.",
-    "doc": "src/reader/readers/bam_file_reader.BamFileReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/bam_file_reader.py",
+    "entry_point": "src.reader.readers.bam_file_reader:BamFileReader"
   },
   {
     "id": "BamReader",
@@ -46,8 +46,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Binary Alignment/Map reader.",
-    "doc": "src/reader/readers/bam_reader.BamReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/bam_reader.py",
+    "entry_point": "src.reader.readers.bam_reader:BamReader"
   },
   {
     "id": "BcfReader",
@@ -56,8 +56,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "BCF variant reader; exposes position, quality and allele/sample counts.",
-    "doc": "src/reader/readers/bcf_reader.BcfReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/bcf_reader.py",
+    "entry_point": "src.reader.readers.bcf_reader:BcfReader"
   },
   {
     "id": "BedGraphReader",
@@ -66,8 +66,8 @@
     "category": "Data",
     "version": "1.0.1",
     "description": "Reader for 4-column bedGraph files; output is region x field.",
-    "doc": "src/reader/readers/bedgraph_reader.BedGraphReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/bedgraph_reader.py",
+    "entry_point": "src.reader.readers.bedgraph_reader:BedGraphReader"
   },
   {
     "id": "BedMethylReader",
@@ -76,8 +76,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "bedMethyl reader (15-column ENCODE layout).",
-    "doc": "src/reader/readers/bedmethyl_reader.BedMethylReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/bedmethyl_reader.py",
+    "entry_point": "src.reader.readers.bedmethyl_reader:BedMethylReader"
   },
   {
     "id": "BedReader",
@@ -86,8 +86,8 @@
     "category": null,
     "version": "1.0.0",
     "description": "",
-    "doc": "src/reader/readers/bed_reader.BedReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/bed_reader.py",
+    "entry_point": "src.reader.readers.bed_reader:BedReader"
   },
   {
     "id": "BedpeReader",
@@ -96,8 +96,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Paired-end BED reader.",
-    "doc": "src/reader/readers/bedpe_reader.BedpeReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/bedpe_reader.py",
+    "entry_point": "src.reader.readers.bedpe_reader:BedpeReader"
   },
   {
     "id": "BgenReader",
@@ -106,8 +106,8 @@
     "category": null,
     "version": "1.0.1",
     "description": "",
-    "doc": "src/reader/readers/bgen_reader.BgenReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/bgen_reader.py",
+    "entry_point": "src.reader.readers.bgen_reader:BgenReader"
   },
   {
     "id": "BigWigReader",
@@ -116,8 +116,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for .bw / .bigwig coverage tracks.",
-    "doc": "src/reader/readers/bigwig_reader.BigWigReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/bigwig_reader.py",
+    "entry_point": "src.reader.readers.bigwig_reader:BigWigReader"
   },
   {
     "id": "BimReader",
@@ -126,8 +126,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "PLINK BIM reader (six standard columns).",
-    "doc": "src/reader/readers/bim_reader.BimReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/bim_reader.py",
+    "entry_point": "src.reader.readers.bim_reader:BimReader"
   },
   {
     "id": "BiomReader",
@@ -136,8 +136,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for .biom tables (JSON or HDF5).",
-    "doc": "src/reader/readers/biom_reader.BiomReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/biom_reader.py",
+    "entry_point": "src.reader.readers.biom_reader:BiomReader"
   },
   {
     "id": "BlastTabularReader",
@@ -146,8 +146,8 @@
     "category": "Data",
     "version": "1.0.1",
     "description": "BLAST outfmt 6 reader.",
-    "doc": "src/reader/readers/blast_tabular_reader.BlastTabularReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/blast_tabular_reader.py",
+    "entry_point": "src.reader.readers.blast_tabular_reader:BlastTabularReader"
   },
   {
     "id": "BroadPeakReader",
@@ -156,8 +156,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for broadPeak files; output is region x field.",
-    "doc": "src/reader/readers/broadpeak_reader.BroadPeakReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/broadpeak_reader.py",
+    "entry_point": "src.reader.readers.broadpeak_reader:BroadPeakReader"
   },
   {
     "id": "ChainFileReader",
@@ -166,8 +166,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reference a UCSC chain file without parsing it in the reader layer.",
-    "doc": "src/reader/readers/chain_file_reader.ChainFileReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/chain_file_reader.py",
+    "entry_point": "src.reader.readers.chain_file_reader:ChainFileReader"
   },
   {
     "id": "ChainReader",
@@ -176,8 +176,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "UCSC chain alignment reader.",
-    "doc": "src/reader/readers/chain_reader.ChainReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/chain_reader.py",
+    "entry_point": "src.reader.readers.chain_reader:ChainReader"
   },
   {
     "id": "ClsReader",
@@ -186,8 +186,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for GSEA .cls categorical phenotype files.\n\n    The output is ``[sample, feature]`` with one encoded ``class`` column.\n    Class names are stored in the label encoder, so ``group_values`` can\n    recover them for differential-expression operators.",
-    "doc": "src/reader/readers/cls_reader.ClsReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/cls_reader.py",
+    "entry_point": "src.reader.readers.cls_reader:ClsReader"
   },
   {
     "id": "ClustalReader",
@@ -196,8 +196,8 @@
     "category": "Data",
     "version": "1.0.2",
     "description": "Reader for .aln / .clustal block alignments.",
-    "doc": "src/reader/readers/clustal_reader.ClustalReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/clustal_reader.py",
+    "entry_point": "src.reader.readers.clustal_reader:ClustalReader"
   },
   {
     "id": "CoolerReader",
@@ -206,8 +206,8 @@
     "category": "Hi-C",
     "version": "1.0.0",
     "description": "Reference a disk dataset without loading its payload into memory.",
-    "doc": "src/reader/readers/cooler_reader.CoolerReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/cooler_reader.py",
+    "entry_point": "src.reader.readers.cooler_reader:CoolerReader"
   },
   {
     "id": "CramReader",
@@ -216,8 +216,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Compressed Reference-oriented Alignment/Map reader.",
-    "doc": "src/reader/readers/cram_reader.CramReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/cram_reader.py",
+    "entry_point": "src.reader.readers.cram_reader:CramReader"
   },
   {
     "id": "CsvReader",
@@ -226,8 +226,8 @@
     "category": null,
     "version": "1.0.0",
     "description": "",
-    "doc": "src/reader/readers/csv_reader.CsvReader.md",
-    "status": "authored"
+    "doc": "src/reader/readers/csv_reader.py",
+    "entry_point": "src.reader.readers.csv_reader:CsvReader"
   },
   {
     "id": "CytobandReader",
@@ -236,8 +236,8 @@
     "category": "Data",
     "version": "1.0.1",
     "description": "Cytogenetic band reader.",
-    "doc": "src/reader/readers/cytoband_reader.CytobandReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/cytoband_reader.py",
+    "entry_point": "src.reader.readers.cytoband_reader:CytobandReader"
   },
   {
     "id": "EmblReader",
@@ -246,8 +246,8 @@
     "category": "Data",
     "version": "1.0.1",
     "description": "EMBL flat-file reader.",
-    "doc": "src/reader/readers/embl_reader.EmblReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/embl_reader.py",
+    "entry_point": "src.reader.readers.embl_reader:EmblReader"
   },
   {
     "id": "ExcelReader",
@@ -256,8 +256,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for .xlsx and .xlsm workbooks.",
-    "doc": "src/reader/readers/excel_reader.ExcelReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/excel_reader.py",
+    "entry_point": "src.reader.readers.excel_reader:ExcelReader"
   },
   {
     "id": "FaiReader",
@@ -266,8 +266,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for 5-column .fai sequence index files.",
-    "doc": "src/reader/readers/fai_reader.FaiReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/fai_reader.py",
+    "entry_point": "src.reader.readers.fai_reader:FaiReader"
   },
   {
     "id": "FamReader",
@@ -276,8 +276,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "PLINK FAM reader (six standard columns).",
-    "doc": "src/reader/readers/fam_reader.FamReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/fam_reader.py",
+    "entry_point": "src.reader.readers.fam_reader:FamReader"
   },
   {
     "id": "FastaFileReader",
@@ -286,8 +286,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reference a FASTA file without loading or decoding its sequences.",
-    "doc": "src/reader/readers/fasta_file_reader.FastaFileReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/fasta_file_reader.py",
+    "entry_point": "src.reader.readers.fasta_file_reader:FastaFileReader"
   },
   {
     "id": "FastaReader",
@@ -296,8 +296,8 @@
     "category": null,
     "version": "1.0.0",
     "description": "",
-    "doc": "src/reader/readers/fasta_reader.FastaReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/fasta_reader.py",
+    "entry_point": "src.reader.readers.fasta_reader:FastaReader"
   },
   {
     "id": "FastqReader",
@@ -306,8 +306,8 @@
     "category": "Hi-C",
     "version": "1.0.0",
     "description": "Reference a disk dataset without loading its payload into memory.",
-    "doc": "src/reader/readers/fastq_reader.FastqReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/fastq_reader.py",
+    "entry_point": "src.reader.readers.fastq_reader:FastqReader"
   },
   {
     "id": "FcsReader",
@@ -316,8 +316,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for .fcs flow-cytometry files.",
-    "doc": "src/reader/readers/fcs_reader.FcsReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/fcs_reader.py",
+    "entry_point": "src.reader.readers.fcs_reader:FcsReader"
   },
   {
     "id": "FileReader",
@@ -326,8 +326,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reference any supported file as a file artifact without decoding it, for operators that declare a file port.",
-    "doc": "src/reader/readers/file_reader.FileReader.md",
-    "status": "authored"
+    "doc": "src/reader/readers/file_reader.py",
+    "entry_point": "src.reader.readers.file_reader:FileReader"
   },
   {
     "id": "GafReader",
@@ -336,8 +336,8 @@
     "category": null,
     "version": "1.0.0",
     "description": "",
-    "doc": "src/reader/readers/gaf_reader.GafReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/gaf_reader.py",
+    "entry_point": "src.reader.readers.gaf_reader:GafReader"
   },
   {
     "id": "GctReader",
@@ -346,8 +346,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for .gct expression matrices; output is sample x gene.",
-    "doc": "src/reader/readers/gct_reader.GctReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/gct_reader.py",
+    "entry_point": "src.reader.readers.gct_reader:GctReader"
   },
   {
     "id": "GenBankReader",
@@ -356,8 +356,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Summary reader for GenBank (.gb/.gbk/.gbff) flat files.",
-    "doc": "src/reader/readers/genbank_reader.GenBankReader.md",
-    "status": "authored"
+    "doc": "src/reader/readers/genbank_reader.py",
+    "entry_point": "src.reader.readers.genbank_reader:GenBankReader"
   },
   {
     "id": "GenePredReader",
@@ -366,8 +366,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "UCSC genePred reader, one row per gene/transcript.",
-    "doc": "src/reader/readers/genepred_reader.GenePredReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/genepred_reader.py",
+    "entry_point": "src.reader.readers.genepred_reader:GenePredReader"
   },
   {
     "id": "GfaReader",
@@ -376,8 +376,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "GFA segment reader; links and paths are ignored.",
-    "doc": "src/reader/readers/gfa_reader.GfaReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/gfa_reader.py",
+    "entry_point": "src.reader.readers.gfa_reader:GfaReader"
   },
   {
     "id": "Gff3Reader",
@@ -386,8 +386,8 @@
     "category": null,
     "version": "1.0.0",
     "description": "",
-    "doc": "src/reader/readers/gff3_reader.Gff3Reader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/gff3_reader.py",
+    "entry_point": "src.reader.readers.gff3_reader:Gff3Reader"
   },
   {
     "id": "GffFileReader",
@@ -396,8 +396,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reference a GFF3 annotation file without parsing it into a table.",
-    "doc": "src/reader/readers/gff_file_reader.GffFileReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/gff_file_reader.py",
+    "entry_point": "src.reader.readers.gff_file_reader:GffFileReader"
   },
   {
     "id": "GffReader",
@@ -406,8 +406,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for 9-column GFF files; output is feature x field.",
-    "doc": "src/reader/readers/gff_reader.GffReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/gff_reader.py",
+    "entry_point": "src.reader.readers.gff_reader:GffReader"
   },
   {
     "id": "GmtReader",
@@ -416,8 +416,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for .gmt gene-set files.",
-    "doc": "src/reader/readers/gmt_reader.GmtReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/gmt_reader.py",
+    "entry_point": "src.reader.readers.gmt_reader:GmtReader"
   },
   {
     "id": "GroReader",
@@ -426,8 +426,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "GROMACS GRO reader, one row per atom.",
-    "doc": "src/reader/readers/gro_reader.GroReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/gro_reader.py",
+    "entry_point": "src.reader.readers.gro_reader:GroReader"
   },
   {
     "id": "GrpReader",
@@ -436,8 +436,8 @@
     "category": "Data",
     "version": "1.0.1",
     "description": "Reader for GSEA .grp files: a gene-set list (first line is the set name, remaining lines are gene symbols) or a CLS-style phenotype file (first line \"<n> <k>\").\n\n    The layout is the same as CLS: counts, a ``#`` class-name line, then\n    one class index per sample. Output is ``[sample, feature]`` with one\n    encoded phenotype column.",
-    "doc": "src/reader/readers/grp_reader.GrpReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/grp_reader.py",
+    "entry_point": "src.reader.readers.grp_reader:GrpReader"
   },
   {
     "id": "GtfReader",
@@ -446,8 +446,8 @@
     "category": null,
     "version": "1.0.0",
     "description": "",
-    "doc": "src/reader/readers/gtf_reader.GtfReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/gtf_reader.py",
+    "entry_point": "src.reader.readers.gtf_reader:GtfReader"
   },
   {
     "id": "H5Reader",
@@ -456,8 +456,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Read a 2D numeric dataset from an .hdf5 file.",
-    "doc": "src/reader/readers/h5_reader.H5Reader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/h5_reader.py",
+    "entry_point": "src.reader.readers.h5_reader:H5Reader"
   },
   {
     "id": "H5adReader",
@@ -466,8 +466,8 @@
     "category": null,
     "version": "1.0.0",
     "description": "",
-    "doc": "src/reader/readers/h5ad_reader.H5adReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/h5ad_reader.py",
+    "entry_point": "src.reader.readers.h5ad_reader:H5adReader"
   },
   {
     "id": "H5muReader",
@@ -476,8 +476,8 @@
     "category": "Data",
     "version": "1.0.2",
     "description": "Reads one modality from a MuData .h5mu container into a sample-by-feature matrix.",
-    "doc": "src/reader/readers/h5mu_reader.H5muReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/h5mu_reader.py",
+    "entry_point": "src.reader.readers.h5mu_reader:H5muReader"
   },
   {
     "id": "HapmapReader",
@@ -486,8 +486,8 @@
     "category": "Data",
     "version": "1.0.2",
     "description": "HapMap genotype table, returned as variant x sample dosage.",
-    "doc": "src/reader/readers/hapmap_reader.HapmapReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/hapmap_reader.py",
+    "entry_point": "src.reader.readers.hapmap_reader:HapmapReader"
   },
   {
     "id": "HmmReader",
@@ -496,8 +496,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "HMMER3 profile reader.",
-    "doc": "src/reader/readers/hmm_reader.HmmReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/hmm_reader.py",
+    "entry_point": "src.reader.readers.hmm_reader:HmmReader"
   },
   {
     "id": "HmmerDomtblReader",
@@ -506,8 +506,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "HMMER3 --domtblout reader, one row per domain.",
-    "doc": "src/reader/readers/hmmer_domtbl_reader.HmmerDomtblReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/hmmer_domtbl_reader.py",
+    "entry_point": "src.reader.readers.hmmer_domtbl_reader:HmmerDomtblReader"
   },
   {
     "id": "HmmerTbloutReader",
@@ -516,8 +516,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "HMMER3 --tblout reader.",
-    "doc": "src/reader/readers/hmmer_tblout_reader.HmmerTbloutReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/hmmer_tblout_reader.py",
+    "entry_point": "src.reader.readers.hmmer_tblout_reader:HmmerTbloutReader"
   },
   {
     "id": "InterProScanReader",
@@ -526,8 +526,8 @@
     "category": "Data",
     "version": "1.0.1",
     "description": "InterProScan tabular output reader.",
-    "doc": "src/reader/readers/interproscan_reader.InterProScanReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/interproscan_reader.py",
+    "entry_point": "src.reader.readers.interproscan_reader:InterProScanReader"
   },
   {
     "id": "JsonTableReader",
@@ -536,8 +536,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for a JSON array of records or a mapping of column -> list.",
-    "doc": "src/reader/readers/json_table_reader.JsonTableReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/json_table_reader.py",
+    "entry_point": "src.reader.readers.json_table_reader:JsonTableReader"
   },
   {
     "id": "LoomReader",
@@ -546,8 +546,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for .loom files.",
-    "doc": "src/reader/readers/loom_reader.LoomReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/loom_reader.py",
+    "entry_point": "src.reader.readers.loom_reader:LoomReader"
   },
   {
     "id": "MafReader",
@@ -556,8 +556,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Mutation Annotation Format table reader.",
-    "doc": "src/reader/readers/maf_reader.MafReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/maf_reader.py",
+    "entry_point": "src.reader.readers.maf_reader:MafReader"
   },
   {
     "id": "MapReader",
@@ -566,8 +566,8 @@
     "category": "Data",
     "version": "1.0.1",
     "description": "Reader for the four-column PLINK .map format.",
-    "doc": "src/reader/readers/map_reader.MapReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/map_reader.py",
+    "entry_point": "src.reader.readers.map_reader:MapReader"
   },
   {
     "id": "MgfReader",
@@ -576,8 +576,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "MGF reader returning one row per spectrum (peak lists are summarized).",
-    "doc": "src/reader/readers/mgf_reader.MgfReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/mgf_reader.py",
+    "entry_point": "src.reader.readers.mgf_reader:MgfReader"
   },
   {
     "id": "MmcifReader",
@@ -586,8 +586,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for mmCIF atom_site loops; output is atom x field.",
-    "doc": "src/reader/readers/mmcif_reader.MmcifReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/mmcif_reader.py",
+    "entry_point": "src.reader.readers.mmcif_reader:MmcifReader"
   },
   {
     "id": "Mol2Reader",
@@ -596,8 +596,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "MOL2 reader with atom and bond counts per molecule.",
-    "doc": "src/reader/readers/mol2_reader.Mol2Reader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/mol2_reader.py",
+    "entry_point": "src.reader.readers.mol2_reader:Mol2Reader"
   },
   {
     "id": "MolReader",
@@ -606,8 +606,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Read one MDL MOL V2000 file and summarize its atom/bond block.",
-    "doc": "src/reader/readers/mol_reader.MolReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/mol_reader.py",
+    "entry_point": "src.reader.readers.mol_reader:MolReader"
   },
   {
     "id": "MrcReader",
@@ -616,8 +616,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Read an MRC/CCP4 electron-microscopy volume as a matrix of slices by flattened in-plane voxels, preserving the header geometry and voxel size.",
-    "doc": "src/reader/readers/mrc_reader.MrcReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/mrc_reader.py",
+    "entry_point": "src.reader.readers.mrc_reader:MrcReader"
   },
   {
     "id": "MtxReader",
@@ -626,8 +626,8 @@
     "category": null,
     "version": "1.0.0",
     "description": "",
-    "doc": "src/reader/readers/mtx_reader.MtxReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/mtx_reader.py",
+    "entry_point": "src.reader.readers.mtx_reader:MtxReader"
   },
   {
     "id": "MzdataReader",
@@ -636,8 +636,8 @@
     "category": "Data",
     "version": "1.0.1",
     "description": "Reads .mzdata files.",
-    "doc": "src/reader/readers/mzdata_reader.MzdataReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/mzdata_reader.py",
+    "entry_point": "src.reader.readers.mzdata_reader:MzdataReader"
   },
   {
     "id": "MzidentmlReader",
@@ -646,8 +646,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reads .mzid, .mzidentml files.",
-    "doc": "src/reader/readers/mzidentml_reader.MzidentmlReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/mzidentml_reader.py",
+    "entry_point": "src.reader.readers.mzidentml_reader:MzidentmlReader"
   },
   {
     "id": "MzmlReader",
@@ -656,8 +656,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "One row per mzML spectrum, with peak lists summarized.",
-    "doc": "src/reader/readers/mzml_reader.MzmlReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/mzml_reader.py",
+    "entry_point": "src.reader.readers.mzml_reader:MzmlReader"
   },
   {
     "id": "MztabReader",
@@ -666,8 +666,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "One section of an mzTab file as a record x feature table.",
-    "doc": "src/reader/readers/mztab_reader.MztabReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/mztab_reader.py",
+    "entry_point": "src.reader.readers.mztab_reader:MztabReader"
   },
   {
     "id": "MzxmlReader",
@@ -676,8 +676,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "One row per mzXML scan; peak arrays are only counted.",
-    "doc": "src/reader/readers/mzxml_reader.MzxmlReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/mzxml_reader.py",
+    "entry_point": "src.reader.readers.mzxml_reader:MzxmlReader"
   },
   {
     "id": "NarrowPeakReader",
@@ -686,8 +686,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for 10-column ENCODE narrowPeak files.",
-    "doc": "src/reader/readers/narrowpeak_reader.NarrowPeakReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/narrowpeak_reader.py",
+    "entry_point": "src.reader.readers.narrowpeak_reader:NarrowPeakReader"
   },
   {
     "id": "NewickReader",
@@ -696,8 +696,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Parse a Newick tree into a node x field table.",
-    "doc": "src/reader/readers/newick_reader.NewickReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/newick_reader.py",
+    "entry_point": "src.reader.readers.newick_reader:NewickReader"
   },
   {
     "id": "NexusReader",
@@ -706,8 +706,8 @@
     "category": "Data",
     "version": "1.0.2",
     "description": "Reader for .nex / .nexus alignments.",
-    "doc": "src/reader/readers/nexus_reader.NexusReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/nexus_reader.py",
+    "entry_point": "src.reader.readers.nexus_reader:NexusReader"
   },
   {
     "id": "NiftiReader",
@@ -716,8 +716,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Read a single-file NIfTI-1 volume as a matrix of slices by flattened in-plane voxels, applying scl_slope/scl_inter and preserving the header geometry and affine.",
-    "doc": "src/reader/readers/nifti_reader.NiftiReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/nifti_reader.py",
+    "entry_point": "src.reader.readers.nifti_reader:NiftiReader"
   },
   {
     "id": "NpyReader",
@@ -726,8 +726,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for 2D numeric .npy/.npz arrays; output is sample x feature.",
-    "doc": "src/reader/readers/npy_reader.NpyReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/npy_reader.py",
+    "entry_point": "src.reader.readers.npy_reader:NpyReader"
   },
   {
     "id": "NrrdReader",
@@ -736,8 +736,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Read a NRRD volume (raw or gzip encoded, 2-D or 3-D) as a matrix of slices by flattened in-plane voxels, preserving the NRRD spacing, space origin and axis kinds.",
-    "doc": "src/reader/readers/nrrd_reader.NrrdReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/nrrd_reader.py",
+    "entry_point": "src.reader.readers.nrrd_reader:NrrdReader"
   },
   {
     "id": "ObjReader",
@@ -746,8 +746,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Read a Wavefront OBJ triangular mesh as one table: vertex rows carry x/y/z and face rows carry three vertex indices. Polygon faces are fan-triangulated.",
-    "doc": "src/reader/readers/obj_reader.ObjReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/obj_reader.py",
+    "entry_point": "src.reader.readers.obj_reader:ObjReader"
   },
   {
     "id": "OboReader",
@@ -756,8 +756,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for [Term] stanzas in OBO files; output is term x field.",
-    "doc": "src/reader/readers/obo_reader.OboReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/obo_reader.py",
+    "entry_point": "src.reader.readers.obo_reader:OboReader"
   },
   {
     "id": "OffReader",
@@ -766,8 +766,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Read an ASCII OFF (Object File Format) polygon mesh as one table: vertex rows carry x/y/z and face rows carry three vertex indices.",
-    "doc": "src/reader/readers/off_reader.OffReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/off_reader.py",
+    "entry_point": "src.reader.readers.off_reader:OffReader"
   },
   {
     "id": "PafReader",
@@ -776,8 +776,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Pairwise mapping format (PAF) reader.",
-    "doc": "src/reader/readers/paf_reader.PafReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/paf_reader.py",
+    "entry_point": "src.reader.readers.paf_reader:PafReader"
   },
   {
     "id": "PairsReader",
@@ -786,8 +786,8 @@
     "category": "Hi-C",
     "version": "1.0.0",
     "description": "Reference a disk dataset without loading its payload into memory.",
-    "doc": "src/reader/readers/pairs_reader.PairsReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/pairs_reader.py",
+    "entry_point": "src.reader.readers.pairs_reader:PairsReader"
   },
   {
     "id": "ParquetReader",
@@ -796,8 +796,8 @@
     "category": null,
     "version": "1.0.0",
     "description": "",
-    "doc": "src/reader/readers/parquet_reader.ParquetReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/parquet_reader.py",
+    "entry_point": "src.reader.readers.parquet_reader:ParquetReader"
   },
   {
     "id": "PdbReader",
@@ -806,8 +806,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "ATOM/HETATM coordinate reader using fixed PDB columns.",
-    "doc": "src/reader/readers/pdb_reader.PdbReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/pdb_reader.py",
+    "entry_point": "src.reader.readers.pdb_reader:PdbReader"
   },
   {
     "id": "PdbmlReader",
@@ -816,8 +816,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "PDBML coordinate reader with the same fields as the PDB reader.",
-    "doc": "src/reader/readers/pdbml_reader.PdbmlReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/pdbml_reader.py",
+    "entry_point": "src.reader.readers.pdbml_reader:PdbmlReader"
   },
   {
     "id": "PdbqtReader",
@@ -826,8 +826,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "ATOM/HETATM records with AutoDock partial charges and atom types.",
-    "doc": "src/reader/readers/pdbqt_reader.PdbqtReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/pdbqt_reader.py",
+    "entry_point": "src.reader.readers.pdbqt_reader:PdbqtReader"
   },
   {
     "id": "PedReader",
@@ -836,8 +836,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "PLINK PED reader.",
-    "doc": "src/reader/readers/ped_reader.PedReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/ped_reader.py",
+    "entry_point": "src.reader.readers.ped_reader:PedReader"
   },
   {
     "id": "PepxmlReader",
@@ -846,8 +846,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reads .pepxml files.",
-    "doc": "src/reader/readers/pepxml_reader.PepxmlReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/pepxml_reader.py",
+    "entry_point": "src.reader.readers.pepxml_reader:PepxmlReader"
   },
   {
     "id": "PhylipReader",
@@ -856,8 +856,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for sequential PHYLIP alignments.",
-    "doc": "src/reader/readers/phylip_reader.PhylipReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/phylip_reader.py",
+    "entry_point": "src.reader.readers.phylip_reader:PhylipReader"
   },
   {
     "id": "PhyloXmlReader",
@@ -866,8 +866,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Parse a PhyloXML tree into a node x field table.",
-    "doc": "src/reader/readers/phyloxml_reader.PhyloXmlReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/phyloxml_reader.py",
+    "entry_point": "src.reader.readers.phyloxml_reader:PhyloXmlReader"
   },
   {
     "id": "Plink1Reader",
@@ -876,8 +876,8 @@
     "category": null,
     "version": "1.0.0",
     "description": "",
-    "doc": "src/reader/readers/plink_reader.Plink1Reader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/plink_reader.py",
+    "entry_point": "src.reader.readers.plink_reader:Plink1Reader"
   },
   {
     "id": "Plink2Reader",
@@ -886,8 +886,8 @@
     "category": null,
     "version": "1.0.0",
     "description": "",
-    "doc": "src/reader/readers/plink_reader.Plink2Reader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/plink_reader.py",
+    "entry_point": "src.reader.readers.plink_reader:Plink2Reader"
   },
   {
     "id": "PlyReader",
@@ -896,8 +896,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Read an ASCII or binary PLY polygon mesh as one table: vertex rows carry x/y/z and face rows carry three vertex indices.",
-    "doc": "src/reader/readers/ply_reader.PlyReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/ply_reader.py",
+    "entry_point": "src.reader.readers.ply_reader:PlyReader"
   },
   {
     "id": "PngReader",
@@ -906,8 +906,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Read a PNG image as a rows by columns matrix of pixel intensities. Colour images are converted to 8-bit luminance; 8-bit and 16-bit greyscale values are kept.",
-    "doc": "src/reader/readers/png_reader.PngReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/png_reader.py",
+    "entry_point": "src.reader.readers.png_reader:PngReader"
   },
   {
     "id": "ProtxmlReader",
@@ -916,8 +916,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reads .protxml files.",
-    "doc": "src/reader/readers/protxml_reader.ProtxmlReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/protxml_reader.py",
+    "entry_point": "src.reader.readers.protxml_reader:ProtxmlReader"
   },
   {
     "id": "PslReader",
@@ -926,8 +926,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "UCSC PSL reader, one row per alignment.",
-    "doc": "src/reader/readers/psl_reader.PslReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/psl_reader.py",
+    "entry_point": "src.reader.readers.psl_reader:PslReader"
   },
   {
     "id": "RnkReader",
@@ -936,8 +936,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for GSEA .rnk ranked gene lists.\n\n    The output is ``[gene, feature]`` with a single numeric ``score``\n    feature. File order is preserved because rank order is meaningful for\n    preranked GSEA.",
-    "doc": "src/reader/readers/rnk_reader.RnkReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/rnk_reader.py",
+    "entry_point": "src.reader.readers.rnk_reader:RnkReader"
   },
   {
     "id": "SamReader",
@@ -946,8 +946,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Sequence Alignment/Map text reader.",
-    "doc": "src/reader/readers/sam_reader.SamReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/sam_reader.py",
+    "entry_point": "src.reader.readers.sam_reader:SamReader"
   },
   {
     "id": "SbmlFileReader",
@@ -956,8 +956,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reference an SBML metabolic model without parsing it.",
-    "doc": "src/reader/readers/sbml_file_reader.SbmlFileReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/sbml_file_reader.py",
+    "entry_point": "src.reader.readers.sbml_file_reader:SbmlFileReader"
   },
   {
     "id": "SdfReader",
@@ -966,8 +966,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for SDF records; output is molecule x [atoms, bonds, molecular_weight].",
-    "doc": "src/reader/readers/sdf_reader.SdfReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/sdf_reader.py",
+    "entry_point": "src.reader.readers.sdf_reader:SdfReader"
   },
   {
     "id": "SmiReader",
@@ -976,8 +976,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "SMILES .smi reader with length and approximate heavy-atom count.",
-    "doc": "src/reader/readers/smi_reader.SmiReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/smi_reader.py",
+    "entry_point": "src.reader.readers.smi_reader:SmiReader"
   },
   {
     "id": "StlReader",
@@ -986,8 +986,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Read a binary or ASCII STL triangular mesh as one table: vertex rows carry x/y/z and facet rows carry three vertex indices.",
-    "doc": "src/reader/readers/stl_reader.StlReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/stl_reader.py",
+    "entry_point": "src.reader.readers.stl_reader:StlReader"
   },
   {
     "id": "StockholmReader",
@@ -996,8 +996,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for Stockholm alignments.",
-    "doc": "src/reader/readers/stockholm_reader.StockholmReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/stockholm_reader.py",
+    "entry_point": "src.reader.readers.stockholm_reader:StockholmReader"
   },
   {
     "id": "TenxH5Reader",
@@ -1006,8 +1006,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for 10x Cell Ranger h5 count matrices.",
-    "doc": "src/reader/readers/tenx_h5_reader.TenxH5Reader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/tenx_h5_reader.py",
+    "entry_point": "src.reader.readers.tenx_h5_reader:TenxH5Reader"
   },
   {
     "id": "TpedReader",
@@ -1016,8 +1016,8 @@
     "category": "Data",
     "version": "1.0.2",
     "description": "PLINK 1.9 .tped/.tfam hard-call genotypes.",
-    "doc": "src/reader/readers/tped_reader.TpedReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/tped_reader.py",
+    "entry_point": "src.reader.readers.tped_reader:TpedReader"
   },
   {
     "id": "TsvFileReader",
@@ -1026,18 +1026,18 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reference a TSV/whitespace table without loading or decoding it.",
-    "doc": "src/reader/readers/tsv_file_reader.TsvFileReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/tsv_file_reader.py",
+    "entry_point": "src.reader.readers.tsv_file_reader:TsvFileReader"
   },
   {
     "id": "TsvReader",
     "kind": "reader",
     "title": "TsvReader",
     "category": null,
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "",
-    "doc": "src/reader/readers/tsv_reader.TsvReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/tsv_reader.py",
+    "entry_point": "src.reader.readers.tsv_reader:TsvReader"
   },
   {
     "id": "TxtReader",
@@ -1046,8 +1046,8 @@
     "category": null,
     "version": "1.0.0",
     "description": "",
-    "doc": "src/reader/readers/txt_reader.TxtReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/txt_reader.py",
+    "entry_point": "src.reader.readers.txt_reader:TxtReader"
   },
   {
     "id": "ValuesReader",
@@ -1056,8 +1056,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for a single column of numbers.\n\n    Returns a one-dimensional numeric form, which is what operators\n    that measure a single vector (diversity, Gini coefficient) expect.\n    A header line and \"#\" comments are optional; blank lines are ignored.",
-    "doc": "src/reader/readers/values_reader.md",
-    "status": "authored"
+    "doc": "src/reader/readers/values_reader.py",
+    "entry_point": "src.reader.readers.values_reader:ValuesReader"
   },
   {
     "id": "VcfFileReader",
@@ -1066,8 +1066,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reference a VCF file without loading or decoding its records.",
-    "doc": "src/reader/readers/vcf_file_reader.VcfFileReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/vcf_file_reader.py",
+    "entry_point": "src.reader.readers.vcf_file_reader:VcfFileReader"
   },
   {
     "id": "VcfReader",
@@ -1076,8 +1076,8 @@
     "category": null,
     "version": "1.0.0",
     "description": "",
-    "doc": "src/reader/readers/vcf_reader.VcfReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/vcf_reader.py",
+    "entry_point": "src.reader.readers.vcf_reader:VcfReader"
   },
   {
     "id": "WigReader",
@@ -1086,8 +1086,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Reader for fixedStep and variableStep WIG tracks; output is region x field.",
-    "doc": "src/reader/readers/wig_reader.WigReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/wig_reader.py",
+    "entry_point": "src.reader.readers.wig_reader:WigReader"
   },
   {
     "id": "XyzReader",
@@ -1096,8 +1096,8 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "XYZ reader, one row per atom.",
-    "doc": "src/reader/readers/xyz_reader.XyzReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/xyz_reader.py",
+    "entry_point": "src.reader.readers.xyz_reader:XyzReader"
   },
   {
     "id": "ZarrReader",
@@ -1106,7 +1106,7 @@
     "category": "Data",
     "version": "1.0.0",
     "description": "Read a two-dimensional numeric Zarr array or group member.",
-    "doc": "src/reader/readers/zarr_reader.ZarrReader.md",
-    "status": "generated"
+    "doc": "src/reader/readers/zarr_reader.py",
+    "entry_point": "src.reader.readers.zarr_reader:ZarrReader"
   }
 ]

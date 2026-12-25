@@ -662,6 +662,40 @@ class RemoteAdapter:
         profiles.sort(key=lambda item: item["name"])
         return [self._view(profile) for profile in profiles]
 
+    def saved_https_aliases(self):
+        """Project unambiguous labels only; do not migrate profiles, read credentials or probe a peer."""
+        if not self.actor:
+            return {}
+        aliases = {}
+        try:
+            for directory in (self.directory.parent, self.directory):
+                info = directory.lstat()
+                if (not stat.S_ISDIR(info.st_mode)
+                        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    return {}
+            for path in self.directory.iterdir():
+                if path.suffix != ".json" or not _NAME_PATTERN.fullmatch(path.stem):
+                    continue
+                profile, _ = self._profile_document(path)
+                if profile["channel"] != "https" or not _https_verified(profile):
+                    continue
+                sessions = profile["actor_sessions"]
+                if not isinstance(sessions, dict) or not isinstance(sessions.get(self.actor), dict):
+                    continue
+                bucket = self._actor_bucket(profile)
+                account, entries = bucket.get("account"), bucket.get("accounts")
+                if not _valid_string(account, USERNAME_PATTERN) or not isinstance(entries, dict):
+                    continue
+                saved = entries.get(account)
+                if (not isinstance(saved, dict) or saved.get("account") != account
+                        or not _valid_string(saved.get("credential_ref"), re.compile("[0-9a-f]{64}"))):
+                    continue
+                key = profile["root_id"], account
+                aliases[key] = profile["name"] if key not in aliases else None
+        except (RemoteError, OSError):
+            return {}
+        return {key: alias for key, alias in aliases.items() if alias}
+
     def get(self, name):
         return self._view(self._require(name))
 
@@ -674,20 +708,28 @@ class RemoteAdapter:
             self._credentials.discard(_entries(profile))
             return view
 
+    @staticmethod
+    def _profile_document(path):
+        try:
+            info = path.lstat()
+            if (info.st_nlink != 1 or not stat.S_ISREG(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise _corrupt()
+            with path.open("r", encoding="utf-8") as handle:
+                document = json.load(handle, object_pairs_hook=_distinct_json_object)
+            profile = RemoteProfile.from_dict(document).to_dict()
+            if profile["name"] != path.stem or profile["channel"] not in CHANNELS:
+                raise _corrupt()
+            if any(not isinstance(v, str) for k, v in profile.items() if k != "actor_sessions"):
+                raise _corrupt()
+            return profile, document
+        except (ValueError, RecursionError, TypeError, KeyError, OSError):
+            raise _corrupt() from None
+
     def _read(self, path):
         with self._locked():
             try:
-                info = path.lstat()
-                if (info.st_nlink != 1 or not stat.S_ISREG(info.st_mode)
-                        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-                    raise _corrupt()
-                with path.open("r", encoding="utf-8") as handle:
-                    document = json.load(handle, object_pairs_hook=_distinct_json_object)
-                profile = RemoteProfile.from_dict(document).to_dict()
-                if profile["name"] != path.stem or profile["channel"] not in CHANNELS:
-                    raise _corrupt()
-                if any(not isinstance(v, str) for k, v in profile.items() if k != "actor_sessions"):
-                    raise _corrupt()
+                profile, document = self._profile_document(path)
                 return self._upgrade(profile, document)
             except (ValueError, RecursionError, TypeError, KeyError, OSError):
                 raise _corrupt() from None
@@ -1281,6 +1323,7 @@ class RemoteAdapter:
         """Send a bound Outbox request. Only submit may transfer a docs/protocol/capsule.md plan."""
         from .analysis import AnalysisError, Workspace, _REVISION, _encode
         from .analysis_delegation import _valid_progress, can_submit
+        from .nodes import placement_fields
 
         request = _compute_request(method, request, plan)
         target = request["target"]
@@ -1334,6 +1377,8 @@ class RemoteAdapter:
                         return reply
                 elif isinstance(reply.get("state"), str) and reply["state"] in _RUN_STATES:
                     expected = {**request, "state": reply["state"]}
+                    if reply["state"] != "queued":
+                        expected.update(placement_fields(reply))
                     if ("progress" in reply and reply["state"] in ("started", "cancel_requested")
                             and _valid_progress(reply["progress"], request)):
                         expected["progress"] = reply["progress"]

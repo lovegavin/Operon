@@ -75,6 +75,7 @@ DRIVER = 'const sales = ' + json.dumps(SALES) + ', costs = ' + json.dumps(COSTS)
   const choice = id => candidates().find(item => item.dataset.capsuleGraphChoice === id);
   const area = key => c('inputs').querySelector('[data-capsule-input="' + key + '"]');
   const picker = key => c('inputs').querySelector('[data-capsule-file="' + key + '"]');
+  const fileName = key => picker(key).closest('label').querySelector('.canvas-file-status').innerText;
   const error = key => area(key).closest('.field').querySelector('[role=status]').textContent;
   const edit = (element, text) => {
     check(element && !element.matches(':disabled'), 'editable input');
@@ -115,9 +116,9 @@ DRIVER = 'const sales = ' + json.dumps(SALES) + ', costs = ' + json.dumps(COSTS)
       choice(id).getAttribute('aria-pressed') === 'true');
     check(c('graph-count').textContent.includes(id), 'full selected revision');
   }
-  function upload(key, data, changeFile) {
+  function upload(key, data, changeFile, name = '私人账本 2026.csv') {
     const transfer = new win.DataTransfer();
-    const file = new win.File([data], '私人账本 2026.csv', {type:'text/csv'});
+    const file = new win.File([data], name, {type:'text/csv'});
     if (changeFile) changeFile(file);
     transfer.items.add(file);
     picker(key).files = transfer.files;
@@ -164,6 +165,7 @@ HISTORY = DRIVER + r"""
   await select(old);
   check(c('inputs').innerText.includes('收入.csv') && c('inputs').innerText.includes('成本.csv'),
     'original graph filenames');
+  check(fileName('sales') === '未选择文件', 'no local file yet');
   upload('sales', sales);
   await wait('UTF-8 file', () => area('sales').value === sales.replaceAll('\r\n','\n'));
   check(build.disabled, 'both inputs required');
@@ -184,6 +186,8 @@ HISTORY = DRIVER + r"""
   check(c('graph-source-note').innerText.includes('1 MiB'), 'translate input size limits');
   check(c('inputs').innerText.includes('Choose a UTF-8 file') && c('inputs').innerText.includes('Input text'),
     'input labels ' + c('inputs').innerText);
+  check(fileName('sales') === '私人账本 2026.csv' && fileName('costs') === 'No file selected' &&
+    uploaded.closest('.canvas-file-action').innerText.trim() === 'Choose file', 'local filenames and translated actions');
   await finish();
 """
 
@@ -212,9 +216,13 @@ LIMITS = DRIVER + r"""
   for (const bad of [' ', 'a\0b']) {
     edit(area('sales'), bad);
     check(build.disabled && !picker('sales').value, 'invalid pasted text');
+    check(fileName('sales') === '未选择文件', 'editing clears the local filename');
   }
-  upload('sales', sales);
+  upload('sales', sales, null, 'Choose file');
   await wait('valid file', () => !build.disabled && !error('sales'));
+  const label = picker('sales').closest('label').querySelector('.canvas-file-status');
+  check(label.innerText === 'Choose file' && label.title === 'Choose file' && !label.hasAttribute('data-original-title'),
+    'do not translate or cache a filename matching UI text');
   const size = new TextEncoder().encode(JSON.stringify({sales, costs})).length;
   const exact = costs + 'x'.repeat(1048576 - size);
   edit(area('costs'), exact + 'x');

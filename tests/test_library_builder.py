@@ -66,19 +66,16 @@ def synthetic_seed(tmp_path: Path) -> Path:
     for name in (
         "sc_spatial_neighbors.py",
         "sc_spatial_neighbors.ScSpatialNeighborsStep.parameters.json",
-        "sc_spatial_neighbors.ScSpatialNeighborsStep.md",
     ):
         _copy(SEED / "src" / "task" / "step" / "steps" / name, steps / name)
     for name in (
         "aggregate.py",
         "aggregate.parameters.json",
-        "aggregate.AggregateStep.md",
     ):
         _copy(SEED / "src" / "task" / "step" / "steps" / name, steps / name)
     for name in (
         "rnk_reader.py",
         "rnk_reader.RnkReader.parameters.json",
-        "rnk_reader.RnkReader.md",
     ):
         _copy(SEED / "src" / "reader" / "readers" / name, readers / name)
 

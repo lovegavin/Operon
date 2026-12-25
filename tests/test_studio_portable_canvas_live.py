@@ -1,0 +1,214 @@
+"""Live unpacked Studio check for docs/protocol/{graph,capsule,capsule-run}.md."""
+
+import hashlib
+import json
+import os
+import re
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from test_codex_portable_peer_live import Initiator, _browser
+from test_codex_sync_recovery_live import _tables
+from test_iris_table_capsule import DATA, FIELDS, _bars, _check_groups, _expected, _json, _reference
+from test_studio_analysis_live import studio_chrome
+
+
+def _sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+OUTPUTS = {"groups": "n1.groups", "plot": "n2.svg", "report": "n3.report"}
+
+
+def _check_frames(shots, frames, start):
+    for index, frame in enumerate(frames, start):
+        assert re.fullmatch(fr"{index:02d}-[a-z-]+\.png", frame["file"])
+        png = (shots / frame["file"]).read_bytes()
+        assert png.startswith(b"\x89PNG\r\n\x1a\n")
+        assert len(png) == frame["bytes"] and _sha(png) == frame["sha256"]
+        assert frame["route"] in ("", "#/canvas")
+
+
+def _check_selection(frame, path):
+    selection = frame["selection"]
+    assert selection["filename"] == path.name and path.name in selection["status"]
+    assert selection["bytes"] == path.stat().st_size and selection["sha256"] == _sha(path.read_bytes())
+
+
+def _check_cards(item):
+    cards = item["cards"]
+    assert len(cards) == 3 and {card["name"]: card["source"] for card in cards} == OUTPUTS
+    for card in cards:
+        assert card["name"] in card["label"] and card["source"] in card["label"]
+
+
+def _check_comparison(ui, record):
+    steps = record["steps"]
+    assert len(steps) == 3 and record["result"].keys() == OUTPUTS.keys()
+    labels = [step["id"] + "·" + step["operator"]["name"] for step in steps]
+    labels.extend(name + "←" + source for name, source in OUTPUTS.items())
+    assert ["".join(row.split()) for row in ui["match"]] == [label + "一致" for label in labels]
+    digests = [s["outputs_sha256"] for s in steps]
+    digests.extend(_sha(_json(record["result"][name]).encode()) for name in OUTPUTS)
+    assert ui["digests"] == [[digest, digest] for digest in digests]
+
+
+@pytest.mark.skipif(not os.getenv("OPERON_TEST_INITIATOR_ARCHIVE"), reason="Provide a portable archive and digest")
+def test_portable_canvas_iris_and_restart(studio_chrome, tmp_path, record_property):
+    app = Initiator(tmp_path, record_property)
+    assert app.proof["mode"] == "portable"
+    _tables(app, "install")
+    _exercise_iris(app, studio_chrome, tmp_path, record_property)
+
+
+def _exercise_iris(app, studio_chrome, tmp_path, record_property):
+    spec = json.loads((DATA / "expected.json").read_bytes())["iris"]
+    raw = (DATA / spec["file"]).read_bytes()
+    assert _sha(raw) == spec["sha256"]
+    source = tmp_path / "iris.csv"
+    source.write_bytes((",".join((*FIELDS, "species")) + "\n").encode() + raw)
+    replacement = tmp_path / "subset" / "iris.csv"
+    replacement.parent.mkdir()
+    header, *rows = source.read_bytes().splitlines(keepends=True)
+    replacement.write_bytes(header + b"".join(rows[::2]))
+    _, reference = _reference(raw.decode("ascii"), spec)
+    expected = _expected(reference["petal_length"])
+    shots = Path(os.getenv("OPERON_TEST_CANVAS_FRAMES", tmp_path / "frames"))
+    shots.mkdir(parents=True)
+    pids = []
+    builds = []
+
+    def exercise(phase, **args):
+        with app.serve(on_start=lambda proc: pids.append(proc.pid)) as web:
+            build = web.get("/api/status").raise_for_status().json()["product"]["build"]
+            builds.append(build)
+            if os.getenv("OPERON_TEST_CANVAS_BUILD"):
+                assert build == int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+            static = Path(__file__).resolve().parents[1] / "src/web/v0/studio"
+            for name in ("app.js", "style.css", "index.html"):
+                route = "/" if name == "index.html" else "/" + name
+                assert web.get(route).raise_for_status().content == (static / name).read_bytes()
+            with _browser(web, tmp_path / phase, studio_chrome) as studio:
+                return studio(phase, password=app.analyst, file=str(source), directory=str(shots), **args)
+
+    first = exercise("canvas-iris")
+    original, replay = first["first"], first["replay"]
+    revision = first["revision"]
+    capsule = original["capsule"]
+    assert capsule == replay["capsule"] and original["run"] != replay["run"]
+    assert original["outputs"] == replay["outputs"] and original["steps"] == replay["steps"]
+    plan_path, = (app.root / "data/analysis").glob("*/capsules/*/plan.json")
+    plan = json.loads(plan_path.read_bytes())
+    assert plan["capsule_id"] == capsule and plan["manifest"]["graph.json"] == revision
+    assert json.loads(plan["files"]["graph.json"])["outputs"] == OUTPUTS
+    assert [v for k, v in plan["files"].items() if k.startswith("inputs/")] == [source.read_text("ascii")]
+    results = []
+    records = plan_path.parent / "runs"
+    for item in (original, replay):
+        _check_cards(item)
+        record = json.loads((records / (item["run"] + ".json")).read_bytes())["record"]
+        assert item["receipt"]["run_id"] == record["run_id"] == item["run"]
+        assert item["receipt"]["capsule_id"] == record["capsule_id"] == capsule
+        assert record["revision"] == revision and record["status"] == "succeeded"
+        assert _sha(item["outputs"].encode()) == record["result_sha256"]
+        assert json.loads(item["outputs"]) == record["result"]
+        assert item["steps"] == [dict(id=s["id"], outputs=s["outputs"]) for s in record["steps"]]
+        assert len(item["steps"]) == 3
+        outputs = record["result"]
+        _check_groups(outputs["groups"], expected["groups"])
+        assert _bars(outputs["plot"]) == expected["svg"] and outputs["report"] == expected["report"]
+        results.append(record)
+
+    def snapshot():
+        files = [plan_path, plan_path.parents[2] / "graphs" / (revision + ".json"), *records.glob("*.json")]
+        assert len(files) == 4 and not list((plan_path.parents[2] / "cache").iterdir())
+        return {file.name: _sha(file.read_bytes()) for file in files}
+
+    saved = snapshot()
+    restart = exercise("canvas-reopen", revision=revision, replacement=str(replacement), original=original["run"],
+                       replay=replay["run"])
+    assert restart["empty"] and saved == snapshot() and len(set(pids)) == 2
+    assert builds[0] == builds[1]
+    changed = restart["changed"]
+    _check_cards(changed)
+    assert changed["capsule"] != capsule and changed["run"] not in {original["run"], replay["run"]}
+    other = plan_path.parent.parent / changed["capsule"]
+    other_plan = json.loads((other / "plan.json").read_bytes())
+    assert other_plan["manifest"]["graph.json"] == revision
+    assert [v for k, v in other_plan["files"].items() if k.startswith("inputs/")] == [replacement.read_text("ascii")]
+    other_record = json.loads((other / "runs" / (changed["run"] + ".json")).read_bytes())["record"]
+    assert other_record["revision"] == revision and other_record["status"] == "succeeded"
+    assert json.loads(changed["outputs"]) == other_record["result"]
+    assert _sha(changed["outputs"].encode()) == other_record["result_sha256"]
+    assert other_record["run_id"] == changed["run"] and other_record["capsule_id"] == changed["capsule"]
+    assert changed["steps"] == [dict(id=s["id"], outputs=s["outputs"]) for s in other_record["steps"]]
+    subset = []
+    for species in spec["groups"]:
+        values = [Decimal(line.decode().split(",")[2]) for line in rows[::2]
+                  if line.decode().strip().split(",")[-1] == species]
+        assert len(values) == 25
+        subset.append(dict(group=species, count=len(values), sum=str(sum(values)),
+                           mean=str(sum(values) / len(values))))
+    _check_groups(other_record["result"]["groups"], subset)
+    frames = first["frames"] + restart["frames"]
+    assert len(first["frames"]) == 14 and len(frames) == 24 and first["viewport"] == restart["viewport"]
+    _check_frames(shots, frames, 1)
+    _check_selection(frames[1], source)
+    _check_selection(frames[15], source)
+    _check_selection(frames[16], replacement)
+    assert [f["view"] for f in frames[9:12]] == ["output"] * 3
+    assert all(f["run"] == original["run"] and f["capsule"] == capsule for f in frames[7:13])
+    assert frames[12]["expandedStep"] == "n1"
+    table, plot, report = (f["output"] for f in frames[9:12])
+    assert {out["name"]: out["source"] for out in (table, plot, report)} == OUTPUTS
+    assert table["rows"] == [[str(row[k]) for k in ("group", "count", "sum", "mean")]
+                             for row in expected["groups"]]
+    assert plot["alt"] == " · ".join(["plot", *(bar["title"] for bar in expected["svg"])])
+    assert report["text"] == expected["report"]
+    assert frames[13]["run"] == replay["run"] and frames[18]["run"] == changed["run"]
+    assert [f["view"] for f in frames[21:]] == ["export", "compare", "comparison"]
+    assert frames[21]["run"] == original["run"] and all(f["run"] == replay["run"] for f in frames[22:])
+    _check_comparison(restart, results[0])
+    for key in ("run", "capsule", "steps", "outputs", "cards"):
+        assert restart["old"][key] == original[key]
+    pair = {original["run"], replay["run"]}
+    assert all({row["run"] for row in frame["queue"]} == pair for frame in frames[13:18])
+    all_runs = pair | {changed["run"]}
+    for frame in frames[18:]:
+        assert len(frame["queue"]) == 3
+        assert {row["run"] for row in frame["queue"] if row["state"] == "succeeded"} == all_runs
+        for row in frame["queue"]:
+            assert row["capsule"] == (capsule if row["run"] in pair else changed["capsule"])
+    assert not any(row["selected"] for row in frames[19]["queue"])
+    for row in frames[19]["queue"]:
+        assert row["capsule"][4:12] in row["label"] and revision[:8] in row["label"]
+        assert row["run"][4:12] in row["label"]
+    assert [row["run"] for row in frames[20]["queue"] if row["selected"]] == [original["run"]]
+    assert all(frame["revision"] == revision for frame in frames[3:])
+    # Peer tests consume only these public Iris files saved by Studio's actual download links.
+    exports = tmp_path / "canvas-reopen" / "Downloads"
+    _check_selection(frames[22], exports / (original["run"] + ".json"))
+    plans, references = {}, {}
+    files = {p.parent.name + ".json": p for p in (plan_path, other / "plan.json")}
+    files.update({p.name: p for folder in (records, other / "runs") for p in folder.glob("*.json")})
+    assert {p.name for p in exports.iterdir()} == set(files)
+    for name, path in files.items():
+        payload = (exports / name).read_bytes()
+        assert payload == path.read_bytes()
+        with (shots / name).open("xb") as out:
+            out.write(payload)
+        (plans if name.startswith("cap_") else references)[name] = _sha(payload)
+    assert len(plans) == 2 and len(references) == 3
+    proof = dict(acceptance=False, source=spec, input_sha256=_sha(source.read_bytes()), package=app.proof,
+                 pids=pids, revision=revision, capsule=capsule, runs=results, frames=frames, plans=plans,
+                 records=references, comparison=restart["match"], comparison_sha256=restart["digests"],
+                 output_cards=original["cards"], viewport=first["viewport"],
+                 before_restart=saved, after_restart=snapshot(),
+                 builds=builds, raw_input_reselected=True, reference=expected,
+                 changed_input=dict(sha256=_sha(replacement.read_bytes()), source_rows="1,3,...,149",
+                                    record=other_record, reference=subset))
+    with (shots / "canvas.json").open("x", encoding="utf-8") as out:
+        json.dump(proof, out, ensure_ascii=False, indent=2)
+    record_property("canvas_iris_" + app.proof["mode"], json.dumps(proof, ensure_ascii=False))

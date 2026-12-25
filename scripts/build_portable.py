@@ -8,7 +8,9 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -28,6 +30,41 @@ from operon.table_wheel import present, release_bytes
 def digest(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def build_stamp(build: int) -> bytes:
+    if type(build) is not int or build <= 0:
+        raise ValueError("expected a positive build number")
+    return f"BUILD = {build}\n".encode("ascii")
+
+
+def verify_build(archive: Path, build: int) -> str:
+    """Read the embedded identity from the wheel or the packaged Python installation."""
+    expected = build_stamp(build)
+    module = "operon/__build__.py"
+    if archive.suffix == ".whl":
+        pattern = re.compile(re.escape(module))
+    else:
+        pattern = re.compile(r"Operon/python/(?:Lib|lib/python[0-9]+\.[0-9]+t?)/site-packages/" + re.escape(module))
+    matches = []
+    if archive.suffix in (".zip", ".whl"):
+        with zipfile.ZipFile(archive) as bundle:
+            for item in bundle.infolist():
+                if pattern.fullmatch(item.filename):
+                    if (stat.S_IFMT(item.external_attr >> 16) not in (0, stat.S_IFREG)
+                            or item.file_size != len(expected) or bundle.read(item) != expected):
+                        raise ValueError(f"build mismatch in {archive.name}")
+                    matches.append(item.filename)
+    else:
+        with tarfile.open(archive, "r|gz") as bundle:
+            for item in bundle:
+                if pattern.fullmatch(item.name):
+                    if not item.isfile() or item.size != len(expected) or bundle.extractfile(item).read() != expected:
+                        raise ValueError(f"build mismatch in {archive.name}")
+                    matches.append(item.name)
+    if len(matches) != 1:
+        raise ValueError(f"missing or duplicate build identity in {archive.name}")
+    return matches[0]
 
 
 def _table_data() -> bytes:
@@ -123,8 +160,10 @@ def verify_runtime(command, directory: Path, target: str) -> None:
 
 
 def build(runtime: Path, sha256: str, wheel: Path, out: Path, wheelhouse: Path | None = None,
-          *, include_table_data: bool = False, table_wheel: Path | None = None) -> dict:
+          *, include_table_data: bool = False, table_wheel: Path | None = None, build: int | None = None) -> dict:
     target = archive_target(sys.platform, platform.machine())
+    if build is not None:
+        verify_build(wheel, build)
     if digest(runtime) != sha256:
         raise ValueError("standalone CPython archive SHA256 mismatch")
     if not wheel.match("operon_studio-*-py3-none-any.whl") or not wheel.is_file():
@@ -174,7 +213,15 @@ assert Path(analysis.__file__).resolve().is_relative_to(Path.cwd())
 assert not analysis.TABLES.exists()
 assert all(Path(p).resolve().is_relative_to(Path.cwd()) for p in sys.path)
 """
-        subprocess.run([*command, "-c", probe], cwd=directory, check=True, timeout=60)
+        if build is not None:
+            probe += """
+from src.web.v0.status import product
+assert product()["build"] == int(sys.argv[1]), "Installed Studio build mismatch"
+"""
+        env = os.environ.copy()
+        env.pop("OPERON_BUILD", None)
+        subprocess.run([*command, "-c", probe, *([str(build)] if build is not None else [])],
+                       cwd=directory, check=True, timeout=60, env=env if build is not None else None)
         for name in ("LICENSE", "NOTICE"):
             shutil.copyfile(ROOT / name, directory / name)
         shutil.copytree(ROOT / "THIRD_PARTY_NOTICES", directory / "THIRD_PARTY_NOTICES")
@@ -204,7 +251,11 @@ assert all(Path(p).resolve().is_relative_to(Path.cwd()) for p in sys.path)
             with tarfile.open(temp_archive, "w:gz", compresslevel=3) as bundle:
                 bundle.add(directory, arcname="Operon",
                            filter=lambda info: None if Path(info.name).name == "__pycache__" else info)
-        extra = publish_table_files(out, table_wheel) if table_wheel is not None else {}
+        extra = {}
+        if build is not None:
+            extra.update(build=build, build_member=verify_build(temp_archive, build))
+        if table_wheel is not None:
+            extra.update(publish_table_files(out, table_wheel))
         temp_archive.replace(archive)
     return {"target": target, "archive": str(archive), "sha256": digest(archive), "bytes": archive.stat().st_size,
             "runtime_sha256": sha256, "app_sha256": digest(wheel), **extra}
@@ -215,6 +266,7 @@ if __name__ == "__main__":
     parser.add_argument("--runtime", type=Path, required=True, help="python-build-standalone install_only tar.gz")
     parser.add_argument("--sha256", required=True, help="published digest of the standalone runtime archive")
     parser.add_argument("--wheel", type=Path, required=True)
+    parser.add_argument("--build", type=int, help="require this positive build in the wheel, Studio and final archive")
     parser.add_argument("--wheelhouse", type=Path, help="resolve dependencies offline from this directory")
     parser.add_argument("--include-table-data", action="store_true",
                         help="publish the sibling table wheel and M49 file separately beside the archive")

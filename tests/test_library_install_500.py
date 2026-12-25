@@ -180,14 +180,13 @@ def _synthetic_library_root(directory: Path) -> Path:
     # compiler's format adapter out of this transport-level test.
 
     (steps / f"{OPERATOR}.py").write_text(code, encoding="utf-8")
-    for suffix in (".AcfStep.parameters.json", ".AcfStep.md"):
-        (steps / f"{OPERATOR}{suffix}").write_text(
-            (SEED_STEPS / f"acf{suffix}").read_text(encoding="utf-8"), encoding="utf-8")
-    plan = json.loads((SEED_STEPS / "acf.asset-plan.json").read_text(encoding="utf-8"))
-    plan["source"]["operator"] = OPERATOR
-    plan.pop("plan_id", None)
-    plan.pop("created_at", None)
-    plan = finalize_plan(plan)
+    (steps / f"{OPERATOR}.AcfStep.parameters.json").write_bytes(
+        (SEED_STEPS / "acf.AcfStep.parameters.json").read_bytes())
+    plan = finalize_plan({
+        "schema": "asset-plan",
+        "source": {"type": "operator", "operator": OPERATOR, "version": "1.0.0"},
+        "platform": "any", "manifest": None, "entries": [],
+    })
     (steps / f"{OPERATOR}.asset-plan.json").write_text(
         json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     readers = root / "src" / "reader" / "readers"

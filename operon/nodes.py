@@ -11,9 +11,9 @@ from __future__ import annotations
 import os
 import platform
 import re
-import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -29,9 +29,11 @@ NODE_CAPACITY = WEIGHT_MEMORY + WEIGHT_CPU + GPU_BONUS
 READY_HALF = 0.5
 IDLE_FACTOR = 1.0
 MIXED_FACTOR = 0.8
+_NODE_NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}')
+_PLACEMENT = ('compute_node', 'compute_node_selection', 'compute_node_score')
 
 _CACHE: dict[int, tuple[float, list]] = {}
-_READY_CACHE: dict[tuple[str, str], tuple[float, bool]] = {}
+_READY_CACHE: dict[tuple[str, str, str], tuple[float, bool]] = {}
 _LOCK = threading.Lock()
 
 
@@ -89,25 +91,41 @@ def readiness_score(node: dict) -> float:
     return round(READY_HALF + READY_HALF * base, 4)
 
 
-def _node_ready(name: str, marker: str) -> bool:
-    key = (str(name), str(marker))
+class ComputeNodeError(ValueError):
+    """A scheduler failure must never authorize local execution."""
+
+
+def _node_ready(name: str, marker: str, partition: str = '', *, directory=None) -> bool:
+    key = (name, partition, marker)
     now = time.monotonic()
-    cached = _READY_CACHE.get(key)
+    cached = _READY_CACHE.get(key) if directory is None else None
     if cached and cached[0] > now:
         return cached[1]
-    binary = shutil.which('srun')
-    ready = False
-    if binary:
-        try:
-            done = subprocess.run(
-                [binary, '-w', str(name), '-N1', '-n1', '-t', '15', 'bash', '-lc',
-                 f'test -x {shlex.quote(str(marker))}'],
-                check=False, capture_output=True, text=True, errors='replace', timeout=PROBE_TIMEOUT * 3)
-            ready = done.returncode == 0
-        except (OSError, subprocess.TimeoutExpired):
-            ready = False
-    _READY_CACHE[key] = (now + CACHE_SECONDS, ready)
+    if not _NODE_NAME.fullmatch(name):
+        return False
+    try:
+        check = ['/usr/bin/test', '-x', marker]
+        if directory is not None:
+            # A scheduler-visible executable alone cannot supply the root's private cache.
+            check.extend(['-a', '-d', str(directory)])
+        command = srun_command(check, name, partition=partition, immediate=True)
+        done = subprocess.run(command, check=False, capture_output=True, env={}, timeout=PROBE_TIMEOUT)
+        ready = done.returncode == 0
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        ready = False
+    if directory is None:
+        _READY_CACHE[key] = (now + CACHE_SECONDS, ready)
     return ready
+
+
+def _eligible(item: dict) -> bool:
+    ready = item.get('env_ready')
+    return (isinstance(item.get('name'), str) and bool(_NODE_NAME.fullmatch(item['name']))
+            and isinstance(item.get('partition', ''), str)
+            and (not item.get('partition') or bool(_NODE_NAME.fullmatch(item['partition'].removesuffix('*'))))
+            and item.get('available', True) is True and (ready is True or ready is None)
+            and item.get('state') in ('idle', 'mix', 'mixed')
+            and 0 < item.get('cpus_idle', 0) <= item.get('cpus', 0))
 
 
 def rank_compute(items) -> list:
@@ -117,27 +135,72 @@ def rank_compute(items) -> list:
         item = dict(node)
         item['capacity'] = capacity(item)
         item['score'] = readiness_score(item)
-        item['selectable'] = True
-        item['reason'] = '' if item.get('env_ready') is not False else '环境未就绪'
+        item['selectable'] = _eligible(item)
+        item['reason'] = '' if item['selectable'] else ('环境未就绪' if item.get('env_ready') is False else '节点不可用')
         ranked.append(item)
-    ranked.sort(key=lambda item: (-float(item['score']), str(item.get('name') or '')))
+    ranked.sort(key=lambda item: (not item['selectable'], -float(item['score']), str(item.get('name') or '')))
     for index, item in enumerate(ranked, 1):
         item['rank'] = index
     return ranked
+
+
+def select_compute_node(items, *, requested: str = '', ready_marker: str | None = None, directory=None) -> dict | None:
+    """Probe candidates in descending score order until one can run the root's worker."""
+    for node in rank_compute(items):
+        if not node['selectable'] or (requested and node['name'] != requested):
+            continue
+        if node.get('env_ready') is None and ready_marker:
+            partition = node.get('partition', '').removesuffix('*')
+            if not _node_ready(node['name'], ready_marker, partition, directory=directory):
+                continue
+            node['env_ready'] = True
+        return node
+    return None
+
+
+def select_for_run(data: Path, directory: Path) -> dict | None:
+    """Only a root with no scheduler uses the local process directly."""
+    inventory = snapshot(data, node_limit=None)['slurm']
+    if inventory.get('error'):
+        raise ComputeNodeError('Cannot read the compute node inventory')
+    if not inventory['available'] and not inventory['nodes']:
+        return None
+    chosen = select_compute_node(inventory['nodes'], ready_marker=sys.executable, directory=directory)
+    if chosen is None:
+        raise ComputeNodeError('No eligible compute node is ready')
+    return chosen
+
+
+def placement_fields(record: dict) -> dict:
+    """Validate placement as a unit in progress, terminal records and remote receipts."""
+    fields = {key: record[key] for key in _PLACEMENT if key in record}
+    if not fields:
+        return {}
+    name, score = fields.get('compute_node'), fields.get('compute_node_score')
+    if (not isinstance(name, str) or not _NODE_NAME.fullmatch(name)
+            or fields.get('compute_node_selection') != 'auto'
+            or type(score) not in (float, int) or not READY_HALF <= score <= 1):
+        raise ValueError('Invalid compute node placement')
+    return fields
 
 
 def _slurm_nodes(ready_marker: str | None = None) -> dict:
     """Read the batch inventory when this host runs Slurm; empty otherwise."""
     binary = shutil.which('sinfo')
     if not binary:
+        if shutil.which('srun') or os.environ.get('SLURM_CONF'):
+            return {'available': False, 'nodes': [], 'idle': 0, 'error': 'sinfo unavailable'}
         return {'available': False, 'nodes': [], 'idle': 0}
     try:
-        output = subprocess.run(
+        done = subprocess.run(
             [binary, '-h', '-N', '-o', '%N|%P|%a|%t|%C|%m|%e|%G'],
             check=False, capture_output=True, text=True, errors='replace',
-            timeout=PROBE_TIMEOUT).stdout
+            timeout=PROBE_TIMEOUT)
+        if getattr(done, 'returncode', 0):
+            raise OSError('sinfo failed')
+        output = done.stdout
     except (OSError, subprocess.TimeoutExpired):
-        return {'available': False, 'nodes': [], 'idle': 0}
+        return {'available': False, 'nodes': [], 'idle': 0, 'error': 'sinfo unavailable'}
     nodes = []
     for line in output.splitlines():
         parts = line.strip().split('|')
@@ -146,14 +209,14 @@ def _slurm_nodes(ready_marker: str | None = None) -> dict:
         name, partition, availability, state, cpu_states, memory, memory_free, gres = parts[:8]
         _allocated, idle, _other, total = _cpu_counts(cpu_states)
         nodes.append({'name': name, 'partition': partition,
-                      'available': availability.lower().startswith('up'),
-                      'state': state.split('+')[0].strip().lower(),
+                      'available': availability.lower() == 'up',
+                      'state': state.strip().lower(),
                       'cpus': total, 'cpus_idle': idle,
                       'memory_mb': _as_int(memory), 'memory_free_mb': _as_int(memory_free),
                       'gpus': _node_gpus(gres),
                       'env_ready': _node_ready(name, ready_marker) if ready_marker else None})
     idle = sum(1 for node in nodes if node['state'].startswith('idle'))
-    return {'available': True, 'nodes': rank_compute(nodes)[:SLURM_NODE_LIMIT], 'idle': idle}
+    return {'available': True, 'nodes': rank_compute(nodes), 'idle': idle}
 
 
 def _gpu_count() -> int:
@@ -163,7 +226,7 @@ def _gpu_count() -> int:
         return 0
 
 
-def snapshot(root='.', ready_marker: str | None = None) -> dict:
+def snapshot(root='.', ready_marker: str | None = None, *, node_limit: int | None = SLURM_NODE_LIMIT) -> dict:
     """Measure one host: CPU, load, memory, disk, GPUs and batch inventory."""
     cpu = os.cpu_count() or 1
     try:
@@ -183,9 +246,13 @@ def snapshot(root='.', ready_marker: str | None = None) -> dict:
         disk = {'total_bytes': int(usage.total), 'free_bytes': int(usage.free)}
     except OSError:
         pass
+    # Limit the public inventory only. Dispatch must probe past any number of unready nodes.
+    slurm = _slurm_nodes(ready_marker)
+    if node_limit is not None:
+        slurm['nodes'] = slurm['nodes'][:node_limit]
     return {'host': platform.node(), 'platform': f'{platform.system().lower()}-{platform.machine()}',
             'cpu_count': cpu, 'load': load, 'memory': memory, 'disk': disk,
-            'gpus': _gpu_count(), 'slurm': _slurm_nodes(ready_marker)}
+            'gpus': _gpu_count(), 'slurm': slurm}
 
 
 def score(value: dict) -> float:
@@ -284,18 +351,21 @@ def execution_node(graph: dict) -> str:
     return str(value).strip() if isinstance(value, str) else ''
 
 
-def srun_command(command, node: str, cpus: int = 1):
+def srun_command(command, node: str, cpus: int = 1, *, partition: str = '', immediate: bool = False):
     """Wrap a job command so Slurm runs it on the requested compute node."""
     node = str(node or '').strip()
     parts = [str(part) for part in command]
     if not node:
         return parts
-    if not re.fullmatch(r'[A-Za-z0-9_.-]{1,120}', node):
+    if not _NODE_NAME.fullmatch(node):
         raise RuntimeError(f'invalid compute node name {node!r}')
+    if partition and not _NODE_NAME.fullmatch(partition):
+        raise RuntimeError('invalid compute partition')
     srun = shutil.which('srun')
     if not srun:
         raise RuntimeError(f'execution node {node!r} was requested but slurm (srun) is not available on this host')
     cores = max(1, int(cpus or 1))
-    return [srun, '-N', '1', '-n', '1', '--nodelist', node, '-c', str(cores), '--time', '1440',
-            '--export=ALL', *parts]
+    duration = ['--time', '1', '--immediate=2'] if immediate else ['--time', '1440']
+    return [srun, '-N', '1', '-n', '1', '--nodelist', node, '-c', str(cores), *duration,
+            *(['--partition', partition] if partition else []), '--export=ALL', *parts]
 

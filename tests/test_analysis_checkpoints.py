@@ -504,9 +504,11 @@ def test_progress_between_steps(local, monkeypatch, resume, record_property):
     assert samples == expected
 
 
-@pytest.mark.parametrize('suffix', ['.progress', '.pending'])
-def test_read_snapshot_while_publisher_has_delete_access(tmp_path, suffix, record_property):
-    path = tmp_path / 'running' / ('run_' + '1' * 32 + suffix)
+@pytest.mark.parametrize('directory,suffix', [
+    ('running', '.progress'), ('running', '.pending'), ('outgoing', '.progress'),
+])
+def test_read_snapshot_while_publisher_has_delete_access(tmp_path, directory, suffix, record_property):
+    path = tmp_path / directory / ('run_' + '1' * 32 + suffix)
     saved = {'step': 1}
     analysis._publish(path, saved)
     before = path.read_bytes()
@@ -526,7 +528,7 @@ def test_read_snapshot_while_publisher_has_delete_access(tmp_path, suffix, recor
         if windows:
             _winapi.CloseHandle(handle)
     assert path.read_bytes() == before
-    record_property('snapshot_read', json.dumps(dict(suffix=suffix, held=windows, value=actual)))
+    record_property('snapshot_read', json.dumps(dict(directory=directory, suffix=suffix, held=windows, value=actual)))
 
 
 @pytest.mark.parametrize('persistent', [False, True])

@@ -77,12 +77,13 @@ def _compute_nodes(data: Path) -> dict[str, Any]:
         }
     slurm = snap.get("slurm") or {}
     rows = [dict(row) for row in (slurm.get("nodes") or []) if isinstance(row, dict)]
+    preferred = compute_nodes.select_compute_node(rows)
     return {
         "host": str(snap.get("host") or ""),
         "host_score": float(compute_nodes.score(snap)),
         "slurm_available": bool(slurm.get("available")),
         "compute_nodes": rows,
-        "preferred_compute_node": str(rows[0].get("name") or "") if rows else "",
+        "preferred_compute_node": preferred["name"] if preferred else "",
     }
 
 

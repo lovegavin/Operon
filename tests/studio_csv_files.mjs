@@ -63,11 +63,14 @@ try {
     el("login-password").value = "Alice-Test-12345";
     el("login-form").requestSubmit();
   });
-  await wait("overview", () => page(el => !el("page-overview").hidden && !el("app-view").hidden));
-  await page(el => el("page-overview").querySelector('a[href="#/analysis"]').click());
+  await wait("canvas", () => page(el => !el("page-canvas").hidden && !el("app-view").hidden));
+  await page(() => { location.hash = "#/analysis"; });
   const settled = () => page(el => !el("analysis-controls").disabled);
   await wait("analysis", () => page(el => !el("page-analysis").hidden && !el("analysis-file").matches(":disabled")));
   assert.match(await page(el => el("analysis-drop").innerText), /drop one/);
+  const fileName = () => page(el => el("analysis-drop").querySelector(".canvas-file-status").innerText);
+  assert.equal(await fileName(), "No file selected");
+  assert.equal(await page(el => el("analysis-drop").querySelector(".canvas-file-action").innerText.trim()), "Choose file");
   const {root} = await send("DOM.getDocument");
   const {nodeId} = await send("DOM.querySelector", {nodeId:root.nodeId, selector:"#analysis-file"});
   await send("Network.enable");
@@ -88,14 +91,17 @@ try {
     await send("DOM.setFileInputFiles", {nodeId, files:[selected]});
     await wait("disk selection", settled);
     assert.equal(await preview(), readFileSync(selected, "utf8"));
+    assert.equal(await fileName(), basename(selected));
     await drag(files, files.length > 1);
     assert.equal(await preview(), "");
+    assert.equal(await fileName(), "No file selected");
     assert.match(await page(el => el("analysis-status").textContent), /one CSV file/);
   }
   await drag([dropped], true);
   const csv = readFileSync(dropped, "utf8");
   assert.equal(await preview(), csv.replaceAll("\r\n", "\n"));
   assert.equal(await page(el => el("analysis-file").files[0].name), basename(dropped));
+  assert.equal(await fileName(), basename(dropped));
   assert.deepEqual(sent.map(request => request.url), []);
   await page(el => {
     for (const [id, value] of [["analysis-group","店名"], ["analysis-value","销售额"]]) {

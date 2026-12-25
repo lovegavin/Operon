@@ -132,8 +132,15 @@ def test_deep_profile_snapshot_and_generation_docs_remain_readable(tmp_path):
     restored = reopened.snapshot(graph)
     assert restored['generation'] == initial['generation']
     assert not restored['_runtime_root'].startswith('\\\\?\\')
-    described = OperatorDocs(reopened).describe(['pca'], sections=['purpose'], generation=initial['generation'])
-    assert described['items'][0]['documentation']['content']['purpose']
+    described = OperatorDocs(reopened).describe(['pca'], sections=['contracts', 'parameters'], generation=initial['generation'])
+    assert described['generation'] == initial['generation']
+    item, = described['items']
+    original = next(d for d in initial['descriptors'] if d['id'] == 'pca')
+    assert item['descriptor']['declaration_sha'] == original['declaration_sha']
+    assert item['descriptor']['parameters_schema'] == original['parameters_schema']
+    assert item['descriptor']['contracts'] == original['contracts']
+    assert item['documentation']['status'] == 'missing' and not item['documentation']['available']
+    assert all(item['documentation']['content'][section] for section in ('contracts', 'parameters'))
 
 
 def test_atomic_json_replaces_final_symlink_without_following_it(tmp_path):

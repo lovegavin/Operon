@@ -315,8 +315,11 @@ from operon.operator_docs import OperatorDocs
 docs=OperatorDocs(PluginManager(Path(sys.argv[1])))
 found=docs.search("pca")
 assert any(item["id"]=="pca" for item in found["items"])
-detail=docs.describe(["pca"],sections=["purpose","parameters"])
-assert detail["items"][0]["documentation"]["available"]
+detail=docs.describe(["pca"],sections=["contracts","parameters"])
+item=detail["items"][0]
+assert not item["documentation"]["available"] and item["documentation"]["status"]=="missing"
+assert item["documentation"]["content"]["parameters"]
+assert json.dumps(item["descriptor"]["contracts"], indent=2, ensure_ascii=False) in item["documentation"]["content"]["contracts"]
 assert not [name for name in sys.modules if name.startswith(("src.task.step.steps.","src.reader.readers."))]
 assert "numpy" not in sys.modules
 print(json.dumps({"ok":True,"generation":found["generation"]}))
@@ -367,7 +370,11 @@ def test_long_profile_paths_keep_docs_cache_and_source_snapshots_usable(tmp_path
     implementation, _ = extension(operators)
     implementation.write_text(implementation.read_text().replace('class Answer(Step):',
         'class Answer(Step):\n    provider = "lab-docs"'), encoding='utf-8')
-    bundle = build_bundle(seed, deep / 'bundles', '1.0.0')['bundle']
+    # Exercise the host gate and long paths independently with a synthetic plugin.
+    incompatible = build_bundle(seed, deep / 'bundles', '1.0.0')['bundle']
+    with pytest.raises(ValueError, match="Library requires Operon"):
+        unpack_bundle(Path(incompatible), deep / 'rejected')
+    bundle = build_bundle(seed, deep / 'compatible', '1.0.0', minimum_application='1.0.0')['bundle']
     extracted = deep / 'extracted'
     unpack_bundle(Path(bundle), extracted)
     assert io_path(extracted / 'sources/src/task/step/steps/answer.md').is_file()

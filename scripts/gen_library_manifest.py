@@ -1,31 +1,10 @@
 #!/usr/bin/env python3
-"""Generate ``library/seed/library.json`` from the seed indexes.
-
-The seed tree predates the 1.0.0 library product: it ships the legacy
-``operator_index.json`` / ``reader_index.json`` documentation indexes and an
-``asset-plan/1`` plan, but no ``operator-sdk/1`` manifest.  This script is the
-single source of truth for that manifest, so the seed can be packaged with
-``operon.libraries.package.build_library_wheel`` and installed as a library.
-
-Generation is deterministic: operators are sorted by id, JSON is written with
-``sort_keys=True`` and no timestamps, so the same seed always produces the same
-bytes.
-
-Entry mapping: an operator doc ``src/task/step/steps/acf.AcfStep.md`` maps to
-module ``src/task/step/steps/acf.py`` and entry ``src.task.step.steps.acf.AcfStep``.
-The matching parameter schema is either ``<module>.<Class>.parameters.json`` or
-the older ``<module>.parameters.json`` spelling; exactly one must exist.
-
-Readers are *not* declared in the manifest: the ``operator-sdk/1`` schema has no
-reader kind and 1.0.0 has no Reader noun.  They still ship in the wheel payload;
-their indexed docs are checked so packaging cannot silently drop one.
-"""
+"""Reproduce the legacy seed's library.json from source declarations and indexes."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from pathlib import Path
 from typing import Any, Mapping
@@ -34,10 +13,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from operon.libraries.manifest import (  # noqa: E402
-    SCHEMA_ID,
-    validate_manifest,
-)
+from operon.libraries.manifest import SCHEMA_ID  # noqa: E402
+from operon_sdk.declarations import source_declarations  # noqa: E402
 
 SEED_DIR = REPO_ROOT / "library" / "seed"
 MANIFEST_PATH = SEED_DIR / "library.json"
@@ -45,8 +22,6 @@ LIBRARY_NAME = "operon-seed"
 LIBRARY_VERSION = "1.0.0"
 PYTHON_REQUIRES = ">=3.10"
 ASSET_PLAN_SCHEMA = "asset-plan/1"
-
-_CLASS_RE = r"^\s*class\s+{}\b"
 
 
 def _read_json(path: Path) -> Any:
@@ -65,44 +40,48 @@ def _read_index(path: Path, kind: str) -> list[dict[str, Any]]:
     for entry in entries:
         if not isinstance(entry, dict):
             raise SystemExit(f"{path} contains a non-object entry")
+        if not isinstance(entry.get("id"), str) or not entry["id"].strip():
+            raise SystemExit(f"{path} contains an entry without an id")
         if entry.get("kind") != kind:
             raise SystemExit(f"{path} entry {entry.get('id')!r} is not kind {kind!r}")
     return entries
 
 
-def _doc_path(seed_dir: Path, entry: Mapping[str, Any]) -> tuple[Path, Path]:
-    """Return ``(relative_doc, absolute_doc)`` for one index entry."""
+def _declaration(seed_dir: Path, entry: Mapping[str, Any]) -> tuple[Path, dict[str, Any]]:
+    raw_id = entry["id"]
+    # The seed asset-plan tools use the historical "doc" key to locate siblings.
+    source = entry.get("doc")
+    if not isinstance(source, str) or not source.endswith(".py"):
+        raise SystemExit(f"{raw_id}: expected a Python source path")
+    relative = Path(source)
+    path = seed_dir / relative
+    if relative.is_absolute() or ".." in relative.parts or not path.resolve().is_relative_to(seed_dir.resolve()):
+        raise SystemExit(f"{raw_id}: source must stay inside the seed: {source!r}")
+    module = ".".join(relative.with_suffix("").parts)
+    try:
+        matches = [item for item in source_declarations(path, module) if item.get("id") == raw_id]
+    except (OSError, SyntaxError, ValueError) as exc:
+        raise SystemExit(f"{raw_id}: cannot read declaration from {path}: {exc}") from None
+    if len(matches) != 1 or any(matches[0].get(key) != entry.get(key) for key in ("entry_point", "kind", "version")):
+        raise SystemExit(f"{raw_id}: index does not match the declaration in {path}")
+    return path, matches[0]
 
-    raw_id = entry.get("id")
-    doc = entry.get("doc")
-    if not isinstance(raw_id, str) or not raw_id:
-        raise SystemExit(f"index entry has no id: {entry!r}")
-    if not isinstance(doc, str) or not doc.strip():
-        raise SystemExit(f"{raw_id}: index entry has no doc")
-    relative = Path(doc)
-    if relative.is_absolute() or ".." in relative.parts or relative.suffix != ".md":
-        raise SystemExit(f"{raw_id}: doc must be a relative .md path, got {doc!r}")
-    absolute = seed_dir / relative
-    if not absolute.is_file():
-        raise SystemExit(f"{raw_id}: doc not found: {absolute}")
-    return relative, absolute
 
-
-def _parameters_path(doc_path: Path) -> Path:
-    """Find the parameter schema for one operator doc.
+def _parameters_path(source: Path, class_name: str) -> Path:
+    """Find the parameter schema for one operator.
 
     The seed mixes two sidecar spellings: ``module.Class.parameters.json`` and
     ``module.parameters.json``.  Both are valid; exactly one must be present.
     """
 
     candidates = [
-        doc_path.with_suffix(".parameters.json"),
-        doc_path.with_suffix("").with_suffix("").with_suffix(".parameters.json"),
+        source.with_suffix(f".{class_name}.parameters.json"),
+        source.with_suffix(".parameters.json"),
     ]
     present = [candidate for candidate in candidates if candidate.is_file()]
     if len(present) != 1:
         raise SystemExit(
-            f"{doc_path}: expected exactly one parameter schema, found "
+            f"{source}: expected exactly one parameter schema, found "
             f"{[str(candidate) for candidate in present]}"
         )
     return present[0]
@@ -110,30 +89,19 @@ def _parameters_path(doc_path: Path) -> Path:
 
 def _operator(seed_dir: Path, entry: Mapping[str, Any]) -> dict[str, Any]:
     raw_id = entry["id"]
-    relative, doc_path = _doc_path(seed_dir, entry)
-    stem = relative.stem
-    if "." not in stem:
-        raise SystemExit(f"{raw_id}: doc name must be <module>.<Class>.md: {doc_path}")
-    module_path = relative.with_suffix("").with_suffix("")
-    class_name = stem.rsplit(".", 1)[1]
-    module_name = ".".join(module_path.parts)
-    source_path = seed_dir / module_path.with_suffix(".py")
-    try:
-        source = source_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise SystemExit(f"{raw_id}: cannot read {source_path}: {exc}") from None
-    if not re.search(_CLASS_RE.format(re.escape(class_name)), source, re.MULTILINE):
-        raise SystemExit(f"{raw_id}: {source_path} does not define class {class_name}")
-
-    schema = _read_json(_parameters_path(doc_path))
+    source, declaration = _declaration(seed_dir, entry)
+    module_name, class_name = declaration["entry_point"].split(":")
+    schema = _read_json(_parameters_path(source, class_name))
+    if schema != declaration["parameters_schema"]:
+        raise SystemExit(f"{raw_id}: parameter schema does not match the declaration")
     if not isinstance(schema, dict) or schema.get("type") != "object":
         raise SystemExit(f"{raw_id}: parameter schema must be a JSON Schema object")
     if not isinstance(schema.get("properties"), dict):
         raise SystemExit(f"{raw_id}: parameter schema must declare properties")
 
     title = entry.get("title")
-    if not isinstance(title, str) or not title.strip():
-        raise SystemExit(f"{raw_id}: index entry has no title")
+    if not isinstance(title, str) or not title.strip() or title != declaration.get("title", raw_id):
+        raise SystemExit(f"{raw_id}: invalid index title")
     return {
         "id": f"{LIBRARY_NAME}.{raw_id}",
         "title": title.strip(),
@@ -146,7 +114,7 @@ def _operator(seed_dir: Path, entry: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _check_readers(seed_dir: Path, readers: list[dict[str, Any]]) -> int:
-    """Check that every indexed reader doc ships, without declaring readers."""
+    """Check the reader sources that ship in the wheel but not in library.json."""
 
     seen: set[str] = set()
     for entry in readers:
@@ -154,7 +122,7 @@ def _check_readers(seed_dir: Path, readers: list[dict[str, Any]]) -> int:
         if raw_id in seen:
             raise SystemExit(f"duplicate reader id {raw_id!r}")
         seen.add(raw_id)
-        _doc_path(seed_dir, entry)
+        _declaration(seed_dir, entry)
     return len(seen)
 
 
@@ -215,8 +183,8 @@ def build_manifest(seed_dir: str | Path = SEED_DIR) -> dict[str, Any]:
         "vendor": [],
         "requires": {"python": PYTHON_REQUIRES, "sdk": SCHEMA_ID},
     }
-    # The library product owns the schema; never emit a document it rejects.
-    return validate_manifest(document)
+    # This reproduces historical data, not a library for the current installer.
+    return document
 
 
 def render_manifest(document: Mapping[str, Any]) -> bytes:

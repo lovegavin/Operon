@@ -2,7 +2,6 @@
 import asyncio
 from copy import deepcopy
 import json
-import re
 from pathlib import Path
 import subprocess
 import sys
@@ -23,14 +22,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_guides_are_offline_cached_bounded_and_cli_readable(tmp_path):
-    for topic in TOPICS:
+    assert not TOPICS and guide("index")["topics"] == []
+    for topic in ("bootstrap", "start", "operators", "canvas", "workflow", "server", "jobs", "results", "api"):
         value = guide(topic)
+        assert "docs/protocol" in value["content"]
         assert value['content'] and len(value['content']) < 4000
         cached = guide(topic, if_sha256=value['sha256'])
         assert cached['not_modified'] and 'content' not in cached
     with pytest.raises(ValueError, match='Unknown guide'):
         guide('../client')
-    result = subprocess.run([sys.executable, '-m', 'operon', '--workspace', str(tmp_path),
+    result = subprocess.run([sys.executable, '-c', 'from operon.cli import main; main()', '--workspace', str(tmp_path),
                              'help', 'workflow', '--compact'], cwd=ROOT,
                             capture_output=True, encoding='utf-8', timeout=15)
     assert result.returncode == 0, result.stderr
@@ -89,7 +90,7 @@ def test_wait_keeps_receipt_timeout_and_does_not_resubmit(monkeypatch):
 
 
 @pytest.mark.skipif(resolve('core') is None,
-                    reason='requires a prepared core environment (see docs/api_quickstart.md)')
+                    reason='requires a prepared core environment')
 def test_api_guide_permissions_openapi_and_real_third_party_example(environment):
     from examples.api_client.run_workflow import run_workflow, copy_result
     from operon.client import Client
@@ -116,13 +117,7 @@ def test_api_guide_permissions_openapi_and_real_third_party_example(environment)
             downloads.append(path)
             return {'path': str(target)}
         client = SimpleNamespace(request=request, download=download)
-        # Execute the JSON shown to users, so a tutorial edit cannot silently
-        # diverge from the graph exercised by this integration test.
-        tutorial = (ROOT / 'docs/api_quickstart.md').read_text(encoding='utf-8')
-        body = json.loads(re.search(r'```json\n(.*?)\n```', tutorial, re.S).group(1))
-        installed_example = json.loads(re.search(r'```json\n(.*?)\n```', guide('workflow')['content'], re.S).group(1))
-        assert body == installed_example
-        body['memory'] = graph(root)['memory']  # Bounded test budget; same public route.
+        body = graph(root)
         result = run_workflow(client, body, 'api-example-once', timeout=60)
         assert result['job']['status'] == 'complete', result
         assert 'graph' not in result['job'] and result['results']['reports']
@@ -142,23 +137,24 @@ def test_api_guide_permissions_openapi_and_real_third_party_example(environment)
         assert 'text' in legacy and 'base64' in legacy
 
 
-def test_mcp_guides_resources_and_brief_defaults_without_data_imports():
-    from operon.mcp_server import create_server
-    calls = []
-    class FakeClient:
-        def request(self, path, payload=None):
-            calls.append((path, payload))
-            return {'id': 'j', 'status': 'complete'} if '/jobs/' in path else {'items': []}
-    server = create_server(FakeClient())
+def test_mcp_guidance_uses_current_catalog_and_can_discover_without_running(tmp_path):
+    from mcp.shared.memory import create_connected_server_and_client_session
+    from operon import mcp_server
+    from operon.accounts import Accounts
+
+    accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
+    accounts.create("observer", "agent")
+    key = accounts.issue_mcp_key("observer", scope="analysis.discover")["key"]
+    server = mcp_server.build_server(tmp_path, key)
+    assert server.instructions == mcp_server.INSTRUCTIONS
+    assert "analysis__discover" in server.instructions
+    assert "analysis__result" in server.instructions
+
     async def exercise():
-        topics = await server.call_tool('operon_guide', {'topic': 'index'})
-        assert topics
-        await server.call_tool('operon_operator_search', {'query': 'pca'})
-        assert 'limit=5' in calls[-1][0] and 'view=brief' in calls[-1][0]
-        await server.call_tool('operon_operator_describe', {'ids': ['pca'], 'view': 'docs', 'sections': ['purpose']})
-        assert calls[-1][1]['view'] == 'docs'
-        await server.call_tool('operon_job', {'job_id': 'j', 'wait_seconds': 1})
-        assert calls[-1][0].endswith('?view=brief')
-        resources = await server.list_resources()
-        assert 'operon://guide' in {str(r.uri) for r in resources}
+        async with create_connected_server_and_client_session(server) as session:
+            tools = (await session.list_tools()).tools
+            assert [tool.name for tool in tools] == ["analysis__discover"]
+            result = await session.call_tool("analysis__discover", {})
+            assert not result.isError and "table.group" in result.content[0].text
+            assert (await session.call_tool("analysis__submit", {})).isError
     asyncio.run(exercise())

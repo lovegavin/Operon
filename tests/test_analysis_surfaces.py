@@ -34,7 +34,12 @@ class Analyst:
     def cli(self, verb, *, error=None, **args):
         argv = ["--root", str(self.root), "--json", "--token", self.token, "analysis", verb]
         for key, value in args.items():
-            argv.extend(["--" + key.replace("_", "-"), value])
+            flag = "--" + key.replace("_", "-")
+            if isinstance(value, bool):
+                if value:
+                    argv.append(flag)
+            else:
+                argv.extend([flag, value])
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             code = entry.main(argv)
@@ -153,6 +158,10 @@ def test_missing_asset_admin_supply_and_same_capsule_recovery(analysts, tmp_path
     lookup = dict(capsule=capsule, run=success["run_id"])
     assert alice.cli("export", **lookup) == alice.http("export", **lookup)
     assert alice.mcp("result", capsule=capsule, run=failed["run_id"], error="environment_failed")["details"] == failed
+    for read in (alice.cli, alice.http, alice.mcp):
+        record = read("result", capsule=capsule, run=failed["run_id"], include_failed=True)["record"]
+        assert record["status"] == "failed" and record["steps"] == [] and "result" not in record
+        assert record["error"]["code"] == "environment_failed" and record["error"]["reason"] == "asset_not_found"
     path.write_bytes(path.read_bytes().replace(b"Asia", b"asia"))
     damaged, = alice.cli("assets", capsule=capsule)["files"]
     assert not damaged["verified"] and damaged["error"] == "asset_store_corrupt"
@@ -258,6 +267,63 @@ def test_invalid_graph_and_failed_runs_remain_errors_across_surfaces(analysts):
     index = alice.http("list")
     assert [row["revision"] for row in index["graphs"]] == [revision]
     assert index["capsules"][0]["runs"] == [run]
+
+
+def test_failed_step_inspection_is_explicit_private_and_verified(analysts, tmp_path, record_property):
+    from operon import analysis
+
+    alice, bob = analysts
+    graph = alice.http("discover")["example"]["graph"]
+    group = next(node for node in graph["nodes"] if node["operator"]["name"] == "table.group")
+    graph["nodes"].insert(1, {**group, "id": "invalid", "params": {"group": "group", "value": "cost"}})
+    graph["outputs"]["costs"] = "invalid.groups"
+    inputs = json.dumps({"csv": "group,value,cost\nA,2,1\nA,4,wrong\n"})
+    revision = alice.cli("save", graph=json.dumps(graph))["revision"]
+    capsule = alice.mcp("build", revision=revision, inputs=inputs)["capsule_id"]
+    failed = alice.http("run", capsule=capsule, error="step_failed")["detail"]
+    assert failed["failed_step"] == "invalid"
+    run = failed["run_id"]
+    lookup = {"capsule": capsule, "run": run}
+    path, = (tmp_path / "data/analysis").glob(f"*/capsules/{capsule}/runs/{run}.json")
+    original = path.read_bytes()
+    stored = json.loads(original)["record"]
+    visible = {key: stored[key] for key in ("capsule_id", "run_id", "revision", "status", "steps", "error")}
+    first, last = visible["steps"]
+    assert first["status"] == "succeeded" and first["id"] == group["id"]
+    assert first["outputs"] == {"groups": [{"group": "A", "count": 2, "sum": 6, "mean": 3}]}
+    assert last["status"] == "failed" and last["id"] == "invalid" and "outputs" not in last
+    assert visible["status"] == "failed" and visible["error"]["code"] == "step_failed"
+
+    # Even the same frozen plan in another account cannot grant access to this run.
+    assert bob.http("save", graph=json.dumps(graph))["revision"] == revision
+    assert bob.cli("build", revision=revision, inputs=inputs)["capsule_id"] == capsule
+    accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
+    limited = accounts.issue_mcp_key("alice", scope="analysis.list")["key"]
+    denied = mcp_server.dispatch_tool(tmp_path, limited, "analysis.result", dict(lookup, include_failed=True))
+    assert denied["error"]["code"] == "scope_denied" and "record" not in denied
+    for read, other in ((alice.cli, bob.cli), (alice.http, bob.http), (alice.mcp, bob.mcp)):
+        assert read("result", **lookup, include_failed=True) == {"record": visible}
+        other("result", **lookup, include_failed=True, error="not_found")
+        for options in ({}, {"include_failed": False}):
+            error = read("result", **lookup, **options, error="step_failed")
+            assert "steps" not in error.get("detail", error.get("details", {}))
+        read("export", **lookup, error="step_failed")
+        read("export", **lookup, format="json", error="step_failed")
+    assert path.read_bytes() == original
+    assert alice.cli("list")["capsules"][0]["runs"] == [run]
+    assert bob.mcp("list")["capsules"][0]["runs"] == []
+    record_property("failed_inspection", json.dumps(visible, sort_keys=True))
+
+    # Neither a changed checkpoint nor fabricated outputs beyond it can be exposed.
+    for index in (0, 1):
+        changed = json.loads(original)["record"]
+        step = changed["steps"][index]
+        step["outputs"] = {"groups": [{"group": "A", "count": 2, "sum": 600, "mean": 300}]}
+        step["outputs_sha256"] = analysis._digest(step["outputs"])
+        path.write_bytes(analysis._encode({"record": changed, "sha256": analysis._digest(changed)}))
+        for read in (alice.cli, alice.http, alice.mcp):
+            error = read("result", **lookup, include_failed=True, error="integrity_error")
+            assert "steps" not in str(error)
 
 
 def test_group_uses_only_explicit_inputs_and_keeps_real_failures(analysts):
