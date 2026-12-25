@@ -4530,9 +4530,9 @@ Object.assign(I18N_ZH, {
   "Folders and CSV files": "文件夹与 CSV 文件", "Up one folder": "上一级", "Check CSV": "核验 CSV",
   "Add a shared location": "添加共享位置",
   "To create the owner account for this root, run these commands on the machine hosting the workspace. The owner can also manage libraries and assets.": "请在运行此工作空间服务的机器上依次执行以下命令，创建本根的所有者账户。所有者也能管理算子库和资产。",
-  "If the service uses a custom root, add --root and the same path after operon in both commands.": "如果服务使用自定义根目录，请在两条命令的 operon 后都加上 --root 和与服务相同的路径。",
+  "For a custom root, add --root and the same quoted path after the program name in both commands.": "如使用自定义根目录，请在两条命令的程序名后都加上 --root 和同一个用引号括起的路径。",
   "Store the recovery secret securely. Sign in as admin with the one-time password. Here admin is the owner’s default username.": "请妥善保存恢复密钥，用一次性初始密码登录。admin 是所有者的默认账户名。",
-  "If operon is not on PATH, run the commands from the extracted folder using .\\operon.cmd in PowerShell or ./operon on Linux.": "如果 operon 不在 PATH 中，请进入解压目录执行命令。在 PowerShell 中将 operon 换成 .\\operon.cmd，在 Linux 中换成 ./operon。",
+  "For the portable version, open another terminal in the Operon folder you started Studio from. In both commands, replace operon with .\\operon.cmd in PowerShell or ./operon on Linux, even if operon is on PATH.": "使用解压版时，请在启动 Studio 的 Operon 文件夹中另开终端。即使 PATH 中已有 operon，两条命令也都要把开头的 operon 换成 PowerShell 中的 .\\operon.cmd 或 Linux 中的 ./operon。",
   "Service address": "服务地址",
   "Add and connect": "添加并连接",
   "Run on": "计算位置",
@@ -11720,7 +11720,7 @@ function renderRootStatus(data) {
     let node, changed = false;
     while ((node = walker.nextNode())) {
       const value = node.nodeValue, key = value.trim();
-      if (Object.prototype.hasOwnProperty.call(exact, key)) {
+      if (Object.prototype.hasOwnProperty.call(exact, key) && !node.parentElement?.closest("[data-no-i18n]")) {
         node.nodeValue = value.replace(key, exact[key]); changed = true;
       }
     }

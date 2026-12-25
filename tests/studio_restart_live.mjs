@@ -77,6 +77,12 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     check(field("csv").value === draft && field("group").value === "门店" &&
       field("value").value === "实收" && !field("capsule").value, "unsaved CSV and columns must survive maintenance");
   }
+  if (phase === "first-owner") {
+    const hint = el("bootstrap-hint");
+    await wait("portable account setup", () => !hint.hidden && hint.querySelector("pre").getClientRects().length);
+    check(el("login-account").value === "admin" && hint.innerText.includes(launcher), "portable setup command");
+    return hint.querySelector("pre").innerText.trim().split("\n");
+  }
   if (["empty", "pickup", "history", "delegate-review", "precision-open"].includes(phase) || (phase === "create" && !portable)) {
     await login();
     await wait("overview", () => !el("page-overview").hidden);
@@ -415,7 +421,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
 }
 
 try {
-  if (["create", "empty", "pickup", "history", "connect", "access", "recheck", "delegate-review", "precision-open"].includes(inputs.phase)) {
+  if (["first-owner", "create", "empty", "pickup", "history", "connect", "access", "recheck", "delegate-review", "precision-open"].includes(inputs.phase)) {
     while (true) {
       const ready = await send("Runtime.evaluate", {
         expression: 'document.readyState === "complete" && !!document.getElementById("login-form")'

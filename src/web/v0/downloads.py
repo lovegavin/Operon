@@ -118,12 +118,21 @@ def _file(row, zh):
     name = escape(row["name"])
     steps = ""
     if name.lower().endswith("-portable-windows-x86_64.zip"):
-        steps = ("<p>解压到自己可写的目录，在 Operon 文件夹中打开 <code>studio.cmd</code>。"
-                 "按登录页提示创建首个账户。需要表格算子时，在同一文件夹用 <code>tables.cmd</code> 安装独立表库。</p>"
+        steps = (r"<p>解压到可写目录，在 Operon 文件夹中用 PowerShell 运行 <code>.\studio.cmd</code>。"
+                 r"另开一个 PowerShell 窗口，在同一文件夹用 <code>.\operon.cmd</code> 按登录页提示创建首个账户。"
+                 r"需要表格算子时，用 <code>.\tables.cmd</code> 安装独立表库。</p>"
                  if zh else
-                 "<p>Extract the ZIP to a writable folder. Open <code>studio.cmd</code> in the Operon folder. "
-                 "Follow the sign-in page to create the first account. For table operators, use "
-                 "<code>tables.cmd</code> in that folder to install the separate library.</p>")
+                 r"<p>Extract the ZIP to a writable folder. In the Operon folder, run <code>.\studio.cmd</code> in PowerShell. "
+                 r"Open a second PowerShell window there and follow the sign-in page using <code>.\operon.cmd</code> "
+                 r"to create the first account. Use <code>.\tables.cmd</code> to install the separate table library if needed.</p>")
+    elif name.lower().endswith("-portable-linux-x86_64.tar.gz"):
+        steps = ("<p>解压到可写的 Linux 目录，进入 Operon 文件夹运行 <code>./studio</code>。"
+                 "在同一文件夹另开终端，用 <code>./operon</code> 按登录页提示创建首个账户。"
+                 "需要表格算子时，用 <code>./tables</code> 安装独立表库。</p>"
+                 if zh else
+                 "<p>Extract the archive to a writable Linux directory. Run <code>./studio</code> in the Operon folder. "
+                 "Open a second terminal there and follow the sign-in page using <code>./operon</code> "
+                 "to create the first account. Use <code>./tables</code> to install the separate table library if needed.</p>")
     return (
         f'<li><div><h2>{_title(row, zh)}</h2>'
         f'<a download href="/downloads/{name}">{name}</a>{steps}</div>'

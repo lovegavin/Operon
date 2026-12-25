@@ -943,7 +943,15 @@ def test_numbered_setup_and_independent_cpu_builds_do_not_hide_portable_archives
             assert web.get("/downloads/" + name).status_code == 404
         for language, writable in (("zh", "可写"), ("en", "writable")):
             html = web.get("/downloads?lang=" + language).raise_for_status().text
-            assert writable in html and "studio.cmd" in html and "tables.cmd" in html
+            for name in expected:
+                row, = [item for item in html.split("<li>")[1:] if f'href="/downloads/{name}"' in item]
+                row = row.split("</li>")[0]
+                windows = name.endswith("-portable-windows-x86_64.zip")
+                linux = name.endswith("-portable-linux-x86_64.tar.gz")
+                assert (writable in row) == (windows or linux)
+                for tool in ("studio", "operon", "tables"):
+                    assert (f".\\{tool}.cmd" in row) == windows
+                    assert (f"./{tool}" in row) == linux
             assert "Python 3.12+" in html
         (directory / "operon-1.0.0-portable-windows-x86_64.zip").unlink()
         assert "studio.cmd" not in web.get("/downloads").raise_for_status().text

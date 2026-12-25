@@ -194,7 +194,7 @@ def live_studio(tmp_path, monkeypatch, request, studio_chrome):
     def observe(data: dict):
         observations.put(data)
         if setup is not None and 'commands' in data:
-            return {'password': setup.get(timeout=30)}
+            return setup.get(timeout=30)
         if {'revision', 'downloading', 'granted', 'probe', 'review', 'config', 'lease'} & data.keys():
             resume.wait(60)
             resume.clear()
@@ -232,24 +232,35 @@ def live_studio(tmp_path, monkeypatch, request, studio_chrome):
 
 
 @pytest.mark.parametrize('live_studio', ['await firstLogin()'], indirect=True, ids=['first-owner'])
-def test_studio_first_owner_follows_setup_commands_and_signs_in(live_studio, first_password, tmp_path):
+@pytest.mark.parametrize('username', ['admin', 'Reader'])
+def test_studio_first_owner_follows_setup_commands_and_signs_in(live_studio, first_password, tmp_path, username,
+                                                              record_property):
     observations, _, _, url = live_studio
     setup = observations.get(timeout=30)
     commands = ['operon account bootstrap-token', 'operon account bootstrap']
     assert setup.get('commands') == commands, setup
     assert all(word in setup['zh'] for word in ('所有者', '--root', '恢复密钥', 'admin', '默认账户名', '初始密码'))
     assert all(word in setup['en'] for word in ('owner', '--root', 'recovery secret', 'admin', 'default username', 'one-time password'))
-    for lang in ('zh', 'en'):
-        assert all(word in setup[lang] for word in ('PATH', 'PowerShell', r'.\operon.cmd', 'Linux', './operon'))
+    for lang, portable in (('zh', '解压版'), ('en', 'portable')):
+        before, _ = setup[lang].split(commands[0], 1)
+        assert all(word in before for word in (portable, 'PATH', 'PowerShell', r'.\operon.cmd', 'Linux', './operon'))
+        assert '--root' in before
+    assert '即使' in setup['zh'] and 'even if' in setup['en']
     assert all(str(tmp_path) not in setup[lang] for lang in ('zh', 'en'))
     for command in setup['commands']:
+        if username != 'admin' and command == 'operon account bootstrap':
+            command += ' --user ' + username
         proc = subprocess.run([sys.executable, '-B', '-X', 'utf8', '-m', 'operon.entry', '--root', str(tmp_path),
                                *command.split()[1:]], capture_output=True, encoding='utf-8', timeout=15, check=True)
     password, = [line.removeprefix('One-time password: ') for line in proc.stdout.splitlines()
                  if line.startswith('One-time password: ')]
     assert not (tmp_path / 'data/root/bootstrap-token').exists()
-    first_password.put(password)
-    assert observations.get(timeout=30) == {'owner': 'admin', 'language': 'en'}
+    first_password.put({'password': password, 'username': username})
+    seen = observations.get(timeout=30)
+    identities = seen.pop('identities')
+    record_property('owner_identity', json.dumps(identities))
+    assert seen == {'owner': username, 'language': 'en'}
+    assert identities == [[lang, username, username] for lang in ('en', 'zh-CN', 'en')]
     assert httpx.get(url + '/api/bootstrap', trust_env=False).json()['bootstrap_required'] is False
 
 
@@ -921,8 +932,11 @@ async function exercise() {
     field(button).click();
     await wait(button, () => true);
   }
-  async function login(user, overview=false, profile=false, password=user + '-Test-12345') {
-    doc.querySelector('#login-account').value = user.toLowerCase();
+  function login(user, overview=false, profile=false) {
+    return loginAs(user.toLowerCase(), user + '-Test-12345', overview, profile);
+  }
+  async function loginAs(username, password, overview, profile=false) {
+    doc.querySelector('#login-account').value = username;
     doc.querySelector('#login-password').value = password;
     doc.querySelector('#login-form').requestSubmit();
     await wait('login', () => !doc.querySelector('#app-view').hidden);
@@ -966,13 +980,24 @@ async function exercise() {
     picker.dispatchEvent(new Event('change', {bubbles:true}));
     const commands = hint.querySelector('pre').textContent.trim().split('\n');
     const response = await observe({commands, zh, en:hint.innerText});
-    const {password} = await response.json();
-    await login('Admin', true, false, password);
+    const {password, username} = await response.json();
+    await loginAs(username, password, true);
     const owner = doc.querySelector('#whoami').textContent;
     check(!doc.querySelector('#topbar-accounts').hidden && !doc.querySelector('#login-password').value, 'first owner');
+    const lang = doc.querySelector('#lang'), identities = [];
+    const toggle = doc.querySelector('#profile-menu-toggle'), menu = doc.querySelector('#menu-identity');
+    for (const code of ['en', 'zh', 'en']) {
+      lang.value = code;
+      lang.dispatchEvent(new Event('change', {bubbles:true}));
+      toggle.click();
+      await wait('identity menu', () => menu.getClientRects().length);
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      identities.push([doc.documentElement.lang, doc.querySelector('#whoami').textContent, menu.textContent]);
+      toggle.click();
+    }
     await logout();
     check(hint.hidden, 'hide first-time instructions after setup');
-    await observe({owner, language:doc.querySelector('#lang').value});
+    await observe({owner, language:lang.value, identities});
   }
   async function addService(origin) {
     const remote = id => doc.getElementById('remote-' + id);

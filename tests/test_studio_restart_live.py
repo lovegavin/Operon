@@ -1,6 +1,6 @@
 """Same-machine Studio and HTTP recovery after an actual gateway process stop."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import os
@@ -41,6 +41,135 @@ def _unpack(tmp_path, artifacts, record):
         with tarfile.open(bundle["archive"]) as archive:
             archive.extractall(install, filter="data")
     return install / "Operon", library, stage
+
+
+@contextmanager
+def _launch_portable_studio(install, command, python, env, phase):
+    import psutil
+    from operon.mcp_service import endpoint_path
+
+    root = install / "workspace"
+    windows = os.name == "nt"
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    origin = f"http://127.0.0.1:{port}"
+    phase.mkdir()
+    log = phase / "studio.log"
+    args = [*command, "--host", "127.0.0.1", "--port", str(port)]
+    started = time.monotonic()
+    with log.open("xb") as output, subprocess.Popen(args, cwd=install, env=env, stdout=output) as launcher:
+        parent = psutil.Process(launcher.pid)
+        server = None
+        try:
+            while True:
+                assert launcher.poll() is None and time.monotonic() - started < 30
+                lines = log.read_bytes().splitlines()
+                if b"TEST_OPEN " + origin.encode() in lines:
+                    break
+                time.sleep(.05)
+            message, = [line for line in lines if line.startswith(b"OPERON_READY ")]
+            ready = json.loads(message.removeprefix(b"OPERON_READY "))
+            server, = parent.children() if windows else [parent]
+            assert python.samefile(server.exe()) and server.pid == ready["pid"]
+            assert Path(ready["root"]) == root.resolve() and ready["url"] == origin
+            published = json.loads(endpoint_path(root).read_bytes())
+            assert published["url"] == ready["mcp"] == origin + "/mcp" and published["pid"] == server.pid
+            elapsed = round(time.monotonic() - started, 2)
+            with httpx.Client(base_url=origin, trust_env=False, timeout=10) as web:
+                assert Path(web.get("/ready").raise_for_status().json()["root"]) == root.resolve()
+                yield web, dict(pid=server.pid, port=port, seconds=elapsed, opened=origin)
+            assert launcher.poll() is None and server.is_running()
+        finally:
+            children = parent.children(recursive=True) if windows and parent.is_running() else []
+            if windows and server is not None and server not in children:
+                children.append(server)
+            try:
+                for child in reversed(children):
+                    if child.is_running():
+                        child.terminate()
+            finally:
+                launcher.terminate()
+                launcher.wait(timeout=15)
+            _, alive = psutil.wait_procs(children, timeout=10)
+            assert not alive
+    lines = log.read_bytes().splitlines()
+    assert [line for line in lines if line.startswith(b"OPERON_READY ")] == [message]
+    assert [line for line in lines if line.startswith(b"TEST_OPEN ")] == [b"TEST_OPEN " + origin.encode()]
+    with pytest.raises(httpx.ConnectError):
+        httpx.get(origin + "/ready", trust_env=False, timeout=5)
+
+
+@pytest.mark.skipif(not os.getenv("OPERON_TEST_PORTABLE_RUNTIME"), reason="Standalone runtime required")
+def test_portable_studio_first_owner_and_reopen(wheels, studio_chrome, tmp_path, record_property):
+    from test_codex_portable_peer_live import _browser
+
+    install, library, _ = _unpack(tmp_path, wheels, record_property)
+    root = install / "workspace"
+    home = tmp_path / "home"
+    home.mkdir()
+    windows = os.name == "nt"
+    python = install / ("python/python.exe" if windows else "python/bin/python3")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERON_", "PYTHON", "VIRTUAL_ENV"))
+           and k not in ("DISPLAY", "WAYLAND_DISPLAY", "TERM")}
+    env.update(HOME=str(home), USERPROFILE=str(home))
+    other = {k: str(home / k) for k in ("OPERON_ROOT", "OPERON_DATA", "OPERON_SECRETS")}
+    env.update(other)
+    if windows:
+        env["PATH"] = str(Path(os.environ["SystemRoot"]) / "System32")
+    else:
+        (home / "dirname").symlink_to(shutil.which("dirname"))
+        env["PATH"] = str(home)
+    assert all(shutil.which(tool, path=env["PATH"]) is None for tool in ("python", "python3", "pip"))
+
+    # Check the URL handoff without launching a personal browser. Chrome uses a separate profile below.
+    env["BROWSER"] = f'''"{python.as_posix()}" -I -B -c "print('TEST_OPEN',__import__('sys').argv[1],flush=True)" %s'''
+    assert os.pathsep not in env["BROWSER"]
+    probe = """import os, sys, webbrowser
+browser = webbrowser.get()
+assert type(browser) is webbrowser.GenericBrowser and os.path.samefile(browser.name, sys.executable)
+assert browser.open('http://127.0.0.1/')
+"""
+    output = subprocess.check_output([python, "-I", "-B", "-c", probe], cwd=install, env=env, timeout=15)
+    assert output.splitlines() == [b"TEST_OPEN http://127.0.0.1/"]
+
+    def command(name):
+        if windows:
+            return [Path(env["PATH"]) / "cmd.exe", "/d", "/c", f".\\{name}.cmd"]
+        return ["./" + name]
+
+    starts = []
+    for first in (True, False):
+        phase = tmp_path / ("首次" if first else "重开")
+        with _launch_portable_studio(install, command("studio"), python, env, phase) as (web, ready):
+            assert web.get("/api/bootstrap").raise_for_status().json()["bootstrap_required"] is first
+            with _browser(web, phase, studio_chrome) as studio:
+                if first:
+                    prefix = command("operon")[-1]
+                    commands = studio("first-owner", launcher=prefix)
+                    assert commands == ["operon account bootstrap-token", "operon account bootstrap"]
+                    token = root / "data/root/bootstrap-token"
+                    for i, line in enumerate(commands):
+                        result = subprocess.run([*command("operon"), *line.split()[1:]], cwd=install, env=env,
+                                                capture_output=True, encoding="utf-8", timeout=30)
+                        if result.returncode:
+                            pytest.fail(f"Setup command {i + 1} failed with code {result.returncode}", pytrace=False)
+                        assert token.is_file() if i == 0 else not token.exists()
+                    if not any(row.startswith("Recovery secret: ") for row in result.stdout.splitlines()):
+                        pytest.fail("Missing recovery instructions", pytrace=False)
+                    password, = [row.removeprefix("One-time password: ") for row in result.stdout.splitlines()
+                                 if row.startswith("One-time password: ")]
+                assert web.get("/api/bootstrap").raise_for_status().json()["bootstrap_required"] is False
+                state = studio("empty", account="admin", password=password, launcher=command("tables")[-1],
+                               wheel=library.name)
+                assert state == {"absent": True}
+                assert studio("signout") == {"signedOut": True}
+            starts.append(dict(ready, bootstrap_before=first, signed_in="admin", signed_out=True))
+        assert not (home / ".operon").exists() and not any(Path(path).exists() for path in other.values())
+    assert starts[0]["pid"] != starts[1]["pid"]
+    record_property("portable_owner", json.dumps(dict(studio=command("studio")[-1], cli=prefix, commands=commands,
+                    root="Operon/workspace", starts=starts, browser="controlled URL capture and private Chrome",
+                    host_python_on_path=False, inherited_paths_used=False, acceptance=False)))
 
 
 @pytest.mark.parametrize("portable", [
