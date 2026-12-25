@@ -491,7 +491,10 @@ try {
     await send("Page.reload", {ignoreCache:true});
     await loaded;
   }
-  if (["canvas-iris", "canvas-reopen", "canvas-receive"].includes(inputs.phase)) {
+  if (inputs.phase === "canvas-spatial") {
+    const {runSpatial} = await import("./studio_spatial_live.mjs");
+    console.log(JSON.stringify(await runSpatial(send, inputs)));
+  } else if (["canvas-iris", "canvas-reopen", "canvas-receive"].includes(inputs.phase)) {
     const {runCanvas} = await import("./studio_iris_canvas.mjs");
     console.log(JSON.stringify(await runCanvas(send, inputs)));
   } else {

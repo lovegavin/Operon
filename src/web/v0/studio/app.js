@@ -4060,39 +4060,51 @@ function renderCanvas() {
   if (zoomLabel) zoomLabel.textContent = `${Math.round(view.zoom * 100)}%`;
   host.innerHTML = canvasState.nodes.map((node, index) => {
     const spec = canvasSpec(node);
-    const inputName = Object.keys(spec?.inputs || {})[0];
-    const outputName = node.raw ? "" : Object.keys(spec?.outputs || {})[0];
+    const inputs = Object.keys(spec?.inputs || {});
+    const outputs = node.raw ? [""] : Object.keys(spec?.outputs || {});
+    const name = node.raw ? node.title : catalogName(node.operator.library_id, node.title);
     const paramCount = Object.keys(node.params || {}).length;
     const subtitle = node.raw ? node.file : [node.key, libraryLabel(node.operator),
       paramCount && L(`参数 ${paramCount}`, `${paramCount} params`)].filter(Boolean).join(" · ");
     return `<div class="workflow-node${canvasState.selected === node.key ? " is-selected selected" : ""}" data-node="${esc(node.key)}" style="left:${node.x}px;top:${node.y}px">
-      <div class="node-port-row input-row">
-        <span class="port-label" data-no-i18n>${node.raw ? L("原始输入", "Raw input") : esc(inputName || "—")}</span>
+      <div class="input-row">
+        ${inputs.length ? inputs.map(port => `<div class="node-port-row">
+          <span class="port-label" data-no-i18n>${esc(port)}</span>
+          <span class="canvas-handle target port-in" data-node="${esc(node.key)}" data-input="${esc(port)}" title="${esc(port)}"></span>
+        </div>`).join("") : `<div class="node-port-row">${node.raw ? L("原始输入","Raw input") : "—"}</div>`}
         <button type="button" class="node-remove" data-remove="${esc(node.key)}" title="移除节点">&times;</button>
-        ${inputName ? `<span class="canvas-handle target port-in" data-node="${esc(node.key)}" data-input="${esc(inputName)}" title="${esc(inputName)}"></span>` : ""}
       </div>
       <div class="node-body">
         <div class="node-icon">${operatorIconHtml({ id: node.raw ? "input" : node.operator.operator_id })}</div>
         <div class="node-copy" data-no-i18n>
-          <strong data-no-i18n title="${esc(node.raw ? node.file : bindingLabel(node.operator))}">${esc(node.title)}</strong>
+          <strong data-no-i18n title="${esc(node.raw ? node.file : bindingLabel(node.operator))}">${esc(name)}</strong>
           <p title="${esc(subtitle)}">${esc(subtitle)}</p>
         </div>
         <span class="node-state">${String(index + 1).padStart(2, "0")}</span>
       </div>
-      <div class="node-port-row output-row">
-        <span class="port-label" data-no-i18n>${esc(node.raw ? "text" : outputName || L("算子不可用", "Unavailable"))}</span>
-        ${node.raw || outputName ? `<span class="canvas-handle source port-out" data-out="${esc(node.key)}" data-port="${esc(outputName)}" title="${esc(outputName || node.key)}"></span>` : ""}
+      <div class="output-row">
+        ${outputs.length ? outputs.map(port => `<div class="node-port-row">
+          <span class="port-label" data-no-i18n>${esc(port || "text")}</span>
+          <span class="canvas-handle source port-out" data-out="${esc(node.key)}" data-port="${esc(port)}" title="${esc(port || node.key)}"></span>
+        </div>`).join("") : `<div class="node-port-row">${L("算子不可用","Unavailable")}</div>`}
       </div>
     </div>`;
   }).join("");
+  // Each declared port has its own drag target. Use layout pixels, independent of canvas zoom.
+  const anchors = new Map();
+  for (const port of host.querySelectorAll(".canvas-handle")) {
+    const {node, input, out, port: output} = port.dataset;
+    const row = port.parentElement;
+    anchors.set(JSON.stringify([node || out, input, output]), row.offsetTop + row.offsetHeight / 2 + 1);
+  }
   const edgePaths = canvasState.edges.map((edge, index) => {
     const from = canvasState.nodes.find((row) => row.key === edge.from);
     const to = canvasState.nodes.find((row) => row.key === edge.to);
     if (!from || !to) return "";
     const x1 = from.x + 232;
-    const y1 = from.y + 128 - 14;
+    const y1 = from.y + (anchors.get(JSON.stringify([edge.from, null, edge.output || ""])) ?? 114);
     const x2 = to.x - 8;
-    const y2 = to.y + 14;
+    const y2 = to.y + (anchors.get(JSON.stringify([edge.to, edge.to_input, null])) ?? 14);
     const curve = Math.max(48, Math.abs(x2 - x1) * 0.5);
     return `<path class="canvas-edge" data-edge="${index}" d="M ${x1} ${y1} C ${x1 + curve} ${y1}, ${x2 - curve} ${y2}, ${x2} ${y2}" marker-end="url(#canvas-arrow)" />`;
   }).join("");
@@ -4589,6 +4601,134 @@ async function freezeStudioGraph(revision, entries, limit = 1024 * 1024) {
   const plan = await runQuery("analysis.build", {revision, inputs});
   if (plan.revision !== revision || !/^cap_[a-f0-9]{64}$/.test(plan.capsule_id)) throw new Error("Invalid capsule");
   return plan.capsule_id;
+}
+
+function spatialOutput(step, source, value) {
+  if (step.operator.library_id !== "operon-spatial" ||
+      !["1.0.0","1.0.1"].includes(step.operator.library_version)) return;
+  const op = step.operator.operator_id;
+  const index = (n, end) => Number.isInteger(n) && n >= 0 && n < end;
+  const coord = n => index(n, 10000001);
+  const title = L("空间分区", "Spatial domains");
+  if (op === "spatial.partition" && source === step.id + ".assignments") {
+    const {data, info} = value || {};
+    if (!Array.isArray(data) || !data.length || data.length > 10000 ||
+        !["x","y","spot"].every(key => Array.isArray(info?.[key]) && info[key].length === data.length) ||
+        data.some((r,i) => !index(r?.[0], 10) || !coord(info.x[i]) || !coord(info.y[i]))) return;
+    const points = data.map((row,i) => [info.spot[i], info.x[i], info.y[i], row[0]]);
+    const sizes = Array(Math.max(...points.map(p => p[3])) + 1).fill(0);
+    for (const point of points) sizes[point[3]]++;
+    return {kind:"domains", title, total:points.length, points, sizes};
+  }
+  if (op !== "spatial.agreement" || !value) return;
+  const {ari, total, evaluated, unlabeled, matched, labels, contingency, mapping, points} = value;
+  if (!(index(total,10001) && index(evaluated,total+1) && evaluated > 0 && unlabeled === total-evaluated &&
+      index(matched,evaluated+1) && Number.isFinite(ari) && ari >= -1 && ari <= 1 &&
+      Array.isArray(labels) && labels.length && labels.length <= 10 && labels.every(s => typeof s === "string" && s) &&
+      Array.isArray(mapping) && mapping.length && mapping.length <= 10 &&
+      mapping.every(n => n === null || index(n,labels.length)) &&
+      Array.isArray(contingency) && contingency.length === mapping.length &&
+      contingency.every(row => Array.isArray(row) && row.length === labels.length &&
+        row.every(n => index(n,evaluated+1))) &&
+      contingency.flat().reduce((sum,n) => sum+n,0) === evaluated)) return;
+  if (source === step.id + ".summary")
+    return {...value, kind:"metrics", title:L("分区一致性", "Partition agreement")};
+  if (source === step.id + ".comparison" && Array.isArray(points) && points.length === total &&
+      points.every(p => Array.isArray(p) && p.length === 5 && coord(p[1]) && coord(p[2]) &&
+        index(p[3],mapping.length) && (p[4] === null || index(p[4],labels.length))))
+    return {...value, kind:"comparison", title:L("空间分区对照", "Spatial comparison")};
+}
+
+const spatialColors = ["#5351ac","#2781c2","#0a9586","#a7b952","#ecae3c","#d9564d","#964477","#6c8199","#854f35","#167187"];
+const spatialNA = "#c9d1dc";
+
+function spatialMap(points, label, colorAt, compact) {
+  const canvas = document.createElement("canvas");
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", label);
+  canvas.dataset.spots = points.length;
+  const size = canvas.width = canvas.height = compact ? 240 : 1000;
+  const draw = canvas.getContext("2d");
+  const x = points.map(p => p[1]), y = points.map(p => p[2]);
+  const left = Math.min(...x), top = Math.min(...y);
+  const w = Math.max(...x)-left, h = Math.max(...y)-top;
+  const scale = size * .94 / Math.max(w,h,1);
+  const radius = size * Math.min(.023, .39 / Math.sqrt(points.length));
+  for (const p of points) {
+    draw.beginPath();
+    draw.arc(size/2 + (p[1]-left-w/2)*scale, size/2 + (p[2]-top-h/2)*scale, radius, 0, 2*Math.PI);
+    draw.fillStyle = colorAt(p);
+    draw.fill();
+  }
+  return canvas;
+}
+
+function renderSpatial(host, view, compact) {
+  const panel = document.createElement("div");
+  panel.className = "spatial-view spatial-" + view.kind;
+  host.append(panel);
+  const number = n => n.toLocaleString(L("zh-CN","en-US"));
+  const paired = view.kind !== "domains";
+  const matched = "#318581", differs = "#d65e46";
+  const cluster = n => "C" + (n+1);
+  const legend = items => '<div class="spatial-legend">' + items.map(([color,text]) =>
+    '<span><i style="background:' + color + '"></i>' + esc(text) + '</span>').join("") + '</div>';
+  if (!compact || view.kind === "metrics") {
+    const fields = paired ? [
+      [L("调整兰德指数","Adjusted Rand index"), view.ari.toFixed(4)],
+      [L("有参考标注","Labeled"), number(view.evaluated) + " / " + number(view.total)],
+      [L("未标注","Unlabeled"), number(view.unlabeled)]
+    ] : [[L("采样点","Spots"), number(view.total)], [L("聚类数","Clusters"),view.sizes.length]];
+    panel.innerHTML = '<div class="spatial-stats">' + fields.map(([key, val]) =>
+      '<div><span>' + key + '</span><b>' + val + '</b></div>').join("") + '</div>';
+  }
+  if (view.kind === "metrics") {
+    if (compact) return;
+    const largest = Math.max(1, ...view.contingency.flat());
+    panel.insertAdjacentHTML("beforeend",
+      '<table><caption>' + L("原始簇与参考标注 · 采样点计数","Raw clusters × reference labels · spot counts") +
+      '</caption><thead><tr><th scope="col">' + L("簇","Cluster") + '</th>' +
+      view.labels.map(s => '<th scope="col">' + esc(s) + '</th>').join("") + '</tr></thead><tbody>' +
+      view.contingency.map((row,i) => '<tr><th scope="row">' + cluster(i) + '</th>' +
+        row.map(n => '<td style="background-color:rgba(81,99,200,' + (.4*Math.sqrt(n/largest)) +
+          ')">' + number(n) + '</td>').join("") + '</tr>').join("") + '</tbody></table>');
+  } else {
+    const panels = paired ? [
+      [L("推断分区","Inferred domains"), p => spatialColors[view.mapping[p[3]]] || "#687186"],
+      [L("参考标注","Reference labels"), p => spatialColors[p[4]] || spatialNA],
+      [L("配色对齐后的差异","Differences after alignment"),
+        p => p[4] === null ? spatialNA : view.mapping[p[3]] === p[4] ? matched : differs],
+    ] : [[L("聚类编号","Cluster IDs"), p => spatialColors[p[3]]]];
+    const grid = document.createElement("div");
+    grid.className = "spatial-maps";
+    for (const [label, color] of panels) {
+      const figure = document.createElement("figure");
+      if (!compact) figure.innerHTML = "<figcaption>" + label + "</figcaption>";
+      figure.append(spatialMap(view.points, label, color, compact));
+      grid.append(figure);
+    }
+    panel.append(grid);
+    if (compact) return;
+    const chips = paired ? view.labels.map((s,i) => {
+      const index = view.mapping.indexOf(i);
+      return [spatialColors[i], (index < 0 ? "" : cluster(index) + " · ") + s];
+    }) : view.sizes.map((n,i) => [spatialColors[i], cluster(i) + " · " + number(n)]);
+    if (paired) {
+      if (view.mapping.includes(null)) chips.push(["#687186", L("未配对簇","Unpaired cluster")]);
+      if (view.unlabeled) chips.push([spatialNA,L("未标注","Unlabeled")]);
+    }
+    panel.insertAdjacentHTML("beforeend",legend(chips));
+    if (paired) panel.insertAdjacentHTML("beforeend", legend([
+      [matched,L("一致","Match") + " · " + number(view.matched)],
+      [differs,L("差异","Difference") + " · " + number(view.evaluated-view.matched)]
+    ]));
+  }
+  const note = paired ? L(
+    "按采样点 ID 对照。簇与标注按最大重叠一一配色，不改变聚类或 ARI。未标注点不计入对照。",
+    "Aligned by spot ID. Colors use maximum one-to-one overlap; clusters and ARI are unchanged. Unlabeled spots are excluded from scoring."
+  ) : L("按原始像素位置显示，颜色区分簇，不代表已知类别。",
+    "Original pixel coordinates. Colors distinguish clusters, not known classes.");
+  panel.insertAdjacentHTML("beforeend", '<p class="spatial-note">' + note + '</p>');
 }
 
 function canvasReviewShell(view, title, content, actions = "") {
@@ -5407,16 +5547,18 @@ const canvasRuns = (() => {
     return esc(Number.isFinite(rounded) ? rounded : value);
   }
 
-  function showOutput(item, name, source, step, kind) {
+  function showOutput(item, name, source, step, kind, spatial) {
     if (selected !== item || !currentRun(item)) return;
     const value = item.record.result[name];
     const origin = [source, bindingLabel(step.operator)].join(" · ");
-    canvasReviewShell("output", name,
+    canvasReviewShell("output", spatial ? spatial.title + " · " + name : name,
       `<p><b>${L("来源","Source")}</b> · ${esc(origin)}</p>
        <div id="canvas-output-view" data-no-i18n></div>
        <p><code>${esc(item.job.run_id)}</code></p>`);
     const host = $("#canvas-output-view");
-    if (kind === "groups") {
+    if (spatial) {
+      renderSpatial(host, spatial, false);
+    } else if (kind === "groups") {
       const headers = [L("分组","Group"),L("数量","Count"),L("合计","Sum"),L("均值","Mean")];
       host.innerHTML = `<table><thead><tr>${headers.map(h => `<th>${h}</th>`).join("")}</tr></thead>
         <tbody>${value.map(row => `<tr>${[row.group,row.count,row.sum].map(v =>
@@ -5461,6 +5603,7 @@ const canvasRuns = (() => {
       const owner = source.split(".")[0];
       const step = item.completed.find(s => s.id === owner);
       const data = item.record.result[name];
+      const spatial = spatialOutput(step, source, data);
       const chart = tableOperator(step.operator, "chart.bar") && source === step.id + ".svg" && outputImage(name, data);
       const groups = tableOperator(step.operator, "table.group") && source === step.id + ".groups" &&
         Array.isArray(data) && data.length && data.every(row => typeof row?.group === "string" &&
@@ -5473,7 +5616,10 @@ const canvasRuns = (() => {
       card.title = L("查看输出","View output") + " · " + name + " ← " + source;
       card.innerHTML = `<span class="canvas-output-label"><b>${esc(name)}</b><small>← ${esc(source)}</small>
         <svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8M10 4H4v16h16v-6"/></svg></span>`;
-      if (chart) {
+      if (spatial) {
+        hasImage = true;
+        renderSpatial(card, spatial, true);
+      } else if (chart) {
         hasImage = true;
         card.append(chart.image);
       } else if (groups) {
@@ -5487,7 +5633,7 @@ const canvasRuns = (() => {
         summary.textContent = text.slice(0,350);
         card.append(summary);
       }
-      card.onclick = () => showOutput(item,name,source,step,kind);
+      card.onclick = () => showOutput(item,name,source,step,kind,spatial);
       cards.append(card);
     }
     raw.closest("details").open = !hasImage;
@@ -5596,6 +5742,12 @@ async function openCanvas() {
   $("#canvas-saved-search").focus();
 }
 
+function canvasNodeHeight(node) {
+  const spec = canvasSpec(node);
+  const extra = ports => Math.max(0, Object.keys(ports || {}).length - 2);
+  return 130 + 18 * (extra(spec?.inputs) + extra(spec?.outputs));
+}
+
 function canvasAutoLayout(remember = true) {
   if (!canvasState.nodes.length) return canvasStatus("请先添加节点再进行自动布局", "Add a node before auto-layout");
   if (remember) canvasPushHistory();
@@ -5615,6 +5767,11 @@ function canvasAutoLayout(remember = true) {
     return value;
   };
   for (const node of canvasState.nodes) visit(node.key, new Set());
+  // Keep late-bound raw inputs close to their first consumer, after the analysis branch.
+  for (const node of canvasState.nodes.filter(n => n.raw)) {
+    const targets = canvasState.edges.filter(e => e.from === node.key && depth.has(e.to));
+    if (targets.length) depth.set(node.key, Math.max(0, Math.min(...targets.map(e => depth.get(e.to))) - 1));
+  }
   const layers = new Map();
   for (const node of canvasState.nodes) {
     const level = depth.get(node.key) || 0;
@@ -5623,9 +5780,12 @@ function canvasAutoLayout(remember = true) {
     layers.set(level, row);
   }
   for (const [level, row] of layers) {
+    row.sort((a,b) => Number(!!a.raw) - Number(!!b.raw));
+    let top = 50;
     row.forEach((node, index) => {
       node.x = 60 + level * 270;
-      node.y = 50 + index * 170;
+      node.y = top;
+      top += canvasNodeHeight(node) + 40;
     });
   }
   canvasFitView();
@@ -5680,7 +5840,7 @@ function canvasFitView() {
   const minX = Math.min(...nodes.map((node) => node.x));
   const minY = Math.min(...nodes.map((node) => node.y));
   const maxX = Math.max(...nodes.map((node) => node.x + 232));
-  const maxY = Math.max(...nodes.map((node) => node.y + 128));
+  const maxY = Math.max(...nodes.map((node) => node.y + canvasNodeHeight(node)));
   const padding = 64;
   const width = Math.max(1, maxX - minX);
   const height = Math.max(1, maxY - minY);

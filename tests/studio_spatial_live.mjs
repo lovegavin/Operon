@@ -1,0 +1,306 @@
+// One disposable Studio tab; never substitute a drawing or a synthetic response for the UI.
+import {createHash} from "node:crypto";
+import {existsSync, readFileSync, writeFileSync} from "node:fs";
+import {join} from "node:path";
+import {setTimeout as delay} from "node:timers/promises";
+
+export async function runSpatial(send, inputs) {
+  const start = performance.now();
+  const viewport = {width:1536, height:960, deviceScaleFactor:1.25, mobile:false};
+  const frames = [];
+  await send("Emulation.setDeviceMetricsOverride", viewport);
+
+  async function page(fn, ...args) {
+    const expression = "(" + fn + ")(..." + JSON.stringify(args) + ")";
+    const response = await send("Runtime.evaluate", {expression, awaitPromise:true, returnByValue:true});
+    if (response.exceptionDetails) throw Error(response.exceptionDetails.exception?.description || "Studio script");
+    return response.result.value;
+  }
+
+  async function wait(label, fn, ...args) {
+    const end = Date.now() + 40000;
+    do {
+      const result = await page(fn, ...args);
+      if (result) return result;
+      await delay(60);
+    } while (Date.now() < end);
+    const reason = await page(() => ["#login-error", "#canvas-review-note", "#canvas-result",
+      "#canvas-status", "#canvas-receipt .error-text"].map(id => document.querySelector(id))
+      .find(el => el?.checkVisibility() && el.innerText)?.innerText);
+    throw Error(label + " timeout: " + (reason || ""));
+  }
+
+  const point = selector => page(s => {
+    const el = document.querySelector(s);
+    if (!el?.checkVisibility() || el.matches(":disabled") || el.closest("[inert]"))
+      throw Error("Unavailable " + s);
+    el.scrollIntoView({block:"nearest", inline:"nearest"});
+    const rect = el.getBoundingClientRect(), x = rect.x + rect.width/2, y = rect.y + rect.height/2;
+    if (!el.contains(document.elementFromPoint(x,y))) throw Error("Obscured " + s);
+    return {x,y};
+  }, selector);
+
+  async function click(selector) {
+    const xy = await point(selector);
+    for (const type of ["mousePressed", "mouseReleased"])
+      await send("Input.dispatchMouseEvent", {type, ...xy, button:"left", clickCount:1});
+  }
+
+  async function file(selector, path) {
+    await point(selector);
+    const {root} = await send("DOM.getDocument");
+    const {nodeId} = await send("DOM.querySelector", {nodeId:root.nodeId, selector});
+    await send("DOM.setFileInputFiles", {nodeId, files:[path]});
+  }
+
+  async function capture(name, extra={}) {
+    const state = await page(async () => {
+      await document.fonts.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const q = s => document.querySelector(s);
+      if (!q("#page-canvas")?.checkVisibility() || !q("#login-view").hidden ||
+          q("#whoami").textContent !== "alice") throw Error("Left the private canvas");
+      const card = q("#canvas-receipt"), modal = q("#canvas-review-dialog");
+      return {view:modal.open ? modal.dataset.view : "canvas", revision:q("#canvas-revision").textContent,
+        route:location.hash, capsule:card.dataset.capsule, run:card.dataset.run, state:card.dataset.state,
+        progress:q("#canvas-progress")?.value, total:q("#canvas-progress")?.max,
+        operator:q(".canvas-run-head > span:last-of-type")?.innerText,
+        step:q("#canvas-steps [open]")?.dataset.step,
+        queue:Array.from(document.querySelectorAll("#canvas-job-list [data-run]"), row => ({
+          run:row.dataset.run, capsule:row.dataset.capsule, state:row.dataset.state,
+          selected:row.getAttribute("aria-pressed") === "true", label:row.innerText,
+          submitted:row.querySelector("time")?.dateTime
+        }))};
+    });
+    const {data} = await send("Page.captureScreenshot", {format:"png", fromSurface:true});
+    const png = Buffer.from(data, "base64");
+    const file = String(frames.length + 1).padStart(2, "0") + "-" + name + ".png";
+    writeFileSync(join(inputs.directory, file), png, {flag:"wx"});
+    frames.push({file, ...state, ...extra, captured:new Date().toISOString(), elapsed_ms:Math.round(performance.now()-start),
+      bytes:png.length, sha256:createHash("sha256").update(png).digest("hex")});
+  }
+
+  await wait("Studio", () => document.readyState === "complete" && document.querySelector("#login-account")?.checkVisibility());
+  await page(password => {
+    for (const [key,value] of [["lang","zh"],["account","alice"],["password",password]]) {
+      const field = document.querySelector("#login-" + key);
+      field.value = value;
+      field.dispatchEvent(new Event(key === "lang" ? "change" : "input", {bubbles:true}));
+    }
+  }, inputs.password);
+  await click("#login-form button");
+  await wait("blank workspace", () => document.querySelector("#canvas-open")?.checkVisibility() &&
+    document.querySelector("#canvas-palette [data-operator]") && !document.querySelector(".workflow-node"));
+  await click("#canvas-open");
+  const load = '[data-canvas-graph-load="' + inputs.revision + '"]';
+  await wait("revision", s => document.querySelector(s)?.checkVisibility(), load);
+  await capture("open-revision");
+  await click(load);
+  await wait("saved graph", (revision, name) => document.querySelector("#canvas-revision").textContent === revision &&
+    document.querySelector("#canvas-name").value === name && !document.querySelector("#page-canvas").inert &&
+    document.querySelectorAll(".workflow-node").length === 9, inputs.revision, inputs.name);
+  await click("#canvas-zoom-fit");
+  // Arrange through the same drag handles and Fit button available to a researcher.
+  const node = key => '.workflow-node[data-node="' + key + '"]';
+  const origin = await point(node("input.counts"));
+  const box = await page(s => {
+    const rect = document.querySelector(s).getBoundingClientRect();
+    return {width:rect.width, height:rect.height};
+  }, node("input.counts"));
+  const layout = [
+    ["input.reference", 2, 2], ["lattice", 1, 1], ["evaluate", 3, 2],
+    ["domains", 3, 1], ["smooth", 2, 1], ["scale", 3, 0], ["depth", 2, 0], ["matrix", 1, 0]
+  ];
+  for (const [key,col,row] of layout) {
+    const from = await point(node(key));
+    const x = origin.x + col * box.width * 1.26, y = origin.y + row * box.height * 2.1;
+    await send("Input.dispatchMouseEvent", {type:"mousePressed", ...from, button:"left", clickCount:1});
+    await send("Input.dispatchMouseEvent", {type:"mouseMoved", x,y, button:"left", buttons:1});
+    await send("Input.dispatchMouseEvent", {type:"mouseReleased", x,y, button:"left", clickCount:1});
+  }
+  await click("#canvas-zoom-fit");
+  await click('.workflow-node[data-node="domains"]');
+  const zoom = await page(() => document.querySelector("#canvas-zoom-label").innerText);
+  await capture("graph", {zoom});
+
+  for (const key of ["counts", "reference"]) {
+    await click('.workflow-node[data-node="input.' + key + '"]');
+    await wait("empty " + key, key => document.querySelector("[data-input-name]")?.value === key + ".csv" &&
+      document.querySelector("[data-input-text]").value === "", key);
+    await file("#canvas-inspector [data-input-file]", inputs.files[key]);
+    const selection = await wait(key, async key => {
+      const status = document.querySelector("#canvas-inspector .canvas-file-status");
+      const value = document.querySelector("[data-input-text]").value;
+      if (!status?.checkVisibility() || !status.innerText.includes(key + ".csv") || !value) return;
+      const data = new TextEncoder().encode(value);
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+      return {key, bytes:data.byteLength, sha256:Array.from(hash, x => x.toString(16).padStart(2, "0")).join("")};
+    }, key);
+    await capture(key, {selection});
+  }
+  await click('.workflow-node[data-node="evaluate"]');
+  await click("#canvas-save");
+  const saved = await wait("save revision", () => {
+    if (!document.querySelector("#page-canvas").inert &&
+        document.querySelector("#canvas-status").innerText.includes("已保存图"))
+      return document.querySelector("#canvas-revision").textContent;
+  });
+  if (saved !== inputs.revision) throw Error("Unexpected revision after saving loaded graph");
+  await capture("saved", {saved});
+  await click("#canvas-check");
+  await wait("graph check", () => document.querySelector("#canvas-confirm-build")?.matches(":enabled"));
+  await capture("checked");
+  await click("#canvas-confirm-build");
+  const preview = revision => {
+    const dialog = document.querySelector("#canvas-review-dialog");
+    if (!dialog.open || !dialog.innerText.includes(revision) ||
+        document.querySelector("#canvas-target")?.value !== "local" ||
+        !document.querySelector("#canvas-confirm-submit")?.matches(":enabled")) return;
+    return dialog.innerText.match(/cap_[0-9a-f]{64}/)?.[0];
+  };
+  const capsule = await wait("local preview", preview, inputs.revision);
+  await capture("preview", {capsule, target:"local"});
+  const operators = ".canvas-review-content > details:nth-of-type(3) > summary";
+  await click(operators);
+  await capture("operators", {capsule});
+  await click(operators);
+  await click("#canvas-confirm-submit");
+  await wait("submitted", () => document.querySelector("#canvas-receipt")?.dataset.run);
+  await click("#canvas-zoom-fit");
+  await capture("receipt");
+  await wait("in-progress step", () => {
+    const card = document.querySelector("#canvas-receipt");
+    const state = card.dataset.state, bar = card.querySelector("#canvas-progress");
+    if (!["queued","started"].includes(state)) throw Error("Missed intermediate progress: " + state);
+    return state === "started" && bar.value > 0 && bar.value < bar.max &&
+      card.querySelector(".canvas-run-head > span:last-of-type")?.innerText;
+  });
+  await capture("progress");
+
+  async function complete(previous) {
+    const card = document.querySelector("#canvas-receipt");
+    const {run, capsule, state} = card.dataset;
+    const error = card.querySelector(".error-text");
+    if (error) throw Error(error.innerText);
+    if (!run || run === previous || state !== "succeeded") return;
+    const cards = Array.from(card.querySelectorAll("#canvas-output-cards [data-output]"),
+      el => [el.dataset.output, el.dataset.source]);
+    if (cards.length !== 3) return;
+    const steps = [], rendered = {};
+    const hash = async value => {
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+      return Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
+    };
+    for (const el of card.querySelectorAll("#canvas-steps details[data-step]")) {
+      steps.push(el.dataset.step);
+      rendered[el.dataset.step] = await hash(el.querySelector("pre").textContent);
+    }
+    return {run, capsule, cards:Object.fromEntries(cards), steps, rendered,
+      result_sha256:await hash(card.querySelector("#canvas-outputs").textContent),
+      receipt:JSON.parse(card.querySelector("details pre").textContent)};
+  }
+
+  const first = await wait("initial run", complete, "");
+  await click("#canvas-zoom-fit");
+  await capture("results");
+
+  for (const key of ["comparison", "domains", "metrics"]) {
+    await click('#canvas-output-cards [data-output="' + key + '"]');
+    await wait("open output", () => document.querySelector("#canvas-output-view")?.checkVisibility());
+    const output = await page(name => {
+      const host = document.querySelector("#canvas-output-view");
+      const view = host.querySelector(".spatial-view");
+      if (!view?.checkVisibility()) throw Error("Missing spatial view: " + name);
+      const nodes = [...view.querySelectorAll("canvas")];
+      if (nodes.length !== ({comparison:3, domains:1, metrics:0})[name])
+        throw Error("Incorrect map count: " + name);
+      const plots = nodes.map(canvas => {
+        const {left,top,width,height} = canvas.getBoundingClientRect();
+        if (!canvas.checkVisibility() || width < 80 || height < 80 || canvas.dataset.spots !== "3639" ||
+            document.elementFromPoint(left+width/2,top+height/2) !== canvas)
+          throw Error("Invisible panel " + name);
+        const pixels = canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
+        if (new Set(new Uint32Array(pixels.buffer)).size < 2) throw Error("Blank panel " + name);
+        return {width,height, spots:Number(canvas.dataset.spots), label:canvas.getAttribute("aria-label")};
+      });
+      const raw = JSON.parse(document.querySelector("#canvas-outputs").textContent)[name];
+      if (name === "metrics") {
+        const cells = [...view.querySelectorAll("tbody tr")].map(row =>
+          [...row.querySelectorAll("td")].map(cell => Number(cell.innerText.replaceAll(",", ""))));
+        if (JSON.stringify(cells) !== JSON.stringify(raw.contingency))
+          throw Error("Incorrect rendered contingency table");
+      }
+      if (JSON.stringify(JSON.parse(host.querySelector("pre").textContent)) !== JSON.stringify(raw))
+        throw Error("Rendered output mismatch: " + name);
+      return {name, plots};
+    }, key);
+    await capture(key, {output});
+    await click("#canvas-close-review");
+  }
+
+  const step = '#canvas-steps [data-step="matrix"]';
+  await click(step + " summary");
+  await page(s => document.querySelector(s + " pre").scrollIntoView({block:"nearest"}), step);
+  await capture("step");
+  await click(step + " summary");
+  const downloads = join(inputs.profile, "..", "Downloads");
+  await send("Browser.setDownloadBehavior", {behavior:"allow", downloadPath:downloads});
+  async function download(item, includePlan) {
+    await click("#canvas-export");
+    await wait("download links", () => document.querySelectorAll("#canvas-downloads [download]").length === 2);
+    if (includePlan) await capture("download-record");
+    for (const id of includePlan ? [item.capsule, item.run] : [item.run]) {
+      const filename = id + ".json";
+      const path = join(downloads, filename);
+      if (existsSync(path)) throw Error("Existing download");
+      await click('#canvas-downloads [download="' + filename + '"]');
+      const deadline = Date.now() + 15000;
+      while (!existsSync(path)) {
+        if (Date.now() > deadline) throw Error("Missing download " + filename);
+        await delay(50);
+      }
+      if (id === item.run) {
+        const {record} = JSON.parse(readFileSync(path, "utf8"));
+        for (const {id, outputs} of record.steps) {
+          const displayed = createHash("sha256").update(JSON.stringify(outputs, null, 2)).digest("hex");
+          if (item.rendered[id] !== displayed) throw Error("Step UI/record mismatch: " + id);
+        }
+      }
+    }
+    await click("#canvas-close-review");
+  }
+  await download(first, true);
+  const original = join(downloads, first.run + ".json");
+  await click("#canvas-rerun");
+  if (await wait("recompute preview", preview, inputs.revision) !== capsule) throw Error("Capsule changed");
+  await capture("recompute-preview", {target:"local"});
+  await click("#canvas-confirm-submit");
+  const replay = await wait("replay", complete, first.run);
+  await capture("recomputed");
+  await download(replay, false);
+  await click("#canvas-compare-record");
+  await file("#canvas-transfer-file", original);
+  await wait("ready to compare", () => document.querySelector("#canvas-read-file")?.matches(":enabled"));
+  await capture("select-record");
+  await click("#canvas-read-file");
+  const comparison = await wait("verified outputs", (run, reference) => {
+    const pane = document.querySelector('#canvas-comparison[data-match="true"]');
+    if (!pane || ![run, reference].every(id => pane.parentElement.innerText.includes(id))) return;
+    const rows = [...pane.querySelectorAll('details[data-match="true"]')];
+    if (rows.length !== 10) throw Error("Incomplete comparison");
+    return rows.map(row => ({label:row.querySelector("summary").innerText,
+      hashes:row.querySelector("pre").textContent.match(/[0-9a-f]{64}/g)}));
+  }, replay.run, first.run);
+  await capture("comparison-records");
+  await click("#canvas-close-review");
+  await click("#canvas-close-job");
+  await wait("two completed entries", () => document.querySelectorAll(
+    '#canvas-job-list [data-state="succeeded"][aria-pressed="false"]').length === 2);
+  await capture("queue");
+  await click('#canvas-job-list [data-run="' + first.run + '"]');
+  const reopened = await wait("reopened original", complete, replay.run);
+  if (reopened.run !== first.run || reopened.result_sha256 !== first.result_sha256)
+    throw Error("Wrong record reopened");
+  await capture("original");
+  return {first, replay, comparison, frames, viewport};
+}

@@ -1,0 +1,169 @@
+"""Opt-in single-tab spatial workflow, per docs/protocol/{graph,capsule,capsule-run}.md."""
+
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import struct
+import time
+
+import pytest
+
+from operon import analysis
+from operon.libraries import install_library
+from scripts import build_official_library as official, build_spatial_library as spatial
+from test_codex_portable_peer_live import Initiator, _browser
+from test_spatial_capsule import graph
+from test_studio_analysis_live import studio_chrome
+
+
+TITLE = "人脑皮层 · 空间分区 151673"
+INPUT_DIGEST = "53975f9c7b8e033e336adf820445f01a73b3eccfb3abfbad9147e5cfbd9bc37a"
+
+
+def digest(file):
+    return sha256(file.read_bytes()).hexdigest()
+
+
+def check_run(path, item, frozen):
+    record_file = path.parent / "runs" / (item["run"] + ".json")
+    record = json.loads(record_file.read_bytes())["record"]
+    job = item["receipt"]
+    assert record["status"] == job["state"] == "succeeded"
+    assert record["run_id"] == job["run_id"] == item["run"]
+    assert record["capsule_id"] == job["capsule_id"] == item["capsule"] == frozen["capsule_id"]
+    assert record["revision"] == frozen["manifest"]["graph.json"]
+    assert not {"reused_steps", "resume_from", "resume_sha256"}.intersection(record)
+    doc = json.loads(frozen["files"]["graph.json"])
+    assert item["cards"] == doc["outputs"]
+    assert item["result_sha256"] == record["result_sha256"] == sha256(analysis._encode(record["result"])).hexdigest()
+    assert item["steps"] == [step["id"] for step in record["steps"]]
+    for step, node in zip(record["steps"], doc["nodes"], strict=True):
+        assert step["status"] == "succeeded" and not step.get("reused")
+        assert step["id"] == node["id"] and step["operator"] == node["operator"]
+        assert step["outputs_sha256"] == sha256(analysis._encode(step["outputs"])).hexdigest()
+    for name, ref in doc["outputs"].items():
+        owner, field = ref.split(".")
+        step, = [s for s in record["steps"] if s["id"] == owner]
+        assert record["result"][name] == step["outputs"][field]
+    metrics = record["result"]["metrics"]
+    assert [metrics[k] for k in ("total", "evaluated", "unlabeled")] == [3639, 3611, 28]
+    return record, record_file
+
+
+@pytest.mark.skipif(not os.getenv("OPERON_SPATIAL_INPUTS"), reason="Requires the locally verified 151673 tables")
+def test_studio_spatial_live(studio_chrome, tmp_path, record_property):
+    started = time.monotonic()
+    folder = Path(os.environ["OPERON_SPATIAL_INPUTS"]).resolve()
+    paths = {key: folder / f"{key}.csv" for key in ("counts", "reference")}
+    raw = {key: path.read_bytes().decode("utf-8") for key, path in paths.items()}
+    assert sha256(analysis._encode(raw)).hexdigest() == INPUT_DIGEST
+    frames = Path(os.getenv("OPERON_TEST_CANVAS_FRAMES", tmp_path / "frames")).resolve()
+    frames.mkdir(parents=True)
+    app = Initiator(tmp_path, record_property)
+    libs = {}
+    external = os.getenv("OPERON_SPATIAL_WHEELS")
+    for package in (official, spatial):
+        built = package.build(tmp_path / "wheels")
+        wheel = Path(external) / built.name if external else built
+        assert digest(wheel) == digest(built)
+        installed = install_library(app.root / "data", wheel)
+        assert installed["digest"] == digest(wheel)
+        libs[wheel.name] = installed["digest"]
+    spec = graph(annotated=True, name=TITLE)
+    app.login("alice", app.analyst)
+    try:
+        assert app.call("analysis", "list") == {"graphs": [], "capsules": []}
+        saved = app.call("analysis", "save", "--graph-stdin", stdin=json.dumps(spec, ensure_ascii=False))
+        revision = saved["revision"]
+    finally:
+        app.call("logout")
+    static = Path(__file__).resolve().parents[1] / "src/web/v0/studio"
+    assets = {}
+    with app.serve() as web:
+        build = web.get("/api/status").raise_for_status().json()["product"]["build"]
+        if os.getenv("OPERON_TEST_CANVAS_BUILD"):
+            assert build == int(os.environ["OPERON_TEST_CANVAS_BUILD"])
+        for name in ("app.js", "style.css", "index.html"):
+            route = "/" if name == "index.html" else "/" + name
+            assets[name] = sha256(web.get(route).raise_for_status().content).hexdigest()
+            assert assets[name] == digest(static / name)
+        with _browser(web, tmp_path, studio_chrome) as studio:
+            ui = studio("canvas-spatial", password=app.analyst, directory=str(frames), revision=revision,
+                        name=TITLE, files={key: str(path) for key, path in paths.items()})
+
+    first, replay = ui["first"], ui["replay"]
+    revision_file, = (app.root / "data/analysis").glob(f"*/graphs/{revision}.json")
+    path, = (app.root / "data/analysis").glob("*/capsules/*/plan.json")
+    frozen = json.loads(path.read_bytes())
+    assert frozen["manifest"]["graph.json"] == revision
+    assert json.loads(frozen["files"]["graph.json"]) == saved["graph"]
+    assert {k: v for k, v in frozen["files"].items() if k.startswith("inputs/")} == {
+        "inputs/" + sha256(key.encode()).hexdigest() + ".txt": value for key, value in raw.items()}
+    original, old_path = check_run(path, first, frozen)
+    repeated, new_path = check_run(path, replay, frozen)
+    assert original["run_id"] != repeated["run_id"]
+    assert original["steps"] == repeated["steps"] and original["result"] == repeated["result"]
+    assert set(old_path.parent.glob("*.json")) == {old_path, new_path}
+    downloads = {first["capsule"] + ".json": path, old_path.name: old_path, new_path.name: new_path}
+    assert {p.name for p in (tmp_path / "Downloads").iterdir()} == set(downloads)
+    for name, original_file in downloads.items():
+        payload = (tmp_path / "Downloads" / name).read_bytes()
+        assert payload == original_file.read_bytes()
+        with (frames / name).open("xb") as export:
+            export.write(payload)
+    assert not list((path.parents[2] / "cache").iterdir())
+    digests = {"step:" + s["id"]: s["outputs_sha256"] for s in original["steps"]}
+    digests.update({"output:" + name: sha256(analysis._encode(value)).hexdigest()
+                    for name, value in original["result"].items()})
+    for line in ui["comparison"]:
+        name = line["label"].split()[0]
+        expected = digests.pop(("output:" if "←" in line["label"] else "step:") + name)
+        assert line["hashes"] == [expected, expected]
+    assert not digests
+    shots = ui["frames"]
+    assert len(shots) == 22
+    assert shots[4]["saved"] == revision
+    assert all(earlier["elapsed_ms"] < later["elapsed_ms"] for earlier, later in zip(shots, shots[1:]))
+    for index, shot in enumerate(shots, 1):
+        image = frames / shot["file"]
+        assert image.name.startswith(f"{index:02d}-")
+        png = image.read_bytes()
+        assert png.startswith(b"\x89PNG\r\n\x1a\n") and struct.unpack(">II", png[16:24]) == (1920, 1200)
+        assert len(png) == shot["bytes"] and digest(image) == shot["sha256"]
+        assert shot["route"] in ("", "#/canvas")
+        if index > 1:
+            assert shot["revision"] == revision
+        if "selection" in shot:
+            item = shot["selection"]
+            source = paths[item["key"]]
+            assert item["sha256"] == digest(source) and item["bytes"] == source.stat().st_size
+    assert [shot["selection"]["key"] for shot in shots[2:4]] == ["counts", "reference"]
+    assert [shot["output"]["name"] for shot in shots if "output" in shot] == ["comparison", "domains", "metrics"]
+    assert shots[14]["step"] == "matrix"
+    queued, active = shots[8:10]
+    assert queued["run"] == active["run"] == first["run"]
+    assert queued["progress"] == 0 < active["progress"] < active["total"] == 7
+    assert active["state"] == "started"
+    operator = original["steps"][active["progress"]]["operator"]
+    assert operator["operator_id"] in active["operator"]
+    for shot in [*shots[10:17], shots[-1]]:
+        assert shot["run"] == first["run"] and shot["progress"] == 7
+    for shot in shots[17:20]:
+        assert shot["run"] == replay["run"] and shot["progress"] == 7
+    assert shots[-3]["view"] == "comparison"
+    pair = {first["run"], replay["run"]}
+    for shot in shots[17:]:
+        assert {row["run"] for row in shot["queue"]} == pair
+        assert all(row["state"] == "succeeded" and row["submitted"] and row["capsule"] == first["capsule"]
+                   for row in shot["queue"])
+    assert not any(row["selected"] for row in shots[-2]["queue"])
+    assert [row["run"] for row in shots[-1]["queue"] if row["selected"]] == [first["run"]]
+    proof = dict(acceptance=False, package=app.proof, build=build, studio_assets=assets,
+                 supplied_wheels=bool(external),
+                 wheels=libs, revision=revision, input_sha256=INPUT_DIGEST, metrics=original["result"]["metrics"],
+                 revision_sha256=digest(revision_file), files={name: digest(p) for name, p in downloads.items()},
+                 elapsed_seconds=round(time.monotonic() - started, 3), **ui)
+    with (frames / "spatial.json").open("x", encoding="utf-8") as output:
+        json.dump(proof, output, ensure_ascii=False, indent=2)
+    record_property("spatial_" + app.proof["mode"], json.dumps(proof, ensure_ascii=False))
