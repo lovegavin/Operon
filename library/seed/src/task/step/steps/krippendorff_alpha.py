@@ -18,7 +18,7 @@ class KrippendorffAlphaStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 1,
      'id': 'krippendorff_alpha',
-     'version': '1.0.0',
+     'version': '1.0.1',
      'kind': 'operator',
      'title': "Krippendorff's alpha",
      'category': 'Statistics',
@@ -52,6 +52,8 @@ class KrippendorffAlphaStep(Step):
             raise StepError(f"{self.name}: input must be 2D")
         if subject_dim not in form.dims or rater_dim not in form.dims:
             raise StepError(f"{self.name}: expected dims {subject_dim!r}, {rater_dim!r}, got {form.dims}")
+        if subject_dim == rater_dim:
+            raise StepError(f"{self.name}: subject_dim and rater_dim must be distinct")
         matrix = np.asarray(form.data, dtype=np.float64)
         if form.dims.index(subject_dim) != 0:
             matrix = matrix.T

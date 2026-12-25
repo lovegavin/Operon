@@ -12,6 +12,8 @@ def rating_matrix(form: Form, subject_dim: str, rater_dim: str, label: str):
         raise StepError(f"{label}: input must be 2D")
     if subject_dim not in form.dims or rater_dim not in form.dims:
         raise StepError(f"{label}: expected dims {subject_dim!r}, {rater_dim!r}, got {form.dims}")
+    if subject_dim == rater_dim:
+        raise StepError(f"{label}: subject_dim and rater_dim must be distinct")
     if len(form.dims) != 2:
         raise StepError(f"{label}: input must have exactly two dimensions")
     matrix = np.asarray(form.data, dtype=np.float64)

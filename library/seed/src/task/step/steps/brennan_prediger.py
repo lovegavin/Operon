@@ -19,7 +19,7 @@ class BrennanPredigerStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 1,
      'id': 'brennan_prediger',
-     'version': '1.0.0',
+     'version': '1.0.1',
      'kind': 'operator',
      'title': 'Brennan-Prediger coefficient',
      'category': 'Statistics',

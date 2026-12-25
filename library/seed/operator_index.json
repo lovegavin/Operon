@@ -1084,7 +1084,7 @@
     "kind": "operator",
     "title": "Brennan-Prediger coefficient",
     "category": "Statistics",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Brennan-Prediger coefficient：接收 1 个输入，输出 Form；主要参数：Subject Dim、Rater Dim。",
     "doc": "src/task/step/steps/brennan_prediger.BrennanPredigerStep.md",
     "status": "generated"
@@ -1704,7 +1704,7 @@
     "kind": "operator",
     "title": "Conger's kappa",
     "category": "Statistics",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Conger's kappa：接收 1 个输入，输出 Form；主要参数：Subject Dim、Rater Dim。",
     "doc": "src/task/step/steps/conger_kappa.CongerKappaStep.md",
     "status": "generated"
@@ -3674,7 +3674,7 @@
     "kind": "operator",
     "title": "Gwet's AC1",
     "category": "Statistics",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Gwet's AC1：接收 1 个输入，输出 Form；主要参数：Subject Dim、Rater Dim。",
     "doc": "src/task/step/steps/gwet_ac1.GwetAc1Step.md",
     "status": "generated"
@@ -4484,7 +4484,7 @@
     "kind": "operator",
     "title": "Krippendorff's alpha",
     "category": "Statistics",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Krippendorff's alpha：接收 1 个输入，输出 Form；主要参数：Subject Dim、Rater Dim、Level。",
     "doc": "src/task/step/steps/krippendorff_alpha.KrippendorffAlphaStep.md",
     "status": "generated"
