@@ -277,6 +277,14 @@ def _read(path):
 
 _TABLE_VERSION = '1.0.2'
 _REGION = 'table.m49_region'
+_SPATIAL_DESCRIPTIONS = {
+    'spatial.normalize': ('按样本总计数归一化并取对数。', 'Log-normalize counts by full sample totals.'),
+    'spatial.neighbors': ('按六角网格构建空间邻接图。', 'Build a six-neighbor spatial graph on a hexagonal grid.'),
+    'spatial.smooth': ('按空间邻接图平滑特征，保留中心点。', 'Smooth features over spatial neighbors including self.'),
+    'spatial.partition': ('用固定随机种子的 K 均值聚类划分样本。', 'Partition features by seeded k-means clustering.'),
+    'spatial.agreement': ('按点位标识对齐分区和参考标签，计算调整兰德指数 ARI。',
+                          'Compare assignments by spot ID with reference labels using adjusted Rand index (ARI).'),
+}
 _MATRIX_DESCRIPTIONS = {
     'read_table': ('读取 CSV、TSV 或 JSON 表格，生成数值 Form；注释列用 info_columns 指定。',
                    'Read a CSV, TSV or JSON table into a numeric Form. Set info_columns for annotations.'),
@@ -534,8 +542,13 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
         title = titles.get(key, key[2])
         description = (_DESCRIPTIONS[key[2]] if approved and key == _table_key(key[2]) and key[2] in _DESCRIPTIONS
                        else {'en': title, 'zh': title})
-        if approved and key[:2] == ('operon-seed', '2.0.0'):
-            labels = _MATRIX_DESCRIPTIONS.get(key[2].removeprefix('operon-seed.'))
+        if approved:
+            if key[:2] == ('operon-seed', '2.0.0'):
+                labels = _MATRIX_DESCRIPTIONS.get(key[2].removeprefix('operon-seed.'))
+            elif key[0] == 'operon-spatial' and key[1] in ('1.0.0', '1.0.1'):
+                labels = _SPATIAL_DESCRIPTIONS.get(key[2])
+            else:
+                labels = None
             if labels:
                 description = {'zh': labels[0], 'en': labels[1]}
         text = ' '.join([*key, *description.values(), *meta['inputs'],

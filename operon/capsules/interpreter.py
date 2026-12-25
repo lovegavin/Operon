@@ -19,6 +19,46 @@ from ..graphs.bindings import OperatorKey, _identity, normalize, validate_declar
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-spatial", "1.0.1", "spatial.agreement"): (
+        "0b106986575c5eab97b8646fa95d62ab9f93de447f56a29497bde9899a56403c",
+        "7066858df7c5c1e502f2c264f26987f74e1a018e8acf3e8b31fb7a8a1b02e87c",
+    ),
+    ("operon-spatial", "1.0.1", "spatial.neighbors"): (
+        "f92341551d579fc809e65f1012919f9cb7bb07c0af8a18481bb241dfdf0cc023",
+        "48e61f4cbf09c8dbe4b0ea925d1cbe7b45dfd60b829be44498f38ff134ffab63",
+    ),
+    ("operon-spatial", "1.0.1", "spatial.normalize"): (
+        "30fa10a56be42daf0217adba315efcef7aac86ca8d636b0c31198849bab466dd",
+        "9a848f8b4877104eaf1951c3ad2a39276d8a1dbf7130411eac23d53bd53de5ab",
+    ),
+    ("operon-spatial", "1.0.1", "spatial.partition"): (
+        "e7a0de2cbc8c5d320f95630ff8761c0af1a67fcba70b34f94ffa2188bd9855ee",
+        "cabd6a0c3b2b0ab57cefc20f92e25a13d9aa437f23e45609e1bc211a89500c7a",
+    ),
+    ("operon-spatial", "1.0.1", "spatial.smooth"): (
+        "e0429bbfce2f45143693ee9ad53af39527c79ceeb1e58006df87e2272570a4bf",
+        "71be74747e9651dc889d788a1ff7c8320978dbd7858f0af1d627eba3b4a61be7",
+    ),
+    ("operon-spatial", "1.0.0", "spatial.agreement"): (
+        "a02f5fa0cf8b51e734af4d6053fc102591a68653b03ecf451f2ff8c063913712",
+        "7066858df7c5c1e502f2c264f26987f74e1a018e8acf3e8b31fb7a8a1b02e87c",
+    ),
+    ("operon-spatial", "1.0.0", "spatial.neighbors"): (
+        "978dbe4a1d7505f17e55ad2c23dea23ddf7ffb5145d40b76fa1aa9e3de65c24d",
+        "728229f374de06818de1682c44e9572e794651e60e6d0a12bd962e2eda948108",
+    ),
+    ("operon-spatial", "1.0.0", "spatial.normalize"): (
+        "c2ee4f77e2c3b576d2f8c26090d5b3a4fbc9bccc23ef17b77b4a388101c0820a",
+        "9a848f8b4877104eaf1951c3ad2a39276d8a1dbf7130411eac23d53bd53de5ab",
+    ),
+    ("operon-spatial", "1.0.0", "spatial.partition"): (
+        "41dfaafee0af331d2f55c9e14b61f9db6e35d889b893822a2cd22813e93bb86a",
+        "7400476070bd594af0f970a0bfa9f36486b60113969dbe91095a14936ad59ab6",
+    ),
+    ("operon-spatial", "1.0.0", "spatial.smooth"): (
+        "562f4b8d026b61b893907cda5e53872f6fe40241fa19bb84dd62594a0529c234",
+        "1b2dfcd10f8f34cf1286e1c8b276884512741ec6a5c8cba169a91f66733a5ea5",
+    ),
     ("operon-seed", "2.0.0", "operon-seed.describe"): (
         "5c97588dd485c93f2293653cf4d8d996a1c4b19003533aa7af44c0e482282aff",
         "6b40eb7a9161287095ac352df051847354a474ac0cad56272cb618d533f2157b",

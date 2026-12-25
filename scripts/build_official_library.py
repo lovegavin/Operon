@@ -60,19 +60,26 @@ def original_index(seed=SEED):
     return result
 
 
-def declaration(source, titles):
+def literal_fields(source, names):
     """Read only literal port/parameter declarations from the reviewed sources."""
-    name = source.stem
-    key = LIBRARY["name"] + "." + name
     fields = {}
     for statement in ast.parse(source.read_text(encoding="utf-8")).body:
         if not isinstance(statement, ast.Assign) or len(statement.targets) != 1:
             continue
         target = statement.targets[0]
-        if isinstance(target, ast.Name) and target.id in {"PARAMETERS", "OUTPUTS"}:
+        if isinstance(target, ast.Name) and target.id in names:
             if target.id in fields:
-                raise ValueError(f"duplicate {target.id}: {name}")
+                raise ValueError(f"duplicate {target.id}: {source.stem}")
             fields[target.id] = ast.literal_eval(statement.value)
+    if fields.keys() != set(names):
+        raise ValueError(f"missing declarations: {source.stem}")
+    return fields
+
+
+def declaration(source, titles):
+    name = source.stem
+    key = LIBRARY["name"] + "." + name
+    fields = literal_fields(source, {"PARAMETERS", "OUTPUTS"})
     return dict(id=key, title=EXTRA[name] if name in EXTRA else titles[key],
                 entry=f"{name}.run", inputs={"text": "text"} if name in READERS else {"form": "form"},
                 outputs=fields["OUTPUTS"], parameters=fields["PARAMETERS"], environment=[], assets=[])
@@ -98,14 +105,17 @@ def build(out):
         return Path(build_library_wheel(dest, out))
 
 
-def inspect_wheel(wheel):
+def inspect_wheel(wheel, *, index=INDEX):
     package = read_library_wheel(wheel)
     files = package["files"]
     pins = {meta["operator_id"]: [hashlib.sha256(canonical_json_bytes(meta)).hexdigest(),
                                   hashlib.sha256(files[entry]).hexdigest()]
             for meta, entry, _ in operator_entries(package["manifest"], files)}
-    return dict(wheel=wheel.name, sha256=package["digest"], package_sha256=package["package_sha256"],
-                index_sha256=hashlib.sha256(files[INDEX]).hexdigest(), operators=pins)
+    proof = dict(wheel=wheel.name, sha256=package["digest"], package_sha256=package["package_sha256"],
+                 operators=pins)
+    if index is not None:
+        proof["index_sha256"] = hashlib.sha256(files[index]).hexdigest()
+    return proof
 
 
 if __name__ == "__main__":

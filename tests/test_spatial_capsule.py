@@ -1,0 +1,141 @@
+"""Spot alignment, blind assignment and replay per docs/protocol/capsule-run.md."""
+
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import platform
+import random
+
+import pytest
+
+from operon import analysis
+from operon.libraries import install_library, uninstall_library
+from scripts import build_official_library as official, build_spatial_library as spatial
+
+
+def graph(*, annotated, clusters=7, name="人脑皮层 · 空间分区 151673"):
+    def node(name, op, inputs, **params):
+        identity = official.LIBRARY if op.startswith("operon-seed.") else spatial.LIBRARY
+        ref = dict(library_id=identity["name"], library_version=identity["version"], operator_id=op)
+        return dict(id=name, operator=ref, inputs=inputs, params=params)
+
+    inputs = {"counts": {"file": "counts.csv", "type": "text"}}
+    nodes = [
+        node("matrix", "operon-seed.read_table", {"text": "input.counts"},
+             info_columns="spot,row,col,x,y,total", format="csv"),
+        node("depth", "spatial.normalize", {"form": "matrix.form"}, target=10000),
+        node("lattice", "spatial.neighbors", {"form": "matrix.form"}),
+        node("scale", "operon-seed.scale_features", {"form": "depth.form"}, dim="sample", max_value=5),
+        node("smooth", "spatial.smooth", {"form": "scale.form", "graph": "lattice.graph"}, rounds=4),
+        node("domains", "spatial.partition", {"form": "smooth.form"}, clusters=clusters, seed=42, iterations=100),
+    ]
+    outputs = {"domains": "domains.assignments"}
+    if annotated:
+        inputs["reference"] = {"file": "reference.csv", "type": "text"}
+        nodes.append(node("evaluate", "spatial.agreement",
+                          {"assignments": "domains.assignments", "reference": "input.reference"}))
+        outputs.update(comparison="evaluate.comparison", metrics="evaluate.summary")
+    return dict(graph_id="spatial_domains", name=name, inputs=inputs, nodes=nodes, outputs=outputs)
+
+
+@pytest.fixture
+def installed(tmp_path):
+    ws = analysis.Workspace(tmp_path / "data", {"username": "alice", "created_at": "test"})
+    for lib in [official, spatial]:
+        install_library(ws.data, lib.build(tmp_path / "wheel"))
+    return ws
+
+
+def _run(ws, graph, inputs):
+    saved = ws.save(json.dumps(graph))
+    revision = saved["revision"]
+    ws.check(revision)
+    capsule = ws.build(revision, json.dumps(inputs))["capsule_id"]
+    preview = ws.preview(capsule, expanded=True, require_approved=True)
+    assert preview["revision"] == revision and preview["graph"] == saved["graph"]
+    result = ws.run(capsule)
+    assert result["status"] == "succeeded"
+    assert "resume_from" not in result and not result.get("reused_steps")
+    assert result["revision"] == revision and result["capsule_id"] == capsule
+    assert result == ws.result(capsule, result["run_id"])
+    return result
+
+
+def _evidence(record):
+    return dict(capsule=record["capsule_id"], revision=record["revision"], run=record["run_id"],
+                result_sha256=record["result_sha256"],
+                steps={s["id"]: s["outputs_sha256"] for s in record["steps"]})
+
+
+def _shuffle(reference):
+    header, *lines = reference.splitlines()
+    ids, labels = zip(*(line.split(",") for line in lines), strict=True)
+    shuffled = list(labels)
+    random.Random(0).shuffle(shuffled)
+    return header + "\n" + "".join(f"{key},{v}\n" for key, v in zip(ids, shuffled, strict=True))
+
+
+def _replay_without_libraries(ws, actual):
+    capsule = actual["capsule_id"]
+    plan = ws.export_capsule(capsule)
+    for lib in [official, spatial]:
+        uninstall_library(ws.data, lib.LIBRARY["name"], lib.LIBRARY["version"])
+    replay = ws.run(capsule)
+    assert replay["status"] == "succeeded" and replay["capsule_id"] == capsule
+    assert replay["run_id"] != actual["run_id"] and "resume_from" not in replay
+    assert not replay.get("reused_steps") and all(not s.get("reused") for s in replay["steps"])
+    assert replay["steps"] == actual["steps"] and replay["result"] == actual["result"]
+    assert replay["result_sha256"] == actual["result_sha256"] == analysis._digest(actual["result"])
+    assert ws.export_capsule(capsule) == plan and ws.result(capsule, actual["run_id"]) == actual
+    return replay
+
+
+def test_two_disconnected_pairs_and_a_missing_annotation(installed):
+    counts = ("spot,row,col,x,y,total,a,b\n"
+              "s0,0,0,10,2,100,8,0\ns1,0,2,13,2,200,16,0\n"
+              "s2,1,9,20,4,100,0,8\ns3,1,11,24,4,100,0,8\n")
+    inputs = dict(counts=counts, reference="spot,label\ns3,B\ns0,A\ns1,\ns2,B\n")
+    blind = _run(installed, graph(annotated=False, clusters=2, name="pairs"), {"counts": counts})
+    actual = _run(installed, graph(annotated=True, clusters=2, name="pairs"), inputs)
+    assert actual["steps"][:-1] == blind["steps"]
+    assert actual["steps"][2]["outputs"]["graph"]["neighbors"] == [[1], [0], [3], [2]]
+    assert set(actual["result"]) == {"comparison", "domains", "metrics"}
+    stats = actual["result"]["metrics"]
+    assert (stats["total"], stats["evaluated"], stats["ari"], stats["matched"]) == (4, 3, 1, 3)
+    _replay_without_libraries(installed, actual)
+
+
+def test_exact_spatial_catalog_and_bilingual_search(installed):
+    def search(**args):
+        listing = analysis.discover(data=installed.data, library_id="operon-spatial", **args)
+        assert not listing.get("unsupported_operators")
+        return {op["operator_id"] for op in listing["operators"]}
+
+    assert search(library_version="1.0.1") == {"spatial." + name for name in spatial.TITLES}
+    assert not search(library_version="1.0.0")
+    assert search(query="六角网格") == search(query="hexagonal grid") == {"spatial.neighbors"}
+    assert search(query="调整兰德") == search(query="adjusted Rand") == {"spatial.agreement"}
+
+
+@pytest.mark.skipif(not os.getenv("OPERON_SPATIAL_INPUTS"), reason="Supply local 151673 inputs and provenance")
+def test_public_spatial_replay(installed, record_property):
+    path = Path(os.environ["OPERON_SPATIAL_INPUTS"])
+    raw = {k: (path / (k + ".csv")).read_bytes().decode("utf-8") for k in ["counts", "reference"]}
+    assert sha256(analysis._encode(raw)).hexdigest() == "53975f9c7b8e033e336adf820445f01a73b3eccfb3abfbad9147e5cfbd9bc37a"
+    ws = installed
+    blind = _run(ws, graph(annotated=False), {"counts": raw["counts"]})
+    actual = _run(ws, graph(annotated=True), raw)
+    permuted = _run(ws, graph(annotated=True), {**raw, "reference": _shuffle(raw["reference"])})
+    assert blind["steps"] == actual["steps"][:-1] == permuted["steps"][:-1]
+    assert blind["result"]["domains"] == actual["result"]["domains"] == permuted["result"]["domains"]
+    metrics = actual["result"]["metrics"]
+    assert (metrics["total"], metrics["evaluated"], metrics["unlabeled"]) == (3639, 3611, 28)
+    assert metrics["ari"] == pytest.approx(0.3099148566994326, abs=1e-14)
+    assert permuted["result"]["metrics"]["ari"] == pytest.approx(0.0006885694986050923, abs=1e-14)
+    replay = _replay_without_libraries(ws, actual)
+    record_property("public_section", json.dumps(dict(
+        platform=platform.platform(), python=platform.python_version(), library=spatial.LIBRARY,
+        section="151673", features=32, acceptance=False, metrics=metrics,
+        shuffled_ari=permuted["result"]["metrics"]["ari"],
+        cases=list(map(_evidence, (blind, actual, permuted, replay))))))
