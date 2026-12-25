@@ -52,13 +52,16 @@ def check_run(path, item, frozen):
 
 
 @pytest.mark.skipif(not os.getenv("OPERON_SPATIAL_INPUTS"), reason="Requires the locally verified 151673 tables")
-def test_studio_spatial_live(studio_chrome, tmp_path, record_property):
+@pytest.mark.parametrize("entry", ["saved", "blank"])
+def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     started = time.monotonic()
     folder = Path(os.environ["OPERON_SPATIAL_INPUTS"]).resolve()
     paths = {key: folder / f"{key}.csv" for key in ("counts", "reference")}
     raw = {key: path.read_bytes().decode("utf-8") for key, path in paths.items()}
     assert sha256(analysis._encode(raw)).hexdigest() == INPUT_DIGEST
     frames = Path(os.getenv("OPERON_TEST_CANVAS_FRAMES", tmp_path / "frames")).resolve()
+    if entry == "blank":
+        frames = frames / "blank"
     frames.mkdir(parents=True)
     app = Initiator(tmp_path, record_property)
     libs = {}
@@ -74,8 +77,10 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property):
     app.login("alice", app.analyst)
     try:
         assert app.call("analysis", "list") == {"graphs": [], "capsules": []}
-        saved = app.call("analysis", "save", "--graph-stdin", stdin=json.dumps(spec, ensure_ascii=False))
-        revision = saved["revision"]
+        revision = analysis._digest(spec)
+        if entry == "saved":
+            saved = app.call("analysis", "save", "--graph-stdin", stdin=json.dumps(spec, ensure_ascii=False))
+            assert saved["revision"] == revision and saved["graph"] == spec
     finally:
         app.call("logout")
     static = Path(__file__).resolve().parents[1] / "src/web/v0/studio"
@@ -90,6 +95,7 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property):
             assert assets[name] == digest(static / name)
         with _browser(web, tmp_path, studio_chrome) as studio:
             ui = studio("canvas-spatial", password=app.analyst, directory=str(frames), revision=revision,
+                        author=spec if entry == "blank" else None,
                         name=TITLE, files={key: str(path) for key, path in paths.items()})
 
     first, replay = ui["first"], ui["replay"]
@@ -97,7 +103,7 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property):
     path, = (app.root / "data/analysis").glob("*/capsules/*/plan.json")
     frozen = json.loads(path.read_bytes())
     assert frozen["manifest"]["graph.json"] == revision
-    assert json.loads(frozen["files"]["graph.json"]) == saved["graph"]
+    assert json.loads(frozen["files"]["graph.json"]) == spec
     assert {k: v for k, v in frozen["files"].items() if k.startswith("inputs/")} == {
         "inputs/" + sha256(key.encode()).hexdigest() + ".txt": value for key, value in raw.items()}
     original, old_path = check_run(path, first, frozen)
@@ -122,8 +128,17 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property):
         assert line["hashes"] == [expected, expected]
     assert not digests
     shots = ui["frames"]
-    assert len(shots) == 22
-    assert shots[4]["saved"] == revision
+    if entry == "blank":
+        assert [shot["file"].split("-", 1)[1] for shot in shots[:3]] == ["workspace.png", "counts.png", "reference.png"]
+        assert [s["nodes"] for s in shots[:3]] == [[], ["input.counts"], ["input.counts", "input.reference"]]
+        assert [s["operator"] for s in shots[3:10]] == [n["operator"] for n in spec["nodes"]]
+        assert [s["edges"] for s in shots[:11]] == [0, 0, 0, 1, 2, 3, 4, 6, 7, 9, 9]
+        assert [s["nodes"][-1] for s in shots[3:10]] == [n["id"] for n in spec["nodes"]]
+        assert all(not s["revision"] for s in shots[:11])
+    saved_at = 11 if entry == "blank" else 4
+    assert len(shots) == saved_at + 18
+    assert shots[saved_at]["saved"] == revision
+    assert shots[saved_at]["edges"] == 9 and len(shots[saved_at]["nodes"]) == 9
     assert all(earlier["elapsed_ms"] < later["elapsed_ms"] for earlier, later in zip(shots, shots[1:]))
     for index, shot in enumerate(shots, 1):
         image = frames / shot["file"]
@@ -132,34 +147,35 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property):
         assert png.startswith(b"\x89PNG\r\n\x1a\n") and struct.unpack(">II", png[16:24]) == (1920, 1200)
         assert len(png) == shot["bytes"] and digest(image) == shot["sha256"]
         assert shot["route"] in ("", "#/canvas")
-        if index > 1:
+        if index > (saved_at if entry == "blank" else 1):
             assert shot["revision"] == revision
         if "selection" in shot:
             item = shot["selection"]
             source = paths[item["key"]]
             assert item["sha256"] == digest(source) and item["bytes"] == source.stat().st_size
-    assert [shot["selection"]["key"] for shot in shots[2:4]] == ["counts", "reference"]
+    assert [shot["selection"]["key"] for shot in shots if "selection" in shot] == ["counts", "reference"]
     assert [shot["output"]["name"] for shot in shots if "output" in shot] == ["comparison", "domains", "metrics"]
-    assert shots[14]["step"] == "matrix"
-    queued, active = shots[8:10]
+    shots = shots[saved_at:]
+    assert shots[10]["step"] == "matrix"
+    queued, active = shots[4:6]
     assert queued["run"] == active["run"] == first["run"]
     assert queued["progress"] == 0 < active["progress"] < active["total"] == 7
     assert active["state"] == "started"
     operator = original["steps"][active["progress"]]["operator"]
     assert operator["operator_id"] in active["operator"]
-    for shot in [*shots[10:17], shots[-1]]:
+    for shot in [*shots[6:13], shots[-1]]:
         assert shot["run"] == first["run"] and shot["progress"] == 7
-    for shot in shots[17:20]:
+    for shot in shots[13:16]:
         assert shot["run"] == replay["run"] and shot["progress"] == 7
     assert shots[-3]["view"] == "comparison"
     pair = {first["run"], replay["run"]}
-    for shot in shots[17:]:
+    for shot in shots[13:]:
         assert {row["run"] for row in shot["queue"]} == pair
         assert all(row["state"] == "succeeded" and row["submitted"] and row["capsule"] == first["capsule"]
                    for row in shot["queue"])
     assert not any(row["selected"] for row in shots[-2]["queue"])
     assert [row["run"] for row in shots[-1]["queue"] if row["selected"]] == [first["run"]]
-    proof = dict(acceptance=False, package=app.proof, build=build, studio_assets=assets,
+    proof = dict(acceptance=False, entry=entry, package=app.proof, build=build, studio_assets=assets,
                  supplied_wheels=bool(external),
                  wheels=libs, revision=revision, input_sha256=INPUT_DIGEST, metrics=original["result"]["metrics"],
                  revision_sha256=digest(revision_file), files={name: digest(p) for name, p in downloads.items()},

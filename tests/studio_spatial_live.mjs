@@ -46,6 +46,33 @@ export async function runSpatial(send, inputs) {
       await send("Input.dispatchMouseEvent", {type, ...xy, button:"left", clickCount:1});
   }
 
+  async function edit(selector, value) {
+    const target = "#canvas-inspector " + selector;
+    const s = selector.startsWith("#") ? selector : target;
+    const text = String(value);
+    await point(s);
+    const select = await page(s => document.querySelector(s).matches("select"), s);
+    if (select) {
+      await page((s, value) => {
+        const field = document.querySelector(s);
+        if (![...field.options].some(o => !o.disabled && o.value === value)) throw Error("Missing " + value);
+        field.value = value;
+        field.dispatchEvent(new Event("change", {bubbles:true}));
+      }, s, text);
+    } else {
+      await click(s);
+      await send("Input.dispatchKeyEvent", {type:"keyDown", key:"a", code:"KeyA", modifiers:2, commands:["selectAll"]});
+      await send("Input.dispatchKeyEvent", {type:"keyUp", key:"a", code:"KeyA"});
+      if (text) await send("Input.insertText", {text});
+      else {
+        await send("Input.dispatchKeyEvent", {type:"keyDown", key:"Backspace", windowsVirtualKeyCode:8});
+        await send("Input.dispatchKeyEvent", {type:"keyUp", key:"Backspace", windowsVirtualKeyCode:8});
+      }
+    }
+    if (!await page((s, v) => document.querySelector(s)?.value === v, s, text))
+      throw Error("Field did not retain " + s);
+  }
+
   async function file(selector, path) {
     await point(selector);
     const {root} = await send("DOM.getDocument");
@@ -62,6 +89,8 @@ export async function runSpatial(send, inputs) {
           q("#whoami").textContent !== "alice") throw Error("Left the private canvas");
       const card = q("#canvas-receipt"), modal = q("#canvas-review-dialog");
       return {view:modal.open ? modal.dataset.view : "canvas", revision:q("#canvas-revision").textContent,
+        nodes:[...document.querySelectorAll(".workflow-node")].map(el => el.dataset.node),
+        edges:document.querySelectorAll("#canvas-edges .canvas-edge").length,
         route:location.hash, capsule:card.dataset.capsule, run:card.dataset.run, state:card.dataset.state,
         progress:q("#canvas-progress")?.value, total:q("#canvas-progress")?.max,
         operator:q(".canvas-run-head > span:last-of-type")?.innerText,
@@ -91,17 +120,48 @@ export async function runSpatial(send, inputs) {
   await click("#login-form button");
   await wait("blank workspace", () => document.querySelector("#canvas-open")?.checkVisibility() &&
     document.querySelector("#canvas-palette [data-operator]") && !document.querySelector(".workflow-node"));
-  await click("#canvas-open");
-  const load = '[data-canvas-graph-load="' + inputs.revision + '"]';
-  await wait("revision", s => document.querySelector(s)?.checkVisibility(), load);
-  await capture("open-revision");
-  await click(load);
-  await wait("saved graph", (revision, name) => document.querySelector("#canvas-revision").textContent === revision &&
-    document.querySelector("#canvas-name").value === name && !document.querySelector("#page-canvas").inert &&
-    document.querySelectorAll(".workflow-node").length === 9, inputs.revision, inputs.name);
+  const node = key => '.workflow-node[data-node="' + key + '"]';
+  const draft = inputs.author;
+  if (draft) {
+    await capture("workspace");
+    await edit("#canvas-graph-id", draft.graph_id);
+    await edit("#canvas-name", draft.name);
+    for (const [key, entry] of Object.entries(draft.inputs)) {
+      await click("[data-add-input]");
+      await edit("[data-node-id]", key);
+      await edit("[data-input-name]", entry.file);
+      await chooseInput(key);
+    }
+    for (const {id, operator, params, inputs:ports} of draft.nodes) {
+      const {library_id:lib, library_version:version, operator_id:op} = operator;
+      await edit("#canvas-search", op);
+      await click(`#canvas-palette [data-library="${lib}"][data-version="${version}"][data-operator="${op}"]`);
+      await edit("[data-node-id]", id);
+      for (const [port, source] of Object.entries(ports)) await edit(`[data-connection="${port}"]`, source);
+      for (const [key, value] of Object.entries(params)) await edit(`[data-param="${key}"]`, value);
+      for (const [name, source] of Object.entries(draft.outputs)) {
+        const [owner, port] = source.split(".");
+        if (id === owner) await edit(`[data-final="${port}"]`, name);
+      }
+      await click(".canvas-edit-menu > summary");
+      await click("#canvas-autolayout");
+      if (await page(() => document.querySelector(".canvas-edit-menu").open))
+        await click(".canvas-edit-menu > summary");
+      await capture("author-" + id, {operator});
+    }
+    await edit("#canvas-search", "");
+  } else {
+    await click("#canvas-open");
+    const load = '[data-canvas-graph-load="' + inputs.revision + '"]';
+    await wait("revision", s => document.querySelector(s)?.checkVisibility(), load);
+    await capture("open-revision");
+    await click(load);
+    await wait("saved graph", (revision, name) => document.querySelector("#canvas-revision").textContent === revision &&
+      document.querySelector("#canvas-name").value === name && !document.querySelector("#page-canvas").inert &&
+      document.querySelectorAll(".workflow-node").length === 9, inputs.revision, inputs.name);
+  }
   await click("#canvas-zoom-fit");
   // Arrange through the same drag handles and Fit button available to a researcher.
-  const node = key => '.workflow-node[data-node="' + key + '"]';
   const origin = await point(node("input.counts"));
   const box = await page(s => {
     const rect = document.querySelector(s).getBoundingClientRect();
@@ -120,11 +180,17 @@ export async function runSpatial(send, inputs) {
   }
   await click("#canvas-zoom-fit");
   await click('.workflow-node[data-node="domains"]');
+  await page(() => {
+    for (const line of document.querySelectorAll(".workflow-node .node-copy p")) {
+      if (line.scrollWidth > line.clientWidth || line.scrollHeight > line.clientHeight + 1 ||
+          line.innerText !== line.title)
+        throw Error("Clipped graph ID or library: " + line.title);
+    }
+  });
   const zoom = await page(() => document.querySelector("#canvas-zoom-label").innerText);
   await capture("graph", {zoom});
 
-  for (const key of ["counts", "reference"]) {
-    await click('.workflow-node[data-node="input.' + key + '"]');
+  async function chooseInput(key) {
     await wait("empty " + key, key => document.querySelector("[data-input-name]")?.value === key + ".csv" &&
       document.querySelector("[data-input-text]").value === "", key);
     await file("#canvas-inspector [data-input-file]", inputs.files[key]);
@@ -138,6 +204,12 @@ export async function runSpatial(send, inputs) {
     }, key);
     await capture(key, {selection});
   }
+  if (!draft) {
+    for (const key of ["counts", "reference"]) {
+      await click(node("input." + key));
+      await chooseInput(key);
+    }
+  }
   await click('.workflow-node[data-node="evaluate"]');
   await click("#canvas-save");
   const saved = await wait("save revision", () => {
@@ -145,7 +217,7 @@ export async function runSpatial(send, inputs) {
         document.querySelector("#canvas-status").innerText.includes("已保存图"))
       return document.querySelector("#canvas-revision").textContent;
   });
-  if (saved !== inputs.revision) throw Error("Unexpected revision after saving loaded graph");
+  if (saved !== inputs.revision) throw Error("Unexpected graph revision: " + saved);
   await capture("saved", {saved});
   await click("#canvas-check");
   await wait("graph check", () => document.querySelector("#canvas-confirm-build")?.matches(":enabled"));

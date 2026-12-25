@@ -154,6 +154,111 @@ LINKS = DRIVER + r"""
 """
 
 
+RENAME = LINKS + r"""
+  const id = () => control('[data-node-id]');
+  const rename = key => edit(id(), key);
+  const data = new win.DataTransfer(), file = new win.File([replacement], 'local.csv');
+  data.items.add(file);
+  const picker = control('[data-input-file]');
+  picker.files = data.files;
+  let resume;
+  const read = picker.files[0].arrayBuffer.bind(picker.files[0]);
+  picker.files[0].arrayBuffer = () => new Promise(resolve => { resume = () => resolve(read()); });
+  picker.dispatchEvent(new win.Event('change', {bubbles:true}));
+  rename('source');
+  resume();
+  await wait('read into renamed input', () => raw().value === replacement);
+  op('table.group').click();
+  edit(port('csv'), 'input.source', 'change');
+  edit(param('group'), '门店');
+  edit(param('value'), '金额');
+  edit(output('groups'), 'rows');
+  op('chart.bar').click();
+  edit(port('groups'), 'n1.groups', 'change');
+  edit(output('svg'), 'chart');
+  const before = await saveGraph(), old = await build();
+  choose('n1');
+  for (const invalid of ['input','-x','a.b','n2','']) {
+    rename(invalid);
+    check(!id().validity.valid && node('n1') && c('save').disabled &&
+          c('submit').disabled && !revision() && edges() === 2, 'reject ID: ' + invalid);
+  }
+  rename('summary');
+  check(node('summary') && !node('n1') && edges() === 2 && !revision(), 'rename in place');
+  menuAction('undo');
+  check(node('n1') && revision() === before && c('submit').disabled, 'undo without stale plan');
+  menuAction('redo');
+  choose('n2');
+  check(port('groups').value === 'summary.groups', 'outgoing edge migrated');
+  choose('input.source');
+  rename('measurements');
+  menuAction('undo');
+  choose('input.source');
+  check(raw().value === replacement, 'raw input on undo');
+  menuAction('redo');
+  choose('input.measurements');
+  check(raw().value === replacement, 'raw input on redo');
+  choose('summary');
+  check(port('csv').value === 'input.measurements' && output('groups').value === 'rows', 'raw and final');
+  const saved = await saveGraph(), capsule = await build();
+  check(old !== capsule && before !== saved, 'new revision and plan');
+  await observe({old, capsule, saved});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [RENAME], indirect=True, ids=['connected-ids'])
+def test_rename_keeps_inputs_connections_and_final_outputs(live_studio):
+    observed, _, _, url = live_studio
+    seen = observed.get(timeout=45)
+    assert 'capsule' in seen, seen
+    with _alice(url) as api:
+        records = [api('run', capsule=seen[key]) for key in ['old', 'capsule']]
+    assert records[0]['result'] == records[1]['result']
+    assert records[1]['result']['rows'][0]['group'] == '新店'
+    assert [step['id'] for step in records[1]['steps']] == ['summary', 'n2']
+
+
+OPTIONAL = LINKS + r"""
+  const id = () => control('[data-node-id]');
+  const params = () => JSON.parse(control('[data-params-json]').value);
+  const unset = key => control('[data-unset="' + key + '"]');
+  addInput();
+  edit(id(), 'csv1');
+  check(!id().validity.valid && node('input.csv2'), 'duplicate raw ID');
+  choose('input.csv1');
+  edit(id(), 'first');
+  choose('input.csv2');
+  check(control('[data-id-error]').checkVisibility(), 'confirmation required when conflict disappears');
+  id().dispatchEvent(new win.KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+  check(node('input.csv1') && node('input.first') && !node('input.csv2'), 'apply available ID');
+  op('operon-seed.read_table').click();
+  edit(param('columns'), '金额');
+  edit(param('columns'), '');
+  check(params().columns === '' && enabled(unset('columns')), 'explicit empty string');
+  unset('columns').click();
+  check(!Object.hasOwn(params(), 'columns') && unset('columns').disabled, 'omit optional string');
+  op('operon-seed.rank_transform').click();
+  const key = 'normal_score';
+  check(!Object.hasOwn(params(), key) && unset(key).disabled, 'omitted flag');
+  for (const expected of [true,false]) {
+    param(key).click();
+    check(params()[key] === expected && enabled(unset(key)), 'explicit boolean');
+  }
+  unset(key).click();
+  check(!Object.hasOwn(params(), key) && unset(key).disabled, 'restore omitted flag');
+  node('n1').querySelector('.node-body').dispatchEvent(
+    new win.KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+  check(doc.activeElement === id() && id().value === 'n1', 'keyboard selection');
+  await observe({selected:id().value, params:params()});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [OPTIONAL], indirect=True, ids=['unset'])
+def test_canvas_unset_distinguishes_omitted_values_from_empty_and_false(official_library, live_studio):
+    seen = live_studio[0].get(timeout=40)
+    assert seen == {'selected': 'n1', 'params': {}}
+
+
 FORM_LINKS = LINKS + r"""
   edit(raw(), '门店,金额\n甲,1\n乙,2\n丙,3\n');
   group();

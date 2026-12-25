@@ -4066,7 +4066,7 @@ function renderCanvas() {
     const paramCount = Object.keys(node.params || {}).length;
     const subtitle = node.raw ? node.file : [node.key, libraryLabel(node.operator),
       paramCount && L(`参数 ${paramCount}`, `${paramCount} params`)].filter(Boolean).join(" · ");
-    return `<div class="workflow-node${canvasState.selected === node.key ? " is-selected selected" : ""}" data-node="${esc(node.key)}" style="left:${node.x}px;top:${node.y}px">
+    return `<div class="workflow-node${canvasState.selected === node.key ? " is-selected selected" : ""}" data-node="${esc(node.key)}"${node.idDraft === undefined ? "" : ' aria-invalid="true"'} style="left:${node.x}px;top:${node.y}px">
       <div class="input-row">
         ${inputs.length ? inputs.map(port => `<div class="node-port-row">
           <span class="port-label" data-no-i18n>${esc(port)}</span>
@@ -4074,7 +4074,7 @@ function renderCanvas() {
         </div>`).join("") : `<div class="node-port-row">${node.raw ? L("原始输入","Raw input") : "—"}</div>`}
         <button type="button" class="node-remove" data-remove="${esc(node.key)}" title="移除节点">&times;</button>
       </div>
-      <div class="node-body">
+      <div class="node-body" role="button" tabindex="0" aria-label="${esc(name + ' · ' + subtitle)}">
         <div class="node-icon">${operatorIconHtml({ id: node.raw ? "input" : node.operator.operator_id })}</div>
         <div class="node-copy" data-no-i18n>
           <strong data-no-i18n title="${esc(node.raw ? node.file : bindingLabel(node.operator))}">${esc(name)}</strong>
@@ -4115,6 +4115,12 @@ function renderCanvas() {
 
 function wireCanvas() {
   for (const holder of document.querySelectorAll("#canvas-nodes .workflow-node")) {
+    holder.querySelector(".node-body").onkeydown = event => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      canvasSelect({key:holder.dataset.node});
+      $("#canvas-inspector [data-node-id]").focus();
+    };
     holder.addEventListener("mousedown", (event) => {
       if (event.target.closest(".canvas-handle") || event.target.closest("button")) return;
       const node = canvasState.nodes.find((row) => row.key === holder.dataset.node);
@@ -4206,7 +4212,7 @@ function updateFileStatus(field, text) {
 }
 
 function fileStatus(node) {
-  if (canvasState.reads.has(node.key)) return L("正在读取…","Reading…");
+  if (canvasState.reads.has(node.inputRef)) return L("正在读取…","Reading…");
   const name = canvasState.filenames.get(node.inputRef);
   if (name) return L("已载入 · ","Loaded · ") + name;
   return canvasState.values.get(node.inputRef)?.trim() ? L("使用输入文本","Using entered text") : L("未选择文件","No file selected");
@@ -4216,7 +4222,7 @@ async function canvasReadFile(node, file) {
   if (!file) return;
   const {reads, values} = canvasState;
   const token = {};
-  reads.set(node.key, token);
+  reads.set(node.inputRef, token);
   values.delete(node.inputRef);
   canvasState.filenames.delete(node.inputRef);
   updateFileStatus($("#canvas-inspector [data-input-file]"), fileStatus(node));
@@ -4225,21 +4231,75 @@ async function canvasReadFile(node, file) {
   canvasSyncActions();
   try {
     const value = await readGraphInput(file, canvasState.inputLimit);
-    if (reads.get(node.key) !== token) return;
+    if (reads.get(node.inputRef) !== token) return;
     values.set(node.inputRef, value);
     canvasState.filenames.set(node.inputRef, file.name);
     canvasStatus("已在浏览器读取，打包时才会发送。", "Read locally. Building sends this input.");
   } catch {
-    if (reads.get(node.key) === token) {
+    if (reads.get(node.inputRef) === token) {
       canvasStatus("请重新选择 1 MiB 以内的非空 UTF-8 文件。", "Choose a nonempty UTF-8 file up to 1 MiB.");
     }
   } finally {
-    if (reads.get(node.key) === token) {
-      reads.delete(node.key);
+    if (reads.get(node.inputRef) === token) {
+      reads.delete(node.inputRef);
       if (canvasState.selected === node.key) renderCanvasInspector();
       canvasSyncActions();
     }
   }
+}
+
+// The graph-local ID is independent of the library binding and the chosen file.
+function canvasEditIdentifier(host, node) {
+  const field = host.querySelector("[data-node-id]");
+  const hint = host.querySelector("[data-id-error]");
+  field.value = node.idDraft ?? (node.raw ? node.title : node.key);
+  let editing = false;
+  const validate = () => {
+    const key = node.raw ? "input." + field.value : field.value;
+    const error = !/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(field.value)
+      ? L("使用英文字母、数字、下划线或短横线，不能以短横线开头。",
+          "Use letters A–Z, numbers, underscores or hyphens. Do not start with a hyphen.")
+      : key === "input" || canvasState.nodes.some(other => other !== node && other.key === key)
+        ? L("此 ID 已占用或保留。","This ID is taken or reserved.") : "";
+    field.setCustomValidity(error);
+    hint.textContent = error;
+    hint.hidden = !error;
+    return error ? null : key;
+  };
+  if (validate() && node.idDraft !== undefined) {
+    hint.textContent = L("此 ID 现在可用。按 Enter 应用。", "This ID is now available. Press Enter to apply.");
+    hint.hidden = false;
+  }
+  field.onkeydown = event => {
+    if (event.isComposing || node.idDraft === undefined) return;
+    if (event.key === "Escape") field.value = node.raw ? node.title : node.key;
+    else if (event.key !== "Enter") return;
+    event.preventDefault();
+    field.oninput();
+  };
+  field.onblur = () => { editing = false; };
+  field.oninput = () => {
+    const key = validate();
+    if (!editing) canvasPushHistory();
+    editing = true;
+    if (!key) {
+      node.idDraft = field.value;
+      renderCanvas();
+      return;
+    }
+    delete node.idDraft;
+    for (const edge of canvasState.edges) {
+      if (edge.from === node.key) edge.from = key;
+      if (edge.to === node.key) edge.to = key;
+    }
+    if (node.raw) {
+      node.title = field.value;
+      host.querySelector(".inspector-head strong").textContent = node.title;
+    }
+    canvasState.link = canvasState.drag = null;
+    canvasState.selected = node.key = key;
+    renderCanvas();
+  };
 }
 
 function renderCanvasInspector() {
@@ -4251,8 +4311,12 @@ function renderCanvasInspector() {
   }
   const header = `<div class="inspector-head"><strong data-no-i18n>${esc(node.title)}</strong>
     <button type="button" id="canvas-remove-node" class="ghost">${L("移除", "Remove")}</button></div>
-    <div class="muted small mono" data-no-i18n>${esc(node.key)}${node.raw ? "" : " · " + esc(libraryLabel(node.operator))}</div>`;
+    ${node.raw ? "" : `<div class="muted small mono" data-no-i18n>${esc(libraryLabel(node.operator))}</div>`}
+    <label class="field">${node.raw ? L("输入 ID","Input ID") : L("节点 ID","Node ID")}
+      <input data-node-id spellcheck="false" autocomplete="off">
+      <small class="error-text" data-id-error role="alert" hidden></small></label>`;
   host.innerHTML = header;
+  canvasEditIdentifier(host, node);
   $("#canvas-remove-node").onclick = () => canvasRemove(node.key);
   if (node.raw) {
     host.insertAdjacentHTML("beforeend", `<label class="field">${L("图内文件名", "Filename in graph")}
@@ -4264,7 +4328,7 @@ function renderCanvasInspector() {
     const area = host.querySelector("[data-input-text]");
     area.value = canvasState.values.get(node.inputRef) ?? "";
     area.oninput = () => {
-      canvasState.reads.delete(node.key);
+      canvasState.reads.delete(node.inputRef);
       canvasState.values.set(node.inputRef, area.value);
       canvasState.filenames.delete(node.inputRef);
       const picker = host.querySelector("[data-input-file]");
@@ -4323,6 +4387,15 @@ function renderCanvasInspector() {
   }
   for (const input of host.querySelectorAll("[data-param]")) {
     const name = input.dataset.param;
+    const reset = input.closest(".canvas-parameter").querySelector("[data-unset]");
+    if (reset) {
+      canvasShowUnset(reset, node, name);
+      reset.onclick = () => {
+        canvasSetParam(node, name, undefined);
+        renderCanvasInspector();
+        host.querySelector(`[data-param="${name}"]`).focus();
+      };
+    }
     if (input.hasAttribute("data-string")) {
       const raw = canvasParam(node, name, spec.parameters[name]) ?? "";
       const isColumn = (tableOperator(node.operator, "table.group") && (name === "group" || name === "value")) ||
@@ -4373,6 +4446,12 @@ function canvasParam(node, name, field) {
   return Object.hasOwn(node.params, name) ? node.params[name] : field.default;
 }
 
+function canvasShowUnset(button, node, name) {
+  button.disabled = !Object.hasOwn(node.params, name) || node.draft !== undefined;
+  button.textContent = Object.hasOwn(node.params, name)
+    ? L("取消指定", "Unset") : L("未指定", "Not set");
+}
+
 function canvasFieldHtml(node, name, field, required) {
   const value = canvasParam(node, name, field);
   const label = `${esc(field.title || name)}${required ? " *" : ""}`;
@@ -4389,7 +4468,9 @@ function canvasFieldHtml(node, name, field, required) {
   } else {
     control = `<textarea data-param="${esc(name)}" rows="3" spellcheck="false">${esc(value === undefined ? "" : JSON.stringify(value, null, 2))}</textarea>`;
   }
-  return `<label class="field"><span class="field-label">${label}</span>${control}${field.description ? `<small class="muted">${esc(field.description)}</small>` : ""}</label>`;
+  const reset = required ? "" : `<button type="button" class="ghost" data-unset="${esc(name)}"
+    aria-label="${esc(L("取消指定 " + name, "Unset " + name))}"></button>`;
+  return `<div class="canvas-parameter"><label class="field"><span class="field-label">${label}</span>${control}${field.description ? `<small class="muted">${esc(field.description)}</small>` : ""}</label>${reset}</div>`;
 }
 
 function canvasReadField(input) {
@@ -4412,21 +4493,26 @@ function canvasSetParam(node, name, value) {
   if (value === undefined) delete node.params[name];
   else node.params[name] = value;
   renderCanvas();
+  const reset = document.querySelector(`#canvas-inspector [data-unset="${name}"]`);
+  if (reset) canvasShowUnset(reset, node, name);
   const advanced = document.querySelector("#canvas-inspector [data-params-json]");
   if (advanced) advanced.value = JSON.stringify(node.params || {}, null, 2);
 }
 
 function canvasRemove(nodeKey) {
   canvasPushHistory();
+  const removed = canvasState.nodes.find(row => row.key === nodeKey);
+  if (removed?.raw) canvasState.reads.delete(removed.inputRef);
   canvasState.nodes = canvasState.nodes.filter((row) => row.key !== nodeKey);
   canvasState.edges = canvasState.edges.filter((edge) => edge.from !== nodeKey && edge.to !== nodeKey);
   if (canvasState.selected === nodeKey) canvasState.selected = null;
-  canvasState.reads.delete(nodeKey);
   renderCanvasInspector();
   renderCanvas();
 }
 
 function canvasDocument() {
+  if (canvasState.nodes.some(node => node.idDraft !== undefined))
+    throw new Error(L("请先修正输入或节点 ID。", "Correct the input or node ID first."));
   const name = $("#canvas-name").value;
   const inputs = canvasState.nodes.filter(node => node.raw);
   const nodes = canvasState.nodes.filter(node => !node.raw);
@@ -4455,7 +4541,8 @@ function canvasDocument() {
 
 function canvasSyncActions() {
   const {busy, saved, nodes, reads, values, conflict} = canvasState;
-  const valid = nodes.some(node => !node.raw) && nodes.every(node => node.raw || canvasSpec(node));
+  const valid = nodes.some(node => !node.raw) &&
+    nodes.every(node => node.idDraft === undefined && (node.raw || canvasSpec(node)));
   let pristine = false;
   if (saved) {
     try { pristine = saved.snapshot === JSON.stringify(canvasDocument()); } catch { /* invalid draft */ }
@@ -9273,6 +9360,10 @@ function bind() {
   $("#canvas-zoom-out").addEventListener("click", () => canvasZoomAround(1 / 1.15));
   $("#canvas-zoom-fit").addEventListener("click", canvasFitView);
   $("#canvas-empty-add").addEventListener("click", () => {
+    if (canvasState.palette.source !== "installed") {
+      Object.assign(canvasState.palette, {source:"installed", category:"", page:0});
+      renderCanvasPalette();
+    }
     $("#canvas-search").focus();
     canvasStatus("从左侧选择算子并拖入画布", "Choose an operator from the left palette and drag it onto the canvas.");
   });
@@ -9309,7 +9400,6 @@ function bind() {
   $("#canvas-save").addEventListener("click", () => saveCanvas());
   $("#canvas-check").addEventListener("click", checkCanvas);
   $("#canvas-submit").addEventListener("click", () => canvasRuns.review());
-  $("#canvas-empty-add").addEventListener("click", () => $("#canvas-search").focus());
   $("#canvas-compare").addEventListener("click", compareCanvas);
   $("#canvas-keep").addEventListener("click", () => saveCanvas(true));
   $("#canvas-build").addEventListener("click", buildCanvas);

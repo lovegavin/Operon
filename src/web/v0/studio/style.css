@@ -2228,7 +2228,8 @@ nav#nav a[hidden] { display: none !important; }
   box-shadow: inset 0 1px 2px rgb(33 48 73 / 2%);
 }
 #page-canvas .workflow-node { width: 232px; border-color: #dfe5ee; border-radius: 8px; background: #fff; }
-#page-canvas .workflow-node .node-body { min-height: 54px; padding: 7px 12px; }
+#page-canvas .workflow-node .node-body { min-height: 54px; padding: 7px 10px; gap: 8px; }
+#page-canvas .workflow-node .node-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 #page-canvas .workflow-node .node-port-row { height: 36px; }
 #page-canvas .workflow-node .node-port-row:not(:only-of-type) { height: 18px; }
 #page-canvas .workflow-node .output-row .node-port-row { justify-content: flex-end; }
@@ -2236,7 +2237,10 @@ nav#nav a[hidden] { display: none !important; }
 #page-canvas .workflow-node .input-row .port-label { margin-right: 20px; }
 #page-canvas .workflow-node .node-state { top: 9px; }
 #page-canvas .node-copy strong { margin-right: 24px; color: #263348; font-size: 12px; }
-#page-canvas .node-copy p { color: #596b83; font-size: 11px; }
+#page-canvas .node-copy p {
+  color: #596b83; font-size: 11px; line-height: 1.32; white-space: normal; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
 #page-canvas .node-icon { background: #f4f6fb; }
 #page-canvas .canvas-handle { border-color: #fff; background: #8799b2; }
 #page-canvas .canvas-handle.port-in { background: #fff; border-color: #9cacc2; }
@@ -2251,6 +2255,14 @@ nav#nav a[hidden] { display: none !important; }
 #page-canvas .fields { gap: 8px; }
 #page-canvas .field { font-size: 10px; }
 #page-canvas .field-label { font-size: 10px; }
+#canvas-inspector .canvas-parameter { position: relative; min-width: 0; }
+#canvas-inspector .canvas-parameter:has([data-unset]) .field-label { padding-right: 65px; overflow-wrap: anywhere; }
+#canvas-inspector .canvas-parameter [data-unset] {
+  position: absolute; right: 0; top: -2px; height: auto; min-height: 0; padding: 1px 4px;
+  font-size: 10px; line-height: 14px; border: 0; color: #4255a6; box-shadow: none;
+}
+#canvas-inspector .canvas-parameter [data-unset]:disabled { opacity: 1; color: #657186; background: none; }
+#canvas-inspector [data-node-id]:invalid, #page-canvas .workflow-node[aria-invalid="true"] { border-color: #b54c36; }
 #page-canvas .field input:not([type="checkbox"]),
 #page-canvas .field select { height: 30px; font-size: 10px; }
 #page-canvas .field textarea { min-height: 60px; font-size: 10px; }
