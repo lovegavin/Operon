@@ -252,6 +252,32 @@ def test_save_preflight_is_independent_of_the_senders_installed_library(local, m
     assert not ws.graphs.exists()
 
 
+def test_save_requires_exact_table_bindings_on_both_sides(local):
+    accounts, ws, _ = local
+    graph = _graph()
+    node = next(row for row in graph['nodes'] if row['id'] == 'grouped')
+    ref = node['operator']
+    assert ref == {'library_id': 'tables', 'library_version': '1.0.2', 'operator_id': 'table.group'}
+    for invalid in [
+        {'name': ref['operator_id'], 'version': ref['library_version']},
+        *({k: v for k, v in ref.items() if k != missing} for missing in ref),
+        {**ref, 'name': ref['operator_id']},
+        {**ref, 'version': ref['library_version']},
+        {**ref, 'library_id': 'other'},
+        {**ref, 'library_version': '1.0.1'},
+        {**ref, 'operator_id': 'other.group'},
+    ]:
+        node['operator'] = invalid
+        args = {'graph': json.dumps(graph)}
+        _denied('invalid_graph', validate, 'save', args)
+        _denied('invalid_graph', perform, accounts, 'alice', 'save', args)
+    assert not ws.graphs.exists()
+    node['operator'] = ref
+    saved = _call(accounts, 'save', graph=json.dumps(graph))
+    restored = ws.show(saved['revision'])['graph']
+    assert next(row for row in restored['nodes'] if row['id'] == 'grouped')['operator'] == ref
+
+
 def test_untrusted_error_codes_details_and_messages_do_not_cross_the_boundary(local, monkeypatch):
     accounts, _, _ = local
 

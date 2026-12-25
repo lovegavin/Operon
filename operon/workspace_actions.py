@@ -12,9 +12,10 @@ from xml.etree import ElementTree
 from . import analysis_files
 from .accounts import Accounts, AccountsError, _peer_generation
 from .analysis import (AnalysisError, Workspace, _CAPSULE, _MAX_GRAPH, _MAX_INPUT, _REQUEST,
-                       _REVISION, _RUN, _digest, _encode, _id, _parse, _static_chart, _unique, _valid_groups)
+                       _REVISION, _RUN, _digest, _encode, _id, _parse, _static_chart, _table_key, _unique,
+                       _valid_groups)
 from .analysis_queue import LocalQueue
-from .graphs.bindings import _fields, _filename, _identifier, _identity, _mapping, _source
+from .graphs.bindings import _fields, _filename, _identifier, _mapping, _source, reference_key
 
 
 _ARGUMENTS = {
@@ -65,10 +66,10 @@ def _failure(code):
 
 
 _PORTS = {
-    'table.group': ({'group', 'value'}, 'csv'),
-    'table.m49_region': ({'column'}, 'csv'),
-    'chart.bar': (set(), 'groups'),
-    'report.summary': (set(), 'groups'),
+    _table_key('table.group'): ({'group', 'value'}, 'csv'),
+    _table_key('table.m49_region'): ({'column'}, 'csv'),
+    _table_key('chart.bar'): (set(), 'groups'),
+    _table_key('report.summary'): (set(), 'groups'),
 }
 
 
@@ -92,9 +93,7 @@ def _check_graph(text):
         for node in graph['nodes']:
             _fields(node, 'node', {'id', 'operator', 'params', 'inputs'})
             _identifier(node['id'], 'node')
-            _fields(node['operator'], 'operator', {'name', 'version'})
-            name, _ = _identity(node['operator'])
-            params, port = _PORTS[name]
+            params, port = _PORTS[reference_key(node['operator'])]
             _fields(node['params'], 'params', params)
             if not all(_label(value) for value in node['params'].values()):
                 raise ValueError
