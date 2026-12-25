@@ -8,12 +8,13 @@ import inspect
 import json
 from pathlib import Path
 from platform import python_version
-from statistics import mean, pstdev
+from statistics import mean, pstdev, quantiles
 
 import numpy as np
 import pytest
 import scipy
 from scipy.linalg import eigh
+from scipy.stats import zscore
 
 from src.core import Form
 from src.task.context import Context
@@ -22,6 +23,8 @@ from src.task.step.steps.missing import MissingStep
 from src.task.step.steps.pca import PcaStep
 from src.task.step.steps.pca_loadings import PcaLoadingsStep
 from src.task.step.steps.scale_features import ScaleFeaturesStep
+from src.task.step.steps.winsorize import WinsorizeStep
+from src.task.step.steps.zscore import ZscoreStep
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,13 +72,16 @@ def _iris(raw):
 @pytest.fixture
 def compare(record_property, tmp_path):
     @contextmanager
-    def run(step, params, reference, reference_version, tolerance):
+    def run(step, params, reference, reference_version, tolerance, *, masked=(), missing_code=np.nan):
         source = Path(inspect.getfile(type(step))).resolve()
         operator = step.definition["id"]
         raw = DATA.read_bytes()
         metrics = {}
+        catalog = json.loads((ROOT / "library/seed/library.json").read_bytes())
+        entry, = [item for item in catalog["operators"] if item["entry"] == f"src.task.step.steps.{operator}.{type(step).__name__}"]
         proof = dict(
-            operator=operator, version=step.definition["version"],
+            operator=dict(library_id=catalog["library"]["name"], library_version=catalog["library"]["version"],
+                          operator_id=entry["id"]), mode="source_unit", capsule_execution=False,
             source=source.relative_to(ROOT).as_posix(), source_sha256=sha256(source.read_bytes()).hexdigest(),
             data=DATA.relative_to(ROOT).as_posix(), data_sha256=sha256(raw).hexdigest(),
             doi="10.24432/C56C76", member_sha256=sha256(raw + b"\n").hexdigest(),
@@ -85,6 +91,17 @@ def compare(record_property, tmp_path):
         try:
             assert source == ROOT / f"library/seed/src/task/step/steps/{operator}.py"
             form, values = _iris(raw)
+            if masked:
+                data = form.data.copy()
+                for row, column in masked:
+                    data[row, column] = missing_code
+                    values[row][column] = Decimal("NaN")
+                data.flags.writeable = False
+                form.data = data
+                form.info["missing_code"] = missing_code
+                proof["perturbation"] = {"masked_cells_zero_based": masked,
+                                         "missing_code": "NaN" if np.isnan(missing_code) else missing_code}
+                form.validate()
             metrics["input_shape"] = list(form.data.shape)
             ctx = Context(tmp_path, {})
             with closing(ctx.run_log):
@@ -194,6 +211,66 @@ def test_iris_missing(compare):
         assert output.labels == form.labels and output.dims == form.dims
         assert output.info["species"] == form.info["species"]
         np.testing.assert_array_equal(output.data, expected, strict=True)
+
+
+@pytest.mark.parametrize("dim,threshold", [("sample", 0.25), ("feature", 2 / 150)])
+@pytest.mark.parametrize("missing_code", [np.nan, -999.0])
+def test_iris_masked_missing(compare, dim, threshold, missing_code):
+    # Include rates below, exactly on and above the threshold, on both axes.
+    masked = [(0, 0), (49, 0), (49, 1), (50, 0), (50, 1), (50, 2), (149, 0)]
+    params = dict(dim=dim, threshold=threshold, output="kept")
+    reference = "Decimal.is_finite; independent per-axis filter inclusive of the threshold"
+    with compare(MissingStep(), params, reference, python_version(), {"atol": 0, "rtol": 0},
+                 masked=masked, missing_code=missing_code) as result:
+        form, values, output, report, metrics = result
+        vectors = values if dim == "sample" else list(zip(*values, strict=True))
+        labels = [str(i) for i in range(150)] if dim == "sample" else FIELDS
+        rates = {label: sum(not x.is_finite() for x in row) / len(row)
+                 for label, row in zip(labels, vectors, strict=True)}
+        kept = [label for label, rate in rates.items() if rate <= threshold]
+        indices = [labels.index(label) for label in kept]
+        assert threshold in rates.values() and 0 < len(kept) < len(labels)
+        assert report["missing_rate_by_label"] == rates and report["kept_labels"] == kept
+        assert (report["n_before"], report["n_after"], report["n_removed"]) == (
+            len(labels), len(kept), len(labels) - len(kept))
+        matrix = [[float(x) if x.is_finite() else missing_code for x in row] for row in values]
+        expected = np.asarray(matrix)[indices, :] if dim == "sample" else np.asarray(matrix)[:, indices]
+        assert output.dims == form.dims
+        assert output.labels == {**form.labels, dim: {label: i for i, label in enumerate(kept)}}
+        species = form.info["species"]
+        assert list(output.info["species"]) == ([species[i] for i in indices] if dim == "sample" else species)
+        np.testing.assert_array_equal(output.data, expected, strict=True)
+        metrics.update(positions_checked=len(labels), retained=len(kept), removed=len(labels) - len(kept),
+                       cells_checked=int(expected.size), boundary_kept=[k for k in kept if rates[k] == threshold])
+
+
+@pytest.mark.parametrize("dim", ["sample", "feature"])
+def test_iris_zscore(compare, dim):
+    params = dict(dim=dim, output="scaled")
+    with compare(ZscoreStep(), params, "scipy.stats.zscore(ddof=1)", scipy.__version__,
+                 {"float32_ulp": 1}) as result:
+        form, values, output, report, metrics = result
+        expected = zscore(np.asarray(values, dtype=np.float64), axis=form.dims.index(dim), ddof=1)
+        _check_values(metrics, "z_scores", output.data, expected, 1)
+        assert output.labels == form.labels and output.dims == form.dims
+        assert report == dict(dim=dim, n_samples=150, n_features=4)
+
+
+def test_iris_winsorize(compare):
+    params = dict(lower=5, upper=95, output="bounded")
+    with compare(WinsorizeStep(), params, "statistics.quantiles, inclusive interpolation on Decimal",
+                 python_version(), {"float32_ulp": 1}) as result:
+        form, values, output, report, metrics = result
+        columns = []
+        for column in zip(*values, strict=True):
+            bounds = quantiles(column, n=100, method="inclusive")
+            columns.append([min(max(x, bounds[4]), bounds[94]) for x in column])
+        expected = np.asarray(columns, dtype=np.float64).T
+        _check_values(metrics, "winsorized", output.data, expected, 1)
+        metrics["clipped"] = int(np.count_nonzero(form.data != expected))
+        assert metrics["clipped"] > 0
+        assert output.dims == form.dims and output.labels == form.labels
+        assert report == dict(lower=5, upper=95, n_samples=150, n_features=4)
 
 
 def test_iris_describe(compare):
