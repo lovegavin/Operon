@@ -20,6 +20,26 @@ from test_codex_mcp_live import CSV, _payload, _read_groups, native_client
 from test_codex_tls_live import _client
 
 
+def wait_for_endpoint(server, root, url, deadline, previous_pid=None):
+    # A working HTTP listener does not identify the process that published this root's MCP address.
+    path = endpoint_path(root)
+    while True:
+        assert server.poll() is None and time.monotonic() < deadline
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            pass
+        else:
+            published = json.loads(raw)
+            pid = published["pid"]
+            assert type(pid) is int
+            if pid == server.pid:
+                assert published["url"] == url
+                return
+            assert pid == previous_pid
+        time.sleep(.05)
+
+
 @contextmanager
 def _timed_client(config, directory, ca, record_property):
     started = time.monotonic()
@@ -68,22 +88,27 @@ def test_codex_service_loss_and_restart(tls, tmp_path, record_property):
         return json.loads(proc.stdout)
 
     with ExitStack() as stack:
-        def start(phase):
+        def start(phase, previous_pid=None):
             started = time.monotonic()
             server = stack.enter_context(subprocess.Popen(serve, cwd=cwd, env=env))
             stack.callback(server.terminate)
+            wait_for_endpoint(server, root, origin + "/mcp", started + 30, previous_pid)
             with httpx.Client(base_url=origin, trust_env=False, timeout=5, verify=verify) as web:
                 while True:
                     assert server.poll() is None and time.monotonic() - started < 30
                     try:
-                        web.get("/ready").raise_for_status()
+                        ready = web.get("/ready").raise_for_status().json()
                         break
                     except httpx.ConnectError as error:
                         if "CERTIFICATE_VERIFY_FAILED" in str(error):
                             raise
                         time.sleep(.05)
-            endpoint = json.loads(endpoint_path(root).read_bytes())
-            assert endpoint["url"] == origin + "/mcp" and endpoint["pid"] == server.pid
+            assert ready["ok"] is True
+            if tls:
+                assert "root" not in ready
+            else:
+                assert Path(ready["root"]) == root.resolve()
+            record_property(phase + "_pid", server.pid)
             record_property(phase + "_seconds", round(time.monotonic() - started, 2))
             return server
 
@@ -118,7 +143,8 @@ def test_codex_service_loss_and_restart(tls, tmp_path, record_property):
             with pytest.raises(RuntimeError, match="HTTP request failed|[Tt]ransport|[Cc]onnect"):
                 call("group", csv=CSV, **columns)
             record_property("offline_refusal_seconds", round(time.monotonic() - started, 2))
-            start("restart")
+            second = start("restart", first.pid)
+            assert second.pid != first.pid
             alice = login("alice", "Alice-Test-12345")
 
             def api(verb, args):

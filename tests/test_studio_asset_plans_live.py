@@ -153,12 +153,17 @@ ASSET_REQUESTS = r"""
   change(list, id);
   await wait('original verified', () => !download.hidden && !copy.disabled);
   const url = download.href, text = preview.textContent;
+  const labels = {}, warning = el('requests-warning');
+  const controls = [panel.querySelector('summary'), panel.querySelector('summary + p'),
+                    list.previousElementSibling, el('requests-refresh'), download, copy];
   for (const [lang, access, verified, retained] of [
     ['zh', '缺件请求副本仅限创建它的管理员管理和部署', '查看不会触发部署', '资产补齐后仍保留请求记录'],
     ['en', 'Only the administrator who created a copy', 'Viewing it does not deploy assets',
       'Requests remain visible after assets are supplied']
   ]) {
     change(q('#lang'), lang);
+    check(controls.every(node => node.checkVisibility()) && warning.hidden, 'request labels ' + lang);
+    labels[lang] = {visible:controls.map(node => node.textContent.trim()), hidden:warning.textContent.trim()};
     check(el('saved-access-note').innerText.includes(access) && status.innerText.includes(verified) &&
           panel.innerText.includes(retained) && download.href === url, 'access and historical request ' + lang);
   }
@@ -166,7 +171,7 @@ ASSET_REQUESTS = r"""
         !text.includes('142,7') && !text.includes('binding') && !text.includes('def run') &&
         !el('saved-rows').querySelector('button') && el('plan-editor').hidden, 'only original, no copy');
   download.click();
-  await observe({downloading:true,id,text});
+  await observe({downloading:true,id,text,labels});
   el('requests-refresh').click();
   await wait('reloaded', () => list.options.length === 2);
   check(clear() && await revoked(url), 'refresh revokes old download');
@@ -256,6 +261,17 @@ def test_local_admin_inspects_original_and_saves_separate_copy(live_studio, tmp_
     resume.set()
     download = observations.get(timeout=45)
     assert download.get("downloading") is True, download
+    assert download["labels"] == {
+        "zh": {"visible": ["本根收到的缺件请求", "资产补齐后仍保留请求记录。查看原件或建立副本不会自动部署或重跑。",
+                           "请求账户与运行号", "刷新请求", "下载计划原件（JSON）", "建立或打开本根副本"],
+               "hidden": "部分请求无法核验，列表可能不完整。"},
+        "en": {"visible": ["Asset requests on this root",
+                           "Requests remain visible after assets are supplied. Viewing the original or creating a copy "
+                           "does not deploy assets or rerun the capsule.",
+                           "Requesting account and run ID", "Refresh requests", "Download original plan (JSON)",
+                           "Create or open local copy"],
+               "hidden": "Some requests could not be verified. The list may be incomplete."},
+    }
     assert all(value in download["text"] for value in (run, cap, digest, "alice"))
     assert not list_plans(data)
     file = tmp_path / "Downloads/asset-plan.json"
@@ -286,7 +302,7 @@ def test_local_admin_inspects_original_and_saves_separate_copy(live_studio, tmp_
         commands=done["commands"], immutable=True, no_deployment=True, no_retry=True,
         staged_matches_saved=True, deployment_cancelled=True, approvals=done["approvals"],
         rejected_originals=4, rejected_copies=7, late_responses=2,
-        access_and_history_languages=["zh", "en"]), ensure_ascii=False))
+        access_and_history_languages=["zh", "en"], labels=download["labels"]), ensure_ascii=False))
 
 
 def _upload(name):

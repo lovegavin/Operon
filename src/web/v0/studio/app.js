@@ -4577,6 +4577,11 @@ Object.assign(I18N_ZH, {
   "Result revision": "结果修订",
   "View SVG source": "查看 SVG 原文",
   "Chart preview unavailable. Values are shown below.": "图表暂时无法显示，下方列出了各组数值。",
+  "These nonzero means have bars of zero width.": "这些均值非零，但图中柱宽为零。",
+  "Chart labels differ from these recorded means.": "图上标注与以下记录的均值不同。",
+  "See the table above for more groups.": "更多分组请查看上表。",
+  "Check the recorded means in the table above.": "请核对上表中记录的均值。",
+  "Report values may be rounded. Check the sums and means in the table above.": "报告中的数字可能经过舍入。请用上表核对合计和均值。",
   "Chart preview unavailable. See the table above or download the SVG.": "图表暂时无法显示。请查看上方表格或下载 SVG。",
   "Run steps": "运行步骤", "Execution step": "执行步骤", "Output port": "输出端口",
   "View the operator versions and outputs recorded for this run. Intermediate outputs may include input data.": "可查看本次运行实际使用的算子版本和各步输出。中间输出可能包含输入数据。",
@@ -4969,6 +4974,7 @@ function newRequestId() {
 
 function clearGroupedFiles(field) {
   field("result").hidden = true;
+  field("chart-notes").replaceChildren();
   field("rows").replaceChildren();
   field("report").textContent = "";
   const image = field("chart");
@@ -4978,6 +4984,45 @@ function clearGroupedFiles(field) {
   for (const link of field("result").querySelectorAll("a[href]")) {
     URL.revokeObjectURL(link.href);
     link.removeAttribute("href");
+  }
+}
+
+function showChartNotes(box, chart, groups) {
+  box.replaceChildren();
+  // Match the full titles from this export. The labels drawn on the bars can be truncated.
+  const bars = [...chart.documentElement.children].filter(child => child.localName === "g");
+  const fallback = () => { box.textContent = "Check the recorded means in the table above."; };
+  if (bars.length !== groups.length) return fallback();
+  const invisible = [], different = [];
+  for (const [i, bar] of bars.entries()) {
+    const [title, label, rect, value] = bar.children;
+    const width = rect?.getAttribute("width") || "";
+    const text = value?.textContent || "";
+    const row = groups[i];
+    if (bar.childElementCount !== 4 || [...bar.children].some(node => node.childElementCount) ||
+        title.localName !== "title" || label.localName !== "text" ||
+        rect.localName !== "rect" || value.localName !== "text" || title.textContent !== row.group + ": " + text ||
+        !/^\d+(?:\.\d+)?$/.test(width) || !Number.isFinite(Number(width)) ||
+        !/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(text) || !Number.isFinite(Number(text)) ||
+        !Number.isFinite(row.mean)) return fallback();
+    if (row.mean !== 0 && /^0+(?:\.0+)?$/.test(width)) invisible.push(row);
+    if (Number(text) !== row.mean) different.push(row);
+  }
+  for (const [rows, message] of [[invisible, "These nonzero means have bars of zero width."],
+                                 [different, "Chart labels differ from these recorded means."]]) {
+    if (!rows.length) continue;
+    const line = document.createElement("div");
+    line.append(message);
+    for (const [index, row] of rows.slice(0, 3).entries()) {
+      const name = document.createElement("bdi");
+      name.dataset.noI18n = "";
+      name.textContent = row.group;
+      const mean = document.createElement("bdi");
+      mean.textContent = row.mean;
+      line.append(index ? " · " : " ", name, " = ", mean);
+    }
+    if (rows.length > 3) line.append(" ", "See the table above for more groups.");
+    box.append(line);
   }
 }
 
@@ -4999,7 +5044,7 @@ async function showGroupedFiles(record, field, current) {
       !Array.isArray(groups) || !groups.length) {
     throw new Error(L("未收到匹配的完整成功记录。", "No matching complete success record."));
   }
-  staticChart(chart);
+  showChartNotes(field("chart-notes"), staticChart(chart), groups);
   for (const row of groups) {
     const tr = field("rows").insertRow();
     for (const key of ["group", "count", "sum", "mean"]) tr.insertCell().textContent = row[key];

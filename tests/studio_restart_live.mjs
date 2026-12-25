@@ -33,7 +33,7 @@ function send(method, params = {}) {
 }
 
 async function exercise({phase, password, account = "alice", capsule, run, revision, portable, launcher, wheel,
-                         remotePassword, executor, local, interrupted = []}) {
+                         remotePassword, executor, local, interrupted = [], csv, sampleBars}) {
   const el = id => document.getElementById(id);
   const field = name => el("analysis-" + name);
   const check = (ok, label) => { if (!ok) throw Error(label); };
@@ -77,7 +77,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     check(field("csv").value === draft && field("group").value === "门店" &&
       field("value").value === "实收" && !field("capsule").value, "unsaved CSV and columns must survive maintenance");
   }
-  if (["empty", "pickup", "history", "delegate-review"].includes(phase) || (phase === "create" && !portable)) {
+  if (["empty", "pickup", "history", "delegate-review", "precision-open"].includes(phase) || (phase === "create" && !portable)) {
     await login();
     await wait("overview", () => !el("page-overview").hidden);
     if (phase === "history") {
@@ -89,6 +89,59 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     }
     el("page-overview").querySelector('a[href="#/analysis"]').click();
     await wait("initial analysis", () => !el("page-analysis").hidden && !field("file").disabled);
+  }
+  if (phase === "precision-open") return {ready:true};
+  if (phase === "precision") {
+    await wait("local CSV", () => field("csv").value === csv &&
+      field("file").files[0]?.size === new TextEncoder().encode(csv).length);
+    check(field("result").hidden && !field("chart-notes")?.textContent, "stale precision notes");
+    input("group", "group");
+    input("value", "value");
+    await wait("analysis ready", () => !field("quick").disabled);
+    await click("quick");
+    const ids = {capsule:field("capsule").value, run:field("run-id").value, revision:field("result-revision").textContent};
+    const visibleText = name => field(name)?.checkVisibility() ? field(name).innerText : "";
+    const notes = () => visibleText("chart-notes");
+    const messages = {};
+    for (const locale of ["en", "zh"]) {
+      el("lang").value = locale;
+      el("lang").dispatchEvent(new Event("change", {bubbles:true}));
+      messages[locale] = {chart:notes(), report:visibleText("report-note")};
+    }
+    const rows = Array.from(field("rows").rows, row => Array.from(row.cells, cell => cell.textContent));
+    const report = field("report").textContent;
+    check(!field("result").hidden && field("step-detail").hidden && !field("chart-notes")?.querySelector("em"),
+          "missing result or interpreted group label");
+    if (!sampleBars) return {...ids, rows, messages, report};
+
+    async function sample(image) {
+      await image.decode();
+      check(image.checkVisibility() && image.clientWidth > 0 && image.clientHeight > 0, "chart not visible");
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(image, 0, 0);
+      const pixels = rows.map((_, i) => Array.from(ctx.getImageData(300, 64 + 40*i, 1, 1).data));
+      return {size:[canvas.width, canvas.height], layout:[image.clientWidth, image.clientHeight], pixels};
+    }
+    const first = await sample(field("chart"));
+    await click("lookup");
+    check(field("result-run").textContent === ids.run && field("result-capsule").textContent === ids.capsule &&
+          field("result-revision").textContent === ids.revision && field("step-detail").hidden &&
+          notes() === messages.zh.chart, "lookup changed result");
+    await click("load-steps");
+    await wait("recorded steps", () => !field("step-detail").hidden && !field("load-steps").disabled &&
+      field("step").querySelector('option[value="chart"]'));
+    field("step").value = "chart";
+    field("step").dispatchEvent(new Event("change", {bubbles:true}));
+    const step = await sample(field("step-chart"));
+    const svg = field("step-value").textContent;
+    check(field("step-operator").textContent === "chart.bar" && field("step-output").value === "svg" &&
+          svg === await (await fetch(field("chart").src)).text() &&
+          svg === await (await fetch(field("step-chart").src)).text(), "different chart sources");
+    for (const kind of ["groups", "chart", "report"]) field("download-" + kind).click();
+    return {...ids, rows, messages, report, first, step, svg};
   }
   if (["connect", "access", "recheck"].includes(phase)) {
     await login();
@@ -258,6 +311,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     await wait("sign out", () => !el("login-view").hidden);
     check(!field("capsule").value && !field("report").textContent && !el("whoami").textContent &&
       !field("download-groups").hasAttribute("href"), "remote download retained after logout");
+    check(!field("chart-notes")?.textContent, "retained chart notes");
     return {signedOut:true};
   }
   if (phase === "empty") {
@@ -361,7 +415,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
 }
 
 try {
-  if (["create", "empty", "pickup", "history", "connect", "access", "recheck", "delegate-review"].includes(inputs.phase)) {
+  if (["create", "empty", "pickup", "history", "connect", "access", "recheck", "delegate-review", "precision-open"].includes(inputs.phase)) {
     while (true) {
       const ready = await send("Runtime.evaluate", {
         expression: 'document.readyState === "complete" && !!document.getElementById("login-form")'
@@ -370,6 +424,11 @@ try {
       if (Date.now() > end) throw Error("Initial document unavailable");
       await sleep(50);
     }
+  }
+  if (inputs.phase === "precision") {
+    const {root} = await send("DOM.getDocument");
+    const {nodeId} = await send("DOM.querySelector", {nodeId:root.nodeId, selector:"#analysis-file"});
+    await send("DOM.setFileInputFiles", {nodeId, files:[inputs.file]});
   }
   if (inputs.phase === "reload") {
     await send("Page.enable");

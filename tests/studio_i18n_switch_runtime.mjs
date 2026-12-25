@@ -36,6 +36,7 @@ class FakeElement {
     this.attributes = new Map();
     this.listeners = new Map();
     this.children = [];
+    if (selector === "#analysis-group" || selector === "#analysis-value") this.nextElementSibling = new FakeElement("code");
     this.files = undefined;
     this.className = "";
     this.style = { setProperty() {}, removeProperty() {}, getPropertyValue() { return ""; } };
@@ -61,6 +62,7 @@ class FakeElement {
   contains(node) { return this === node || this.children.some(child => child === node || child.contains?.(node)); }
   appendChild(child) { this.children.push(child); return child; }
   replaceChildren(...children) { this.children = children; }
+  get options() { return this.children; }
   get selectedOptions() { return this.children.filter(child => child.selected); }
   add(option) { this.appendChild(option); }
   insertAdjacentHTML() {}

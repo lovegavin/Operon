@@ -10,11 +10,11 @@ import time
 
 import pytest
 
-from operon.mcp_service import endpoint_path
 from test_codex_lost_response_live import _DISCONNECTS
 from test_codex_mcp_live import _codex, _payload, native_client
 from test_codex_portable_peer_live import BUNDLE, HOST, SHA, Initiator, Peer, _browser, _login, _verify_downloads
 from test_codex_queue_live import _select
+from test_codex_restart_live import wait_for_endpoint
 from test_studio_analysis_live import studio_chrome
 
 
@@ -146,7 +146,8 @@ def test_codex_lost_gateway_reconciles_named_and_unnamed_runs(tmp_path, record_p
             servers = []
             with app.serve(on_start=servers.append) as web:
                 server, = servers
-                assert server.pid == json.loads(endpoint_path(app.root).read_bytes())['pid']
+                wait_for_endpoint(server, app.root, str(web.base_url.join('/mcp')), started + 20,
+                                  pids[-1] if pids else None)
                 pids.append(server.pid)
                 assert len(set(pids)) == len(pids)
                 if runs:

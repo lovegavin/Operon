@@ -94,6 +94,8 @@ def test_every_static_chinese_label_has_english_translation() -> None:
     markup.feed(html)
 
     english = _object_literal(js, "I18N_EN")
+    assert "Object.assign(I18N_EN, assetLabels);" in js
+    english.update(_object_literal(js, "assetLabels"))
     placeholders = _object_literal(js, "I18N_PLACEHOLDERS")
     assert len(markup.texts) >= 100  # guard against an empty/broken parser
     missing_text = sorted(t for t in markup.texts if not english.get(t))

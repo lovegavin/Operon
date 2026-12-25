@@ -16,8 +16,8 @@ import zipfile
 import httpx
 import pytest
 
-from operon.mcp_service import endpoint_path
 from scripts import build_portable
+from test_codex_restart_live import wait_for_endpoint
 from test_install_wheels import wheels
 from test_studio_analysis_live import studio_chrome, wait_for_downloads
 
@@ -107,20 +107,20 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
     with ExitStack() as stack:
         web = stack.enter_context(httpx.Client(base_url=origin, trust_env=False, timeout=15))
 
-        def start(phase):
+        def start(phase, previous_pid=None):
             started = time.monotonic()
             server = stack.enter_context(subprocess.Popen(
                 [*gateway, "host", "serve", "--host", "127.0.0.1", "--port", str(port)], cwd=cwd, env=env))
             stack.callback(server.terminate)
+            wait_for_endpoint(server, root, origin + "/mcp", started + 30, previous_pid)
             while True:
                 assert server.poll() is None and time.monotonic() - started < 30
                 try:
-                    web.get("/ready").raise_for_status()
+                    ready = web.get("/ready").raise_for_status().json()
                     break
                 except httpx.ConnectError:
                     time.sleep(.1)
-            published = json.loads(endpoint_path(root).read_bytes())
-            assert published["pid"] == server.pid and published["url"] == origin + "/mcp"
+            assert ready["ok"] is True and Path(ready["root"]) == root.resolve()
             assert web.get("/app.js").content == (stage / "src/web/v0/studio/app.js").read_bytes()
             record_property(phase + "_pid", server.pid)
             record_property(phase + "_seconds", round(time.monotonic() - started, 2))
@@ -190,7 +190,7 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
             subprocess.run([tables, "remove"], cwd=cwd, env=env, check=True, timeout=30)
             assert cli("analysis", "discover")["operators"] == []
 
-        second = start("restart")
+        second = start("restart", first.pid)
         assert second.pid != first.pid
         assert web.get("/api/bootstrap").json()["authenticated"] is True
         assert api("list") == history and api("result", **ids) == record
@@ -221,3 +221,80 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
         record_property("frozen_sha256", saved["plan.json"])
         for name, item in exported["files"].items():
             record_property(name + "_sha256", item["sha256"])
+
+
+def test_grouped_chart_precision_and_downloads(tmp_path, record_property, studio_chrome):
+    from xml.etree import ElementTree
+
+    from test_codex_portable_peer_live import Initiator, _browser
+    from test_codex_sync_recovery_live import _tables
+    from test_table_group_precision import HEADER, MIXED
+
+    node = shutil.which("node") or Path.home() / ".local/node/bin/node"
+    if not Path(node).is_file() or subprocess.run([node, "-e", 'process.exit(typeof WebSocket === "function" ? 0 : 1)']).returncode:
+        pytest.skip("Node.js with WebSocket required for the private Chromium test tab")
+    app = Initiator(tmp_path, record_property)
+    if app.proof["mode"] == "portable":
+        _tables(app, "install")
+    example = HEADER + MIXED.replace("D,1e-400\nE,5e-324\nE,0\n", "")
+    assert hashlib.sha256(example.encode()).hexdigest() == "d62289e2b94554fc0e6a36bdb4548d958f9a9bf0ee204647e444c1e144c82586"
+    labels = HEADER + ("A&B: 0123456789甲,1e-12\nA&B: 0123456789乙,-1e-12\n"
+                       "Mean,1.234567890123456\n<em>tiny</em>,1.234567890123456e-8\n"
+                       "zero,0\nsmall,2e-6\nextra,1e-13\n")
+    ordinary = HEADER + "A,999999999999\nA,999999999999\nB,0\n"
+    views = {}
+    with app.serve() as web, _browser(web, tmp_path, studio_chrome) as studio:
+        assert studio("precision-open", password=app.analyst) == {"ready": True}
+        for name, csv in [("labels", labels), ("ordinary", ordinary), ("mixed", example)]:
+            path = tmp_path / ("分组 " + name + ".csv")
+            path.write_bytes(csv.encode())
+            views[name] = studio("precision", file=str(path), csv=csv, sampleBars=name == "mixed")
+        files = wait_for_downloads(tmp_path)
+        assert studio("signout") == {"signedOut": True}
+
+    seen = views["mixed"]
+    flags = ("--capsule", seen["capsule"], "--run", seen["run"])
+    app.login("alice", app.analyst)
+    try:
+        history = app.call("analysis", "list")
+        record = app.call("analysis", "result", *flags)
+        bundle = app.call("analysis", "export", *flags)
+    finally:
+        app.call("logout")
+    hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files.iterdir() if p.is_file()}
+    record_property("chart_precision", json.dumps(dict(views=views, inputs=[labels, ordinary, example],
+                    history=history, record=record, downloads=hashes, synthetic=True, acceptance=False)))
+    assert len(history["capsules"]) == 3
+    assert {r["capsule_id"]: r["runs"] for r in history["capsules"]} == {v["capsule"]: [v["run"]] for v in views.values()}
+    assert record["revision"] == seen["revision"] and record["result_sha256"] == bundle["result_sha256"]
+    assert [s["operator"]["version"] for s in record["steps"]] == ["1.0.1", "1.0.0", "1.0.0"]
+    assert set(hashes) == set(bundle["files"]) == {"groups.json", "chart.svg", "report.txt"}
+    for name, item in bundle["files"].items():
+        assert hashes[name] == item["sha256"] and (files / name).read_bytes() == item["content"].encode()
+    assert (files / "chart.svg").read_bytes() == seen["svg"].encode() == record["result"]["chart"].encode()
+    assert (files / "report.txt").read_bytes() == seen["report"].encode()
+    assert seen["rows"] == [["A", "1", "1", "1"], ["B", "1", "0.000001", "0.000001"],
+                            ["C", "1", "0", "0"], ["F", "2", "1", "0.5"],
+                            ["G", "1", "1.0000000000001", "1.0000000000001"]]
+    assert 'G: 1</title>' in seen["svg"] and '"G"：有效值 1 个，合计 1，均值 1。' in seen["report"]
+    bars = ElementTree.fromstring(seen["svg"]).findall("{*}g")
+    assert [bar.find("{*}rect").get("width") for bar in bars] == ["460.000", "0.000", "0.000", "230.000", "460.000"]
+    ink, paper = [23, 120, 118, 255], [255] * 4
+    for chart in (seen["first"], seen["step"]):
+        assert chart["size"] == [850, 288] and chart["pixels"] == [ink, paper, paper, ink, ink]
+    assert "2e+12" in views["ordinary"]["report"]
+    for lang, width, difference, rounding in [("en", "zero width", "differ", "rounded"),
+                                               ("zh", "柱宽为零", "不同", "舍入")]:
+        note = seen["messages"][lang]["chart"]
+        narrow, changed = note.splitlines()
+        assert width in narrow and "B = 0.000001" in narrow and "G =" not in narrow
+        assert difference in changed and "G = 1.0000000000001" in changed and "B =" not in changed
+        assert all(key + " =" not in note for key in "ACF")
+        assert views["ordinary"]["messages"][lang]["chart"] == ""
+        assert all(rounding in view["messages"][lang]["report"] for view in views.values())
+        other = views["labels"]["messages"][lang]["chart"]
+        narrow, changed = other.splitlines()
+        assert "A&B: 0123456789甲 = 1e-12" in narrow and "A&B: 0123456789乙 = -1e-12" in narrow
+        assert "<em>tiny</em> =" in narrow and "<em>tiny</em> =" in changed and "Mean =" in changed
+        assert all(k + " =" not in other for k in ("zero", "small", "extra"))
+        assert ("more" if lang == "en" else "更多") in other
