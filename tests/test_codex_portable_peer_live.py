@@ -684,7 +684,7 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
 
 
 @contextmanager
-def _browser(web, tmp_path, browser):
+def _browser(web, tmp_path, browser, *, loopback_cert=None):
     from pathlib import Path
     import shutil
 
@@ -701,6 +701,16 @@ def _browser(web, tmp_path, browser):
         "profile": {"default_content_setting_values": {"automatic_downloads": 1}},
     }), encoding="utf-8")
     url = str(web.base_url.join("/"))
+    trust = []
+    if loopback_cert is not None:
+        from base64 import b64encode
+        from cryptography import x509
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+        assert web.base_url.scheme == "https" and web.base_url.host == "127.0.0.1"
+        key = x509.load_pem_x509_certificate(loopback_cert.read_bytes()).public_key()
+        spki = key.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+        trust = ["--ignore-certificate-errors-spki-list=" + b64encode(hashlib.sha256(spki).digest()).decode("ascii")]
 
     def studio(phase, **values):
         inputs = {"phase": phase, "url": url, "profile": str(profile), **values}
@@ -716,7 +726,7 @@ def _browser(web, tmp_path, browser):
         return json.loads(result.stdout)
 
     with subprocess.Popen([browser, "--headless", "--no-first-run", "--disable-background-networking",
-                           "--remote-debugging-port=0", f"--user-data-dir={profile}", url],
+                           "--remote-debugging-port=0", f"--user-data-dir={profile}", *trust, url],
                           cwd=tmp_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as chrome:
         try:
             yield studio
