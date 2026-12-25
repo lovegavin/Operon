@@ -378,6 +378,7 @@ namespace OperonSetup
         private readonly TextBox _pass;
         private readonly TextBox _confirm;
         private readonly Button _create;
+        private string _installedRoot;
 
         public SetupForm(string root)
         {
@@ -518,16 +519,39 @@ namespace OperonSetup
             _accountPanel.Controls.Add(_create);
         }
 
+        private static bool IsPathError(Exception error)
+        {
+            return error is IOException || error is UnauthorizedAccessException ||
+                   error is System.Security.SecurityException || error is ArgumentException ||
+                   error is NotSupportedException;
+        }
+
         private void Install()
         {
-            _install.Enabled = false;
-            _progress.Style = ProgressBarStyle.Marquee;
+            if (!_install.Enabled) return;
             string root = _path.Text.Trim();
-            string logPath = Path.Combine(Path.GetTempPath(), "operon-setup.log");
-            if (File.Exists(logPath)) File.Delete(logPath);
+            if (root.Length == 0) { Append("请选择安装位置。"); return; }
+            try { root = Path.GetFullPath(root); }
+            catch (Exception error)
+            {
+                if (!IsPathError(error)) throw;
+                Append("请检查安装位置。" + error.Message);
+                return;
+            }
+            _path.Text = root;
+            _setupPanel.Enabled = _install.Enabled = false;
+            _log.Clear();
+            _progress.Style = ProgressBarStyle.Marquee;
             System.Threading.Thread thread = new System.Threading.Thread(delegate ()
             {
-                int code = Installer.Install(root, delegate (string line) { Append(line); }, logPath);
+                int code;
+                try { code = Installer.Install(root, Append, null); }
+                catch (Exception error)
+                {
+                    if (!IsPathError(error) && !(error is System.ComponentModel.Win32Exception)) throw;
+                    Append("安装到 " + root + " 时出错。" + error.Message);
+                    code = 1;
+                }
                 BeginInvoke(new Action(delegate { Done(code, root); }));
             });
             thread.IsBackground = true;
@@ -536,7 +560,8 @@ namespace OperonSetup
 
         private void CreateAdmin()
         {
-            string root = _path.Text.Trim();
+            string root = _installedRoot;
+            if (root == null || !_create.Enabled) return;
             string user = _user.Text.Trim();
             string pass = _pass.Text;
             if (user.Length == 0) { MessageBox.Show("请输入所有者用户名。"); _user.Focus(); return; }
@@ -555,19 +580,40 @@ namespace OperonSetup
 
         private void Append(string line)
         {
-            string stamped = "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + line;
-            if (_log.InvokeRequired)
-                _log.BeginInvoke(new Action(delegate { _log.AppendText(stamped + "\n"); _log.ScrollToCaret(); }));
-            else
+            // Queue output and completion on the same handle so the last line precedes Done.
+            if (InvokeRequired)
             {
-                _log.AppendText(stamped + "\n");
-                _log.ScrollToCaret();
+                BeginInvoke(new Action<string>(Append), line);
+                return;
+            }
+            _log.AppendText("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + line + "\n");
+            _log.ScrollToCaret();
+        }
+
+        private void SaveFailureLog()
+        {
+            try
+            {
+                string name = "operon-setup-" + Guid.NewGuid().ToString("N") + ".log";
+                string path = Path.Combine(Path.GetTempPath(), name);
+                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var writer = new StreamWriter(stream, Encoding.UTF8))
+                    writer.Write(_log.Text);
+                Append("安装日志已保存到 " + path);
+            }
+            catch (Exception error)
+            {
+                if (!IsPathError(error)) throw;
+                Append("未能保存安装日志，请复制上方内容后重试。");
             }
         }
 
         private void Done(int code, string root)
         {
             _progress.Style = ProgressBarStyle.Continuous;
+            _installedRoot = code == 0 ? root : null;
+            _setupPanel.Enabled = _install.Enabled = code != 0;
+            if (code == 0) _path.Text = root;
             if (code == 0 && AccountSetup.HasOwner(root))
             {
                 Append("account: existing owner detected, skipping setup");
@@ -581,8 +627,8 @@ namespace OperonSetup
             }
             else
             {
-                _log.AppendText("\n安装失败，退出码 " + code + "；日志：" + Path.Combine(Path.GetTempPath(), "operon-setup.log") + "\n");
-                _install.Enabled = true;
+                Append("安装失败，退出码 " + code);
+                SaveFailureLog();
             }
         }
 
