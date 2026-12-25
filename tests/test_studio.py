@@ -3,19 +3,21 @@ import json
 import time
 from copy import deepcopy
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import numpy as np
-import psutil
 import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from src.task import STEPS, Context, load_manifest
+from operon.capsules import interpreter
+from src.task import STEPS, Context, load_manifest, run
 from src.task.operator_catalog import build_catalog
 from src.web.api import create_app
 from src.web.graph import compile_graph, import_manifest
 from src.web.service import Settings
+from test_analysis_surfaces import analysts
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -146,66 +148,94 @@ def test_session_token_and_streamed_upload(studio):
     assert client.post("/api/assets?filename=code.py", content=b"print('x')").status_code == 422
 
 
-def test_worker_can_be_cancelled_and_second_run_is_admitted_or_queued(studio):
+def _reject_unfrozen(client, graph):
+    before = client.get("/api/jobs").raise_for_status().json()
+    response = client.post("/api/jobs", json=graph)
+    assert response.status_code == 410 and response.json()["code"] == "capsule_required"
+    assert client.get("/api/jobs").raise_for_status().json() == before
+
+
+def _freeze(api, csv):
+    graph = api("discover")["example"]["graph"]
+    revision = api("save", graph=json.dumps(graph))["revision"]
+    capsule = api("build", revision=revision, inputs=json.dumps({"csv": csv}))["capsule_id"]
+    assert api("preview", capsule=capsule, expanded=True)["graph"] == graph
+    return capsule
+
+
+def _wait_for(api, run_id, state):
+    deadline = time.monotonic() + 15
+    while True:
+        receipt = api("status", run=run_id)
+        if receipt["state"] == state:
+            return receipt
+        assert time.monotonic() < deadline and receipt["state"] in {"queued", "started", "cancel_requested"}, receipt
+        time.sleep(.05)
+
+
+def test_worker_can_be_cancelled_and_second_run_is_admitted_or_queued(studio, analysts, monkeypatch):
     client, data = studio
     graph = deepcopy(data["demo"])
     graph["memory"] = {"enabled": False}
-    response = client.post("/api/jobs", json=graph)
-    assert response.status_code == 202
-    key = response.json()["id"]
-    service = client.app.state.service
-    deadline = time.monotonic() + 10
-    while key not in service.processes:
-        job = client.get(f"/api/jobs/{key}").json()
-        if job["status"] == "queued":
-            second = client.post("/api/jobs", json=graph)
-            assert second.status_code == 202
-            assert second.json()['status'] in ('running', 'queued', 'complete')
-            response = client.post(f"/api/jobs/{key}/cancel", json={})
-            assert response.status_code == 200 and response.json()["status"] == "cancelled"
-            client.post(f"/api/jobs/{second.json()['id']}/cancel", json={})
-            return
-        if job["status"] in ("complete", "failed", "cancelled"):
-            pytest.fail(f"job reached {job['status']} before cancellation: {job.get('error')}")
-        if time.monotonic() >= deadline:
-            pytest.fail("worker did not start before cancellation")
-        time.sleep(.01)
-    process = psutil.Process(service.processes[key].pid)
-    # Freeze the worker before starting the second job. Without this, a fast
-    # demo can finish between the two HTTP calls and make the test flaky.
-    process.suspend()
-    second = client.post("/api/jobs", json=graph)
-    assert second.status_code == 202
-    assert second.json()['status'] in ('running', 'queued')
+    _reject_unfrozen(client, graph)
+    api = analysts[0].http
+    capsule = _freeze(api, "group,value\nA,2\nA,3\n")
+    started, release = Event(), Event()
+    execute = interpreter._run
+
+    def pause(*args):
+        result = execute(*args)
+        started.set()
+        assert release.wait(20)
+        return result
+
+    monkeypatch.setattr(interpreter, "_run", pause)
     try:
-        response = client.post(f"/api/jobs/{key}/cancel", json={})
-        assert response.status_code == 200 and response.json()["status"] == "cancelled"
+        first = api("submit", capsule=capsule, request_id="first")["run_id"]
+        assert started.wait(15) and api("status", run=first)["state"] == "started"
+        second = api("submit", capsule=capsule, request_id="second")["run_id"]
+        assert second != first and api("status", run=second)["state"] == "queued"
+        assert api("cancel", run=first)["state"] == "cancel_requested"
     finally:
-        try:
-            process.resume()
-        except psutil.NoSuchProcess:
-            pass
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and key in client.app.state.service.processes:
-        time.sleep(.05)
-    assert key not in client.app.state.service.processes
-    client.post(f"/api/jobs/{second.json()['id']}/cancel", json={})
+        release.set()
+    _wait_for(api, first, "cancelled")
+    _wait_for(api, second, "succeeded")
+    assert api("result", capsule=capsule, run=second)["result"]["groups"][0]["sum"] == 5
+    assert {item["run_id"]: item["state"] for item in api("jobs")["jobs"]} == {
+        first: "cancelled", second: "succeeded"}
 
 
-def test_real_worker_branch_result_preview_history_and_events(studio):
+def _historical_output(client, graph):
+    # Exercise raw operators as units, then present their real output to the
+    # read-only history API as a fixture. No legacy graph is submitted to run.
+    _reject_unfrozen(client, graph)
+    service = client.app.state.service
+    key = "test_history"
+    folder = service.jobs_dir / key
+    manifest = yaml.safe_load(client.post("/api/export", json=graph).raise_for_status().json()["yaml"])
+    ctx = Context(service.root, manifest, out_dir=folder / "output")
+    try:
+        for name, source in manifest["sources"].items():
+            ctx.register_source(name, source)
+        run(ctx, manifest["steps"])
+    finally:
+        ctx.finalize()
+    summary = json.loads((ctx.out_dir / "run_summary.json").read_bytes())
+    assert summary["status"] == "complete"
+    order = client.post("/api/validate", json=graph).raise_for_status().json()["order"]
+    history = dict(id=key, status=summary["status"], name=graph["name"], order=order,
+                   created_at=summary["generated_at"], graph=graph)
+    (folder / "job.json").write_text(json.dumps(history), encoding="utf-8")
+    return key
+
+
+def test_real_worker_branch_result_preview_history_and_events(studio, analysts):
     client, data = studio
     graph = deepcopy(data["demo"])
     graph["nodes"][2]["params"]["n_components"] = 3
     graph["memory"] = {"enabled": True, "auto_spill": True, "budget_mb": 16}
-    response = client.post("/api/jobs", json=graph)
-    assert response.status_code == 202
-    key = response.json()["id"]
-    deadline = time.monotonic() + 45
-    while time.monotonic() < deadline:
-        job = client.get(f"/api/jobs/{key}").json()
-        if job["status"] != "running":
-            break
-        time.sleep(.15)
+    key = _historical_output(client, graph)
+    job = client.get(f"/api/jobs/{key}").raise_for_status().json()
     assert job["status"] == "complete", job
     assert job["order"] == ["quality", "pca", "summary"]
     assert job["report"]["budget_bytes"] == 16 * 1024**2
@@ -223,6 +253,17 @@ def test_real_worker_branch_result_preview_history_and_events(studio):
     assert '"event": "step_finished"' in response.text and '"event": "run_started"' in response.text
     assert client.get(f"/api/jobs/{key}/artifacts/{pcs['artifact_id']}/download").content.startswith(b"\x93NUMPY")
 
+    api = analysts[0].http
+    capsule = _freeze(api, "group,value\nA,2\nB,4\n")
+    record = api("run", capsule=capsule, request_id="branch")
+    assert record == api("result", capsule=capsule, run=record["run_id"])
+    assert [step["id"] for step in record["steps"]] == ["grouped", "chart", "summary"]
+    assert api("list")["capsules"][0]["runs"] == [record["run_id"]]
+    files = api("export", capsule=capsule, run=record["run_id"])["files"]
+    assert json.loads(files["groups.json"]["content"]) == record["result"]["groups"]
+    assert files["chart.svg"]["content"] == record["result"]["chart"]
+    assert files["report.txt"]["content"] == record["result"]["report"]
+
 
 def test_plot_and_one_component_pca_work_in_studio(studio):
     client, data = studio
@@ -232,15 +273,8 @@ def test_plot_and_one_component_pca_work_in_studio(studio):
     graph["nodes"].append({"id": "hist", "kind": "operator", "operator": "histogram", "position": {"x": 0, "y": 0},
                             "params": {"dim": "component", "value_label": "PC1", "filename": "pc1.png"}})
     graph["edges"].append({"id": "pca-hist", "source": "pca", "target": "hist", "targetHandle": "in-0"})
-    response = client.post("/api/jobs", json=graph)
-    assert response.status_code == 202
-    key = response.json()["id"]
-    deadline = time.monotonic() + 45
-    while time.monotonic() < deadline:
-        job = client.get(f"/api/jobs/{key}").json()
-        if job["status"] != "running":
-            break
-        time.sleep(.15)
+    key = _historical_output(client, graph)
+    job = client.get(f"/api/jobs/{key}").raise_for_status().json()
     assert job["status"] == "complete", job
     image = client.get(f"/api/jobs/{key}/exports/3/figure")
     assert image.status_code == 200 and image.content.startswith(b"\x89PNG")

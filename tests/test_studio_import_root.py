@@ -1,9 +1,9 @@
 """Studio imports task YAML from code_root even when its profile is elsewhere."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import tempfile
-import time
 
 import pytest
 
@@ -11,6 +11,8 @@ from fastapi.testclient import TestClient
 
 from src.web.api import create_app
 from src.web.service import Settings
+from test_analysis_surfaces import analysts
+from test_studio import _historical_output
 
 YAML = """
 name: demo
@@ -82,7 +84,7 @@ def test_import_rejects_paths_outside_both_configured_roots(tmp_path, relative):
         assert response.status_code == 422, response.text
 
 
-def test_imported_code_root_inputs_prepare_save_export_and_run():
+def test_imported_code_root_inputs_prepare_save_export_and_run(analysts):
     # Keep test data inside the configured source installation even when the
     # caller's normal pytest temp directory is on another drive.
     root = Path(__file__).resolve().parents[1]
@@ -110,14 +112,17 @@ def test_imported_code_root_inputs_prepare_save_export_and_run():
             assert client.post('/api/validate', json=graph).status_code == 200
             assert client.post('/api/contracts', json=graph).status_code == 200
             assert client.post('/api/export', json=graph).status_code == 200
-            launched = client.post('/api/jobs', json=graph)
-            assert launched.status_code == 202, launched.text
-            key = launched.json()['id']
-            deadline = time.monotonic() + 45
-            while time.monotonic() < deadline:
-                job = client.get(f'/api/jobs/{key}').json()
-                if job['status'] in ('complete', 'failed', 'cancelled'):
-                    break
-                time.sleep(.05)
-            assert job['status'] == 'complete', job
+            key = _historical_output(client, graph)
+            job = client.get(f'/api/jobs/{key}').raise_for_status().json()
+            assert job['status'] == 'complete' and job['summary']['steps'][0]['name'] == 'normalize'
+            api = analysts[0].http
+            current = api('discover')['example']['graph']
+            group, = [n for n in current['nodes'] if n['operator'] == {
+                'library_id': 'tables', 'library_version': '1.0.2', 'operator_id': 'table.group'}]
+            group['params'] = {'group': 'a', 'value': 'b'}
+            revision = api('save', graph=json.dumps(current))['revision']
+            contents = source.read_text(encoding='utf-8')
+            capsule = api('build', revision=revision, inputs=json.dumps({'csv': contents}))['capsule_id']
+            result = api('run', capsule=capsule, request_id='import')
+            assert result['result']['groups'] == [dict(group='1', count=1, sum=2, mean=2)]
             assert source.read_text(encoding='utf-8') == 'a,b\n1,2\n'
