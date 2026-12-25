@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -56,7 +57,7 @@ def _launch_portable_studio(install, command, python, env, phase):
     origin = f"http://127.0.0.1:{port}"
     phase.mkdir()
     log = phase / "studio.log"
-    args = [*command, "--host", "127.0.0.1", "--port", str(port)]
+    args = command("studio", "--host", "127.0.0.1", "--port", str(port))
     started = time.monotonic()
     with log.open("xb") as output, subprocess.Popen(args, cwd=install, env=env, stdout=output) as launcher:
         parent = psutil.Process(launcher.pid)
@@ -70,7 +71,8 @@ def _launch_portable_studio(install, command, python, env, phase):
                 time.sleep(.05)
             message, = [line for line in lines if line.startswith(b"OPERON_READY ")]
             ready = json.loads(message.removeprefix(b"OPERON_READY "))
-            server, = parent.children() if windows else [parent]
+            processes = parent.children(recursive=True) if windows else [parent]
+            server, = [proc for proc in processes if proc.pid == ready["pid"]]
             assert python.samefile(server.exe()) and server.pid == ready["pid"]
             assert Path(ready["root"]) == root.resolve() and ready["url"] == origin
             published = json.loads(endpoint_path(root).read_bytes())
@@ -101,8 +103,9 @@ def _launch_portable_studio(install, command, python, env, phase):
 
 
 @pytest.mark.skipif(not os.getenv("OPERON_TEST_PORTABLE_RUNTIME"), reason="Standalone runtime required")
-def test_portable_studio_first_owner_and_reopen(wheels, studio_chrome, tmp_path, record_property):
-    from test_codex_portable_peer_live import _browser
+@pytest.mark.parametrize("conflict", [False, True], ids=["plain", "other-operon"])
+def test_portable_studio_first_owner_and_reopen(wheels, studio_chrome, tmp_path, record_property, conflict):
+    from test_codex_portable_peer_live import _browser, _login
 
     install, library, _ = _unpack(tmp_path, wheels, record_property)
     root = install / "workspace"
@@ -116,10 +119,29 @@ def test_portable_studio_first_owner_and_reopen(wheels, studio_chrome, tmp_path,
     other = {k: str(home / k) for k in ("OPERON_ROOT", "OPERON_DATA", "OPERON_SECRETS")}
     env.update(other)
     if windows:
-        env["PATH"] = str(Path(os.environ["SystemRoot"]) / "System32")
+        system = Path(os.environ["SystemRoot"]) / "System32"
+        env["PATH"] = str(system)
     else:
         (home / "dirname").symlink_to(shutil.which("dirname"))
         env["PATH"] = str(home)
+    if conflict:
+        # A bare command in the documented shell would select the other installation.
+        other_bin = home / "other tools"
+        other_bin.mkdir()
+        decoy = other_bin / ("operon.cmd" if windows else "operon")
+        marker = other_bin / "invoked"
+        decoy.write_text('@echo off\n> "%~dp0invoked" echo used\nexit /b 71\n' if windows else
+                         '#!/bin/sh\necho used > "$TEST_OTHER_BIN/invoked"\nexit 71\n', encoding="ascii")
+        decoy.chmod(0o700)
+        env.update(TEST_OTHER_BIN=str(other_bin), PATH=str(other_bin) + os.pathsep + env["PATH"])
+        if windows:
+            shell = [system / "WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-NonInteractive", "-Command"]
+            env["TEST_OTHER_COMMAND"] = str(decoy)
+            resolve = [*shell, 'if ((Get-Command operon -ErrorAction Stop).Path -ne $env:TEST_OTHER_COMMAND) {exit 1}']
+        else:
+            resolve = ["/bin/sh", "-c", 'test "$(command -v operon)" = "$TEST_OTHER_BIN/operon"']
+        subprocess.run(resolve, cwd=install, env=env, timeout=15, check=True)
+        assert not marker.exists()
     assert all(shutil.which(tool, path=env["PATH"]) is None for tool in ("python", "python3", "pip"))
 
     # Check the URL handoff without launching a personal browser. Chrome uses a separate profile below.
@@ -133,41 +155,125 @@ assert browser.open('http://127.0.0.1/')
     output = subprocess.check_output([python, "-I", "-B", "-c", probe], cwd=install, env=env, timeout=15)
     assert output.splitlines() == [b"TEST_OPEN http://127.0.0.1/"]
 
-    def command(name):
+    def launcher(name):
+        return f".\\{name}.cmd" if windows else "./" + name
+
+    def command(name, *args):
         if windows:
-            return [Path(env["PATH"]) / "cmd.exe", "/d", "/c", f".\\{name}.cmd"]
-        return ["./" + name]
+            if conflict:
+                # Pass only test-owned words to PowerShell. No paths, user input or credentials.
+                assert all(re.fullmatch(r"[a-zA-Z0-9_.-]+", word) for word in (name, *args))
+                line = " ".join([launcher(name), *args])
+                return [*shell, f"$ErrorActionPreference = 'Stop'; {line}; exit $LASTEXITCODE"]
+            return [system / "cmd.exe", "/d", "/c", launcher(name), *args]
+        if conflict:
+            return ["/bin/sh", "-c", 'exec "$@"', "sh", launcher(name), *args]
+        return [launcher(name), *args]
+
+    def tables(*args):
+        subprocess.run(command("tables", *args), cwd=install, env=env, timeout=30, check=True)
+
+    def api(action, **ids):
+        response = web.post("/api/execute", json={"command": "analysis." + action, "args": ids})
+        data = response.raise_for_status().json()
+        assert data["ok"], data.get("error")
+        return data["result"]
+
+    def snapshot():
+        assert not (plan.parents[2] / "cache" / ids["run"]).exists()
+        assert list(run.parent.glob("*.json")) == [run]
+        return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (graph, plan, run)}
 
     starts = []
     for first in (True, False):
         phase = tmp_path / ("首次" if first else "重开")
-        with _launch_portable_studio(install, command("studio"), python, env, phase) as (web, ready):
+        with _launch_portable_studio(install, command, python, env, phase) as (web, ready):
             assert web.get("/api/bootstrap").raise_for_status().json()["bootstrap_required"] is first
             with _browser(web, phase, studio_chrome) as studio:
                 if first:
-                    prefix = command("operon")[-1]
+                    prefix = launcher("operon")
                     commands = studio("first-owner", launcher=prefix)
-                    assert commands == ["operon account bootstrap-token", "operon account bootstrap"]
+                    setup = [("account", "bootstrap-token"), ("account", "bootstrap")]
+                    assert commands == ["operon " + " ".join(args) for args in setup]
                     token = root / "data/root/bootstrap-token"
-                    for i, line in enumerate(commands):
-                        result = subprocess.run([*command("operon"), *line.split()[1:]], cwd=install, env=env,
-                                                capture_output=True, encoding="utf-8", timeout=30)
+                    for i, args in enumerate(setup):
+                        result = subprocess.run(command("operon", *args), cwd=install, env=env,
+                                                capture_output=True, timeout=30)
                         if result.returncode:
                             pytest.fail(f"Setup command {i + 1} failed with code {result.returncode}", pytrace=False)
                         assert token.is_file() if i == 0 else not token.exists()
-                    if not any(row.startswith("Recovery secret: ") for row in result.stdout.splitlines()):
+                    lines = result.stdout.decode("ascii").splitlines()
+                    if not any(row.startswith("Recovery secret: ") for row in lines):
                         pytest.fail("Missing recovery instructions", pytrace=False)
-                    password, = [row.removeprefix("One-time password: ") for row in result.stdout.splitlines()
+                    password, = [row.removeprefix("One-time password: ") for row in lines
                                  if row.startswith("One-time password: ")]
                 assert web.get("/api/bootstrap").raise_for_status().json()["bootstrap_required"] is False
-                state = studio("empty", account="admin", password=password, launcher=command("tables")[-1],
-                               wheel=library.name)
-                assert state == {"absent": True}
+                if first or not conflict:
+                    state = studio("empty", account="admin", password=password, launcher=launcher("tables"),
+                                   wheel=library.name)
+                    assert state == {"absent": True}
+                if conflict and first:
+                    shutil.copyfile(library, install / library.name)
+                    tables("install", library.name)
+                    assert studio("installed") == {"operators": 4}
+                    original = studio("create", account="admin", portable=True)
+                    assert original["rows"] == [["北店", "2", "10", "5"], ["南店", "1", "-3", "-3"]]
+                    ids = {k: original[k] for k in ("capsule", "run")}
+                    _login(web, "admin", password)
+                    try:
+                        record, exported = api("result", **ids), api("export", **ids)
+                    finally:
+                        assert web.post("/api/auth/logout").raise_for_status().json() == {"ok": True}
+                        del web.headers["Authorization"]
+                    assert record["status"] == "succeeded" and record["revision"] == original["revision"]
+                    assert (record["capsule_id"], record["run_id"]) == (ids["capsule"], ids["run"])
+                    assert len(record["steps"]) == 3 and all(step["status"] == "succeeded" for step in record["steps"])
+                    assert {step["operator"]["name"]: step["operator"]["version"] for step in record["steps"]} == {
+                        "table.group": "1.0.1", "chart.bar": "1.0.0", "report.summary": "1.0.0"}
+                    assert exported["result_sha256"] == record["result_sha256"]
+                    plan, = (root / "data/analysis").glob("*/capsules/" + ids["capsule"] + "/plan.json")
+                    graph = plan.parents[2] / "graphs" / (record["revision"] + ".json")
+                    run = plan.parent / "runs" / (ids["run"] + ".json")
+                    assert json.loads(run.read_bytes())["record"] == record
+                    saved = snapshot()
+                    first_chart = studio("portable-chart")
+                    white = [255] * 4
+                    assert first_chart["size"] == [850, 168]
+                    assert first_chart["pixels"] == [white, [23, 120, 118, 255], [180, 73, 40, 255], white]
+                    assert first_chart["svg"] == record["result"]["chart"] == exported["files"]["chart.svg"]["content"]
+                elif conflict:
+                    restored = studio("reopen", account="admin", password=password, portable=True,
+                                      revision=original["revision"], **ids)
+                    assert restored == original
+                    reopened_chart = studio("portable-chart")
+                    for key in ("size", "pixels", "svg"):
+                        assert reopened_chart[key] == first_chart[key]
+                    files = wait_for_downloads(phase)
+                    assert set(exported["files"]) == {"groups.json", "chart.svg", "report.txt"}
+                    downloads = {}
+                    for name, item in exported["files"].items():
+                        raw = (files / name).read_bytes()
+                        assert raw == item["content"].encode("utf-8")
+                        downloads[name] = hashlib.sha256(raw).hexdigest()
+                        assert downloads[name] == item["sha256"]
+                    assert snapshot() == saved
+                    record_property("portable_analysis", json.dumps(dict(
+                        **original, frozen=saved, downloads=downloads, result_sha256=record["result_sha256"],
+                        steps=record["steps"], table_wheel_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),
+                        charts=[first_chart, reopened_chart], library_removed=True, lookup_by_columns=True,
+                        cache_absent=True, acceptance=False)))
                 assert studio("signout") == {"signedOut": True}
             starts.append(dict(ready, bootstrap_before=first, signed_in="admin", signed_out=True))
         assert not (home / ".operon").exists() and not any(Path(path).exists() for path in other.values())
+        if conflict:
+            if first:
+                tables("remove")
+                assert not list((install / "python").glob("**/site-packages/library/tables"))
+            assert not marker.exists() and snapshot() == saved
     assert starts[0]["pid"] != starts[1]["pid"]
-    record_property("portable_owner", json.dumps(dict(studio=command("studio")[-1], cli=prefix, commands=commands,
+    record_property("portable_owner", json.dumps(dict(studio=launcher("studio"), cli=prefix, commands=commands,
+                    shell=(("powershell" if conflict else "cmd") if windows else ("sh" if conflict else "direct")),
+                    bare_resolves_to_decoy=conflict, decoy_invoked=False,
                     root="Operon/workspace", starts=starts, browser="controlled URL capture and private Chrome",
                     host_python_on_path=False, inherited_paths_used=False, acceptance=False)))
 
@@ -217,7 +323,8 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
 
     cli("account", "bootstrap-token")
     password = cli("account", "bootstrap", "--user", "alice")
-    assert cli("login", "--user", "alice", "--password-stdin", stdin=password + "\n")["logged_in"]
+    signed_in = cli("login", "--user", "alice", "--password-stdin", stdin=password + "\n")
+    assert signed_in["logged_in"]
     assert cli("analysis", "list") == {"graphs": [], "capsules": []}
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -279,7 +386,8 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
         stack.callback(browser.terminate)
         if portable:
             launcher = ".\\tables.cmd" if os.name == "nt" else "./tables"
-            assert studio("empty", password=password, launcher=launcher, wheel=library.name) == {"absent": True}
+            state = studio("empty", password=password, launcher=launcher, wheel=library.name)
+            assert state == {"absent": True}
             assert not (root / "data/package-uploads").exists()
             assert api("list") == {"graphs": [], "capsules": []}
             subprocess.run([tables, "install", library], cwd=cwd, env=env, check=True, timeout=30)
@@ -373,7 +481,8 @@ def test_grouped_chart_precision_and_downloads(tmp_path, record_property, studio
     ordinary = HEADER + "A,999999999999\nA,999999999999\nB,0\n"
     views = {}
     with app.serve() as web, _browser(web, tmp_path, studio_chrome) as studio:
-        assert studio("precision-open", password=app.analyst) == {"ready": True}
+        ready = studio("precision-open", password=app.analyst)
+        assert ready == {"ready": True}
         for name, csv in [("labels", labels), ("ordinary", ordinary), ("mixed", example)]:
             path = tmp_path / ("分组 " + name + ".csv")
             path.write_bytes(csv.encode())

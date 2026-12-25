@@ -83,7 +83,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     check(el("login-account").value === "admin" && hint.innerText.includes(launcher), "portable setup command");
     return hint.querySelector("pre").innerText.trim().split("\n");
   }
-  if (["empty", "pickup", "history", "delegate-review", "precision-open"].includes(phase) || (phase === "create" && !portable)) {
+  if (["empty", "pickup", "reopen", "history", "delegate-review", "precision-open"].includes(phase) || (phase === "create" && !portable)) {
     await login();
     await wait("overview", () => !el("page-overview").hidden);
     if (phase === "history") {
@@ -95,6 +95,22 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     }
     el("page-overview").querySelector('a[href="#/analysis"]').click();
     await wait("initial analysis", () => !el("page-analysis").hidden && !field("file").disabled);
+  }
+  async function sample(image, points) {
+    await image.decode();
+    check(image.checkVisibility() && image.clientWidth > 0 && image.clientHeight > 0, "chart not visible");
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const pixels = points.map(([x, y]) => Array.from(ctx.getImageData(x, y, 1, 1).data));
+    return {size:[canvas.width, canvas.height], layout:[image.clientWidth, image.clientHeight], pixels};
+  }
+  if (phase === "portable-chart") {
+    const image = field("chart");
+    const chart = await sample(image, [[300,64], [500,64], [300,104], [500,104]]);
+    return {...chart, svg:await (await fetch(image.src)).text()};
   }
   if (phase === "precision-open") return {ready:true};
   if (phase === "precision") {
@@ -120,18 +136,8 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
           "missing result or interpreted group label");
     if (!sampleBars) return {...ids, rows, messages, report};
 
-    async function sample(image) {
-      await image.decode();
-      check(image.checkVisibility() && image.clientWidth > 0 && image.clientHeight > 0, "chart not visible");
-      const canvas = document.createElement("canvas");
-      canvas.width = image.naturalWidth;
-      canvas.height = image.naturalHeight;
-      const ctx = canvas.getContext("2d");
-      ctx.drawImage(image, 0, 0);
-      const pixels = rows.map((_, i) => Array.from(ctx.getImageData(300, 64 + 40*i, 1, 1).data));
-      return {size:[canvas.width, canvas.height], layout:[image.clientWidth, image.clientHeight], pixels};
-    }
-    const first = await sample(field("chart"));
+    const points = rows.map((_, i) => [300, 64 + 40*i]);
+    const first = await sample(field("chart"), points);
     await click("lookup");
     check(field("result-run").textContent === ids.run && field("result-capsule").textContent === ids.capsule &&
           field("result-revision").textContent === ids.revision && field("step-detail").hidden &&
@@ -141,7 +147,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
       field("step").querySelector('option[value="chart"]'));
     field("step").value = "chart";
     field("step").dispatchEvent(new Event("change", {bubbles:true}));
-    const step = await sample(field("step-chart"));
+    const step = await sample(field("step-chart"), points);
     const svg = field("step-value").textContent;
     check(field("step-operator").textContent === "chart.bar" && field("step-output").value === "svg" &&
           svg === await (await fetch(field("chart").src)).text() &&
@@ -388,7 +394,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     await click("refresh");
     check(field("example").disabled === portable && field("capsule").value === capsule &&
       field("run-id").value === run && !field("result").hidden, "library refresh changed selected run");
-  } else if (phase === "reload") {
+  } else if (phase === "reload" || phase === "reopen") {
     await wait("session restored after reload", historyReady);
     check(field("result").hidden && !field("run-id").value && el("login-view").hidden, "expected clean restored editor");
     check(Array.from(field("saved").options).some(option => option.value === revision), "missing graph");
@@ -397,7 +403,12 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     input("value", "实收");
     await click("find");
     const matches = field("matches");
-    matches.value = run;
+    if (phase === "reopen") {
+      const found = matches.options[1];
+      check(matches.options.length === 2 && found.value === run && found.dataset.capsule === capsule &&
+            found.dataset.revision === revision && found.dataset.status === "succeeded", "wrong saved run");
+      matches.selectedIndex = 1;
+    } else matches.value = run;
     matches.dispatchEvent(new Event("change", {bubbles:true}));
     check(field("capsule").value === capsule && field("run-id").value === run, "wrong historical run");
     await click("lookup");
@@ -414,14 +425,19 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     check(Array.from(field("runs").options).some(option => option.value === run), "missing original run");
     await click("run");
   } else throw Error("unexpected phase");
-  check(!field("result").hidden && el("whoami").textContent === "alice", "missing grouped result");
+  check(!field("result").hidden && el("whoami").textContent === account, "missing grouped result");
   await field("chart").decode();
-  return {revision:field("revision").textContent, capsule:field("capsule").value, run:field("run-id").value,
+  if (phase === "reopen") {
+    check(field("result-revision").textContent === revision && field("result-capsule").textContent === capsule &&
+          field("result-run").textContent === run, "wrong result after reopening");
+  }
+  return {revision:field(phase === "reopen" ? "result-revision" : "revision").textContent,
+    capsule:field("capsule").value, run:field("run-id").value,
     rows:Array.from(field("rows").rows, row => Array.from(row.cells, cell => cell.textContent))};
 }
 
 try {
-  if (["first-owner", "create", "empty", "pickup", "history", "connect", "access", "recheck", "delegate-review", "precision-open"].includes(inputs.phase)) {
+  if (["first-owner", "create", "empty", "pickup", "reopen", "history", "connect", "access", "recheck", "delegate-review", "precision-open"].includes(inputs.phase)) {
     while (true) {
       const ready = await send("Runtime.evaluate", {
         expression: 'document.readyState === "complete" && !!document.getElementById("login-form")'
