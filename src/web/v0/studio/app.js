@@ -277,7 +277,6 @@ function resetSessionView() {
   canvasState.drag = null;
   canvasState.link = null;
   canvasState.graphs = [];
-  canvasState.filter = "";
   state.capsuleGraphLoading = false;
   state.capsuleGraphError = "";
   resetCapsulePage();
@@ -648,12 +647,13 @@ async function uploadPlan(document, name) {
 // Selectable implementations come from the same catalog as the canvas.
 // See docs/protocol/operator-library.md and docs/protocol/operator.md.
 const OPERATOR_PAGE_SIZE = 40;
-const operatorView = {catalog: null, notice: null, selected: null, version: "", page: 0, request: 0};
+const catalogDefaults = () => ({source: "installed", category: "", page: 0});
+const operatorView = {catalog: null, notice: null, selected: null, version: "", ...catalogDefaults(), request: 0};
 
 function resetOperators() {
   operatorView.request++;
   operatorView.catalog = operatorView.notice = operatorView.selected = null;
-  operatorView.page = 0;
+  Object.assign(operatorView, catalogDefaults());
   operatorView.version = $("#operator-search").value = "";
   renderOperatorList();
 }
@@ -684,6 +684,38 @@ function bindingKey(op) {
 
 function bindingLabel(op) {
   return op.operator_id + " · " + libraryLabel(op);
+}
+
+function catalogName(library, id) {
+  const prefix = library + ".";
+  return id.startsWith(prefix) && id.length > prefix.length ? id.slice(prefix.length) : id;
+}
+
+function officialCatalog(catalog) {
+  const index = catalog?.official_catalog;
+  const text = v => typeof v === "string" && v.trim();
+  const valid = (rows, key) => Array.isArray(rows) && rows.every(row => text(row?.[key]) &&
+    typeof row.title === "string" && (row.category == null || typeof row.category === "string"));
+  return text(index?.library_id) && text(index.library_version) &&
+    valid(index.operators, "operator_id") && valid(index.readers, "id") ? index : null;
+}
+
+function catalogPage(view, rows, size) {
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const page = view.page = Math.max(0, Math.min(view.page, pages - 1));
+  return {pages, page, visible: rows.slice(page * size, (page + 1) * size)};
+}
+
+function catalogSearch(value) {
+  const words = value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return text => words.every(word => text.includes(word));
+}
+
+function catalogCategory(category) {
+  if (!category) return "";
+  const key = category.toLowerCase();
+  const exact = Object.values(OPERATOR_CATEGORY_LABELS).find(pair => pair.some(s => s.toLowerCase() === key));
+  return exact ? L(...exact) : category;
 }
 
 function elementBinding({dataset}) {
@@ -783,44 +815,115 @@ function operatorSearchText(op, descriptions) {
     ...op.assets.map(asset => asset.mount)].join(" ").toLowerCase();
 }
 
+// The original library index is for browsing only. Never merge it into graph bindings.
+function catalogSource(prefix, catalog, view, redraw) {
+  const box = $("#" + prefix + "-sources"), category = $("#" + prefix + "-category");
+  const search = $("#" + prefix + "-search");
+  const index = officialCatalog(catalog);
+  const installed = catalog?.operators || [];
+  if (!index) Object.assign(view, {source:"installed", category:""});
+  const browsing = view.source !== "installed";
+  const reader = view.source === "readers";
+  box.hidden = !catalog;
+  category.hidden = !browsing;
+  const name = reader ? L("搜索读取器","Search readers") : L("搜索算子","Search operators");
+  if (prefix === "operator") $("#operator-search-label").textContent = name;
+  search.setAttribute("aria-label", name);
+  search.placeholder = prefix === "canvas" ? name : browsing ?
+    L("名称、标识或分类", "Name, ID or category") :
+    L("名称、说明、端口或参数", "Name, description, port or parameter");
+  if (!catalog) {
+    box.onclick = category.onchange = null;
+    box.replaceChildren();
+    category.replaceChildren();
+    return null;
+  }
+  const choices = [["installed", L("可编排","Available"), installed.length]];
+  if (index) choices.push(["operators", L("官方原库","Originals"), index.operators.length],
+                          ["readers", L("读取器","Readers"), index.readers.length]);
+  const packOnly = installed.filter(op => operatorUnsupported(catalog, op)).length;
+  const runCount = installed.length - packOnly;
+  const note = browsing ? libraryLabel(index) + " · " + L("只读浏览","Read only")
+    : L(`可运行 ${runCount} · 仅打包 ${packOnly}`, `${runCount} runnable · ${packOnly} build only`);
+  box.innerHTML = `<div class="catalog-choices">${choices.map(([id, label, count]) =>
+    `<button type="button" class="ghost" data-source="${id}" aria-pressed="${view.source === id}">
+      ${label} <strong>${count}</strong></button>`).join("")}</div>
+    <small>${esc(note)}</small>`;
+  box.onclick = event => {
+    const btn = event.target.closest("button[data-source]");
+    if (!btn || btn.dataset.source === view.source) return;
+    Object.assign(view, {source:btn.dataset.source, category:"", page:0});
+    redraw();
+    box.querySelector('[aria-pressed="true"]')?.focus();
+  };
+  if (!browsing) return null;
+  const rows = index[view.source], key = reader ? "id" : "operator_id";
+  const categories = [...new Set(rows.map(row => row.category).filter(Boolean))].sort();
+  if (!categories.includes(view.category)) view.category = "";
+  const label = L("全部分类", "All categories");
+  category.setAttribute("aria-label", label);
+  category.replaceChildren(new Option(label, ""), ...categories.map(c => {
+    const title = catalogCategory(c);
+    return new Option(title === c ? c : title + " · " + c, c);
+  }));
+  category.value = view.category;
+  category.onchange = () => {
+    view.category = category.value;
+    view.page = 0;
+    redraw();
+  };
+  const matches = catalogSearch(search.value);
+  const filtered = rows.filter(row => (!view.category || row.category === view.category) &&
+    matches([row[key], row.title, row.category, catalogCategory(row.category), libraryLabel(index)].join(" ").toLowerCase()));
+  const canvas = prefix === "canvas";
+  const page = catalogPage(view, filtered, canvas ? 16 : OPERATOR_PAGE_SIZE);
+  const tag = canvas ? "div" : "li";
+  const html = page.visible.map(row => {
+    const id = row[key];
+    const title = [id, libraryLabel(index), row.title, row.category].filter(Boolean).join(" · ");
+    return `<${tag} class="catalog-reference" data-reference="${esc(id)}" title="${esc(title)}" data-no-i18n>
+      <strong>${esc(catalogName(index.library_id, id))}</strong>
+      <span>${esc(row.title)}</span><small>${esc(catalogCategory(row.category))}</small></${tag}>`;
+  }).join("") || `<${tag} class="muted small">${L("没有匹配的条目。","No matching entries.")}</${tag}>`;
+  return {...page, html, total:rows.length, count:filtered.length};
+}
+
 function renderOperatorList() {
   const {catalog, notice, version, selected} = operatorView;
   const list = $("#operator-list"), status = $("#operator-status"), picker = $("#operator-version");
+  const index = catalogSource("operator", catalog, operatorView, renderOperatorList);
+  $("#operator-version-filter").hidden = Boolean(index);
   const info = catalog?.table_library;
-  renderTableLibrary($("#operator-install"), info?.state === "ready" ? null : info);
+  renderTableLibrary($("#operator-install"), index || info?.state === "ready" ? null : info);
   const all = catalog?.operators || [];
   const versions = [...new Set(all.map(libraryLabel))];
   picker.replaceChildren(new Option(L("全部库版本", "All library versions"), ""), ...versions.map(v => new Option(v, v)));
   picker.value = version;
-  picker.disabled = !all.length;
-  const words = $("#operator-search").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const matched = all.filter(op => {
-    if (version && libraryLabel(op) !== version) return false;
-    const text = operatorSearchText(op, operatorDescription(catalog, op));
-    return words.every(word => text.includes(word));
-  });
-  const pages = Math.max(1, Math.ceil(matched.length / OPERATOR_PAGE_SIZE));
-  const page = Math.max(0, Math.min(operatorView.page, pages - 1));
-  operatorView.page = page;
-  const visible = matched.slice(page * OPERATOR_PAGE_SIZE, (page + 1) * OPERATOR_PAGE_SIZE);
-  if (selected && !visible.includes(selected.row)) operatorView.selected = null;
+  picker.disabled = !!index || !all.length;
+  const matches = catalogSearch($("#operator-search").value);
+  const matched = index ? [] : all.filter(op => (!version || libraryLabel(op) === version) &&
+    matches(operatorSearchText(op, operatorDescription(catalog, op))));
+  const {page, pages, visible} = index || catalogPage(operatorView, matched, OPERATOR_PAGE_SIZE);
+  if (selected && (index || !visible.includes(selected.row))) operatorView.selected = null;
   renderOperatorDetail();
-  list.innerHTML = visible.map(op => `
-    <li data-operator="${esc(op.operator_id)}" data-library="${esc(op.library_id)}" data-version="${esc(op.library_version)}" role="button" tabindex="0">
+  list.innerHTML = index?.html ?? visible.map(op => `
+    <li data-operator="${esc(op.operator_id)}" data-library="${esc(op.library_id)}" data-version="${esc(op.library_version)}" title="${esc(bindingLabel(op))}" role="button" tabindex="0">
       ${operatorIconHtml({id: op.operator_id})}
       <span class="id" data-no-i18n>${esc(op.operator_id)}</span>
       <span class="muted">${esc(operatorDescription(catalog, op)?.[currentLanguage()])}</span>
       <span class="badge">${esc([libraryLabel(op), operatorScope(catalog, op)].filter(Boolean).join(" · "))}</span>
     </li>`).join("");
-  if (all.length && !matched.length) {
+  if (!index && all.length && !matched.length) {
     list.innerHTML = `<li class="muted">${L("没有匹配的算子，请调整搜索词或版本。",
       "No matching operators. Try another search or version.")}</li>`;
   }
   status.hidden = !notice && !catalog;
-  status.textContent = notice ? L(...notice) : !catalog ? "" :
+  status.textContent = notice ? L(...notice) : !catalog ? "" : index ?
+    L(`仅供查阅，不能加入计算图 · 匹配 ${index.count} / ${index.total}`,
+      `Read only, not available for graphs · ${index.count} of ${index.total}`) :
     L(`共 ${all.length} 个算子，匹配 ${matched.length} 个`, `${matched.length} of ${all.length} operators`);
-  if (catalog?.ambiguous_operators?.length) status.textContent += " · " + operatorConflict(catalog);
-  $("#operator-page-info").textContent = !matched.length ? "" :
+  if (!index && catalog?.ambiguous_operators?.length) status.textContent += " · " + operatorConflict(catalog);
+  $("#operator-page-info").textContent = !visible.length ? "" :
     L(`第 ${page + 1} / ${pages} 页`, `Page ${page + 1} of ${pages}`);
   $("#operator-prev").disabled = page === 0;
   $("#operator-next").disabled = page + 1 >= pages;
@@ -3581,7 +3684,8 @@ async function loadModules() {
 // ---------------------------------------------------------------- canvas (node editor)
 const canvasState = {
   nodes: [], edges: [], seq: 1, drag: null, link: null, selected: null,
-  operators: [], catalog: null, catalogFailed: false, catalogRequest: 0, graphs: [], filter: "", history: [], future: [],
+  palette: catalogDefaults(),
+  operators: [], catalog: null, catalogFailed: false, catalogRequest: 0, graphs: [], history: [], future: [],
   values: new WeakMap(), filenames: new WeakMap(), reads: new Map(), saved: null, conflict: null, capsule: null, busy: false, request: 0,
   view: { x: 0, y: 0, zoom: 1 }, pan: null,
 };
@@ -3693,6 +3797,13 @@ function resetCanvasSession() {
   canvasState.request++;
   canvasState.catalogRequest++;
   canvasState.catalog = null;
+  canvasState.palette = catalogDefaults();
+  for (const id of ["sources","category","pages"]) {
+    const box = $("#canvas-" + id);
+    box.onclick = box.onchange = null;
+    box.replaceChildren();
+    box.hidden = true;
+  }
   canvasState.values = new WeakMap();
   canvasState.filenames = new WeakMap();
   canvasState.reads.clear();
@@ -3795,21 +3906,40 @@ async function initCanvas() {
 
 function renderCanvasPalette() {
   const host = $("#canvas-palette");
-  const needle = canvasState.filter.trim().toLowerCase();
+  const {palette, catalog} = canvasState;
+  const index = catalogSource("canvas", catalog, palette, renderCanvasPalette);
+  const matches = catalogSearch($("#canvas-search").value);
+  const rows = index ? [] : canvasState.operators.filter(op => matches(operatorSearchText(op, op.description)));
+  const {page, pages, visible} = index || catalogPage(palette, rows, 16);
+  const pager = $("#canvas-pages");
+  pager.hidden = pages < 2;
+  pager.innerHTML = pages < 2 ? "" : `
+    <button type="button" class="ghost" data-page="-1" aria-label="${L("上一页","Previous page")}" ${!page ? "disabled" : ""}>‹</button>
+    <span>${page + 1} / ${pages}</span>
+    <button type="button" class="ghost" data-page="1" aria-label="${L("下一页","Next page")}" ${page === pages - 1 ? "disabled" : ""}>›</button>`;
+  pager.onclick = event => {
+    const move = event.target.closest("button[data-page]");
+    if (!move) return;
+    palette.page += Number(move.dataset.page);
+    renderCanvasPalette();
+  };
+  host.scrollTop = 0;
+  if (index) {
+    host.innerHTML = index.html;
+    return;
+  }
   const empty = canvasState.catalogFailed ? L("算子目录加载失败。","Could not load the operator catalog.")
     : !canvasState.catalog ? L("正在加载算子…","Loading operators…")
     : canvasState.operators.length ? L("未找到匹配的算子。","No matching operators.")
     : L("暂无可选算子。可安装算子库开始编排，或打开已有胶囊复算。",
         "No operators available. Install a library to build graphs, or open a capsule to rerun it.");
-  const rows = canvasState.operators.filter(op =>
-    [op.operator_id, libraryLabel(op), op.description?.zh, op.description?.en].some(word => word?.toLowerCase().includes(needle)));
   host.innerHTML = `<button type="button" class="ghost" data-add-input>${L("添加原始输入", "Add raw input")}</button>
     <p class="muted small">${L("保存仅记录图。打包才会将所有输入发送到当前工作空间。", "Save stores the graph only. Building sends all inputs to this workspace.")}</p>
     ${canvasState.catalog?.ambiguous_operators?.length ? `<p class="error-text small">${esc(operatorConflict(canvasState.catalog))}</p>` : ""}
-    ${rows.map(op => `<button type="button" class="palette-item" draggable="true" data-operator="${esc(op.operator_id)}"
+    ${visible.map(op => `<button type="button" class="palette-item" draggable="true" data-operator="${esc(op.operator_id)}"
       data-library="${esc(op.library_id)}" data-version="${esc(op.library_version)}"
       title="${esc([bindingLabel(op),op.description?.[currentLanguage()]].filter(Boolean).join(" · "))}">
-      <span class="palette-head">${operatorIconHtml(op)}<span class="palette-name" data-no-i18n>${esc(op.operator_id)}</span></span>
+      <span class="palette-head">${operatorIconHtml(op)}<span class="palette-name" data-no-i18n>${esc(catalogName(op.library_id, op.operator_id))}</span></span>
       <span class="palette-id">${esc([libraryLabel(op), operatorScope(canvasState.catalog, op)].filter(Boolean).join(" · "))}</span></button>`).join("") ||
       `<p class="muted small">${empty}</p>`}`;
   host.querySelector("[data-add-input]").onclick = canvasAddInput;
@@ -8952,8 +9082,8 @@ function bind() {
     if (row) showOperator(elementBinding(row));
   });
   $("#build-capsule").addEventListener("click", buildCapsule);
-  $("#canvas-search").addEventListener("input", (event) => {
-    canvasState.filter = event.target.value;
+  $("#canvas-search").addEventListener("input", () => {
+    canvasState.palette.page = 0;
     renderCanvasPalette();
   });
   $("#canvas").addEventListener("dragover", (event) => {

@@ -418,16 +418,18 @@ operon account bootstrap</pre>
     </section>
     <section id="page-operators" class="card" hidden>
       <h2>Operators</h2>
+      <div id="operator-sources" class="catalog-sources" data-no-i18n hidden></div>
       <div class="row">
-        <label>Library and version
+        <label id="operator-version-filter">Library and version
           <select id="operator-version" data-no-i18n disabled></select>
         </label>
+        <select id="operator-category" class="catalog-category" data-no-i18n hidden></select>
         <button id="refresh-operators" class="ghost" type="button">Refresh</button>
       </div>
       <p id="operator-install" class="table-library-info" hidden></p>
       <p id="operator-status" class="muted" role="status" hidden></p>
       <div class="row">
-        <label>搜索算子 <input id="operator-search" type="search" placeholder="Name, description, port or parameter" size="30" autocomplete="off"></label>
+        <label><span id="operator-search-label">搜索算子</span> <input id="operator-search" type="search" placeholder="Name, description, port or parameter" size="30" autocomplete="off"></label>
         <button id="operator-prev" class="ghost" type="button" disabled>上一页</button>
         <span id="operator-page-info" class="muted small"></span>
         <button id="operator-next" class="ghost" type="button" disabled>下一页</button>
@@ -689,8 +691,11 @@ operon account bootstrap</pre>
       <div class="canvas-layout">
         <aside class="palette canvas-panel">
           <div class="panel-heading"><svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="m8 7 2.6 8m5.4-8-2.6 8M8 6h8"/></svg><span>Operators &amp; inputs</span><span class="panel-hint" data-no-i18n></span></div>
+          <div id="canvas-sources" class="catalog-sources" data-no-i18n hidden></div>
           <input id="canvas-search" type="search" placeholder="Search operators" autocomplete="off">
+          <select id="canvas-category" class="catalog-category" data-no-i18n hidden></select>
           <div id="canvas-palette" class="palette-list"></div>
+          <div id="canvas-pages" class="catalog-pages" data-no-i18n hidden></div>
         </aside>
         <div id="canvas" class="canvas-workspace">
           <div id="canvas-viewport" class="canvas-viewport">

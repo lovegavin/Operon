@@ -553,3 +553,97 @@ def test_combined_table_sources_in_one_release(combined_tables, live_studio, rec
     entry, = plan['entries']
     assert entry['id'] == 'm49_regions' and {'kind': 'https', 'url': 'https://mirror.invalid/codes.csv'} in entry['sources']
     record_property('studio_combined_table_plan', json.dumps(plan))
+
+
+OFFICIAL_INDEX = r"""/* canvas */
+  const win = doc.defaultView, q = selector => doc.querySelector(selector);
+  const change = (el, value) => {
+    el.value = value;
+    check(el.value === value, 'select ' + value);
+    el.dispatchEvent(new win.Event(el.matches('select') ? 'change' : 'input', {bubbles:true}));
+  };
+  const observations = {};
+  for (const prefix of ['canvas', 'operator']) {
+    if (prefix === 'operator') await workspacePage('operators');
+    const element = key => q('#' + prefix + '-' + key);
+    const sources = element('sources');
+    const tab = key => sources.querySelector('[data-source="' + key + '"]');
+    const list = element(prefix === 'canvas' ? 'palette' : 'list');
+    const ids = () => [...list.querySelectorAll('[data-reference]')].map(el => el.dataset.reference);
+    const query = value => change(element('search'), value);
+    await wait('official library on ' + prefix, () => tab('operators') && tab('readers'));
+    const counts = Object.fromEntries(['installed','operators','readers'].map(source =>
+      [source, Number(tab(source).querySelector('strong').innerText)]));
+    const allowed = list.querySelector('[data-operator="operon-seed.describe"]');
+    check(tab('installed').getAttribute('aria-pressed') === 'true' && !ids().length && allowed &&
+      allowed.title.includes('operon-seed.describe') && allowed.title.includes('operon-seed@2.0.0'),
+      'available operators first; exact current release on hover');
+    if (prefix === 'canvas') {
+      check(allowed.draggable && allowed.querySelector('.palette-name').innerText === 'describe',
+        'compact draggable label');
+      allowed.click();
+      check(q('#canvas-nodes .workflow-node strong').title.includes('operon-seed.describe'), 'exact graph identity');
+    }
+    const heading = sources.innerText;
+    tab('operators').click();
+    const page1 = ids();
+    check(page1.length && page1.length <= 40 && page1.length < counts.operators &&
+      !list.querySelector('[data-operator], [draggable=true], [data-add-input]') &&
+      sources.innerText.includes('只读'), 'read-only paged original catalog');
+    (prefix === 'canvas' ? element('pages').querySelector('[data-page="1"]') : element('next')).click();
+    check(ids().length && ids().every(id => !page1.includes(id)), 'non-overlapping second page');
+    query('operon-seed.zscore scaling');
+    check(ids().join() === 'operon-seed.zscore' && list.querySelector('[data-reference]').title.includes('operon-seed@1.0.0'),
+      'search outside visible page');
+    list.querySelector('[data-reference]').click();
+    if (prefix === 'canvas') check(q('#canvas-nodes').children.length === 1, 'original index never adds a node');
+    else check(element('detail').hidden && element('version').disabled, 'no stale metadata or version selector');
+    change(element('category'), 'Statistics');
+    check(!ids().length, 'category and text combined');
+    query('autocorrelation function');
+    check(ids().includes('operon-seed.acf'), 'search title');
+    change(q('#lang'), 'en');
+    check(sources.innerText.includes('Read only') && element('category').value === 'Statistics' &&
+      ids().includes('operon-seed.acf'), 'language switch preserves catalog and filters');
+    query('');
+    tab('readers').click();
+    check(element('category').value === '' && ids().length && ids().length <= 40, 'readers separate');
+    query('ZarrReader');
+    check(ids().join() === 'ZarrReader' && !list.querySelector('[draggable=true], [data-operator]'),
+      'full reader index, not graph bindings');
+    const reader = list.querySelector('[data-reference]').title;
+    query('');
+    tab('installed').click();
+    change(q('#lang'), 'zh');
+    check(!ids().length && list.querySelector('[data-operator="operon-seed.describe"]') &&
+      element('category').hidden, 'back to installed');
+    observations[prefix] = {counts, heading, page_size:page1.length, reader};
+  }
+  await observe(observations);
+"""
+
+
+@pytest.fixture
+def official_library(tmp_path, tables):
+    from scripts.build_official_library import build, inspect_wheel
+
+    wheel = build(tmp_path / 'dist')
+    data = tmp_path / 'data'
+    install_library(data, wheel)
+    return analysis.discover(data=data), inspect_wheel(wheel)
+
+
+@pytest.mark.parametrize('live_studio', [OFFICIAL_INDEX], indirect=True, ids=['official-index'])
+def test_official_catalog_keeps_original_index_read_only(official_library, live_studio, record_property):
+    listing, wheel = official_library
+    original = listing['official_catalog']
+    seen = live_studio[0].get(timeout=45)
+    assert seen.keys() == {'canvas', 'operator'}, seen
+    counts = dict(installed=len(listing['operators']), operators=len(original['operators']),
+                  readers=len(original['readers']))
+    for view in seen.values():
+        assert view['counts'] == counts and 'ZarrReader' in view['reader']
+        assert '可运行 ' + str(counts['installed']) in view['heading'] and '仅打包 0' in view['heading']
+    record_property('official_catalog', json.dumps(dict(
+        wheel=wheel['sha256'], index=wheel['index_sha256'], views=seen,
+        discovery_bytes=len(json.dumps(listing, ensure_ascii=False).encode()), acceptance=False)))
