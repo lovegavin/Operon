@@ -39,13 +39,19 @@ def _entries(directory):
     return list(directory.iterdir()) if _present(directory) else []
 
 
-def _expanded(status, graph, *, record=None, submitted=None):
+def _expanded(status, graph, *, record=None, submitted=None, resume=None):
     completed = status.get('progress', {}).get('completed')
     if record is not None:
         completed = sum(step['status'] == 'succeeded' for step in record['steps'])
     elif status['state'] == 'queued':
         completed = 0
-    return {**status, 'revision': _digest(graph), 'graph_id': graph['graph_id'],
+    source = {}
+    if resume is not None:
+        if resume['count'] > len(graph['nodes']):
+            _damaged()
+        # The requested prefix is not proof that execution restored any of its steps.
+        source = {'resume_from': resume['run_id'], 'planned_reuse': resume['count']}
+    return {**status, **source, 'revision': _digest(graph), 'graph_id': graph['graph_id'],
             'name': graph.get('name', graph['graph_id']), 'total': len(graph['nodes']),
             'completed': completed, 'submitted_ms': submitted // 1_000_000 if submitted is not None else None}
 
@@ -239,7 +245,7 @@ class LocalQueue:
                 graph, _, operators = self.workspace._verified(capsule)
             status.update(self.workspace._live(capsule, run, graph, operators, entry) or {})
         if details is not None:
-            return _expanded(status, graph, record=record, submitted=entry['submitted'])
+            return _expanded(status, graph, record=record, submitted=entry['submitted'], resume=entry.get('resume'))
         return status
 
     @_api
@@ -276,11 +282,11 @@ class LocalQueue:
                     status.update(placement)
                     if progress is not None:
                         status['progress'] = progress
-                    return _expanded(status, graph, submitted=submitted)
+                    return _expanded(status, graph, submitted=submitted, resume=request.get('resume'))
         record = self.workspace._verify_record(capsule, run, graph, operators, self.workspace._published(result))
         self.workspace._verify_reuse(record, graph, operators, request)
         status.update(state=_result_state(record), collected=True, **placement_fields(record))
-        return _expanded(status, graph, record=record, submitted=submitted)
+        return _expanded(status, graph, record=record, submitted=submitted, resume=request.get('resume'))
 
     @_api
     def jobs(self, *, expanded=False):

@@ -455,6 +455,9 @@ def test_receiver_rechecks_resume_parent_quota_and_actual_reused_outputs(pair, m
     assert missing.value.code == 'resume_unavailable'
     reply = peer.fetch(request)
     check('cancelled', out.collect, parent, peer.target, reply)
+    inspected = out.workspace.result(capsule, parent, include_failed=True)['record']
+    assert inspected['checkpoint'] == dict(completed=1, total=3, remote=True)
+    assert not {'checkpoint_scope', 'checkpoint_sha256', 'result', 'resume_from'} & inspected.keys()
     original = analysis._encode(reply['envelope'])
     with pytest.raises(AnalysisError) as changed:
         out.prepare(capsule, dict(peer.target, binding='f' * 64), 'resume', resume_from=parent)

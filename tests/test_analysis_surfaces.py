@@ -288,6 +288,7 @@ def test_failed_step_inspection_is_explicit_private_and_verified(analysts, tmp_p
     original = path.read_bytes()
     stored = json.loads(original)["record"]
     visible = {key: stored[key] for key in ("capsule_id", "run_id", "revision", "status", "steps", "error")}
+    visible["checkpoint"] = {"completed": 1, "total": len(graph["nodes"]), "remote": False}
     first, last = visible["steps"]
     assert first["status"] == "succeeded" and first["id"] == group["id"]
     assert first["outputs"] == {"groups": [{"group": "A", "count": 2, "sum": 6, "mean": 3}]}
@@ -313,6 +314,14 @@ def test_failed_step_inspection_is_explicit_private_and_verified(analysts, tmp_p
     assert alice.cli("list")["capsules"][0]["runs"] == [run]
     assert bob.mcp("list")["capsules"][0]["runs"] == []
     record_property("failed_inspection", json.dumps(visible, sort_keys=True))
+
+    retry = alice.mcp("run", capsule=capsule, resume_from=run, error="step_failed")["details"]["run_id"]
+    assert retry != run
+    for read in (alice.cli, alice.http, alice.mcp):
+        inspected = read("result", capsule=capsule, run=retry, include_failed=True)["record"]
+        assert inspected == dict(visible, run_id=retry, resume_from=run, reused_steps=1)
+        assert "checkpoint_scope" not in inspected and "resume_sha256" not in inspected
+    assert path.read_bytes() == original
 
     # Neither a changed checkpoint nor fabricated outputs beyond it can be exposed.
     for index in (0, 1):

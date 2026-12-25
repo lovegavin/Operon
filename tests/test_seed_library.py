@@ -29,7 +29,7 @@ GENERATOR = REPO_ROOT / "scripts" / "gen_library_manifest.py"
 
 NAME = "operon-seed"
 VERSION = "1.0.0"
-CURRENT = "2.0.1"
+CURRENT = "2.0.2"
 
 
 def _sha256(path: Path) -> str:

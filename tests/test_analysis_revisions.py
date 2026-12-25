@@ -96,3 +96,20 @@ def test_invalid_batch_does_not_replace_an_index_or_save_any_of_its_nodes(tmp_pa
     assert ws.show(revision) == original
     assert len(list(ws.graphs.glob("*.json"))) == 1
     assert ws.build(revision, '{"csv":"group,value\\nA,1"}')["revision"] == revision
+
+
+def test_quick_analysis_never_selects_a_template_over_an_edited_revision(analysts):
+    alice, _ = analysts
+    manual = alice.http('save', graph=_graph('我的计算图', 'grouped_csv'), create_only=True)
+    base = manual['revision']
+    for index, quick in enumerate((alice.cli, alice.mcp, alice.http)):
+        columns = dict(group='team', value=f'total{index}')
+        raw = f'team,total{index}\nA,5\nA,4\n'
+        result = quick('group', csv=raw, **columns)
+        assert result['result']['groups'][0]['sum'] == 9
+        assert result['revision'] != base
+        assert alice.cli('show', revision=result['revision'])['graph']['nodes'][0]['params'] == columns
+        rows = alice.http('list')['graphs']
+        assert [g['revision'] for g in rows if g['current']] == [base]
+    changed = alice.mcp('save', graph=_graph('继续编辑', 'grouped_csv'), base_revision=base)
+    assert changed['revision'] != base and alice.cli('show', revision=base) == manual

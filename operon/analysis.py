@@ -543,7 +543,7 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
         description = (_DESCRIPTIONS[key[2]] if approved and key == _table_key(key[2]) and key[2] in _DESCRIPTIONS
                        else {'en': title, 'zh': title})
         if approved:
-            if key[0] == 'operon-seed' and key[1] in ('2.0.0', '2.0.1'):
+            if key[0] == 'operon-seed' and key[1] in ('2.0.0', '2.0.1', '2.0.2'):
                 labels = _MATRIX_DESCRIPTIONS.get(key[2].removeprefix('operon-seed.'))
             elif key[0] == 'operon-spatial' and key[1] in ('1.0.0', '1.0.1'):
                 labels = _SPATIAL_DESCRIPTIONS.get(key[2])
@@ -971,7 +971,7 @@ class Workspace(_RunStorage):
 
         def build():
             graph = _group_graph(group, value)
-            saved = self.save(_encode(graph).decode('utf-8'), _require_approved=True)
+            saved = self.save(_encode(graph).decode('utf-8'), _require_approved=True, _keep_current=True)
             return self.build(saved['revision'], inputs.decode('utf-8'), _require_approved=True)['capsule_id']
 
         if request_id is None:
@@ -997,7 +997,7 @@ class Workspace(_RunStorage):
             raise AnalysisError('integrity_error', 'Current revision belongs to another graph')
         return revision
 
-    def save(self, graph, base_revision=None, create_only=False, *, _require_approved=False):
+    def save(self, graph, base_revision=None, create_only=False, *, _require_approved=False, _keep_current=False):
         if not isinstance(create_only, bool):
             raise AnalysisError('invalid_argument', 'create_only must be a boolean')
         if create_only and base_revision is not None:
@@ -1026,7 +1026,8 @@ class Workspace(_RunStorage):
                 raise AnalysisError('revision_conflict', message,
                                     {'graph_id': graph_id, 'base_revision': base_revision, 'current_revision': current})
             _publish(self.graphs / (revision + '.json'), obj)
-            if current != revision:
+            # A shortcut may freeze its own revision, but is not an edit of the user's current graph.
+            if current != revision and not (_keep_current and current is not None):
                 _create(self.graphs / 'current' / _digest(graph_id),
                         {'graph_id': graph_id, 'revision': revision}, replace=True)
         return {'revision': revision, 'graph': obj}
@@ -1517,10 +1518,22 @@ class Workspace(_RunStorage):
         if missing and request is None:
             request = self._indexed_request(record)
         self._verify_reuse(record, graph, operators, request)
+        checkpoint = None
+        if request is None and 'checkpoint_sha256' in record:
+            scope = record['checkpoint_scope']
+            local = scope == self._checkpoint_scope
+            if local or self._remote_checkpoint(capsule, run, scope):
+                checkpoint = {'completed': record['checkpoint_count'], 'total': len(graph['nodes']),
+                              'remote': not local}
         if include_failed and record['status'] == 'failed':
             # An explicit inspection is not a successful export or a resumption grant.
             fields = ('capsule_id', 'run_id', 'revision', 'status', 'steps', 'error')
-            return graph, {**{key: record[key] for key in fields}, **placement_fields(record)}
+            visible = {key: record[key] for key in fields}
+            if 'resume_from' in record:
+                visible.update(resume_from=record['resume_from'], reused_steps=record['reused_steps'])
+            if checkpoint:
+                visible['checkpoint'] = checkpoint
+            return graph, {**visible, **placement_fields(record)}
         try:
             return graph, self._outcome(record)
         except AnalysisError as exc:
@@ -1528,12 +1541,8 @@ class Workspace(_RunStorage):
                 target = request['target']
                 exc.details.update(remote=True, root_id=target['root_id'], account=target['account'],
                                    asset_plan_sha256=plan['manifest'][frozen.ASSET_PLAN])
-            if request is None and 'checkpoint_sha256' in record:
-                scope = record['checkpoint_scope']
-                local = scope == self._checkpoint_scope
-                if local or self._remote_checkpoint(capsule, run, scope):
-                    exc.details['checkpoint'] = {'completed': record['checkpoint_count'], 'total': len(graph['nodes']),
-                                                 'remote': not local}
+            if checkpoint:
+                exc.details['checkpoint'] = checkpoint
             raise
 
     def _indexed_request(self, record):

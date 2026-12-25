@@ -100,10 +100,14 @@ def test_expanded_live_progress_cancellation_and_reuse(local, monkeypatch):
     assert 'progress' not in cancelled
     scheduler.poll = lambda: samples.append(queue.jobs(expanded=True)['jobs'][-1])
     retry = queue.submit(capsule, 'reuse', resume_from=run)
+    queued = queue.jobs(expanded=True)['jobs'][-1]
+    assert queued['resume_from'] == run and queued['planned_reuse'] == 1 and queued['completed'] == 0
+    assert not {'reused_steps', 'resume_sha256', 'resume', 'checkpoint_scope'} & queued.keys()
     assert work_once(accounts)
     assert samples[1]['progress']['reused'] == samples[1]['completed'] == 1
     completed = queue.jobs(expanded=True)['jobs'][-1]
     assert completed['run_id'] == retry['run_id'] and completed['completed'] == completed['total'] == 3
+    assert completed['resume_from'] == run and completed['planned_reuse'] == 1
     assert completed['state'] == 'succeeded' and completed['compute_node'] == 'roomy'
 
 
@@ -158,6 +162,31 @@ def test_outgoing_jobs_are_offline_unconfirmed_until_verified_collection(
     (out.directory / (pending + '.progress')).write_bytes(b'{}')
     assert queue.jobs(expanded=True) == {'jobs': [rows[0]], 'unavailable_count': 2}
     assert queue.jobs() == {'jobs': [local_job]}
+
+
+def test_final_remote_receipt_wins_while_reading_saved_progress(local, pair, monkeypatch):
+    _, _, queue, ws, capsule = local
+    _, peer, _ = pair
+    out = Outbox(ws)
+    run = out.prepare(capsule, peer.target)
+    request, plan = out.submission(run, peer.target)
+    peer.submit(request, plan)
+    assert peer.execute(request)['state'] == 'succeeded'
+    delivery = peer.fetch(request)
+    read = Outbox._read_progress
+
+    def collect_after_read(*args):
+        progress = read(*args)
+        patch.setattr(Outbox, '_read_progress', staticmethod(read))
+        out.collect(run, peer.target, delivery)
+        return progress
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Outbox, '_read_progress', staticmethod(collect_after_read))
+        observed = queue.jobs(expanded=True)
+    row, = observed['jobs']
+    assert row['state'] == 'succeeded' and row['collected']
+    assert observed == queue.jobs(expanded=True)
 
 
 def test_remote_time_uses_first_submission_across_retry_restart_and_replay(local, pair, monkeypatch, record_property):

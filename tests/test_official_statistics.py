@@ -402,7 +402,7 @@ def test_frozen_iris_statistics(tmp_path, record_property, built):
     csv_text = "\n".join(lines) + "\n"
 
     def ref(name):
-        return {"library_id": "operon-seed", "library_version": "2.0.1", "operator_id": "operon-seed." + name}
+        return {"library_id": "operon-seed", "library_version": "2.0.2", "operator_id": "operon-seed." + name}
 
     opts = {"missing": {"dim": "sample", "threshold": 0.25}, "scale_features": {"max_value": 1.2},
             "rank_transform": {"normal_score": True}, "zscore": {"dim": "sample"}}
@@ -420,7 +420,7 @@ def test_frozen_iris_statistics(tmp_path, record_property, built):
     plan_hash = sha256(plan.read_bytes()).hexdigest()
     first = ws.run(cap, "installed")
     assert first["status"] == "succeeded"
-    uninstall_library(ws.data, "operon-seed", "2.0.1")
+    uninstall_library(ws.data, "operon-seed", "2.0.2")
     repeat = ws.run(cap, "replay")
     assert first["run_id"] != repeat["run_id"]
     assert first["steps"] == repeat["steps"] and first["result"] == repeat["result"]

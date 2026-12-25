@@ -1,6 +1,7 @@
 """Project rectangular tabular input to a labeled numeric matrix and sample annotations."""
 
 import csv
+from decimal import Decimal, InvalidOperation
 import io
 import json
 import math
@@ -21,9 +22,16 @@ def _unique(pairs):
     return fields
 
 
+def _nonfinite(token):
+    raise ValueError(f"Non-finite JSON number: {token}")
+
+
 def _records(text, kind):
     if kind == "json":
-        obj = json.loads(text, object_pairs_hook=_unique)
+        # Defer conversion until column selection: int("-0") loses its sign and
+        # float("1e-500") loses even the distinction between zero and nonzero.
+        obj = json.loads(text, object_pairs_hook=_unique, parse_int=str, parse_float=str,
+                         parse_constant=_nonfinite)
         if isinstance(obj, dict) and obj and all(isinstance(values, list) for values in obj.values()):
             return list(obj), zip(*obj.values(), strict=True)
         if isinstance(obj, list) and obj and isinstance(obj[0], dict):
@@ -47,14 +55,25 @@ def _fields(value, available):
 def _number(cell):
     if cell is None or cell == "":
         return None
-    if type(cell) in (int, float, str):
+    if not isinstance(cell, str):
+        raise ValueError("Expected a numeric cell or null")
+    try:
+        value = float(cell)
+    except ValueError as exc:
+        raise ValueError("Use numeric data or select non-numeric columns in info_columns") from exc
+    if not math.isfinite(value):
+        raise ValueError("Expected finite numeric data")
+    if value.is_integer():
         try:
-            value = float(cell)
-            if math.isfinite(value):
-                return value
-        except (OverflowError, ValueError):
-            pass
-    raise ValueError("Use finite numeric data, or select non-numeric columns in info_columns")
+            exact = Decimal(cell)
+        except InvalidOperation as exc:
+            raise ValueError("Number outside the supported range") from exc
+        # Large binary64 measurements can themselves be printed in scientific
+        # notation. Accept their decimal round trip, but never round an integer ID.
+        if exact != Decimal.from_float(value) and not (
+                "e" in cell.lower() and exact == Decimal(str(value))):
+            raise ValueError("Precision loss in numeric column; use info_columns for identifiers")
+    return value
 
 
 def run(inputs, params):
@@ -83,9 +102,9 @@ def run(inputs, params):
             data.append([_number(row[index[name]]) for name in names])
             for field in fields:
                 cell = row[index[field]]
-                if type(cell) not in (int, float, str, type(None)) or (type(cell) is float and not math.isfinite(cell)):
+                if cell is not None and not isinstance(cell, str):
                     raise ValueError("Expected scalar annotations")
-                info[field].append("" if cell is None else str(cell))
+                info[field].append("" if cell is None else cell)
     except csv.Error as exc:
         raise ValueError("Invalid delimited input") from exc
     if not data:
