@@ -6154,12 +6154,15 @@ const analysisPage = (() => {
     button.textContent = readingSteps ? L("正在读取…", "Loading…") :
       stepRows ? L("收起步骤", "Hide steps") : L("查看运行步骤", "View steps");
     const matches = stepTarget?.matches?.join(", ");
+    const output = field("output-names").options[0], step = field("step").options[0];
     field("step-status").textContent = stepError ? L(...stepError) : matches ? L(
       `按列匹配的分组节点为 ${matches}。可在画布中核对原修订的连线。`,
-      `Your columns match ${matches}. Check the original revision on the canvas.`) : "";
-    const output = field("output-names").options[0], step = field("step").options[0];
+      `Your columns match ${matches}. Check the original revision on the canvas.`) : step?.value === "" ? L(
+      "有多个分组节点。请在画布中核对结果修订的连线，确认最终结果来自哪个节点。",
+      "Several steps group data. Check the connections in the result revision on the canvas to identify the source.") : "";
     if (output?.value === "") output.text = L("选择本次运行的输出", "Choose a run output");
-    if (step?.value === "") step.text = L("有多个匹配，请选择步骤", "Multiple matches. Choose a step");
+    if (step?.value === "") step.text = matches ? L("有多个匹配，请选择步骤", "Multiple matches. Choose a step") :
+      L("请选择步骤", "Choose a step");
     field("step-resume").hidden = !stepReuse;
     field("step-resume").textContent = stepReuse ? resumeDetails(stepReuse.run, stepReuse.count) : "";
     if (stepReuse) for (const option of field("step").options) {
@@ -6307,7 +6310,9 @@ const analysisPage = (() => {
       if (record.resume_from) stepReuse = {run:record.resume_from, count:record.reused_steps};
       field("step").replaceChildren(...stepRows.map((step, index) =>
         new Option(`${index + 1} · ${step.id}`, step.id)));
-      if (selected.matches?.length > 1) offerChoice(field("step"));
+      const multipleGroups = selected.grouped && !selected.matches &&
+        stepRows.filter(step => step.operator.name === "table.group").length > 1;
+      if (selected.matches?.length > 1 || multipleGroups) offerChoice(field("step"));
       else {
         if (selected.matches?.length === 1) field("step").value = selected.matches[0];
         renderStep();
@@ -6585,7 +6590,7 @@ const analysisPage = (() => {
     if (epoch !== state.sessionEpoch) return;
     field("run-id").value = record.run_id;
     notice = ["已读取成功运行的结果。", "Loaded the successful run result."];
-    return {outputs, matches};
+    return {outputs, matches, grouped:true};
   }
 
   async function request(action, args = {}) {

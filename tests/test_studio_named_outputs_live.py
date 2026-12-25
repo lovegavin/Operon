@@ -799,3 +799,91 @@ def test_studio_grouped_history_focuses_the_source_of_the_export(live_studio, re
     assert seen['manual'] == other
     assert seen['searches'] == [{'group': '部门', 'value': '实收', 'matched_steps': ['z']}]
     assert seen['collapsed'] and seen['blocked'] and seen['guidance'] == {'en': True, 'zh': True}
+
+
+GROUPED_DIRECT = HISTORY_DRIVER + r"""
+  input('capsule', options('capsules')[0]);
+  input('run-id', options('runs')[0]);
+  await click('lookup');
+  const shown = await result(), files = {}, before = [...commands];
+  const links = ['groups','chart','report'].map(k => field('download-' + k));
+  const urls = links.map(el => el.href), picker = field('step');
+  const capture = () => ({
+    id:picker.value, port:field('step-output').value, operator:field('step-operator').textContent,
+    preview:!noPreview('step'), value:field('step-value').textContent,
+    outputs_sha256:field('step-outputs-sha256').textContent,
+    visible:!!field('step-value').getClientRects().length
+  });
+  function inspect() {
+    const initial = capture(), prompts = {};
+    for (const locale of ['en','zh']) {
+      change(doc.querySelector('#lang'), locale);
+      prompts[locale] = {id:picker.value, prompt:picker.selectedOptions[0]?.text || '',
+        visible:!!picker.getClientRects().length, preview:!noPreview('step')};
+    }
+    return {initial, prompts, steps:options('step')};
+  }
+  await toggle();
+  const first = inspect(), manual = {};
+  for (const key of ['a','z']) {
+    change(picker,key);
+    manual[key] = capture();
+  }
+  await toggle();
+  const collapsed = field('step-detail').hidden && noPreview('step') && !options('step').length;
+  await toggle();
+  const reopened = inspect();
+  for (const el of links) {
+    const bytes = await (await win.fetch(el.href)).arrayBuffer();
+    const hash = await win.crypto.subtle.digest('SHA-256', bytes);
+    files[el.download] = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2,'0')).join('');
+  }
+  await observe({identity:identity(), searches, before, commands, first, manual, collapsed, reopened,
+    table:shown.rows, files, retained:links.every((el,i) => el.href === urls[i]) &&
+      field('named').hidden && field('chart').src === urls[1] && !!field('chart').naturalWidth &&
+      shown.report === await (await win.fetch(urls[2])).text()});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [GROUPED_DIRECT], indirect=True, ids=['grouped-direct'])
+def test_studio_direct_lookup_does_not_assume_the_first_group_is_the_source(live_studio, record_property):
+    from test_analysis_named_outputs import _grouped_focus_case
+
+    observations, resume, accounts, _ = live_studio
+    assert observations.get(timeout=35) == {'lease': 'ready'}
+    ws = Workspace(accounts.data_root, accounts.list(only='alice')[0])
+    graph, inputs = _grouped_focus_case()
+    revision = ws.save(_json(graph))['revision']
+    capsule = ws.build(revision, _json(inputs))['capsule_id']
+    record = ws.run(capsule)
+    history = ws.list()
+    resume.set()
+    seen = observations.get(timeout=40)
+    assert 'first' in seen, seen
+    unchanged = ws.list() == history
+    record_property('studio_grouped_direct', _json(dict(
+        seen, outputs=graph['outputs'], result_sha256=record['result_sha256'], history_unchanged=unchanged)))
+    assert seen['identity'] == [revision, capsule, record['run_id']] and unchanged
+    assert not seen['searches'] and seen['before'] == ['analysis.export']
+    assert seen['commands'] == ['analysis.export', 'analysis.result', 'analysis.result']
+    assert seen['table'] == [['A', '2', '8', '4']] and seen['retained'] and seen['collapsed']
+    files = ws.export(capsule, record['run_id'])['files']
+    assert seen['files'] == {name: item['sha256'] for name, item in files.items()}
+    steps = {step['id']: step for step in record['steps']}
+    for key, count, total in [('a', 1, 4), ('z', 2, 8)]:
+        picked = seen['manual'][key]
+        assert (picked['id'], picked['port'], picked['operator']) == (key, 'groups', 'table.group')
+        assert picked['visible'] and picked['preview'] and picked['outputs_sha256'] == steps[key]['outputs_sha256']
+        assert json.loads(picked['value']) == steps[key]['outputs']['groups'] == [
+            dict(group='A', count=count, sum=total, mean=4)]
+    assert record['result']['groups'] == steps['z']['outputs']['groups']
+    for panel in (seen['first'], seen['reopened']):
+        assert panel['steps'] == list(steps)
+        assert not any(panel['initial'][key] for key in ('id', 'port', 'operator', 'preview', 'value', 'outputs_sha256'))
+        for locale, state in panel['prompts'].items():
+            assert state['visible'] and not state['id'] and not state['preview']
+            prompt = state['prompt'].lower()
+            if locale == 'en':
+                assert 'step' in prompt and ('choose' in prompt or 'select' in prompt) and 'match' not in prompt
+            else:
+                assert '选' in prompt and '步骤' in prompt and '匹配' not in prompt
