@@ -116,13 +116,59 @@ def test_slurm_parser_uses_cpu_states_and_free_memory(monkeypatch):
 
     monkeypatch.setattr(nodes.shutil, 'which', lambda name: '/usr/bin/' + name)
     monkeypatch.setattr(nodes.subprocess, 'run', lambda *args, **kwargs: _Done())
-    monkeypatch.setattr(nodes, '_node_ready', lambda name, marker: name != 'node80')
+    def probe(name, marker, partition):
+        assert (name, marker, partition) == ('node80', '/tmp/python', 'all')
+        return False
+
+    monkeypatch.setattr(nodes, '_node_ready', probe)
     value = nodes._slurm_nodes(ready_marker='/tmp/python')
     node = value['nodes'][0]
     assert node['cpus'] == 96 and node['cpus_idle'] == 80
     assert node['memory_mb'] == 510000 and node['memory_free_mb'] == 410000
     assert node['gpus'] == 1 and node['env_ready'] is False
     assert node['score'] < 0.5
+
+
+def test_configured_gpus_exclude_models_and_socket_numbers():
+    assert nodes._node_gpus('gpu:a100:0(S:12),mps:100') == 0
+    assert nodes._node_gpus('gpu:h100:2(S:0,1),gpu:a40:4(S:2-3)') == 6
+    assert nodes._node_gpus('gpu:1,shard:48') == 1
+    assert nodes._node_gpus('(null)') == 0
+
+
+def test_inventory_probes_only_open_consistent_nodes(monkeypatch):
+    inventory = ('closed|p|down|idle|0/8/0/8|1000|1000|gpu:1\n'
+                 'wrong|p|up|mix|8/8/1/8|1000|1000|gpu:1\n'
+                 'drained|p|up|drain|0/8/0/8|1000|1000|gpu:1\n'
+                 'ok|p*|up|idle|0/8/0/8|1000|1500|gpu:a100:0\n')
+    probed = []
+    monkeypatch.setattr(nodes.shutil, 'which', lambda name: '/bin/' + name)
+    monkeypatch.setattr(nodes.subprocess, 'run', lambda *a, **kw: SimpleNamespace(stdout=inventory, returncode=0))
+    monkeypatch.setattr(nodes, '_node_ready', lambda *args: not probed.append(args))
+    ranked = nodes._slurm_nodes('/python')['nodes']
+    assert probed == [('ok', '/python', 'p')]
+    assert [n['name'] for n in ranked if n['selectable']] == ['ok']
+    assert ranked[0]['score'] == nodes.readiness_score(_batch('ok', free=1000))
+
+
+def test_scheduled_probe_cache_is_per_config_and_partition(monkeypatch, tmp_path):
+    monkeypatch.setattr(nodes, '_READY_CACHE', {})
+    monkeypatch.setattr(nodes.shutil, 'which', lambda name: '/bin/' + name)
+    configs = []
+
+    def probe(args, *, env, **kwargs):
+        configs.append((args[args.index('--partition') + 1], env['SLURM_CONF']))
+        return SimpleNamespace(returncode=int(len(configs) > 1))
+
+    monkeypatch.setattr(nodes.subprocess, 'run', probe)
+    first, second = str(tmp_path / 'a.conf'), str(tmp_path / 'b.conf')
+    monkeypatch.setenv('SLURM_CONF', first)
+    assert nodes._node_ready('n1', '/python', 'p')
+    assert nodes._node_ready('n1', '/python', 'p')
+    assert not nodes._node_ready('n1', '/python', 'q')
+    monkeypatch.setenv('SLURM_CONF', second)
+    assert not nodes._node_ready('n1', '/python', 'p')
+    assert configs == [('p', first), ('q', first), ('p', second)]
 
 
 def test_execution_node_reads_the_runtime_request():

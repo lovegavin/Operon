@@ -220,6 +220,7 @@ def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: 
         if node:
             command = nodes.srun_command([*command, node["name"], env["HOME"]], node["name"],
                                          partition=node.get("partition", "").removesuffix("*"), immediate=True)
+            env = {**env, **nodes.scheduler_environment()}
         process = subprocess.run(
             command, env=env, cwd=directory, timeout=_TIMEOUT_SECONDS, capture_output=True,
             input=_encode({"source": source, "inputs": inputs, "params": params}),

@@ -33,7 +33,7 @@ _NODE_NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}')
 _PLACEMENT = ('compute_node', 'compute_node_selection', 'compute_node_score')
 
 _CACHE: dict[int, tuple[float, list]] = {}
-_READY_CACHE: dict[tuple[str, str, str], tuple[float, bool]] = {}
+_READY_CACHE: dict[tuple[str, str, str, str], tuple[float, bool]] = {}
 _LOCK = threading.Lock()
 
 
@@ -46,15 +46,17 @@ def _cpu_counts(text) -> tuple[int, int, int, int]:
     parts = [part.strip() for part in str(text).split('/')]
     if len(parts) != 4 or not all(part.isdigit() for part in parts):
         return (0, 0, 0, 0)
-    return tuple(int(part) for part in parts)
+    allocated, idle, other, total = (int(part) for part in parts)
+    if allocated + idle + other != total:
+        return (0, 0, 0, 0)
+    return allocated, idle, other, total
 
 
 def _node_gpus(gres) -> int:
-    text = str(gres or '')
-    if 'gpu' not in text.lower():
-        return 0
-    counts = [int(value) for value in re.findall(r'\d+', text)]
-    return max(counts) if counts else 1
+    # %G reports configured resources. Device models and socket IDs are not counts.
+    resources = re.sub(r'\([^)]*\)', '', str(gres or '').lower())
+    return sum(int(match[1]) for entry in resources.split(',')
+               if (match := re.fullmatch(r'gpu:(?:[^:,]+:)?([0-9]+)', entry.strip())))
 
 
 def _state_factor(state) -> float:
@@ -72,7 +74,8 @@ def capacity(node: dict) -> float:
     """Raw capacity of one batch node from its own idle CPU and free memory."""
     total_memory = int(node.get('memory_mb') or 0)
     free_memory = int(node.get('memory_free_mb') or 0)
-    memory_ratio = (free_memory / total_memory) if total_memory else 0.0
+    # Physical free memory can exceed Slurm's configured usable memory.
+    memory_ratio = min(1.0, max(0.0, free_memory / total_memory)) if total_memory > 0 else 0.0
     total_cpu = int(node.get('cpus') or 0)
     idle_cpu = int(node.get('cpus_idle') or 0)
     cpu_ratio = (idle_cpu / total_cpu) if total_cpu else 0.0
@@ -95,8 +98,15 @@ class ComputeNodeError(ValueError):
     """A scheduler failure must never authorize local execution."""
 
 
+def scheduler_environment() -> dict[str, str]:
+    """Use the root's config even when srun starts inside a private run directory."""
+    config = os.environ.get('SLURM_CONF')
+    return {'SLURM_CONF': os.path.abspath(config)} if config else {}
+
+
 def _node_ready(name: str, marker: str, partition: str = '', *, directory=None) -> bool:
-    key = (name, partition, marker)
+    env = scheduler_environment()
+    key = (name, partition, marker, env.get('SLURM_CONF', ''))
     now = time.monotonic()
     cached = _READY_CACHE.get(key) if directory is None else None
     if cached and cached[0] > now:
@@ -109,7 +119,8 @@ def _node_ready(name: str, marker: str, partition: str = '', *, directory=None) 
             # A scheduler-visible executable alone cannot supply the root's private cache.
             check.extend(['-a', '-d', str(directory)])
         command = srun_command(check, name, partition=partition, immediate=True)
-        done = subprocess.run(command, check=False, capture_output=True, env={}, timeout=PROBE_TIMEOUT)
+        done = subprocess.run(command, check=False, capture_output=True, env=env,
+                              cwd=directory, timeout=PROBE_TIMEOUT)
         ready = done.returncode == 0
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
         ready = False
@@ -195,7 +206,7 @@ def _slurm_nodes(ready_marker: str | None = None) -> dict:
         done = subprocess.run(
             [binary, '-h', '-N', '-o', '%N|%P|%a|%t|%C|%m|%e|%G'],
             check=False, capture_output=True, text=True, errors='replace',
-            timeout=PROBE_TIMEOUT)
+            env=scheduler_environment(), timeout=PROBE_TIMEOUT)
         if getattr(done, 'returncode', 0):
             raise OSError('sinfo failed')
         output = done.stdout
@@ -208,13 +219,13 @@ def _slurm_nodes(ready_marker: str | None = None) -> dict:
             continue
         name, partition, availability, state, cpu_states, memory, memory_free, gres = parts[:8]
         _allocated, idle, _other, total = _cpu_counts(cpu_states)
-        nodes.append({'name': name, 'partition': partition,
-                      'available': availability.lower() == 'up',
-                      'state': state.strip().lower(),
-                      'cpus': total, 'cpus_idle': idle,
-                      'memory_mb': _as_int(memory), 'memory_free_mb': _as_int(memory_free),
-                      'gpus': _node_gpus(gres),
-                      'env_ready': _node_ready(name, ready_marker) if ready_marker else None})
+        node = {'name': name, 'partition': partition, 'available': availability.lower() == 'up',
+                'state': state.strip().lower(), 'cpus': total, 'cpus_idle': idle,
+                'memory_mb': _as_int(memory), 'memory_free_mb': _as_int(memory_free),
+                'gpus': _node_gpus(gres), 'env_ready': None}
+        if ready_marker and _eligible(node):
+            node['env_ready'] = _node_ready(name, ready_marker, partition.removesuffix('*'))
+        nodes.append(node)
     idle = sum(1 for node in nodes if node['state'].startswith('idle'))
     return {'available': True, 'nodes': rank_compute(nodes), 'idle': idle}
 

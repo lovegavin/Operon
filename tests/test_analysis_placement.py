@@ -45,6 +45,8 @@ class Scheduler:
     poll = None
 
     def __init__(self, monkeypatch):
+        monkeypatch.delenv('SLURM_CONF', raising=False)
+        self.config = {}
         self.probes = []
         self.steps = []
         self.snapshots = 0
@@ -55,6 +57,7 @@ class Scheduler:
 
     def run(self, argv, **kwargs):
         if argv[0] == '/test/sinfo':
+            assert kwargs['env'] == self.config
             self.snapshots += 1
             return subprocess.CompletedProcess(argv, int(self.inventory_error), stdout=self.inventory)
         assert argv[0] == '/test/srun', 'unexpected local dispatch'
@@ -62,6 +65,8 @@ class Scheduler:
         name = argv[argv.index('--nodelist') + 1]
         worker = argv[argv.index('--export=ALL') + 1:]
         if worker[0] == '/usr/bin/test':
+            assert kwargs['env'] == self.config
+            assert str(kwargs['cwd']) == worker[5]
             self.probes.append(name)
             assert worker[1:5] == ['-x', sys.executable, '-a', '-d']
             assert len(list(Path(worker[5]).iterdir())) == 3
@@ -69,7 +74,7 @@ class Scheduler:
         assert argv[argv.index('--partition') + 1] == 'batch'
         assert worker[:5] == [sys.executable, '-I', '-B', '-S', '-c']
         directory = kwargs['env']['HOME']
-        assert kwargs['env'] == {'HOME': directory, 'TMPDIR': directory}
+        assert kwargs['env'] == {'HOME': directory, 'TMPDIR': directory, **self.config}
         assert worker[-2:] == [name, directory]
         overlong = interpreter.sys.platform == 'win32' and len(directory.encode('utf-16-le')) // 2 >= 259
         assert kwargs['cwd'] == (None if overlong else directory)
@@ -95,6 +100,20 @@ def test_long_windows_process_path_preserves_worker_directory(tmp_path, monkeypa
     assert scheduler.steps == ['roomy'] and result == {'worker_directory': True}
     record_property('launch', json.dumps(dict(native=sys.platform, worker_directory=result['worker_directory'],
                                               path_units=len(str(directory).encode('utf-16-le')) // 2)))
+
+
+def test_slurm_config_follows_dispatch_into_private_run_directory(local, monkeypatch, tmp_path):
+    queue, ws, capsule = local
+    scheduler = Scheduler(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('SLURM_CONF', 'custom cluster.conf')
+    monkeypatch.setenv('SINFO_PARTITION', 'ignored')
+    monkeypatch.setenv('SLURM_JOB_ID', '123')
+    scheduler.config = {'SLURM_CONF': str(tmp_path / 'custom cluster.conf')}
+    run = queue.submit(capsule, 'custom')['run_id']
+    assert work_once(queue.accounts)
+    assert scheduler.probes == ['unready', 'roomy'] and scheduler.steps == ['roomy'] * 3
+    assert ws.result(capsule, run)['status'] == 'succeeded'
 
 
 def test_queue_pins_best_ready_node_and_never_redispatches(local, monkeypatch):
