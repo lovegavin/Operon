@@ -543,7 +543,7 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
         description = (_DESCRIPTIONS[key[2]] if approved and key == _table_key(key[2]) and key[2] in _DESCRIPTIONS
                        else {'en': title, 'zh': title})
         if approved:
-            if key[:2] == ('operon-seed', '2.0.0'):
+            if key[0] == 'operon-seed' and key[1] in ('2.0.0', '2.0.1'):
                 labels = _MATRIX_DESCRIPTIONS.get(key[2].removeprefix('operon-seed.'))
             elif key[0] == 'operon-spatial' and key[1] in ('1.0.0', '1.0.1'):
                 labels = _SPATIAL_DESCRIPTIONS.get(key[2])

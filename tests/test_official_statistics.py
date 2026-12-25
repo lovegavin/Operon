@@ -157,7 +157,7 @@ def _reference(name, params, form, result, x):
             # value to zero, while the original null entries remain missing.
             single = np.isfinite(x).sum(axis=axis, keepdims=True) == 1
             scores = np.where(single & np.isfinite(x), 0.0, scores)
-            clipped = np.count_nonzero(np.abs(scores) >= limit - 1e-9) if limit else 0
+            clipped = np.count_nonzero(np.abs(scores) > limit) if limit else 0
             assert summary == {"dim": dim, "shape": [150, 4], "max_value": limit,
                                "n_missing_in": np.isnan(x).sum(), "n_values_clipped": clipped}
             return np.clip(scores, -limit, limit) if limit else scores
@@ -237,7 +237,7 @@ def test_standalone_iris(tmp_path, record_property, built, name, params, masked,
         expected = _reference(name, params, form, result, x)
         if expected is not None:
             actual = np.array(result["form"]["data"], dtype=float)
-            rounded = expected if name == "missing" else expected.astype("f4").astype("f8")
+            rounded = expected if name in {"missing", "transpose"} else expected.astype("f4").astype("f8")
             proof.update(cells=expected.size, missing=int(np.isnan(expected).sum()),
                          max_abs_error=float(np.nanmax(np.abs(actual - expected))),
                          matches_rounded=bool(np.array_equal(actual, rounded, equal_nan=True)))
@@ -343,9 +343,45 @@ def test_single_sample_error(name):
         _run(name, _form([[2, 3]]), {"dim": "sample"} if name == "zscore" else {})
 
 
+def test_transpose_preserves_every_iris_value_and_json_number_type():
+    iris, _ = _iris(True)
+    for form in (iris, _form([[1e300, -0.0, None], [2**60 + 1, 1e-100, 0]])):
+        identity = _run("transpose", form, {"order": "sample,feature"})["form"]
+        swapped = _run("transpose", form, {})["form"]
+        restored = _run("transpose", swapped, {})["form"]
+        assert json.dumps(identity) == json.dumps(restored) == json.dumps(form)
+
+
+@pytest.mark.parametrize("dim,axis", [("sample", 0), ("feature", 1)])
+def test_standardization_of_small_nonconstant_iris_measurements(dim, axis):
+    form, _ = _iris(False)
+    values = np.array(form["data"]) * 1e-13
+    form["data"] = values.tolist()
+    actual = _run("scale_features", form, {"dim": dim})
+    expected = stats.zscore(values, axis=axis, ddof=0)
+    np.testing.assert_array_equal(actual["form"]["data"], expected.astype("f4"))
+
+
+@pytest.mark.parametrize("limit,count", [(1e-10, 2), (1.0, 0), (1.0000000001, 0), (0.9999999999, 2)])
+def test_clip_counts_only_scores_outside_the_limits(limit, count):
+    form = _form([[0, 1, None], [2, 1, 3]])
+    result = _run("scale_features", form, {"max_value": limit})
+    assert result["summary"]["n_values_clipped"] == count
+    assert result["summary"]["n_missing_in"] == 1
+    assert result["form"]["data"][0][2] is None
+
+
+@pytest.mark.parametrize("base", ["e", "2", "10"])
+def test_log_preserves_tiny_nonzero_iris_measurements(base):
+    form, _ = _iris(False)
+    values = np.array(form["data"]) * 1e-18
+    form["data"] = values.tolist()
+    result = _run("log_transform", form, {"base": base})
+    expected = np.log1p(values) / (1 if base == "e" else np.log(float(base)))
+    np.testing.assert_array_equal(result["form"]["data"], expected.astype("f4"))
+
+
 def test_overflow_cannot_produce_nonfinite_json():
-    with pytest.raises(ValueError, match="finite"):
-        _run("transpose", _form([[1e300]]), {})
     with pytest.raises(ValueError, match="finite"):
         _run("zscore", _form([[-1.5e308, 1.5e308]]), {})
 
@@ -366,7 +402,7 @@ def test_frozen_iris_statistics(tmp_path, record_property, built):
     csv_text = "\n".join(lines) + "\n"
 
     def ref(name):
-        return {"library_id": "operon-seed", "library_version": "2.0.0", "operator_id": "operon-seed." + name}
+        return {"library_id": "operon-seed", "library_version": "2.0.1", "operator_id": "operon-seed." + name}
 
     opts = {"missing": {"dim": "sample", "threshold": 0.25}, "scale_features": {"max_value": 1.2},
             "rank_transform": {"normal_score": True}, "zscore": {"dim": "sample"}}
@@ -384,7 +420,7 @@ def test_frozen_iris_statistics(tmp_path, record_property, built):
     plan_hash = sha256(plan.read_bytes()).hexdigest()
     first = ws.run(cap, "installed")
     assert first["status"] == "succeeded"
-    uninstall_library(ws.data, "operon-seed", "2.0.0")
+    uninstall_library(ws.data, "operon-seed", "2.0.1")
     repeat = ws.run(cap, "replay")
     assert first["run_id"] != repeat["run_id"]
     assert first["steps"] == repeat["steps"] and first["result"] == repeat["result"]
@@ -405,7 +441,7 @@ def test_frozen_iris_statistics(tmp_path, record_property, built):
         metrics[name] = {"outputs_sha256": step["outputs_sha256"]}
         if expected is not None:
             actual = np.asarray(result["form"]["data"], dtype=float)
-            rounded = expected if name == "missing" else expected.astype("f4").astype("f8")
+            rounded = expected if name in {"missing", "transpose"} else expected.astype("f4").astype("f8")
             np.testing.assert_array_equal(actual, rounded)
             metrics[name].update(cells=expected.size, max_abs_error=float(np.nanmax(np.abs(actual - expected))))
     record_property("official_frozen", json.dumps(dict(

@@ -1,6 +1,5 @@
 """Reorder a two-dimensional matrix while retaining named axis annotations."""
 
-from struct import pack, unpack
 from sys import float_info
 
 
@@ -46,16 +45,6 @@ def _matrix(form):
     return dims, rows
 
 
-def _float32(value):
-    try:
-        result, = unpack("!f", pack("!f", value))
-    except OverflowError as error:
-        raise ValueError("Result exceeds the finite float32 range") from error
-    if not _number(result):
-        raise ValueError("Non-finite result")
-    return result
-
-
 def run(inputs, params):
     form = inputs["form"]
     dims, rows = _matrix(form)
@@ -68,7 +57,7 @@ def run(inputs, params):
     if len(order) != 2 or set(order) != set(dims):
         raise ValueError("order must be a permutation of the dimensions")
     vectors = rows if order == dims else zip(*rows)
-    data = [[_float32(x) if x is not None else None for x in vector] for vector in vectors]
+    data = [list(vector) for vector in vectors]
     summary = {"input_dims": dims, "output_dims": order,
                "input_shape": [len(rows), len(rows[0])], "output_shape": [len(data), len(data[0])]}
     return {"form": dict(form, dims=order, data=data), "summary": summary}

@@ -576,7 +576,7 @@ OFFICIAL_INDEX = r"""/* canvas */
       [source, Number(tab(source).querySelector('strong').innerText)]));
     const allowed = list.querySelector('[data-operator="operon-seed.describe"]');
     check(tab('installed').getAttribute('aria-pressed') === 'true' && !ids().length && allowed &&
-      allowed.title.includes('operon-seed.describe') && allowed.title.includes('operon-seed@2.0.0'),
+      allowed.title.includes('operon-seed.describe') && allowed.title.includes('operon-seed@2.0.1'),
       'available operators first; exact current release on hover');
     if (prefix === 'canvas') {
       check(allowed.draggable && allowed.querySelector('.palette-name').innerText === 'describe',

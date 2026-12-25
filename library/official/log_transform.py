@@ -1,6 +1,6 @@
 """Logarithmic transform of finite values with a positive pseudocount."""
 
-from math import e, log
+from math import e, log, log1p
 from statistics import mean, pstdev, quantiles
 from struct import pack, unpack
 from sys import float_info
@@ -106,6 +106,7 @@ def run(inputs, params):
     if not _number(pseudocount) or pseudocount <= 0:
         raise ValueError("pseudocount must be positive")
     base = e if base_input == "e" else float(base_input)
+    log_base = log(base)
     pseudocount = float(pseudocount)
     data = []
     before, after = [], []
@@ -121,7 +122,7 @@ def run(inputs, params):
                 # Non-finite log values cannot be represented as JSON numbers.
                 transformed.append(None)
             else:
-                y = _float32(log(shifted) / log(base))
+                y = _float32((log1p(x) if pseudocount == 1.0 else log(shifted)) / log_base)
                 after.append(y)
                 transformed.append(y)
         data.append(transformed)

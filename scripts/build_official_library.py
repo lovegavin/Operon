@@ -19,7 +19,7 @@ from operon.libraries.package import build_library_wheel, canonical_json_bytes, 
 
 SEED = ROOT / "library/seed"
 SOURCES = ROOT / "library/official"
-LIBRARY = {"name": "operon-seed", "version": "2.0.0"}
+LIBRARY = {"name": "operon-seed", "version": "2.0.1"}
 INDEX = "catalog/original.json"
 READERS = {"read_table": ("CsvReader", "TsvReader", "JsonTableReader")}
 EXTRA = {"read_table": "Read numeric Form · CSV / TSV / JSON", "to_csv": "Export Form to CSV"}

@@ -37,7 +37,7 @@ def _inputs():
 
 
 def _node(name, source, **params):
-    ref = {"library_id": "operon-seed", "library_version": "2.0.0", "operator_id": "operon-seed." + name}
+    ref = {"library_id": "operon-seed", "library_version": "2.0.1", "operator_id": "operon-seed." + name}
     port = "text" if name == "read_table" else "form"
     return dict(id=name, operator=ref, inputs={port: source}, params=params)
 

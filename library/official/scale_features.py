@@ -106,10 +106,10 @@ def run(inputs, params):
                 missing += 1
                 result.append(None)
                 continue
-            score = (value - center) / (spread if spread >= 1e-12 else 1.0)
-            if limit is not None:
+            score = (value - center) / spread if spread else 0.0
+            if limit is not None and abs(score) > limit:
                 score = min(limit, max(-limit, score))
-                clipped += abs(score) >= limit - 1e-9
+                clipped += 1
             result.append(_float32(score))
         scores.append(result)
     data = [list(row) for row in zip(*scores)] if dim == dims[0] else scores
