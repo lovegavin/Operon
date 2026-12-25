@@ -93,10 +93,10 @@ def _simpson_oracle(values):
     richness = sum(1 for value in data if value > 0.0)
     if total <= 0.0 or richness == 0:
         return {"simpson": 0.0, "inverse_simpson": 0.0, "evenness": 0.0, "richness": 0.0}
-    simpson = sum((value / total) ** 2 for value in data)
-    inverse = 1.0 / simpson
+    dominance = sum(value * value for value in data) / total ** 2
+    inverse = 1.0 / dominance
     return {
-        "simpson": simpson,
+        "simpson": 1.0 - dominance,
         "inverse_simpson": inverse,
         "evenness": inverse / richness,
         "richness": float(richness),
@@ -204,23 +204,27 @@ def test_gini_degenerate_and_float_values():
         NumericGiniCoefficientStep().run(Ctx(), [_vector([1.0, -2.0])])
 
 
-def test_simpson_hand_computed_vector():
+@pytest.mark.parametrize("values,expected", [
+    ([5, 0, 5], (0.5, 2, 1, 2)),
+    ([3, 1, 0], (3 / 8, 8 / 5, 4 / 5, 2)),
+    ([0, 7], (0, 1, 1, 1)),
+])
+def test_simpson_hand_computed_vector(values, expected):
     ctx = Ctx()
-    DiversitySimpsonStep().run(ctx, [_vector([5, 0, 5], dim="abundance")])
+    DiversitySimpsonStep().run(ctx, [_vector(values, dim="abundance")])
     out = ctx["simpson_diversity"]
 
     assert list(out.dims) == ["entry", "statistic"]
     assert out.data.shape == (1, 4)
     assert list(out.labels["entry"]) == ["simpson"]
     assert list(out.labels["statistic"]) == ["simpson", "inverse_simpson", "evenness", "richness"]
-    assert _stat(out, "simpson") == pytest.approx(0.5, abs=1e-12)
-    assert _stat(out, "inverse_simpson") == pytest.approx(2.0, abs=1e-12)
-    assert _stat(out, "evenness") == pytest.approx(1.0, abs=1e-12)
-    assert _stat(out, "richness") == 2.0
-
-    oracle = _simpson_oracle([5, 0, 5])
-    for name, value in oracle.items():
-        assert _stat(out, name) == pytest.approx(value, abs=1e-9)
+    oracle = _simpson_oracle(values)
+    for name, value in zip(out.labels["statistic"], expected, strict=True):
+        assert oracle[name] == pytest.approx(value, abs=1e-12)
+        if name == "richness":
+            assert _stat(out, name) == value
+        else:
+            assert _stat(out, name) == pytest.approx(value, abs=1e-12)
 
 
 def test_simpson_degenerate_vectors():
@@ -233,7 +237,10 @@ def test_simpson_degenerate_vectors():
 
     empty = Ctx()
     DiversitySimpsonStep().run(empty, [_vector([], dim="abundance")])
-    assert _stat(empty["simpson_diversity"], "richness") == 0.0
+    assert all(
+        _stat(empty["simpson_diversity"], name) == 0.0
+        for name in ("simpson", "inverse_simpson", "evenness", "richness")
+    )
 
     with pytest.raises(StepError, match="non-negative"):
         DiversitySimpsonStep().run(Ctx(), [_vector([2.0, -1.0], dim="abundance")])

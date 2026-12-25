@@ -71,7 +71,8 @@ def _reference(name, method, x, labels, evidence):
         dominance = Fraction(sum(v * v for v in x), sum(x) ** 2)
         richness = sum(v > 0 for v in x)
         evidence.update(dominance=str(dominance), one_minus_dominance=str(1 - dominance),
-                        scientific_interpretation="unresolved", label_counts=x)
+                        simpson_definition="1 - sum(p_i ** 2)", label_counts=x,
+                        scientific_interpretation="not_assessed")
         return dict(simpson=1 - dominance, inverse_simpson=1 / dominance,
                     evenness=1 / dominance / richness, richness=richness)
 
@@ -174,6 +175,7 @@ def test_seed_observation_statistics(name, field, method, request):
         evidence["absolute_error"] = {k: float(v) for k, v in delta.items()}
         if name == "diversity_simpson":
             evidence["error_vs_dominance"] = float(abs(Fraction(actual["simpson"]) - Fraction(evidence["dominance"])))
+            assert evidence["error_vs_dominance"] > float(limits["simpson"])
         evidence["out_of_tolerance"] = [k for k in delta if delta[k] > limits[k]]
         assert not evidence["out_of_tolerance"]
         assert sha256(source.read_bytes()).hexdigest() == evidence["source_sha256"]

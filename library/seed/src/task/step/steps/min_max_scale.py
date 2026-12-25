@@ -20,7 +20,7 @@ class MinMaxScaleStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 1,
      'id': 'min_max_scale',
-     'version': '1.0.0',
+     'version': '1.0.1',
      'kind': 'operator',
      'title': 'Min-max scaling',
      'category': 'Data',
@@ -53,6 +53,8 @@ class MinMaxScaleStep(Step):
             raise StepError(f"expected a 2D form, got ndim={data.ndim}")
         sample_dim = ctx.step_params.get("sample_dim", "sample")
         feature_dim = ctx.step_params.get("feature_dim", "feature")
+        if sample_dim == feature_dim:
+            raise StepError("sample_dim and feature_dim must be different")
         if sample_dim not in form.dims or feature_dim not in form.dims:
             raise StepError(f"expected dims {sample_dim!r} and {feature_dim!r}, got {form.dims}")
         dim = ctx.step_params.get("dim", "feature")
@@ -68,7 +70,11 @@ class MinMaxScaleStep(Step):
             labels={name: dict(values) for name, values in form.labels.items()},
             info={"missing_code": np.nan},
         )
-        self._export = {"dim": dim, "n_samples": int(data.shape[0]), "n_features": int(data.shape[1])}
+        self._export = {
+            "dim": dim,
+            "n_samples": int(data.shape[form.dims.index(sample_dim)]),
+            "n_features": int(data.shape[form.dims.index(feature_dim)]),
+        }
         print(f"[{self.name}] scaled along {dim}")
 
     def export(self, ctx: Context) -> dict:

@@ -5264,7 +5264,7 @@
     "kind": "operator",
     "title": "Min-max scaling",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Min-max scaling：接收 1 个输入，输出 Form；主要参数：样本维度、特征维度、分析维度。",
     "doc": "src/task/step/steps/min_max_scale.MinMaxScaleStep.md",
     "status": "generated"
@@ -8084,7 +8084,7 @@
     "kind": "operator",
     "title": "Robust scaling",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Robust scaling：接收 1 个输入，输出 Form；主要参数：样本维度、特征维度、分析维度。",
     "doc": "src/task/step/steps/robust_scale.RobustScaleStep.md",
     "status": "generated"
@@ -8874,7 +8874,7 @@
     "kind": "operator",
     "title": "Softmax",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Softmax：接收 1 个输入，输出 Form；主要参数：样本维度、特征维度、分析维度。",
     "doc": "src/task/step/steps/softmax.SoftmaxStep.md",
     "status": "generated"
@@ -10784,7 +10784,7 @@
     "kind": "operator",
     "title": "Z-score scaling",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Z-score scaling：接收 1 个输入，输出 Form；主要参数：样本维度、特征维度、分析维度。",
     "doc": "src/task/step/steps/zscore.ZscoreStep.md",
     "status": "generated"

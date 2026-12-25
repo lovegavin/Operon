@@ -14,6 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests/fixtures/observations/bezdekIris.data"
 FIELDS = ("sepal_length", "sepal_width", "petal_length", "petal_width")
+AXIS_STEPS = ("min_max_scale", "robust_scale", "softmax", "zscore")
 STEPS = {
     "min_max_scale": ("MinMaxScaleStep", {"dim": "sample"}),
     "robust_scale": ("RobustScaleStep", {"dim": "sample"}),
@@ -76,7 +77,8 @@ def test_seed_observation_transforms(name, case, request):
     source = ROOT / "library/seed/src/task/step/steps" / (name + ".py")
     cls_name, options = STEPS[name]
     params = dict(sample_dim="sample", feature_dim="feature", output="out", **options)
-    evidence = dict(operator=name, version="1.0.0", field=list(FIELDS), case=case, input=DATA.name,
+    version = "1.0.1" if name in AXIS_STEPS else "1.0.0"
+    evidence = dict(operator=name, version=version, field=list(FIELDS), case=case, input=DATA.name,
                     scope="legacy_seed_numeric_unit", acceptance=False, biological_validation=False,
                     source=source.relative_to(ROOT).as_posix(), params=params, failure=None, actual=None,
                     tolerance="exact_binary32", value_layout="sample_feature", export_status="unchecked")
@@ -97,7 +99,7 @@ def test_seed_observation_transforms(name, case, request):
         evidence["reference"] = [[str(t) for t in row] for row in target]
         cls = getattr(import_module("src.task.step.steps." + name), cls_name)
         assert Path(inspect.getfile(cls)).resolve() == source
-        assert (cls.definition["id"], cls.definition["version"]) == (name, "1.0.0")
+        assert (cls.definition["id"], cls.definition["version"]) == (name, version)
         import numpy as np
         from src.core import Form
 
@@ -123,10 +125,51 @@ def test_seed_observation_transforms(name, case, request):
                         max_absolute_error=max(abs(v - float(t)) for row, ref in zip(actual, target, strict=True)
                                                for v, t in zip(row, ref, strict=True)))
         assert not errors and all(controls.values())
-        assert matched or (transpose and "dim" in options and export == dict(n_samples=4, n_features=150, **options))
+        assert export == expected
         assert sha256(source.read_bytes()).hexdigest() == evidence["source_sha256"]
     except Exception as error:
         evidence["failure"] = type(error).__name__
         raise
     finally:
         request.node.user_properties.append(("seed_observation", json.dumps(evidence, sort_keys=True, allow_nan=False)))
+
+
+def _axis_case(name, dims, sample, feature, dim):
+    import numpy as np
+    from src.core import Form
+
+    cls_name, _ = STEPS[name]
+    step = getattr(import_module("src.task.step.steps." + name), cls_name)()
+    ctx = _Context(dict(sample_dim=sample, feature_dim=feature, dim=dim, output="out"))
+    data = np.arange(15, dtype=np.float64).reshape(3, 5)
+    labels = {key: {str(i): i for i in range(n)} for key, n in zip(dims, data.shape, strict=True)}
+    return step, ctx, Form(data=data, dims=list(dims), labels=labels)
+
+
+@pytest.mark.parametrize("name", AXIS_STEPS)
+@pytest.mark.parametrize("dims,sample,feature,dim,n_samples,n_features", [
+    (("feature", "sample"), "sample", "feature", "feature", 5, 3),
+    (("sample", "feature"), "feature", "sample", "sample", 5, 3),
+    (("sample", "feature"), "feature", "sample", "feature", 5, 3),
+    (("sample", "column"), "sample", "column", "sample", 3, 5),
+    (("feature", "row"), "row", "feature", "feature", 5, 3),
+])
+def test_export_counts_follow_declared_roles(name, dims, sample, feature, dim, n_samples, n_features):
+    step, ctx, form = _axis_case(name, dims, sample, feature, dim)
+    step.run(ctx, [form])
+    out = ctx["out"]
+    assert out.dims == list(dims) and out.labels == form.labels and out.data.shape == (3, 5)
+    assert step.export(ctx) == dict(dim=dim, n_samples=n_samples, n_features=n_features)
+
+
+@pytest.mark.parametrize("name", AXIS_STEPS)
+@pytest.mark.parametrize("sample,feature", [
+    ("sample", "sample"), ("feature", "feature"), ("absent", "feature"), ("sample", "absent"),
+])
+def test_invalid_export_roles_fail_before_output(name, sample, feature):
+    from src.core import StepError
+
+    step, ctx, form = _axis_case(name, ("sample", "feature"), sample, feature, "sample")
+    with pytest.raises(StepError):
+        step.run(ctx, [form])
+    assert "out" not in ctx
