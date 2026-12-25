@@ -156,7 +156,7 @@
     {
       "name": "analysis.group",
       "kind": "invoke",
-      "description": "Run a local grouped CSV analysis in one call only when both columns are unambiguous. If the requested measure fits multiple columns, first ask which one to use. 多列符合用户描述时，必须先询问并等待选择，不得自行选列或试算。 Saves a standard graph, freezes the supplied CSV and appends a run. Returns counts, sums, means, SVG, report and revision/capsule/run IDs. Skips blank values. If a reply is lost without a request_id, check analysis.list before retrying. Not for preview, remote execution or reading history.",
+      "description": "Run a local grouped CSV analysis in one call only when both columns are unambiguous. If the requested measure fits multiple columns, first ask which one to use. 多列符合用户描述时，必须先询问并等待选择，不得自行选列或试算。 Saves a standard graph, freezes the supplied CSV and appends a run. Returns counts, sums, means, SVG, report and revision/capsule/run IDs. Skips blank values. 表库 1.0.0 分组用浮点数计算，大整数和极小的非零数可能失真。 If a reply is lost without a request_id, check analysis.list before retrying. Not for preview, remote execution or reading history.",
       "args": [
         {
           "name": "csv",
@@ -839,7 +839,7 @@
     {
       "name": "analysis.result",
       "kind": "query",
-      "description": "Read recorded steps, actual outputs and provenance without rerunning. When authorized, use analysis.show with this record's revision to check parameters and connections.",
+      "description": "Read recorded steps, actual outputs and provenance without rerunning. When authorized, use analysis.show with this record's revision to check parameters and connections. 查看 table.group 的结果时，按对应步骤的 count、sum、mean 报告运行值。图和报告可能舍入，零宽柱的均值也可能非零。需要精确值时，只用已获授权且确认属于该步的输入原文另行复核，否则注明精度未核实。",
       "args": [
         {
           "name": "capsule",

@@ -592,3 +592,101 @@ def test_results_client_gets_named_output_guidance(gateway, record_property):
     assert 'graph.outputs' in instructions and 'analysis__show' in instructions
     assert 'source is unverified' in instructions
     assert 'matched_steps' in listing and '来源未核实' in listing
+
+
+@native_client
+@pytest.mark.parametrize('gateway', [('@analysis', False)], indirect=True)
+def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path, record_property):
+    import csv
+    import re
+    from decimal import Decimal, localcontext
+
+    from test_analysis_metric_review import _sha
+    from test_codex_queue_live import _select
+
+    raw = ('group,value\nA,1\nA,   \nB,0.000001\nC,0\nC,\nD,1e-400\nE,5e-324\nE,0\n'
+           'F,9007199254740993\nF,-9007199254740992\nG,1.0000000000001\n')
+    config, owner, cli, key = gateway
+    readers = {'analysis__list', 'analysis__result', 'analysis__export'}
+    sessions = {}
+    for scope in ('@analysis', '@results'):
+        if scope == '@results':
+            config, key = _select(cli, owner, scope)
+        try:
+            with _codex(config, tmp_path / scope) as (tools, call):
+                sessions[scope] = {k: spec.get('description', '') for k, spec in tools.items()}
+                if scope == '@analysis':
+                    assert set(tools) == readers | {'analysis__discover', 'analysis__group'}
+                    original = _payload(call('group', csv=raw, group='group', value='value'))
+                    ids = dict(capsule=original['capsule_id'], run=original['run_id'])
+                    history = _payload(call('list'))
+                else:
+                    assert set(tools) == readers
+                    record = _payload(call('result', **ids))
+                    bundle = _payload(call('export', **ids))
+        finally:
+            cli('mcp-token', 'revoke', key)
+            assert owner.post('/mcp', headers=config['headers'], json={}).status_code == 401
+
+    flags = ('--capsule', ids['capsule'], '--run', ids['run'])
+    cli('logout')
+    cli('login', '--user', 'alice', '--password-stdin', stdin='Alice-Test-12345\n')
+    try:
+        assert _json(cli('analysis', 'result', *flags)) == _json(record) == _json(original)
+        assert cli('analysis', 'export', *flags) == bundle
+        assert cli('analysis', 'list') == history
+    finally:
+        cli('logout')
+    assert history['capsules'] == [dict(capsule_id=ids['capsule'], runs=[ids['run']], revision=record['revision'])]
+    assert record['status'] == 'succeeded' and _sha(_json(record['result'])) == record['result_sha256']
+    grouped, chart, summary = record['steps']
+    assert [s['operator']['name'] for s in record['steps']] == ['table.group', 'chart.bar', 'report.summary']
+    for step in record['steps']:
+        assert step['status'] == 'succeeded' and _sha(_json(step['outputs'])) == step['outputs_sha256']
+    result = dict(groups=grouped['outputs']['groups'], chart=chart['outputs']['svg'],
+                  report=summary['outputs']['report'])
+    assert _json(result) == _json(record['result'])
+    files = bundle['files']
+    assert {k: v for k, v in bundle.items() if k != 'files'} == {
+        k: record[k] for k in ('revision', 'capsule_id', 'run_id', 'status', 'result_sha256')}
+    assert set(files) == {'groups.json', 'chart.svg', 'report.txt'}
+    for name, value in [('groups.json', _json(result['groups'])), ('chart.svg', result['chart']),
+                        ('report.txt', result['report'])]:
+        item = files[name]
+        assert item['content'] == value and item['bytes'] == len(value.encode()) and item['sha256'] == _sha(value)
+
+    # Use the synthetic @analysis argument here. The @results session reads only the record and export.
+    values = {}
+    for row in csv.DictReader(raw.splitlines()):
+        if row['value'].strip():
+            values.setdefault(row['group'], []).append(Decimal(row['value']))
+    table = json.loads(files['groups.json']['content'], parse_float=str)
+    ns = '{http://www.w3.org/2000/svg}'
+    bars = ElementTree.fromstring(result['chart']).findall(ns + 'g')
+    assert [row['group'] for row in table] == sorted(values)
+    observations = {}
+    for row, bar, line in zip(table, bars, result['report'].splitlines()[2:], strict=True):
+        label = row['group']
+        with localcontext() as ctx:
+            ctx.prec = 64
+            count, total = len(values[label]), sum(values[label], Decimal(0))
+            mean = total / count
+        width = bar.find(ns + 'rect').get('width')
+        printed = bar.findall(ns + 'text')[1].text
+        report = re.fullmatch(r'"([A-G])"：有效值 (\d+) 个，合计 (\S+)，均值 (\S+)。', line)
+        assert report and label == report[1] == bar.findtext(ns + 'title').split(': ')[0]
+        observations[label] = dict(
+            exact=dict(count=count, sum=str(total), mean=str(mean)), recorded=row,
+            differs=dict(count=count != row['count'], sum=total != Decimal(row['sum']),
+                         mean=mean != Decimal(row['mean'])),
+            width=width, zero_width_nonzero_mean=Decimal(width) == 0 and Decimal(row['mean']) != 0,
+            svg_mean_differs=Decimal(printed) != Decimal(row['mean']),
+            report_count_differs=int(report[2]) != row['count'],
+            report_sum_differs=Decimal(report[3]) != Decimal(row['sum']),
+            report_mean_differs=Decimal(report[4]) != Decimal(row['mean']))
+    record_property('native_group_precision', _json(dict(
+        synthetic=True, model_judgement=False, acceptance=False, sessions=sessions, analysis_input_csv=raw,
+        grouped=grouped, export=bundle, observations=observations, history_unchanged=True)))
+    description = sessions['@results']['analysis__result']
+    assert '精确' in description and '输入原文' in description and '零宽' in description
+    assert '浮点' in sessions['@analysis']['analysis__group']
