@@ -121,7 +121,7 @@ def select(data: Path, standalone: dict, *, requested=None, building=False, sour
             except (AnalysisError, LibraryError, KeyError, OSError, ValueError, RecursionError):
                 continue
             # This is a read-only directory, never a source of graph bindings.
-            if original_catalog is not None and name == "operon-seed" and release in ("2.0.0", "2.0.1", "2.0.2"):
+            if original_catalog is not None and name == "operon-seed" and release in ("2.0.0", "2.0.1", "2.0.2", "2.0.3"):
                 index = payload.get("catalog/original.json", b"")
                 if hashlib.sha256(index).hexdigest() == "385f5988d355104fd2fb549f6e76513dfe92fac505cf9e0ed8d3e1e2d830af44":
                     original_catalog.update(parse_manifest(index))

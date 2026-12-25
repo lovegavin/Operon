@@ -57,15 +57,16 @@ export async function runPeerSpatial(send, socket, inputs) {
     await click("#canvas-read-file");
   }
 
-  async function shot(label, extra={}) {
-    const state = await page(async () => {
+  async function shot(label, live=false) {
+    const state = await page(async live => {
       await document.fonts.ready;
-      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      if (!live) await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
       const q = s => document.querySelector(s);
       if (!window.isSecureContext || !q("#page-canvas").checkVisibility() || q("#whoami").innerText !== "alice" ||
           document.documentElement.lang !== "zh-CN") throw Error("Unexpected Studio canvas");
       const dlg = q("#canvas-review-dialog"), card = q("#canvas-receipt");
       return {view:dlg.open ? dlg.dataset.view : "canvas", run:card.dataset.run, capsule:card.dataset.capsule,
+        receipt:live ? JSON.parse(card.querySelector("details pre").textContent) : undefined,
         state:card.dataset.state, progress:q("#canvas-progress")?.value, total:q("#canvas-progress")?.max,
         operator:q(".canvas-run-head > span:last-of-type")?.innerText,
         target:q("#canvas-target")?.value, summary:q("#canvas-target-summary")?.innerText,
@@ -77,12 +78,13 @@ export async function runPeerSpatial(send, socket, inputs) {
           visible:row.querySelector("time.job-time")?.checkVisibility(),
           selected:row.getAttribute("aria-pressed") === "true"
         }))};
-    });
-    const {data} = await send("Page.captureScreenshot", {format:"png", fromSurface:true});
+    }, live);
+    const {data} = await send("Page.captureScreenshot", {format:"png", fromSurface:true, optimizeForSpeed:live});
     const bytes = Buffer.from(data, "base64"), file = label + ".png";
     writeFileSync(join(directory, file), bytes, {flag:"wx"});
-    frames.push({file, ...state, ...extra, captured:new Date().toISOString(), bytes:bytes.length,
+    frames.push({file, ...state, captured:new Date().toISOString(), bytes:bytes.length,
       sha256:createHash("sha256").update(bytes).digest("hex")});
+    return state;
   }
 
   if (inputs.plan) {
@@ -175,6 +177,39 @@ export async function runPeerSpatial(send, socket, inputs) {
   }
 
   async function submit(previous = "") {
+    // Watch the real receipt before submitting. Timestamp restoration and PNG
+    // encoding can both run while the canvas is already showing a new step.
+    await page((old, cap, root) => {
+      const card = document.querySelector("#canvas-receipt");
+      const sample = window.peerReceiptProbe = {events:[]};
+      const start = performance.now();
+      const observer = new MutationObserver(() => {
+        const id = card.dataset.run;
+        if (!id || id === old || sample.error) return;
+        const state = card.dataset.state, bar = card.querySelector("progress");
+        const fail = reason => { sample.error = reason; observer.disconnect(); };
+        if ((sample.id && id !== sample.id) || card.dataset.capsule !== cap || bar?.max !== 7)
+          return fail("Receipt or graph changed");
+        sample.id = id;
+        const error = card.querySelector(".error-text");
+        if (error) return fail(error.innerText);
+        if (!["queued","started","verifying","succeeded"].includes(state)) return fail("Unexpected " + state);
+        if (state !== "succeeded" && card.querySelector("#canvas-outputs")) return fail("Results before success");
+        const receipt = JSON.parse(card.querySelector("details pre").textContent);
+        if (receipt.target.root_id !== root || receipt.target.name !== "lab" || receipt.target.account !== "alice")
+          return fail("Unexpected target");
+        const p = receipt.progress;
+        if (p?.current && (bar.value !== p.completed ||
+            !card.querySelector(".canvas-run-head").innerText.includes(p.operator.operator_id)))
+          return fail("Wrong current operator");
+        const last = sample.events.at(-1);
+        if (last?.state !== state || last.completed !== bar.value || last.current !== p?.current)
+          sample.events.push({ms:Math.round(performance.now()-start), state, completed:bar.value, current:p?.current});
+        if (state === "succeeded") observer.disconnect();
+      });
+      observer.observe(card, {childList:true});
+      sample.stop = () => observer.disconnect();
+    }, previous, capsule, peer);
     await click("#canvas-confirm-submit");
     const run = await wait("new remote receipt", old => {
       const current = document.querySelector("#canvas-receipt").dataset.run;
@@ -184,29 +219,30 @@ export async function runPeerSpatial(send, socket, inputs) {
       const el = document.querySelector('#canvas-job-list [data-run="' + id + '"] time.job-time');
       return el && Date.parse(el.dateTime) > 0 && el.textContent === new Date(el.dateTime).toLocaleString("zh-CN");
     }, run);
-    if (!previous) await shot("05-receipt");
-    const poll = await wait("remote progress", (id, cap, root) => {
-      const card = document.querySelector("#canvas-receipt"), bar = card.querySelector("progress");
-      if (card.dataset.run !== id || card.dataset.capsule !== cap || bar.max !== 7)
-        throw Error("Receipt or graph changed");
-      const error = card.querySelector(".error-text");
-      if (error) throw Error(error.innerText);
-      if (card.dataset.state === "succeeded") throw Error("No observed intermediate progress");
-      if (!["queued","started","verifying"].includes(card.dataset.state)) throw Error("Unexpected " + card.dataset.state);
-      if (card.querySelector("#canvas-outputs")) throw Error("Results before success");
-      const receipt = JSON.parse(card.querySelector("details pre").textContent);
-      if (receipt.target.root_id !== root || receipt.target.name !== "lab" || receipt.target.account !== "alice")
-        throw Error("Unexpected target");
-      if (!receipt.progress?.current || receipt.progress.completed <= 0) return;
-      if (bar.value !== receipt.progress.completed || !card.querySelector(".canvas-run-head").innerText.includes(
-          receipt.progress.operator.operator_id)) throw Error("Wrong current operator");
-      return receipt;
-    }, run, capsule, peer);
-    await shot(previous ? "11-replay-progress" : "06-progress");
+    if (!previous) await shot("05-receipt", true);
+    await wait("remote progress", replay => {
+      const probe = window.peerReceiptProbe;
+      if (probe.error) throw Error(probe.error);
+      const current = probe.events.at(-1);
+      if (current?.state === "succeeded") {
+        const stages = probe.events.map(e => e.ms + ":" + e.completed).join(",");
+        throw Error("No observed intermediate progress " + (replay ? "replay " : "first ") + stages);
+      }
+      return current?.state === "started" && current.current && current.completed > 0;
+    }, Boolean(previous));
+    const snapshot = await shot(previous ? "11-replay-progress" : "06-progress", true);
+    const poll = snapshot.receipt;
+    const events = await page(() => {
+      const probe = window.peerReceiptProbe;
+      probe.stop();
+      delete window.peerReceiptProbe;
+      if (probe.error) throw Error(probe.error);
+      return probe.events;
+    });
     const done = await wait("completed output cards", completed, previous);
     if (done.run !== run) throw Error("Wrong completed task");
     await shot(previous ? "12-recomputed" : "07-results");
-    return {...done, poll};
+    return {...done, poll, events};
   }
 
   const first = await submit();

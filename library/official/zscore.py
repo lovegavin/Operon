@@ -1,6 +1,6 @@
 """Sample standardization, with missing scores set to zero."""
 
-from statistics import mean, stdev
+from math import sqrt
 from struct import pack, unpack
 from sys import float_info
 
@@ -86,6 +86,24 @@ def _derived(form, data, **updates):
     return dict(form, info=info, data=data)
 
 
+def _standardized(vector):
+    # A rounded sample mean can coincide with either of two adjacent values.
+    # Use an exact common binary unit for centering and the squared spread.
+    ratios = [x.as_integer_ratio() for x in vector if x is not None]
+    n = len(ratios)
+    unit = max((d for _, d in ratios), default=1)
+    values = [a * (unit // d) for a, d in ratios]
+    total = sum(values)
+    # n times the sum of squared deviations; sample variance divides by n*(n-1).
+    scatter = n * sum(x * x for x in values) - total * total
+    if scatter > n * (n - 1) * (unit * int(float_info.max)) ** 2:
+        raise ValueError("Sample deviation exceeds the finite range")
+    for x in values:
+        residual = n * x - total
+        score = sqrt(residual * residual * (n - 1) / (n * scatter)) if scatter else 0.0
+        yield -score if residual < 0 else score
+
+
 def run(inputs, params):
     dims, rows = _matrix(inputs["form"])
     sample = params.get("sample_dim", "sample")
@@ -99,12 +117,7 @@ def run(inputs, params):
         raise ValueError("Expected a scaling dimension with at least two positions")
     scores = []
     for vector in (zip(*rows) if dim == dims[0] else rows):
-        valid = [float(x) for x in vector if x is not None]
-        center = mean(valid) if valid else 0.0
-        try:
-            spread = stdev(valid) if len(valid) > 1 else 0.0
-        except OverflowError as error:
-            raise ValueError("Sample deviation exceeds the finite range") from error
-        scores.append([_float32((x - center) / (spread or 1.0)) if x is not None else 0.0 for x in vector])
+        observed = _standardized(vector)
+        scores.append([_float32(next(observed)) if x is not None else 0.0 for x in vector])
     data = [list(row) for row in zip(*scores)] if dim == dims[0] else scores
     return {"form": _derived(inputs["form"], data), "summary": dict(summary, dim=dim)}

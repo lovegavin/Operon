@@ -20,7 +20,11 @@ from test_codex_https_portable_transfer_live import _execute
 from test_codex_portable_peer_live import Initiator, _login
 
 
-PLAN_SHA256 = "c78fa481f39da0820d7cb74e0cb65b1c78904fa77aa91459c0ae8f762b42f677"
+# Both reviewed graphs yield identical step outputs, but never share a plan.
+PLAN_BY_SEED = {
+    "2.0.2": "c78fa481f39da0820d7cb74e0cb65b1c78904fa77aa91459c0ae8f762b42f677",
+    "2.0.3": "a0d3b45a01f4d6e463ab46a6e2c7f387bf9b4e6db9264ff22121ed1e2b4bc58e",
+}
 RESULT_SHA256 = "d370ea163f6aec1cb6a7399bbb749f7c643eb1f787967b82868f5b4a01eb72f1"
 
 
@@ -28,8 +32,11 @@ def _reference(folder):
     studio = json.loads((folder / "spatial.json").read_bytes())
     cap = studio["first"]["capsule"]
     plan = (folder / (cap + ".json")).read_bytes()
-    assert sha256(plan).hexdigest() == PLAN_SHA256 == studio["files"][cap + ".json"]
     frozen = json.loads(plan)
+    graph = json.loads(frozen["files"]["graph.json"])
+    seed, = {n["operator"]["library_version"] for n in graph["nodes"]
+             if n["operator"]["library_id"] == "operon-seed"}
+    assert sha256(plan).hexdigest() == PLAN_BY_SEED[seed] == studio["files"][cap + ".json"]
     assert frozen["capsule_id"] == cap and frozen["manifest"]["graph.json"] == studio["revision"]
     assert {k: sha256(v.encode()).hexdigest() for k, v in frozen["files"].items()} == frozen["manifest"]
     records = []
@@ -45,7 +52,6 @@ def _reference(folder):
         records.append(row)
     first, second = records
     assert first["run_id"] != second["run_id"] and first == dict(second, run_id=first["run_id"])
-    graph = json.loads(frozen["files"]["graph.json"])
     assert len(first["steps"]) == 7 and set(first["result"]) == set(graph["outputs"]) == {"comparison", "domains", "metrics"}
     for step, node in zip(first["steps"], graph["nodes"], strict=True):
         assert step["id"] == node["id"] and step["operator"] == node["operator"]
@@ -284,7 +290,7 @@ def test_portable_https_spatial(record_property):
     assert not Path(scratch).exists()
     evidence = dict(acceptance=False, transport="HTTPS loopback", build=studio["build"], roots=roots,
                     archive_sha256=source.proof["archive_sha256"], original_files=studio["files"],
-                    plan_sha256=PLAN_SHA256, result_sha256=RESULT_SHA256, quota=check["quota"], jobs=jobs,
+                    plan_sha256=sha256(plan).hexdigest(), result_sha256=RESULT_SHA256, quota=check["quota"], jobs=jobs,
                     runs=runs, operators_installed=0, signed_out=True, cleaned=True,
                     elapsed_seconds=round(time.monotonic() - started, 3))
     record_property("portable_https_spatial", json.dumps(evidence, ensure_ascii=False))

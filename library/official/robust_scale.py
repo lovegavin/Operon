@@ -1,6 +1,5 @@
 """Center on the median and divide by the interquartile range."""
 
-from statistics import quantiles
 from struct import pack, unpack
 from sys import float_info
 
@@ -86,6 +85,32 @@ def _derived(form, data, **updates):
     return dict(form, info=info, data=data)
 
 
+def _standardized(vector):
+    # Work in quarter units so that neither the median nor the inclusive
+    # quartiles need rounding before subtracting a large common offset.
+    ratios = [x.as_integer_ratio() for x in vector if x is not None]
+    if len(ratios) < 2:
+        yield from (0.0 for _ in ratios)
+        return
+    unit = max(d for _, d in ratios)
+    values = [a * (unit // d) for a, d in ratios]
+    ordered = sorted(values)
+
+    def quartile(k):
+        i, r = divmod(k * (len(ordered) - 1), 4)
+        return (4 - r) * ordered[i] + r * ordered[i + 1]
+
+    center = quartile(2)
+    spread = quartile(3) - quartile(1)
+    if spread > 4 * unit * int(float_info.max):
+        raise ValueError("Interquartile range exceeds the finite range")
+    for x in values:
+        try:
+            yield (4 * x - center) / (spread or 4 * unit)
+        except OverflowError as error:
+            raise ValueError("Result exceeds the finite float32 range") from error
+
+
 def run(inputs, params):
     dims, rows = _matrix(inputs["form"])
     sample = params.get("sample_dim", "sample")
@@ -99,15 +124,8 @@ def run(inputs, params):
         raise ValueError("Unknown scaling dimension")
     scores = []
     for vector in (zip(*rows) if dim == dims[0] else rows):
-        valid = [float(x) for x in vector if x is not None]
-        if len(valid) < 2:
-            scores.append([0.0] * len(vector))
-            continue
-        low, center, high = quantiles(valid, n=4, method="inclusive")
-        spread = high - low
-        if not _number(spread) or spread < 0:
-            raise ValueError("Interquartile range exceeds the finite range")
-        scores.append([_float32((x - center) / (spread or 1.0)) if x is not None else 0.0 for x in vector])
+        observed = _standardized(vector)
+        scores.append([_float32(next(observed)) if x is not None else 0.0 for x in vector])
     data = [list(row) for row in zip(*scores)] if dim == dims[0] else scores
     result = _derived(inputs["form"], data, transform="robust_scale")
     return {"form": result, "summary": dict(summary, dim=dim)}

@@ -1,6 +1,6 @@
 """Population standardization with optional clipping and null preservation."""
 
-from statistics import mean, pstdev
+from math import sqrt
 from struct import pack, unpack
 from sys import float_info
 
@@ -85,6 +85,22 @@ def _derived(form, data, **updates):
     return dict(form, info=info, data=data)
 
 
+def _standardized(vector):
+    # All denominators are powers of two. Keep the mean and variance in
+    # integer units until the dimensionless ratio is ready to round.
+    ratios = [x.as_integer_ratio() for x in vector if x is not None]
+    n = len(ratios)
+    unit = max((d for _, d in ratios), default=1)
+    values = [a * (unit // d) for a, d in ratios]
+    total = sum(values)
+    # n times the sum of squared deviations, avoiding a division by n.
+    scatter = n * sum(x * x for x in values) - total * total
+    for x in values:
+        residual = n * x - total
+        score = sqrt(residual * residual / scatter) if scatter else 0.0
+        yield -score if residual < 0 else score
+
+
 def run(inputs, params):
     form = inputs["form"]
     dims, rows = _matrix(form)
@@ -97,16 +113,14 @@ def run(inputs, params):
     scores = []
     missing = clipped = 0
     for vector in (zip(*rows) if dim == dims[0] else rows):
-        valid = [float(x) for x in vector if x is not None]
-        center = mean(valid) if valid else 0.0
-        spread = pstdev(valid) if valid else 0.0
+        observed = _standardized(vector)
         result = []
         for value in vector:
             if value is None:
                 missing += 1
                 result.append(None)
                 continue
-            score = (value - center) / spread if spread else 0.0
+            score = next(observed)
             if limit is not None and abs(score) > limit:
                 score = min(limit, max(-limit, score))
                 clipped += 1

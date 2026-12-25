@@ -15,7 +15,7 @@ import pytest
 from operon.analysis import _digest
 from test_codex_https_portable_transfer_live import _execute
 from test_codex_portable_peer_live import _browser
-from test_portable_https_spatial import PLAN_SHA256, RESULT_SHA256, _pair, _reference, _verify_run
+from test_portable_https_spatial import RESULT_SHA256, _pair, _reference, _verify_run
 from test_studio_analysis_live import studio_chrome
 from test_studio_spatial_live import check_run
 
@@ -147,7 +147,7 @@ def test_portable_peer_canvas_spatial(studio_chrome, record_property):
             ui.update(submitted_ms=marks, verified_reload_without_resubmission=True)
             original = exports / (reference["run_id"] + ".json")
             prior = folder / "Downloads" / (first + ".json")
-            for item in (ui["first"], ui["replay"]):
+            for item, frame in zip((ui["first"], ui["replay"]), (ui["frames"][5], ui["frames"][10]), strict=True):
                 assert item["receipt"]["target"] == dict(name="lab", root_id=pin, account="alice")
                 assert item["receipt"]["collected"]
                 record, path = check_run(local_plan, item, json.loads(plan))
@@ -156,9 +156,15 @@ def test_portable_peer_canvas_spatial(studio_chrome, record_property):
                 item["verified"] = _verify_run(source, pin, web, local, incoming, reference, item["run"], original)
                 original = prior
                 progress = item["poll"]
+                assert frame["receipt"] == progress
                 assert progress["run_id"] == item["run"] and progress["capsule_id"] == cap
                 assert progress["target"] == item["receipt"]["target"] and progress["state"] == "started"
                 p = progress["progress"]
+                events = item["events"]
+                assert [e["ms"] for e in events] == sorted(e["ms"] for e in events)
+                assert frame["progress"] == p["completed"] and frame["total"] == p["total"]
+                assert any(e["state"] == "started" and e["completed"] == p["completed"] and
+                           e.get("current") == p["current"] for e in events)
                 assert p["reused"] == 0 and 0 < p["completed"] < p["total"] == 7
                 assert p["current"] == p["completed"] + 1 and p["operator"] == record["steps"][p["completed"]]["operator"]
             compared = ui["replay"]["verified"]["comparison"]
@@ -174,7 +180,8 @@ def test_portable_peer_canvas_spatial(studio_chrome, record_property):
         shutil.copytree(frames, output)
     assert not Path(scratch).exists()
     evidence = dict(acceptance=False, transport="HTTPS loopback", build=studio["build"], roots=roots,
-                    archive_sha256=source.proof["archive_sha256"], plan_sha256=PLAN_SHA256, result_sha256=RESULT_SHA256,
+                    archive_sha256=source.proof["archive_sha256"], plan_sha256=sha256(plan).hexdigest(),
+                    result_sha256=RESULT_SHA256,
                     review_only=preview["trace"], no_submission_on_review=True, quota=quota, cleaned=True,
                     elapsed_seconds=round(time.monotonic() - started, 3), **ui)
     record_property("portable_peer_canvas_spatial", json.dumps(evidence, ensure_ascii=False))

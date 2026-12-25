@@ -386,6 +386,45 @@ def test_overflow_cannot_produce_nonfinite_json():
         _run("zscore", _form([[-1.5e308, 1.5e308]]), {})
 
 
+@pytest.mark.parametrize("dim", ["sample", "feature"])
+@pytest.mark.parametrize("name", ["scale_features", "robust_scale", "zscore"])
+def test_adjacent_values_keep_their_center_across_scales(name, dim):
+    # Every observed pair must yield the same scores as [0, 2]. Use pairs
+    # where rounding the midpoint, or even the spread, loses information.
+    tiny = float.fromhex("0x0.0000000000001p-1022")
+    peak = sys.float_info.max
+    pairs = [(0, 2), (float(2**53), float(2**53 + 2)), (-2**60 - 1, -2**60),
+             (0.0, tiny), (np.nextafter(peak, 0).item(), peak)]
+    vectors = [[a, None, b] for a, b in pairs]
+    rows = vectors if dim == "feature" else [list(r) for r in zip(*vectors)]
+    score = np.float32(1 / np.sqrt(2) if name == "zscore" else 1).item()
+    expected = [[-score, None if name == "scale_features" else 0, score]] * len(pairs)
+    result = _run(name, _form(rows), {"dim": dim})["form"]["data"]
+    assert (result if dim == "feature" else [list(r) for r in zip(*result)]) == expected
+
+
+@pytest.mark.parametrize("dim", ["sample", "feature"])
+@pytest.mark.parametrize("name", ["scale_features", "robust_scale", "zscore"])
+def test_asymmetric_scaling_survives_exact_translation_and_rescaling(name, dim):
+    # Use an independent small-scale reference. All transformed measurements
+    # remain exactly representable even when their mean or quartiles do not.
+    raw = [11, 1, 7, 0, 1, 18]
+    vectors = []
+    for offset, factor in [(0, 1), (2**53, 2), (-2**60, 256), (0, 2.0**-1074)]:
+        vector = [float(offset + factor * x) for x in raw]
+        vector.insert(2, None)
+        vectors.append(vector)
+    if name == "robust_scale":
+        expected = (np.asarray(raw) - np.median(raw)) / stats.iqr(raw)
+    else:
+        expected = stats.zscore(raw, ddof=int(name == "zscore"))
+    scores = expected.astype("f4").tolist()
+    scores.insert(2, None if name == "scale_features" else 0)
+    rows = vectors if dim == "feature" else [list(r) for r in zip(*vectors)]
+    result = _run(name, _form(rows), {"dim": dim})["form"]["data"]
+    assert (result if dim == "feature" else [list(r) for r in zip(*result)]) == [scores] * len(vectors)
+
+
 def test_frozen_iris_statistics(tmp_path, record_property, built):
     from operon import analysis
     from operon.libraries import install_library, uninstall_library
@@ -402,7 +441,7 @@ def test_frozen_iris_statistics(tmp_path, record_property, built):
     csv_text = "\n".join(lines) + "\n"
 
     def ref(name):
-        return {"library_id": "operon-seed", "library_version": "2.0.2", "operator_id": "operon-seed." + name}
+        return {"library_id": "operon-seed", "library_version": "2.0.3", "operator_id": "operon-seed." + name}
 
     opts = {"missing": {"dim": "sample", "threshold": 0.25}, "scale_features": {"max_value": 1.2},
             "rank_transform": {"normal_score": True}, "zscore": {"dim": "sample"}}
@@ -420,7 +459,7 @@ def test_frozen_iris_statistics(tmp_path, record_property, built):
     plan_hash = sha256(plan.read_bytes()).hexdigest()
     first = ws.run(cap, "installed")
     assert first["status"] == "succeeded"
-    uninstall_library(ws.data, "operon-seed", "2.0.2")
+    uninstall_library(ws.data, "operon-seed", "2.0.3")
     repeat = ws.run(cap, "replay")
     assert first["run_id"] != repeat["run_id"]
     assert first["steps"] == repeat["steps"] and first["result"] == repeat["result"]

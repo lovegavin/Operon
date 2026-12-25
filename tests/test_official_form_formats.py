@@ -37,7 +37,7 @@ def _inputs():
 
 
 def _node(name, source, **params):
-    ref = {"library_id": "operon-seed", "library_version": "2.0.2", "operator_id": "operon-seed." + name}
+    ref = {"library_id": "operon-seed", "library_version": "2.0.3", "operator_id": "operon-seed." + name}
     port = "text" if name == "read_table" else "form"
     return dict(id=name, operator=ref, inputs={port: source}, params=params)
 
@@ -93,6 +93,30 @@ def _check_result(record):
     assert list(csv.reader(StringIO(result["text"], newline=""))) == [
         ["x", "y", "label", "batch"], ["1.0", "-1.0", '甲,"A"', "001"], ["-1.0", "1.0", "乙\tB\n2", "002"],
     ]
+
+
+def test_frozen_adjacent_measurements_after_uninstall(workspace, record_property):
+    from operon.libraries import uninstall_library
+
+    names = ("scale_features", "robust_scale", "zscore")
+    graph = dict(graph_id="offset", inputs={"table": {"type": "text", "file": "offset.csv"}},
+                 nodes=[_node("read_table", "input.table"),
+                        *[_node(name, "read_table.form", dim="sample") for name in names]],
+                 outputs={name: name + ".form" for name in names})
+    text = f"x\n{2**53}\n{2**53 + 2}\n"
+    revision = workspace.save(json.dumps(graph))["revision"]
+    capsule = workspace.build(revision, json.dumps({"table": text}))["capsule_id"]
+    frozen = workspace.export_capsule(capsule)
+    uninstall_library(workspace.data, "operon-seed", "2.0.3")
+    run = workspace.run(capsule)
+    assert run["status"] == "succeeded" and not run.get("reused_steps")
+    assert run["steps"][0]["outputs"]["form"]["data"] == [[2**53], [2**53 + 2]]
+    for name in names:
+        score = 0.7071067690849304 if name == "zscore" else 1.0
+        assert run["result"][name]["data"] == [[-score], [score]]
+    assert workspace.export_capsule(capsule) == frozen
+    record_property("offset", json.dumps(dict(capsule=capsule, revision=revision, run=run["run_id"],
+                                               result_sha256=run["result_sha256"])))
 
 
 def test_identical_form_and_results_across_formats(workspace, official, record_property):
