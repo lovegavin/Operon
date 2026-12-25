@@ -31,10 +31,17 @@ SETUP = '/* canvas */\nconst csv = ' + json.dumps(CSV) + r""";
   const inspector = selector => c('inspector').querySelector(selector);
   const send = win.fetch, trace = [], routes = [];
   win.addEventListener('hashchange', () => routes.push(win.location.hash));
-  win.fetch = (url, init) => {
+  win.fetch = async (url, init) => {
     if (url === '/api/execute') {
       const {command, args} = JSON.parse(init.body);
-      if (command.startsWith('analysis.')) trace.push({command, args});
+      const call = {command, args};
+      if (command.startsWith('analysis.')) trace.push(call);
+      if (['analysis.jobs','analysis.status'].includes(command)) {
+        const response = await send.call(win, url, init);
+        const {result} = await response.clone().json();
+        call.receipts = (result.jobs ?? [result]).map(({run_id,capsule_id,state}) => ({run_id,capsule_id,state}));
+        return response;
+      }
     }
     return send.call(win, url, init);
   };
@@ -144,13 +151,43 @@ DRIVER = SETUP + CHART + BUILD + r"""
 """
 
 
-FAILURE = SETUP + r"""
+FAILURE_GRAPH = SETUP + r"""
   operator('table.group').click();
   edit(inspector('[data-connection="csv"]'), 'input.csv1');
   edit(inspector('[data-param="group"]'), '门店');
   edit(inspector('[data-param="value"]'), '不存在');
   edit(inspector('[data-final="groups"]'), 'invalid');
-""" + BUILD + r"""
+""" + BUILD
+
+
+INVALID_POINT = FAILURE_GRAPH + r"""
+  const original = win.fetch;
+  let rejected = false;
+  win.fetch = async (url, init) => {
+    const reply = await original(url, init);
+    if (url !== '/api/execute' || JSON.parse(init.body).command !== 'analysis.result' || rejected) return reply;
+    const payload = await reply.json();
+    check(payload.result.record.checkpoint.completed === 1, 'verified source exists');
+    payload.result.record.error.code = 'environment_failed';
+    rejected = true;
+    return win.Response.json(payload);
+  };
+  press('confirm-submit');
+  await wait('inconsistent checkpoint rejected', () => rejected && visible(c('refresh')) &&
+    receipt.querySelector('.error-text'));
+  check(!c('resume') && !c('steps') && !c('outputs'), 'no reuse or partial results from a mismatched receipt');
+  press('refresh');
+  await wait('authentic checkpoint restored', () => visible(c('resume')));
+  await observe({submits:calls('submit').length, queries:calls('result').length});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [INVALID_POINT], indirect=True, ids=['unexpected-checkpoint'])
+def test_canvas_rejects_checkpoint_on_ineligible_failure(live_studio):
+    assert live_studio[0].get(timeout=40) == {'submits': 1, 'queries': 2}
+
+
+FAILURE = FAILURE_GRAPH + r"""
   press('confirm-submit');
   await wait('verified failure', () => receipt.dataset.state === 'failed' && visible(c('rerun')));
   const steps = Array.from(c('steps').querySelectorAll('[data-step]'), detail => ({
@@ -161,6 +198,96 @@ FAILURE = SETUP + r"""
   await observe({steps, reason:receipt.querySelector('.error-text').textContent, capsule, saved,
     run:receipt.dataset.run, done:c('progress').value, total:c('progress').max, trace});
 """
+
+
+RESUME = SETUP + CHART + BUILD + r"""
+  await observe({lease:'ready', capsule, saved});
+  press('confirm-submit');
+  await wait('verified checkpoint', () => receipt.dataset.state === 'failed' && visible(c('resume')));
+  const source = receipt.dataset.run;
+  await observe({lease:'failed', source});
+  press('resume');
+  await wait('explicit resume preview', () => preview() && c('resume-plan')?.textContent.includes(source));
+  check(c('target').disabled && c('target').options.length === 1 && c('target').value === 'local' &&
+    calls('submit').length === 1 && !c('outputs'), 'review bound checkpoint without starting');
+  press('close-review');
+  press('resume');
+  await wait('review again', preview);
+  press('confirm-submit');
+  await wait('resumed', () => receipt.dataset.run !== source && visible(c('rerun')) && c('outputs'));
+  const resumed = receipt.dataset.run;
+  check(!c('resume') && c('run-source')?.textContent.includes(source) &&
+    c('steps').querySelector('[data-step="n1"][data-reused="true"]') &&
+    c('steps').querySelector('[data-step="n2"][data-reused="false"]'), 'distinguish reused and executed');
+  q('[data-run="' + source + '"].canvas-job').click();
+  await wait('prior failure', () => visible(c('resume')) && !c('outputs'));
+  press('rerun');
+  await wait('full rerun confirmation', preview);
+  check(!c('resume-plan') && !c('target').disabled, 'full replay is independent');
+  press('confirm-submit');
+  await wait('verified full replay', () => visible(c('rerun')) && c('outputs') &&
+    ![source,resumed].includes(receipt.dataset.run));
+  check(!c('run-source') && !c('steps').querySelector('[data-reused="true"]') &&
+    c('job-list').querySelectorAll('.canvas-job').length === 3, 'three records with independent outputs');
+  await observe({resumed, full:receipt.dataset.run, requests:calls('submit').map(row => row.args)});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [RESUME], indirect=True)
+def test_canvas_explicit_resume_and_fresh_rerun(live_studio, tmp_path, monkeypatch, record_property):
+    seen, proceed, _, _ = live_studio
+    ready = seen.get(timeout=40)
+    assert ready.get('lease') == 'ready', ready
+    plan, = (tmp_path / 'data/analysis').glob('*/capsules/*/plan.json')
+    original = plan.read_bytes()
+    calls = []
+    execute = interpreter._run
+
+    def fail_once(env, operator, inputs, params):
+        calls.append(operator[0]['operator_id'])
+        if len(calls) == 2:
+            raise ValueError('controlled second step failure')
+        return execute(env, operator, inputs, params)
+
+    monkeypatch.setattr(interpreter, '_run', fail_once)
+    proceed.set()
+    failure = seen.get(timeout=35)
+    assert failure.get('lease') == 'failed', failure
+    runs = plan.parent / 'runs'
+    parent = runs / (failure['source'] + '.json')
+    before = parent.read_bytes()
+    proceed.set()
+    outcome = seen.get(timeout=40)
+    assert 'full' in outcome, outcome
+    assert calls == ['table.group', 'chart.bar', 'chart.bar', 'table.group', 'chart.bar']
+    first, retry, replay = outcome['requests']
+    assert 'resume_from' not in first and 'resume_from' not in replay and retry['resume_from'] == parent.stem
+    assert {a['capsule'] for a in outcome['requests']} == {ready['capsule']}
+    assert len({a['request_id'] for a in outcome['requests']}) == 3
+    resumed, full = [json.loads((runs / (outcome[k] + '.json')).read_bytes())['record']
+                     for k in ('resumed', 'full')]
+    assert resumed['resume_from'] == parent.stem and resumed['reused_steps'] == 1 and 'resume_from' not in full
+    assert resumed['steps'] == full['steps'] and resumed['result_sha256'] == full['result_sha256']
+    assert parent.read_bytes() == before and plan.read_bytes() == original
+    record_property('canvas_resume', json.dumps(dict(**outcome, source=parent.stem, calls=calls,
+                    result=full['result_sha256'], plan_sha256=hashlib.sha256(original).hexdigest())))
+
+
+def _terminal_receipts(trace, capsule, expected):
+    # An expanded queue refresh can finish before the next per-run status poll.
+    seen = {}
+    for call in trace:
+        if call['command'] == 'analysis.status':
+            assert call['args']['run'] in expected
+        for receipt in call.get('receipts', []):
+            run = receipt['run_id']
+            assert run in expected and receipt['capsule_id'] == capsule
+            if call['command'] == 'analysis.status':
+                assert call['args']['run'] == run
+            if receipt['state'] in ('succeeded', 'failed', 'cancelled'):
+                assert receipt['state'] == expected[run]
+                seen[run] = receipt['state']
+    assert seen == expected
 
 
 def _digest(value):
@@ -270,7 +397,8 @@ def test_canvas_check_build_submit_progress_and_rerun(live_studio, tmp_path, mon
     assert len(submit) == 2 and len({args['request_id'] for args in submit}) == 2
     assert all(args['capsule'] == capsule and set(args) == {'capsule', 'request_id'} for args in submit)
     assert not calls('run') and not calls('group')
-    assert {args['run'] for args in calls('status')} == {first['run'], second['run']}
+    assert first['run'] in {args['run'] for args in calls('status')}
+    _terminal_receipts(done['trace'], capsule, {first['run']: 'succeeded', second['run']: 'succeeded'})
     assert calls('result') == [{'capsule': capsule, 'run': row['run']} for row in (first, second)]
     assert calls('export') == [dict(args, format='json') for args in calls('result')]
     record_property('canvas_local_runs', json.dumps({

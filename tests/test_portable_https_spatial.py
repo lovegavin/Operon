@@ -20,7 +20,7 @@ from test_codex_https_portable_transfer_live import _execute
 from test_codex_portable_peer_live import Initiator, _login
 
 
-PLAN_SHA256 = "7f44aea9b1740ac234583e4d3e0f257b08d036abd92b57fbb97efb0defb7d1ee"
+PLAN_SHA256 = "c78fa481f39da0820d7cb74e0cb65b1c78904fa77aa91459c0ae8f762b42f677"
 RESULT_SHA256 = "d370ea163f6aec1cb6a7399bbb749f7c643eb1f787967b82868f5b4a01eb72f1"
 
 

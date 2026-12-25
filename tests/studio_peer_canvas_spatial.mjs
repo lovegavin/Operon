@@ -72,6 +72,9 @@ export async function runPeerSpatial(send, socket, inputs) {
         step:q("#canvas-steps [open]")?.dataset.step,
         jobs:Array.from(document.querySelectorAll("#canvas-job-list [data-run]"), row => ({
           run:row.dataset.run, capsule:row.dataset.capsule, state:row.dataset.state, label:row.innerText,
+          submitted:Date.parse(row.querySelector("time.job-time")?.dateTime),
+          display:row.querySelector("time.job-time")?.textContent,
+          visible:row.querySelector("time.job-time")?.checkVisibility(),
           selected:row.getAttribute("aria-pressed") === "true"
         }))};
     });
@@ -177,6 +180,10 @@ export async function runPeerSpatial(send, socket, inputs) {
       const current = document.querySelector("#canvas-receipt").dataset.run;
       return current && current !== old && current;
     }, previous);
+    await wait("time without manual refresh", id => {
+      const el = document.querySelector('#canvas-job-list [data-run="' + id + '"] time.job-time');
+      return el && Date.parse(el.dateTime) > 0 && el.textContent === new Date(el.dateTime).toLocaleString("zh-CN");
+    }, run);
     if (!previous) await shot("05-receipt");
     const poll = await wait("remote progress", (id, cap, root) => {
       const card = document.querySelector("#canvas-receipt"), bar = card.querySelector("progress");
@@ -260,6 +267,31 @@ export async function runPeerSpatial(send, socket, inputs) {
   await click("#canvas-close-review");
   await click("#canvas-close-job");
   await shot("14-queue");
+  const refresh = {offset:trace.length, before:await page(() => performance.timeOrigin)};
+  await send("Page.enable");
+  const loaded = new Promise(resolve => socket.addEventListener("message", ({data}) => {
+    if (JSON.parse(data).method === "Page.loadEventFired") resolve();
+  }));
+  await send("Page.reload", {ignoreCache:true});
+  await loaded;
+  refresh.after = await page(() => performance.timeOrigin);
+  if (refresh.after <= refresh.before) throw Error("Page was not reloaded");
+  refresh.restored = await wait("restored submitted times", (previous, latest) => {
+    const list = Array.from(document.querySelectorAll("#canvas-job-list [data-run]"), row => {
+      const time = row.querySelector("time.job-time");
+      return {run:row.dataset.run,state:row.dataset.state,submitted:Date.parse(time?.dateTime),
+              display:time?.textContent,visible:time?.checkVisibility()};
+    });
+    if (list.length !== 2) return;
+    if (list[0].run !== latest || list[1].run !== previous || !list.every(j => j.state === "succeeded" &&
+        j.visible && j.submitted > 0 && j.display === new Date(j.submitted).toLocaleString("zh-CN")))
+      throw Error("Missing or reordered restored queue");
+    return list;
+  }, first.run, replay.run);
+  await click('#canvas-job-list [data-run="' + replay.run + '"]');
+  const recalled = await wait("restored replay", completed, first.run);
+  if (recalled.run !== replay.run || recalled.result_sha256 !== replay.result_sha256) throw Error("Wrong restored replay");
+  refresh.replay = {run:recalled.run, result_sha256:recalled.result_sha256};
   await click('#canvas-job-list [data-run="' + first.run + '"]');
   const reopened = await wait("original run details", completed, replay.run);
   if (reopened.run !== first.run || reopened.result_sha256 !== first.result_sha256) throw Error("Wrong queue selection");
@@ -267,5 +299,5 @@ export async function runPeerSpatial(send, socket, inputs) {
   await click("#profile-menu-toggle");
   await click("#logout");
   await wait("signed out", () => document.querySelector("#login-account")?.checkVisibility());
-  return {first, replay, comparison, frames, trace, signed_out:true};
+  return {first, replay, comparison, frames, trace, refresh, signed_out:true};
 }

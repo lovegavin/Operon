@@ -12,6 +12,8 @@ import time
 
 import pytest
 
+from operon.analysis import _digest
+from test_codex_https_portable_transfer_live import _execute
 from test_codex_portable_peer_live import _browser
 from test_portable_https_spatial import PLAN_SHA256, RESULT_SHA256, _pair, _reference, _verify_run
 from test_studio_analysis_live import studio_chrome
@@ -117,6 +119,32 @@ def test_portable_peer_canvas_spatial(studio_chrome, record_property):
             assert not list((incoming / "cache").glob("*"))
             assert not (peer.root / "data/analysis").exists()
             assert {p.stem for p in (local / "outgoing").glob("*.json")} == {first, replay}
+            marks = {}
+            for run in (first, replay):
+                request = json.loads((local / "outgoing" / (run + ".json")).read_bytes())["request"]
+                marker = json.loads((local / "queue" / (run + ".submitted")).read_bytes())
+                raw = marker["submitted"]
+                assert type(raw) is int and raw > 0
+                assert _digest([local.name, request, raw]) == marker["sha256"]
+                marks[run] = raw // 1_000_000
+            assert marks[first] < marks[replay]
+            jobs = _execute(web, "analysis.jobs", expanded=True)["jobs"]
+            assert [(j["run_id"], j["submitted_ms"]) for j in jobs] == list(marks.items())
+            assert all(j["state"] == "succeeded" and j["collected"] and j["target"]["root_id"] == pin for j in jobs)
+            for shot in ui["frames"][4:]:
+                assert shot["jobs"]
+                for j in shot["jobs"]:
+                    assert j["submitted"] == marks[j["run"]] and j["display"] and j["display"] != "—"
+            refresh = ui["refresh"]
+            visible = ui["frames"][13]["jobs"]
+            assert all(j["visible"] and j["display"] in j["label"] for j in visible)
+            assert refresh["restored"] == [{k: j[k] for k in ("run", "state", "submitted", "display", "visible")} for j in visible]
+            assert refresh["after"] > refresh["before"]
+            assert refresh["replay"] == {"run": replay, "result_sha256": RESULT_SHA256}
+            after = [entry["command"] for entry in ui["trace"][refresh["offset"]:]]
+            assert "analysis.jobs" in after and after.count("analysis.result") == 2
+            assert {"analysis.submit","analysis.delegate","analysis.collect","analysis.run","analysis.review"}.isdisjoint(after)
+            ui.update(submitted_ms=marks, verified_reload_without_resubmission=True)
             original = exports / (reference["run_id"] + ".json")
             prior = folder / "Downloads" / (first + ".json")
             for item in (ui["first"], ui["replay"]):

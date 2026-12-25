@@ -12,7 +12,7 @@ from test_analysis_surfaces import Analyst
 from test_asset_request_workflow import _approve_and_deploy
 from test_stage_table_file import DIGEST
 from test_studio_analysis_live import live_studio, studio_chrome
-from test_studio_canvas_capsule_live import BUILD, CSV, SETUP, _digest
+from test_studio_canvas_capsule_live import BUILD, CSV, SETUP, _digest, _terminal_receipts
 
 
 SALES = '门店,金额,地区\n北店,7,142\n北店,5,002\n'
@@ -167,7 +167,7 @@ def test_canvas_zero_steps_then_admin_supplies_and_user_reruns(live_studio, tmp_
     submissions = calls('submit')
     assert len(submissions) == len({args['request_id'] for args in submissions}) == 2
     assert all(args['capsule'] == capsule and 'resume_from' not in args for args in submissions)
-    assert {args['run'] for args in calls('status')} == {first.stem, done['run']}
+    _terminal_receipts(done['trace'], capsule, {first.stem: 'failed', done['run']: 'succeeded'})
     assert calls('result') == [dict(capsule=capsule, run=first.stem, include_failed=True),
                                dict(capsule=capsule, run=done['run'])]
     assert calls('export') == [dict(capsule=capsule, run=done['run'], format='json')]

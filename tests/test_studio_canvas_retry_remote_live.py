@@ -17,6 +17,10 @@ from test_studio_delegate_live import receiver
 
 
 def _pending(request):
+    return _prepare_remote(request) + RECOVER
+
+
+def _prepare_remote(request):
     root = request.getfixturevalue('tmp_path')
     peer = request.getfixturevalue('receiver')
     adapter = root_remote.RemoteAdapter(root, root / 'data', actor='alice')
@@ -29,7 +33,7 @@ def _pending(request):
     target = {key: access[key] for key in ('root_id', 'account', 'binding')}
     run = Outbox(workspace).prepare(capsule, target, request_id='interrupted-delegation')
     ids = dict(executor=peer.root_id, capsule=capsule, run=run)
-    return f'/* canvas */\nconst {{executor, capsule, run}} = {json.dumps(ids)};\n' + RECOVER
+    return f'/* canvas */\nconst {{executor, capsule, run}} = {json.dumps(ids)};\n'
 
 
 RECOVER = r"""
@@ -265,3 +269,181 @@ def test_canvas_only_retries_missing_remote_run_after_confirmation(
         methods=receiver.calls,
         remote_errors=errors, usage=usage, last_known=progress, restored_heading=cached['head'],
         plan_sha256=hashlib.sha256(planned).hexdigest(), record_sha256=hashlib.sha256(record.read_bytes()).hexdigest())))
+
+
+def _resume_pending(request):
+    peer = request.getfixturevalue('receiver')
+    peer.accounts.set_compute_limits('worker', peer.root_id, actor='supervisor',
+                                     binding=peer.accounts.compute_binding('worker', peer.root_id),
+                                     limits=dict(max_plan_bytes=131072, max_runs=3, max_running=1, step_budget=7))
+    return _prepare_remote(request) + RESUME_PENDING
+
+
+RESUME_PENDING = r"""
+  const frame = doc.defaultView.frameElement;
+  frame.width = 1280;
+  frame.height = 900;
+  const c = id => frame.contentDocument?.getElementById('canvas-' + id);
+  const visible = el => el?.getClientRects().length && !el.matches(':disabled') && !el.closest('[inert]');
+  const row = id => c('job-list')?.querySelector('[data-run="' + id + '"]');
+  const press = id => {
+    check(visible(c(id)), 'enabled ' + id);
+    c(id).click();
+  };
+  const select = (id, name) => {
+    const el = c(id);
+    check(visible(el), 'available addresses');
+    el.value = name;
+    check(el.value === name, 'expected address');
+    el.dispatchEvent(new frame.contentWindow.Event('change', {bubbles:true}));
+  };
+  const calls = [];
+  function watch(win) {
+    const send = win.fetch.bind(win);
+    win.fetch = (url, opts) => {
+      if (url === '/api/execute') {
+        const {command, args} = JSON.parse(opts.body);
+        const {target, expected_root_id, expected_account, run, capsule, resume_from, request_id} = args;
+        if (['analysis.review', 'analysis.delegate', 'analysis.collect', 'analysis.submit'].includes(command))
+          calls.push({command,target,expected_root_id,expected_account,run,capsule,resume_from,request_id});
+      }
+      return send(url, opts);
+    };
+  }
+  const confirmed = () => c('review-dialog').open && visible(c('confirm-submit'));
+  const selected = id => c('receipt')?.dataset.run === id;
+  await wait('saved handoff', () => visible(row(run)));
+  watch(doc.defaultView);
+  row(run).click();
+  press('refresh');
+  await wait('not delivered', () => visible(c('retry-remote')));
+  press('retry-remote');
+  await wait('explicit initial submission', confirmed);
+  await observe({lease:'start', capsule, run});
+  press('confirm-submit');
+  await wait('failed second step', () => selected(run) && visible(c('resume')));
+  check(!c('outputs') && c('progress').value === 1, 'no partial result');
+  await observe({lease:'failed'});
+  press('resume');
+  await wait('choose an address', () => c('review-dialog').open && visible(c('target')));
+  check(c('target').options.length === 2 && c('target').selectedIndex === -1 &&
+    c('confirm-submit').disabled && c('resume-plan')?.textContent.includes(run), 'no default or foreign account');
+  select('target','alternate');
+  await wait('authorized source', confirmed);
+  press('confirm-submit');
+  await wait('interrupted handoff', () => !c('review-dialog').open && !c('receipt').dataset.run &&
+    visible(c('refresh')) && c('run-source')?.textContent.includes(run));
+  await observe({lease:'lost', calls});
+
+  const reload = async count => {
+    const old = frame.contentDocument;
+    frame.contentWindow.location.reload();
+    await wait('restore queue', () => frame.contentDocument !== old && visible(row(run)) &&
+      c('job-list').querySelectorAll('[data-run]').length === count);
+    watch(frame.contentWindow);
+  };
+  await reload(2);
+  const pending = c('job-list').querySelector('[data-state="unconfirmed"]');
+  const resumed = pending.dataset.run;
+  pending.click();
+  check(c('run-source')?.textContent.includes(run), 'restore original resume request');
+  const before = calls.length;
+  press('refresh');
+  await wait('multiple aliases', () => visible(c('collect-route')));
+  check(calls.length === before && c('refresh').disabled && c('collect-route').options.length === 3,
+    'no implicit choice');
+  select('collect-route', 'lab');
+  press('refresh');
+  await wait('missing original resume', () => visible(c('retry-remote')));
+  press('retry-remote');
+  await wait('resume retry review', confirmed);
+  check(c('target').disabled && c('target').value === 'lab' && c('target').options.length === 1 &&
+    c('resume-plan').textContent.includes(run) && c('target-summary').textContent.includes(resumed),
+    'review same pending operation and chosen alias');
+  press('confirm-submit');
+  await wait('resumed execution complete', () => selected(resumed) && c('outputs') && visible(c('rerun')));
+  await reload(2);
+  row(resumed).click();
+  await wait('restore verified result', () => selected(resumed) && c('outputs') && visible(c('rerun')));
+  const flags = [...c('steps').querySelectorAll('[data-step]')].map(el => el.dataset.reused);
+  check(c('run-source').textContent.includes(run) && flags.join() === 'true,false,false', 'verified prefix only');
+  row(run).click();
+  await wait('original failure', () => visible(c('resume')) && !c('outputs'));
+  press('rerun');
+  await wait('review full replay', () => c('review-dialog').open && visible(c('target')));
+  check(!c('resume-plan') && !c('target').value, 'fresh replay needs a destination');
+  select('target', 'alternate');
+  await wait('fresh replay approved', confirmed);
+  press('confirm-submit');
+  await wait('new full result', () => !selected(run) && !selected(resumed) && c('outputs') && visible(c('rerun')));
+  check(!c('run-source') && !c('steps').querySelector('[data-reused="true"]'), 'fresh execution');
+  await observe({resumed, full:c('receipt').dataset.run, calls, flags});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [_resume_pending], indirect=True, ids=['resume-https'])
+def test_canvas_restarts_interrupted_resume_through_verified_alias(
+        live_studio, receiver, tmp_path, monkeypatch, record_property):
+    observed, proceed, _, _ = live_studio
+    start = observed.get(timeout=45)
+    assert start.get('lease') == 'start', start
+    capsule, parent = start['capsule'], start['run']
+    local, = (tmp_path / 'data/analysis').glob(f'*/capsules/{capsule}')
+    plan = (local / 'plan.json').read_bytes()
+    execute, post = interpreter._run, root_remote._https_post
+    attempted, transfers = [], []
+
+    def fail_second(env, operator, inputs, params):
+        attempted.append(operator[0]['operator_id'])
+        if len(attempted) == 2:
+            raise ValueError('controlled interruption')
+        return execute(env, operator, inputs, params)
+
+    def drop_once(address, path, data, *args):
+        body = json.loads(data)
+        if body['method'] == 'submit':
+            transfers.append(body['request']['run_id'])
+            if len(transfers) == 2:
+                raise root_remote.RemoteError('remote_unreachable', 'Delivery interrupted before transport')
+        return post(address, path, data, *args)
+
+    monkeypatch.setattr(interpreter, '_run', fail_second)
+    monkeypatch.setattr(root_remote, '_https_post', drop_once)
+    proceed.set()
+    fail = observed.get(timeout=40)
+    assert fail == {'lease': 'failed'}, fail
+    runs = local / 'runs'
+    failed = (runs / (parent + '.json')).read_bytes()
+    owner = root_remote.RemoteAdapter(tmp_path, tmp_path / 'data', actor='owner')
+    address = json.loads(owner.profile_path('lab').read_bytes())['target']
+    owner.add('alternate', 'https', target=address)
+    assert owner.connect('alternate')['root_id'] == receiver.root_id
+    actor = root_remote.RemoteAdapter(tmp_path, tmp_path / 'data', actor='alice')
+    actor.login('alternate', 'Worker-Test-12345', username='worker')
+    proceed.set()
+    lost = observed.get(timeout=40)
+    assert lost.get('lease') == 'lost' and receiver.calls.count('submit') == 1, lost
+    proceed.set()
+    done = observed.get(timeout=55)
+    assert 'full' in done, done
+    resumed, full = done['resumed'], done['full']
+    assert len({parent, resumed, full}) == 3 and transfers == [parent, resumed, resumed, full]
+    assert attempted == ['table.group', 'chart.bar', 'chart.bar', 'report.summary',
+                         'table.group', 'chart.bar', 'report.summary']
+    remote, = (receiver.accounts.data_root / 'incoming').glob(f'*/capsules/{capsule}')
+    assert (local / 'plan.json').read_bytes() == (remote / 'plan.json').read_bytes() == plan
+    assert (runs / (parent + '.json')).read_bytes() == failed
+    for run in (parent, resumed, full):
+        assert (runs / (run + '.json')).read_bytes() == (remote / 'runs' / (run + '.json')).read_bytes()
+    a, b = [json.loads((runs / (r + '.json')).read_bytes())['record'] for r in (resumed, full)]
+    assert a['steps'] == b['steps'] and a['result_sha256'] == b['result_sha256']
+    assert a['resume_from'] == parent and a['reused_steps'] == 1 and 'resume_from' not in b
+    delegates = [call for call in done['calls'] if call['command'] == 'analysis.delegate']
+    assert [c.get('resume_from') for c in delegates] == [None, parent, parent, None]
+    assert [c['target'] for c in delegates] == ['lab', 'alternate', 'lab', 'alternate']
+    assert delegates[2]['run'] == resumed and 'request_id' not in delegates[2]
+    assert all(c['expected_account'] == 'worker' and c['expected_root_id'] == receiver.root_id for c in done['calls'])
+    usage = compute_usage(receiver.accounts, receiver.root_id, 'worker')['usage']
+    assert usage['accepted_runs'] == receiver.calls.count('submit') == 3 and usage['recorded_steps'] == 7
+    record_property('canvas_remote_resume', json.dumps(dict(**done, parent=parent, usage=usage, transfers=transfers,
+                    executed=attempted, result=a['result_sha256'], plan_sha256=hashlib.sha256(plan).hexdigest())))

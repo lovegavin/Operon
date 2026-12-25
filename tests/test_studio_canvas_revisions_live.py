@@ -175,6 +175,39 @@ def _column(graph, value):
     return draft
 
 
+MULTILINE = DRIVER + r"""
+  await open(first, 'grouped', '预算');
+  check(canvas('name').value === '分析 复核 交接', 'single-line display keeps name boundaries');
+  param().value = '实收';
+  param().dispatchEvent(new win.Event('input', {bubbles:true}));
+  canvas('save').click();
+  await wait('unchanged graph name', () => hash(version()) && version() !== first && active('save'));
+  const edited = version();
+  canvas('name').value = '新名称';
+  canvas('name').dispatchEvent(new win.Event('input', {bubbles:true}));
+  check(!version(), 'explicit name edit dirties the revision');
+  canvas('save').click();
+  await wait('new graph name', () => hash(version()) && version() !== edited && active('save'));
+  await observe({edited, renamed:version(), trace, paths});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [MULTILINE], indirect=True, ids=['multiline-name'])
+def test_canvas_preserves_name_until_explicit_rename(other_client, record_property):
+    observations, resume, api, _ = other_client
+    graph = _column(api('discover')['example']['graph'], '预算')
+    graph['name'] = '分析\r\n复核\n交接'
+    first = api('save', graph=_json(graph))
+    resume.set()
+    seen = observations.get(timeout=35)
+    assert 'renamed' in seen, seen
+    _verify_trace(seen, record_property)
+    revised = _column(graph, '实收')
+    assert api('show', revision=seen['edited'])['graph'] == revised
+    assert api('show', revision=seen['renamed'])['graph'] == dict(revised, name='新名称')
+    assert api('show', revision=first['revision'])['graph'] == graph
+
+
 FIRST_SAVE = r"""
   const csv = '门店,实收\n草稿门店,19\n';
   input('csv', csv);
