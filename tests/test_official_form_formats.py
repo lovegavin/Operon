@@ -1,0 +1,149 @@
+"""Cross-format Form identity with the external wheel (docs/protocol/capsule-run.md)."""
+
+import csv
+from hashlib import sha256
+from io import StringIO
+import json
+from statistics import pstdev
+
+import pytest
+
+from operon import analysis
+from operon.libraries import install_library
+from scripts.build_official_library import build, inspect_wheel
+
+
+# Same four observations: include a true zero, blanks, numeric-looking labels,
+# and annotations requiring delimiter, quote and newline handling.
+ROWS = [
+    {"x": 1, "y": 2, "label": '甲,"A"', "batch": "001"},
+    {"y": None, "batch": "001", "x": 3, "label": None},
+    {"label": "乙\tB\n2", "x": -1, "y": 4, "batch": "002"},
+    {"x": None, "y": 0, "batch": "002", "label": "末"},
+]
+
+
+def _inputs():
+    for kind, delimiter, fields in (("csv", ",", ["label", "y", "x", "batch"]),
+                                    ("tsv", "\t", ["batch", "label", "x", "y"])):
+        stream = StringIO(newline="")
+        writer = csv.DictWriter(stream, fieldnames=fields, delimiter=delimiter)
+        writer.writeheader()
+        writer.writerows(ROWS)
+        yield kind, kind, ("\ufeff" if kind == "csv" else "") + stream.getvalue()
+    yield "records", "json", json.dumps(ROWS, ensure_ascii=False)
+    columns = {field: [row[field] for row in ROWS] for field in ("y", "batch", "label", "x")}
+    yield "columns", "json", json.dumps(columns)
+
+
+def _node(name, source, **params):
+    ref = {"library_id": "operon-seed", "library_version": "2.0.0", "operator_id": "operon-seed." + name}
+    port = "text" if name == "read_table" else "form"
+    return dict(id=name, operator=ref, inputs={port: source}, params=params)
+
+
+def _graph(kind):
+    return dict(graph_id="tabular_formats", inputs={"table": {"type": "text", "file": "matrix.txt"}},
+                nodes=[_node("read_table", "input.table", format=kind, columns="x,y", info_columns="label,batch"),
+                       _node("describe", "read_table.form"),
+                       _node("missing", "read_table.form", dim="sample", threshold=0),
+                       _node("scale_features", "missing.form", dim="sample"),
+                       _node("to_csv", "scale_features.form")],
+                outputs={"overview": "describe.summary", "scores": "scale_features.form", "text": "to_csv.csv"})
+
+
+@pytest.fixture(scope="module")
+def official(tmp_path_factory):
+    wheel = build(tmp_path_factory.mktemp("official"))
+    return wheel, inspect_wheel(wheel)
+
+
+@pytest.fixture
+def workspace(tmp_path, official):
+    wheel, pins = official
+    ws = analysis.Workspace(tmp_path / "data", {"username": "alice", "created_at": "test"})
+    installed = install_library(ws.data, wheel)
+    assert installed["digest"] == pins["sha256"]
+    return ws
+
+
+def _check_result(record):
+    outputs = {step["id"]: step["outputs"] for step in record["steps"]}
+    form = outputs["read_table"]["form"]
+    assert form == {
+        "dims": ["sample", "feature"],
+        "labels": {"sample": {"0": 0, "1": 1, "2": 2, "3": 3}, "feature": {"x": 0, "y": 1}},
+        "data": [[1.0, 2.0], [3.0, None], [-1.0, 4.0], [None, 0.0]],
+        "info": {"missing_code": None, "label": ['甲,"A"', "", "乙\tB\n2", "末"],
+                 "batch": ["001", "001", "002", "002"]},
+        "axis_info": {"sample": ["label", "batch"]},
+    }
+    assert outputs["missing"]["summary"]["kept_labels"] == ["0", "2"]
+    assert outputs["missing"]["form"]["data"] == [[1.0, 2.0], [-1.0, 4.0]]
+    result = record["result"]
+    assert result == {"overview": outputs["describe"]["summary"], "scores": outputs["scale_features"]["form"],
+                      "text": outputs["to_csv"]["csv"]}
+    assert result["overview"]["global"] == {
+        "min": -1, "max": 4, "mean": 1.5, "std": pstdev([-1, 0, 1, 2, 3, 4]), "n_valid": 6, "n_missing": 2,
+    }
+    assert result["scores"]["labels"]["sample"] == {"0": 0, "2": 1}
+    assert result["scores"]["data"] == [[1.0, -1.0], [-1.0, 1.0]]
+    assert result["scores"]["info"] == {"missing_code": None, "representation": "scaled",
+                                       "label": ['甲,"A"', "乙\tB\n2"], "batch": ["001", "002"]}
+    assert list(csv.reader(StringIO(result["text"], newline=""))) == [
+        ["x", "y", "label", "batch"], ["1.0", "-1.0", '甲,"A"', "001"], ["-1.0", "1.0", "乙\tB\n2", "002"],
+    ]
+
+
+def test_identical_form_and_results_across_formats(workspace, official, record_property):
+    _, pins = official
+    cases = {}
+    baseline = None
+    for layout, kind, text in _inputs():
+        saved = workspace.save(json.dumps(_graph(kind)))
+        capsule = workspace.build(saved["revision"], json.dumps({"table": text}))["capsule_id"]
+        record = workspace.run(capsule)
+        assert record["status"] == "succeeded" and record["revision"] == saved["revision"]
+        assert workspace.result(capsule, record["run_id"]) == record
+        for step in record["steps"]:
+            name = step["operator"]["operator_id"]
+            assert [step["metadata_sha256"], step["source_sha256"]] == pins["operators"][name]
+        _check_result(record)
+        if baseline is None:
+            baseline = record
+        assert record["steps"] == baseline["steps"]
+        assert record["result"] == baseline["result"]
+        assert record["result_sha256"] == baseline["result_sha256"]
+        cases[layout] = dict(format=kind, source=text, input_sha256=sha256(text.encode()).hexdigest(),
+                             revision=record["revision"], capsule=capsule, run=record["run_id"],
+                             outputs={s["id"]: s["outputs_sha256"] for s in record["steps"]},
+                             result_sha256=record["result_sha256"])
+    for key in ("input_sha256", "capsule", "run"):
+        assert len({case[key] for case in cases.values()}) == 4
+    assert len({case["revision"] for case in cases.values()}) == 3
+    assert cases["columns"]["revision"] == cases["records"]["revision"]
+    record_property("official_formats", json.dumps(dict(
+        acceptance=False, source="synthetic", wheel=pins["sha256"], cases=cases,
+        steps=baseline["steps"], result=baseline["result"]), allow_nan=False, ensure_ascii=False))
+
+
+@pytest.mark.parametrize("kind,text", [
+    ("csv", "x,y,label,batch\n1,2,A\n"),
+    ("tsv", "x\ty\tlabel\tbatch\n1\tbad\tA\t1\n"),
+    ("json", '[{"x":1,"y":2,"y":3,"label":"A","batch":"1"}]'),
+    ("json", '{"x":[1],"y":[2,3],"label":["A"],"batch":["1"]}'),
+])
+def test_invalid_input_stops_at_reader(workspace, kind, text, record_property):
+    saved = workspace.save(json.dumps(_graph(kind)))
+    capsule = workspace.build(saved["revision"], json.dumps({"table": text}))["capsule_id"]
+    with pytest.raises(analysis.AnalysisError) as caught:
+        workspace.run(capsule)
+    assert caught.value.code == "step_failed"
+    path = workspace.capsules / capsule / "runs" / (caught.value.details["run_id"] + ".json")
+    record = json.loads(path.read_bytes())["record"]
+    assert record["status"] == "failed" and "result" not in record
+    step, = record["steps"]
+    assert step["id"] == "read_table" and step["status"] == "failed" and "outputs" not in step
+    record_property("official_invalid_format", json.dumps(dict(
+        acceptance=False, format=kind, input_sha256=sha256(text.encode()).hexdigest(),
+        capsule=capsule, run=record["run_id"], step=step, error=record["error"]), allow_nan=False))
