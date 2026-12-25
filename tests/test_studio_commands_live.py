@@ -60,6 +60,13 @@ FREEZE = FORM + r"""
   const saved = await ok();
   const args = JSON.parse(calls('save')[0]).args;
   check(args.graph === text && args.create_only === true && !('base_revision' in args), 'string graph');
+  choose('draft');
+  check(arg('graph').matches('textarea[data-json-text]') && !arg('base_revision') && !arg('create_only'), 'create only');
+  const draft = JSON.stringify({...graph, graph_id:'independent'}, null, 2);
+  arg('graph').value = draft;
+  const otherGraph = await ok();
+  check(otherGraph.revision !== saved.revision && JSON.parse(calls('draft')[0]).args.graph === draft, 'draft graph');
+  check(JSON.parse(await submit()).error.code === 'revision_conflict', 'repeating draft does not overwrite');
   choose('import-csv');
   const csv = '\ufeffgroup,value,note\r\n甲,3,"first\r\nsecond"\r\n乙,9,  \r\n';
   arg('path').value = '部门/sales.csv';

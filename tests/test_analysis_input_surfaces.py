@@ -1,12 +1,14 @@
 """Prepare private workspace files and freeze inspected bytes under docs/protocol/capsule.md."""
 
 import hashlib
+import io
 import json
 
 import pytest
 
-from operon import mcp_server
+from operon import analysis, mcp_server
 from operon.accounts import Accounts
+from operon.capsules import frozen
 from test_analysis_json_stdin import _dual_graph, _json, _pipe
 from test_analysis_stdio_live import live_root
 from test_analysis_surfaces import analysts
@@ -16,6 +18,44 @@ MARK = "keep-row-in-this-workspace-6809"
 SALES = f"\ufeff门店,金额,备注\r\n杭州,12,{MARK}\r\n杭州,-3,\r\n"
 PATH = "12 月/销售.CSV"
 TOOLS = {"analysis." + verb for verb in ("import-csv", "inspect", "files", "build-files")}
+
+
+def test_text_input_policy_matches_files_without_changing_valid_bytes(analysts):
+    alice, _ = analysts
+    revision = alice.cli("save", graph=_json(_dual_graph()))["revision"]
+    for bad in ("", " \t", "\ufeff", "\r\n", " \ufeff \ufeff\r\n", "\u0085", "\x1c", SALES + "\0"):
+        with pytest.raises(analysis.AnalysisError) as error:
+            analysis.read_csv_stream(io.BytesIO(bad.encode()))
+        assert error.value.code == "invalid_inputs"
+        payload = _json({"income": SALES, "expense": bad})
+        for submit in (alice.cli, alice.http, alice.mcp):
+            rejected = submit("build", revision=revision, inputs=payload, error="invalid_inputs")
+            assert MARK not in str(rejected)
+    assert alice.http("list")["capsules"] == []
+    valid = {"income": SALES, "expense": " \t门店,金额\r\n杭州,2\r\n  "}
+    plans = [submit("build", revision=revision, inputs=_json(valid))
+             for submit in (alice.cli, alice.http, alice.mcp)]
+    assert plans[0] == plans[1] == plans[2]
+    preview = alice.cli("preview", capsule=plans[0]["capsule_id"], expanded=True)
+    assert {row["id"]: row["sha256"] for row in preview["inputs"]} == {
+        name: hashlib.sha256(text.encode()).hexdigest() for name, text in valid.items()}
+    assert alice.cli("jobs") == {"jobs": []}
+
+
+def test_new_input_checks_do_not_rewrite_preexisting_capsules(tmp_path):
+    ws = analysis.Workspace(tmp_path, {"username": "alice", "created_at": "test"})
+    saved = ws.save(_json(_dual_graph()))
+    inputs = {"income": SALES, "expense": "\ufeff\r\n"}
+    catalog = analysis._graph_catalog(saved["graph"], data=ws.data, building=True)
+    plan = frozen.freeze(saved["graph"], inputs, catalog)
+    capsule = plan["capsule_id"]
+    content = analysis._encode(plan).decode()
+    ws.import_capsule(content, capsule)
+    with pytest.raises(analysis.AnalysisError) as error:
+        ws.build(saved["revision"], _json(inputs))
+    assert error.value.code == "invalid_inputs"
+    assert ws.preview(capsule)["revision"] == saved["revision"]
+    assert ws.export_capsule(capsule)["files"]["plan.json"]["content"] == content
 
 
 def test_cli_stdin_http_upload_and_inspected_two_input_build(live_root):

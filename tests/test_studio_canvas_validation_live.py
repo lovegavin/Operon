@@ -1,6 +1,7 @@
 """Canvas validation and recovery through Chromium under docs/protocol/{graph,capsule}.md."""
 
 from contextlib import contextmanager
+from hashlib import sha256
 import json
 
 import httpx
@@ -648,17 +649,27 @@ FILES = DRIVER + r"""
     picker.dispatchEvent(new win.Event('change', {bubbles:true}));
     return picker;
   }
-  for (const bytes of ['', new Uint8Array([255]), 'a\0b', 'a'.repeat(1048577)]) {
+  const blank = {empty:'', whitespace:' \t\u3000', crlf:'\r\n', bom:'\ufeff', bom_crlf:'\ufeff\r\n',
+    mixed:' \ufeff\t\u3000\ufeff\r\n', next_line:'\u0085', file_separator:'\u001c'};
+  const invalid = {...blank, nul:'a\0b'};
+  const rejected = [];
+  for (const [kind, bytes] of Object.entries({...invalid, utf8:new Uint8Array([255]), large:'a'.repeat(1048577)})) {
     const picker = choose(file(bytes));
-    await wait('reject file', () => !picker.isConnected && c('status').textContent.includes('UTF-8'));
-    check(!raw().value && c('build').disabled && c('submit').disabled && revision() === saved &&
-      !c('result').textContent.includes(first), 'remove old result and invalid replacement');
+    await wait('read ' + kind, () => !picker.isConnected);
+    check(c('status').textContent.includes('UTF-8') && !raw().value && c('build').disabled &&
+      c('submit').disabled && revision() === saved && !c('result').textContent.includes(first),
+      'remove old result and reject ' + kind);
+    rejected.push(kind);
     edit(raw(), original);
     check(!c('build').disabled, 'manual recovery');
   }
-  for (const text of ['', '  \n']) {
-    edit(raw(), text);
-    check(c('build').disabled, 'no empty pasted input');
+  for (const [kind, text] of Object.entries(invalid)) {
+    edit(raw(), text.replaceAll('\r\n', '\n'));
+    check(c('build').disabled, 'no invalid pasted input: ' + kind);
+    await perform('check');
+    check(c('review-dialog').open && c('confirm-build').disabled && builds.length === 1,
+      'cannot build from review: ' + kind);
+    c('close-review').click();
   }
   const unreadable = file(original);
   unreadable.arrayBuffer = async () => { throw Error('file disappeared'); };
@@ -690,12 +701,12 @@ FILES = DRIVER + r"""
   const loaded = await build();
   check(JSON.parse(builds[2].inputs).csv1 === valid && !JSON.stringify(builds).includes('私人原件.csv'),
     'freeze exact UTF-8 text without local filename');
-  await observe({first, typed, loaded});
+  await observe({first, typed, loaded, rejected});
 """
 
 
 @pytest.mark.parametrize('live_studio', [FILES], indirect=True, ids=['local-files'])
-def test_canvas_recover_invalid_or_late_local_file_before_building(live_studio, tmp_path):
+def test_canvas_recover_invalid_or_late_local_file_before_building(live_studio, tmp_path, record_property):
     seen = live_studio[0].get(timeout=45)
     assert 'loaded' in seen, seen
     expected = {seen['first']: '门店,金额\n旧店,1\n', seen['typed']: '门店,金额\n新店,9\n',
@@ -703,9 +714,14 @@ def test_canvas_recover_invalid_or_late_local_file_before_building(live_studio, 
     plans = list((tmp_path / 'data/analysis').glob('*/capsules/*/plan.json'))
     assert len(expected) == len(plans) == 3
     for plan in plans:
-        files = json.loads(plan.read_bytes())['files']
-        assert [value for name, value in files.items() if name.startswith('inputs/')] == [expected[plan.parent.name]]
+        frozen = json.loads(plan.read_bytes())
+        path, = [name for name in frozen['files'] if name.startswith('inputs/')]
+        content = frozen['files'][path].encode()
+        assert content == expected[plan.parent.name].encode()
+        assert frozen['manifest'][path] == sha256(content).hexdigest()
         assert not list((plan.parent / 'runs').glob('*.json'))
+    record_property('canvas_input_files', json.dumps(dict(
+        seen, bom_crlf_sha256=sha256(expected[seen['loaded']].encode()).hexdigest())))
 
 
 FIRST_SAVE = DRIVER + r"""

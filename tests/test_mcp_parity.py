@@ -17,7 +17,7 @@ from src.web.v0 import commands, create_app
 COMMANDS = {
     'workspace': 'files inspect save build list submit status cancel export',
     'analysis': ('asset-requests assets build build-files cancel cancel-remote check collect compare delegate '
-                 'discover export export-capsule files group import-capsule import-csv inspect inspect-capsule '
+                 'discover draft export export-capsule files group import-capsule import-csv inspect inspect-capsule '
                  'jobs link list preview request-assets result review run save save-asset-request show stage-file '
                  'status submit verify-assets'),
     'account': ('bootstrap compute-usage create delete disable enable grant-compute list password '
@@ -42,7 +42,7 @@ COMMANDS = {
     'run': 'journal status',
 }
 IDS = {f'{family}.{verb}' for family, verbs in COMMANDS.items() for verb in verbs.split()}
-COUNTS = {'owner': 123, 'admin': 101, 'agent': 79}
+COUNTS = {'owner': 124, 'admin': 102, 'agent': 80}
 
 # The general bridge and the separately registered convenience endpoints.
 PARITY = {
@@ -115,7 +115,7 @@ def surfaces(tmp_path_factory):
 
 
 def test_api_method_count_is_pinned(surfaces):
-    assert len(IDS) == 123
+    assert len(IDS) == 124
     for role, (http, mcp) in surfaces.items():
         assert len(http) == len(mcp) == COUNTS[role]
     assert set(surfaces['owner'][0]) == IDS

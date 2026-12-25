@@ -734,12 +734,22 @@ def test_studio_assistant_config_group_revoke_and_recover(live_studio):
 
     asyncio.run(asyncio.wait_for(recover(), timeout=30))
     resume.set()
+    draft = observations.get(timeout=45)
+    assert 'config' in draft, draft.get('error')
+    editor = draft.pop('config')['mcpServers']['operon']
+    assert editor['url'] == config['url']
+    issued, = accounts.list_mcp_keys()
+    assert issued['sub'] == 'alice'
+    assert set(issued['scope'].split(',')) == {
+        'analysis.' + v for v in ('discover', 'draft', 'show', 'check', 'build', 'preview')}
+    resume.set()
     observed = observations.get(timeout=45)
     assert observed == {'capsule': run['capsule_id'], 'run': run['run_id'],
                         'rows': [['North', '2', '12', '6']], 'report': run['result']['report'],
                         'chart': run['result']['chart']}
     assert not accounts.list_mcp_keys()
     assert httpx.post(reader['url'], headers=reader['headers'], json={}, trust_env=False).status_code == 401
+    assert httpx.post(editor['url'], headers=editor['headers'], json={}, trust_env=False).status_code == 401
 
 
 @pytest.mark.parametrize('live_studio', ['await allocation()'], indirect=True, ids=['compute-limits'])
@@ -1126,25 +1136,31 @@ async function exercise() {
     await wait('service', () => el('mcp-service-url').textContent === location.origin + '/mcp');
     check(el('token-preset').value === 'analysis' && el('token-scope').disabled &&
           el('token-expires').value === '7d', 'restricted default');
-    for (const readOnly of [false, true]) {
-      if (readOnly) {
+    for (const selected of ['analysis', 'results', 'draft']) {
+      if (selected !== 'analysis') {
         const preset = el('token-preset');
         preset.value = 'custom'; preset.dispatchEvent(new Event('change'));
-        check(!el('token-scope').disabled && el('token-analysis-note').hidden && el('token-results-note').hidden, 'custom');
+        const choices = ['analysis','results','draft'];
+        check(!el('token-scope').disabled && choices.every(key => el('token-' + key + '-note').hidden), 'custom');
         el('token-scope').value = '*';
-        preset.value = 'results'; preset.dispatchEvent(new Event('change'));
-        check(el('token-scope').disabled && el('token-analysis-note').hidden && !el('token-results-note').hidden, 'read only');
-        for (const [lang, expected] of [['zh','不能运行分析'], ['en','Cannot run analyses']]) {
+        preset.value = selected; preset.dispatchEvent(new Event('change'));
+        check(el('token-scope').disabled && choices.every(key =>
+          el('token-' + key + '-note').hidden === (key !== selected)), 'only selected note');
+        const translations = selected === 'results' ? [['zh','不能运行分析'], ['en','Cannot run analyses']] :
+          [['zh','不能修改已有图'], ['en','Cannot edit existing graphs']];
+        for (const [lang, expected] of translations) {
           el('lang').value = lang; el('lang').dispatchEvent(new Event('change', {bubbles:true}));
-          await wait(lang, () => el('token-results-note').textContent.includes(expected));
-          check(preset.value === 'results', 'language preserves scope');
+          await wait(lang, () => el('token-' + selected + '-note').textContent.includes(expected));
+          check(preset.value === selected, 'language preserves scope');
         }
       }
       el('token-account').value = 'alice'; el('token-issue').click();
       const activate = el('token-activate'), text = el('token-client-config-text');
       await wait('issue', () => !activate.hidden && text.textContent);
       const config = JSON.parse(text.textContent), id = activate.dataset.keyId;
-      check(el('token-example').hidden === readOnly && el('token-results-example').hidden !== readOnly &&
+      check(el('token-example').hidden === (selected !== 'analysis') &&
+            el('token-results-example').hidden === (selected !== 'results') &&
+            el('token-draft-example').hidden === (selected !== 'draft') &&
             !el('token-copy-config').disabled, 'assistant instructions');
       activate.click();
       await wait('enable', () => activate.hidden && el('mcp-service-state').textContent.includes(id));

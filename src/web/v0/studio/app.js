@@ -478,6 +478,7 @@ const COMMAND_LABELS = {
   "analysis.import-csv": ["在本根保存 CSV 副本", "Save a CSV copy on this root"],
   "analysis.files": ["列出本账户保存的 CSV 文件和目录", "List CSV files and folders saved by this account"],
   "analysis.inspect": ["核对已保存 CSV 的大小和摘要", "Check the size and digest of a saved CSV file"],
+  "analysis.draft": ["新建待审阅计算图（不覆盖已有图）", "Draft a new graph for review without replacing an existing graph"],
   "analysis.save": ["校验并保存分析图修订", "Validate and save an analysis graph revision"],
   "analysis.show": ["查看指定的分析图修订", "View a saved analysis graph revision"],
   "analysis.check": ["检查已保存的图、算子及资产声明，不读取原始输入", "Check the saved graph, operators and asset declarations without reading raw inputs"],
@@ -487,7 +488,7 @@ const COMMAND_LABELS = {
   "analysis.review": ["核对远端登录、计算授权和可用额度，不发送胶囊", "Check remote sign-in, compute access and quota without sending the capsule"],
   "analysis.run": ["在本根立即运行胶囊", "Run a capsule now on this root"],
   "analysis.submit": ["将胶囊加入本根的后台队列", "Queue a capsule for background execution on this root"],
-  "analysis.jobs": ["列出我的本地后台任务", "List my local background jobs"],
+  "analysis.jobs": ["查看本机队列，展开详情可同时查看外发任务", "List local jobs and optionally include outgoing jobs in the expanded view"],
   "analysis.status": ["查看本地后台任务状态", "Check a local background job"],
   "analysis.cancel": ["取消本地后台任务", "Cancel a local background job"],
   "analysis.result": ["查看已记录的分析结果和运行步骤", "View recorded analysis results and steps"],
@@ -521,6 +522,7 @@ const COMMAND_VERB_ZH = {
   "set-compute-limits": "设置计算额度", "compute-usage": "查看我的计算额度",
 };
 const ARG_ZH = {
+  expanded: "展开详情", local_only: "仅本机任务",
   user: "用户名", username: "用户名", name: "名称", role: "角色", account: "账户", version: "版本",
   file: "文件", path: "路径", scope: "权限范围", expires: "有效期", json: "JSON 输出", token: "令牌",
   ticket: "一次性票据", source: "来源", out: "输出目录", library: "算子库", graph: "图", capsule: "胶囊",
@@ -630,7 +632,7 @@ function openCommand(command) {
       const options = field.enum.map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
       return `${label}<select id="arg-${esc(field.name)}"><option value=""></option>${options}</select></label>`;
     }
-    const jsonText = (command.id === "analysis.save" && field.name === "graph") ||
+    const jsonText = (["analysis.draft", "analysis.save"].includes(command.id) && field.name === "graph") ||
       (command.id === "analysis.build" && field.name === "inputs");
     if (field.type === "object" || jsonText) {
       return `${label} · JSON<textarea id="arg-${esc(field.name)}" spellcheck="false"${jsonText ? " data-json-text" : ""}></textarea></label>`;
@@ -646,6 +648,16 @@ function openCommand(command) {
       return `<div class="analysis-columns">${label}<textarea id="arg-${field.name}" rows="1" spellcheck="false"></textarea></label></div>`;
     return `${label}<input id="arg-${esc(field.name)}"></label>`;
   }).join("") || `<p class="muted">${esc(L("该命令没有参数。", "This command takes no arguments."))}</p>`;
+  if (command.id === "analysis.jobs") {
+    const fields = $("#command-form").elements;
+    const expanded = fields.namedItem("arg-expanded"), local = fields.namedItem("arg-local_only");
+    const sync = () => {
+      local.disabled = !expanded.checked;
+      if (local.disabled) local.checked = false;
+    };
+    expanded.addEventListener("change", sync);
+    sync();
+  }
   const picker = $("#arg-csv-file");
   if (picker) {
     const text = $("#arg-csv"), clear = $("#arg-csv-clear");
@@ -1747,7 +1759,7 @@ function refreshBuildButton() {
   const {revision, inputs, building} = capsulePage;
   $("#build-capsule").disabled = building || state.capsuleGraphLoading || capsulePage.binding?.blocked || !revision ||
     revision !== $("#capsule-graph").value || !inputs.size ||
-    Array.from(inputs.values()).some(item => item.read || !item.value.trim() || item.value.includes("\0"));
+    Array.from(inputs.values()).some(item => item.read || !validInputText(item.value));
 }
 
 function addLocalFile(label, attributes) {
@@ -2103,7 +2115,7 @@ async function executeCommand(command, args, ticket, stdin) {
   if (ticket) body.ticket = ticket;
   if (stdin !== undefined && stdin !== null) body.stdin = stdin;
   return api("/api/execute", { method: "POST", body: JSON.stringify(body) },
-    command === "analysis.save" ? parseCanvasReply : undefined);
+    ["analysis.draft", "analysis.save"].includes(command) ? parseCanvasReply : undefined);
 }
 
 async function askCredential(message, options = {}) {
@@ -2848,6 +2860,7 @@ function syncTokenPreset() {
   const scope = $("#token-scope");
   scope.hidden = scope.disabled = preset !== "custom";
   $("#token-analysis-note").hidden = preset !== "analysis";
+  $("#token-draft-note").hidden = preset !== "draft";
   $("#token-results-note").hidden = preset !== "results";
 }
 
@@ -3143,6 +3156,7 @@ function hideMcpClientConfig() {
   activate.hidden = true;
   delete activate.dataset.keyId;
   $("#token-example").hidden = true;
+  $("#token-draft-example").hidden = true;
   $("#token-results-example").hidden = true;
   const card = $("#token-client-config");
   const text = $("#token-client-config-text");
@@ -3232,6 +3246,7 @@ async function issueToken() {
     if (!tokenOperationCurrent(op, epoch) || generation !== state.tokenGeneration) return;
     renderMcpClientConfig(issued.key, issued.mcp_config);
     $("#token-example").hidden = scope !== "@analysis";
+    $("#token-draft-example").hidden = scope !== "@draft";
     $("#token-results-example").hidden = scope !== "@results";
     const activate = $("#token-activate");
     if (issued.key_id && state.mcpService?.capability?.selectable && !state.mcpServiceError) {
@@ -3913,7 +3928,8 @@ function renderCanvasSavedGraphs() {
   const body = $("#canvas-saved-rows");
   const summary = $("#canvas-saved-summary");
   const query = canvasGraphPool.search.toLowerCase().trim();
-  const shown = canvasGraphPool.rows.filter(row =>
+  const exact = /^[0-9a-f]{64}$/.test(query);
+  const shown = canvasGraphPool.rows.filter(row => exact ? row.revision === query :
     [row.name, row.graph_id, row.revision].some(text => text.toLowerCase().includes(query)));
   summary.textContent = canvasGraphPool.error || L(
     `显示 ${shown.length} 条修订。载入会替换画布及当前输入，请先保存草稿。`,
@@ -4279,10 +4295,15 @@ function canvasDiscardBuild() {
   canvasStatus("内容已更改，请重新打包。", "Content changed. Build the capsule again.");
 }
 
+function validInputText(text) {
+  // Include the extra whitespace recognized by Python; preserve the original text.
+  return typeof text === "string" && !text.includes("\0") && /[^\s\x1c-\x1f\x85]/u.test(text);
+}
+
 async function readGraphInput(file, limit) {
   if (file.size > limit) throw new Error("File too large");
   const text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(await file.arrayBuffer());
-  if (!text.trim() || text.includes("\0")) throw new Error("Invalid input");
+  if (!validInputText(text)) throw new Error("Invalid input");
   return text;
 }
 
@@ -4302,7 +4323,7 @@ function fileStatus(node) {
   if (canvasState.reads.has(node.inputRef)) return L("正在读取…","Reading…");
   const name = canvasState.filenames.get(node.inputRef);
   if (name) return L("已载入 · ","Loaded · ") + name;
-  return canvasState.values.get(node.inputRef)?.trim() ? L("使用输入文本","Using entered text") : L("未选择文件","No file selected");
+  return validInputText(canvasState.values.get(node.inputRef)) ? L("使用输入文本","Using entered text") : L("未选择文件","No file selected");
 }
 
 async function canvasReadFile(node, file) {
@@ -4768,7 +4789,7 @@ function canvasSyncActions() {
   binding.hidden = !issue;
   binding.textContent = issue ? L(...issue.message) : "";
   $("#canvas-build").disabled = busy || !valid || !pristine || Boolean(issue?.blocked) || Boolean(conflict) || reads.size > 0 ||
-    nodes.some(node => node.raw && !values.get(node.inputRef)?.trim());
+    nodes.some(node => node.raw && !validInputText(values.get(node.inputRef)));
   $("#canvas-use").disabled = busy || !canvasState.capsule;
   $("#canvas-check").disabled = busy || !pristine || Boolean(conflict) || reads.size > 0;
   $("#canvas-submit").disabled = busy || !canvasState.capsule || canvasRuns.pending();
@@ -4902,7 +4923,11 @@ function loadCanvasSavedGraph(revision) {
     canvasAutoLayout(false);
     canvasSyncHistoryButtons();
     canvasResult("");
-    canvasStatus("已载入修订。", "Revision loaded.");
+    if (Object.keys(doc.inputs).length) {
+      canvasStatus("已载入图，请重新选择输入。", "Graph loaded. Reselect inputs.");
+    } else {
+      canvasStatus("已载入修订。", "Revision loaded.");
+    }
   });
 }
 
@@ -5059,7 +5084,7 @@ function canvasReviewShell(view, title, content, actions = "") {
 async function inspectCanvas(current) {
   const {saved, nodes, values, inputLimit} = canvasState;
   const inputs = nodes.filter(node => node.raw).map(node => [node.title, values.get(node.inputRef)]);
-  const notes = inputs.filter(([,text]) => !text?.trim() || text.includes("\0"))
+  const notes = inputs.filter(([,text]) => !validInputText(text))
     .map(([name]) => L(`请补充输入 ${name} 的有效内容。`, `Provide valid content for ${name}.`));
   const filled = inputs.length - notes.length;
   const size = new TextEncoder().encode(JSON.stringify(Object.fromEntries(inputs))).length;
@@ -6283,6 +6308,9 @@ Object.assign(I18N_ZH, {
   "Access": "权限",
   "Scope": "权限范围",
   "CSV analysis assistant": "CSV 分析助手",
+  "Graph drafting assistant": "计算图起草助手",
+  "Can discover operators, create new graphs, inspect revisions by ID, build capsules from supplied inputs and preview them. Cannot edit existing graphs, run jobs or read results.": "可检索算子、新建计算图、按修订号查看和检查图，使用提供的输入打包并预览胶囊。不能修改已有图、运行任务或读取结果。",
+  "Try in your assistant: Draft a graph to group measurements by sample and plot mean intensity. Return the full revision for review in Saved graphs. Do not run it.": "可以对助手说：请起草一张计算图，按样本分组，绘制平均强度图。返回完整修订号，供我在画布打开并审阅。不要运行。",
   "Read-only results assistant": "只读结果助手",
   "Can search this account’s entire analysis history, read results and export them. Cannot run analyses or use remote or admin tools.": "可查询此账户的全部分析历史，读取并导出结果。不能运行分析，也不能使用远程或管理工具。",
   "Try in your assistant: Find my sales results grouped by region. If several runs match, ask me which one to open.": "可以对助手说：找出我按地区分组的销售额分析结果。如果有多次运行，请先问我要打开哪一次。",
@@ -7111,7 +7139,7 @@ const analysisPage = (() => {
       }
       args.csv = csvText();
       bytes = new TextEncoder().encode(args.csv);
-      if (!args.csv.trim() || args.csv.includes("\0") || bytes.length > inputLimit) {
+      if (!validInputText(args.csv) || bytes.length > inputLimit) {
         inputMessage = ["请提供 1 MiB 以内的非空 CSV。", "Supply a nonempty CSV up to 1 MiB."];
         return;
       }
@@ -8332,7 +8360,7 @@ const analysisPage = (() => {
       const bytes = await file.arrayBuffer();
       if (!current()) return;
       const csv = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(bytes);
-      if (!csv.trim() || csv.includes("\0")) {
+      if (!validInputText(csv)) {
         notice = ["请选择非空的 UTF-8 CSV 文件。", "Choose a non-empty UTF-8 CSV file."];
         return;
       }

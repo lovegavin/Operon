@@ -255,6 +255,7 @@ _RESULTS_SCOPE = "analysis.list,analysis.result,analysis.export"
 _SCOPE_PRESETS = {
     "@results": _RESULTS_SCOPE,
     "@analysis": "analysis.discover,analysis.group," + _RESULTS_SCOPE,
+    "@draft": "analysis.discover,analysis.draft,analysis.show,analysis.check,analysis.build,analysis.preview",
 }
 
 

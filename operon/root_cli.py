@@ -513,6 +513,7 @@ COMMAND_TREE = """Operon root commands:
   analysis files [--path DIRECTORY]
   analysis inspect --path RELATIVE.csv
   analysis build-files --revision REVISION --files JSON  (use the path, bytes and sha256 from inspect)
+  analysis draft (--graph JSON | --graph-stdin)  (new graph only; review on the canvas)
   analysis save (--graph JSON | --graph-stdin) [--create-only | --base-revision REVISION]
   analysis show --revision REVISION
   analysis check --revision REVISION
@@ -531,7 +532,7 @@ COMMAND_TREE = """Operon root commands:
   analysis cancel-remote --run ID --target NAME --expected-root-id ID --expected-account ACCOUNT
   analysis run --capsule ID [--request-id ID] [--resume-from RUN_ID]
   analysis submit --capsule ID --request-id ID [--resume-from RUN_ID]  (local queue, processed by host serve)
-  analysis jobs [--expanded]
+  analysis jobs [--expanded [--local-only]]
   analysis status --run ID
   analysis cancel --run ID
   analysis result --capsule ID --run ID [--include-failed]
@@ -566,7 +567,7 @@ COMMAND_TREE = """Operon root commands:
   elevated issue [--purpose PURPOSE] [--password-stdin]
   elevated list
   elevated revoke TICKET_ID
-  mcp-token issue --account USER [--scope @results|@analysis|SCOPE] [--expires 7d]
+  mcp-token issue --account USER [--scope @draft|@results|@analysis|SCOPE] [--expires 7d]
   mcp-token list [--user USER] [--all]
   mcp-token revoke KEY_ID
   module list
@@ -739,6 +740,9 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
                                     help=("include progress and saved outgoing jobs without contacting peers"
                                           if verb == "jobs" else
                                           "include the frozen graph, operator declarations, asset plan and file digests"))
+            elif field == "local_only":
+                action.add_argument("--local-only", action="store_true",
+                                    help="with --expanded, read only this account's local queue and progress")
             elif field == "include_failed":
                 action.add_argument("--include-failed", action="store_true",
                                     help="return a record envelope, including completed steps on verified failure")
@@ -898,7 +902,8 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     mcp_issue.add_argument(
         "--scope",
         default="*",
-        help="@results (list, read and export this account's analysis results), "
+        help="@draft (discover operators, create new graphs, inspect revisions and prepare capsules without running), "
+             "@results (list, read and export this account's analysis results), "
              "@analysis (also discover and run local CSV grouping), or comma-separated "
              "command patterns. Default: *. Even with *, name analysis.export-capsule, "
              "analysis.inspect-capsule, analysis.import-capsule or analysis.compare individually. "
@@ -1240,6 +1245,7 @@ _ANALYSIS_ARGS = {
     "files": ("path",),
     "inspect": ("path",),
     "build-files": ("revision", "files"),
+    "draft": ("graph",),
     "save": ("graph", "base_revision", "create_only"),
     "show": ("revision",),
     "check": ("revision",),
@@ -1258,7 +1264,7 @@ _ANALYSIS_ARGS = {
     "cancel-remote": ("run", "target", "expected_root_id", "expected_account"),
     "run": ("capsule", "request_id", "resume_from"),
     "submit": ("capsule", "request_id", "resume_from"),
-    "jobs": ("expanded",),
+    "jobs": ("expanded", "local_only"),
     "status": ("run",),
     "cancel": ("run",),
     "result": ("capsule", "run", "include_failed"),
@@ -3639,7 +3645,8 @@ class RootApp:
                 from .analysis_queue import LocalQueue
 
                 payload = getattr(LocalQueue(self.accounts, account), verb)(**fields)
-                if verb == "jobs" and fields["expanded"] and self.remote_adapter.actor == account["username"]:
+                if (verb == "jobs" and fields["expanded"] and not fields["local_only"]
+                        and self.remote_adapter.actor == account["username"]):
                     targets = [row["target"] for row in payload["jobs"] if "target" in row]
                     if targets:
                         aliases = self.remote_adapter.saved_https_aliases()

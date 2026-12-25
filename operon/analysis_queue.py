@@ -289,10 +289,14 @@ class LocalQueue:
         return _expanded(status, graph, record=record, submitted=submitted, resume=request.get('resume'))
 
     @_api
-    def jobs(self, *, expanded=False):
+    def jobs(self, *, expanded=False, local_only=False):
         self._generation()
         if not isinstance(expanded, bool):
             raise AnalysisError('invalid_argument', 'expanded must be a boolean')
+        if not isinstance(local_only, bool):
+            raise AnalysisError('invalid_argument', 'local_only must be a boolean')
+        if local_only and not expanded:
+            raise AnalysisError('invalid_argument', 'local_only requires expanded=true')
 
         @lru_cache(maxsize=8)
         def details(capsule):
@@ -319,7 +323,7 @@ class LocalQueue:
                 rows.append((entry['submitted'], entry['run_id'], status))
             except (AnalysisError, OSError):
                 unavailable += 1
-        if expanded:
+        if expanded and not local_only:
             from .analysis_delegation import Outbox
 
             outbox = Outbox(self.workspace)

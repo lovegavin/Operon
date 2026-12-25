@@ -503,6 +503,7 @@ operon account bootstrap</pre>
           <label class="profile-expiry"><span>Access</span>
             <select id="token-preset">
               <option value="analysis">CSV analysis assistant</option>
+              <option value="draft">Graph drafting assistant</option>
               <option value="results">Read-only results assistant</option>
               <option value="custom">Custom scope</option>
             </select>
@@ -520,6 +521,7 @@ operon account bootstrap</pre>
           </label>
           <button type="button" id="token-issue" class="ghost">Issue</button>
           <p class="muted small" id="token-analysis-note">Allows CSV grouping in this workspace and access to this account’s analysis history, results and exports. No remote or admin tools. Use a dedicated account for separate history.</p>
+          <p class="muted small" id="token-draft-note" hidden>Can discover operators, create new graphs, inspect revisions by ID, build capsules from supplied inputs and preview them. Cannot edit existing graphs, run jobs or read results.</p>
           <p class="muted small" id="token-results-note" hidden>Can search this account’s entire analysis history, read results and export them. Cannot run analyses or use remote or admin tools.</p>
         </form>
         <pre id="token-detail" hidden></pre>
@@ -530,6 +532,7 @@ operon account bootstrap</pre>
           <button id="token-activate" type="button" hidden>Enable this token for MCP</button>
           <button id="token-copy-config" class="ghost" type="button" disabled>Copy config</button>
           <p class="muted" id="token-example" hidden>Try in your assistant: Group the attached CSV by region and calculate the mean of sales. Return the chart, report and run ID.</p>
+          <p class="muted" id="token-draft-example" hidden>Try in your assistant: Draft a graph to group measurements by sample and plot mean intensity. Return the full revision for review in Saved graphs. Do not run it.</p>
           <p class="muted" id="token-results-example" hidden>Try in your assistant: Find my sales results grouped by region. If several runs match, ask me which one to open.</p>
         </div>
         <div id="mcp-service-card" class="profile-service">

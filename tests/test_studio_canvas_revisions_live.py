@@ -175,6 +175,36 @@ def _column(graph, value):
     return draft
 
 
+EXACT = DRIVER + r"""
+  await observe({lease:'original', first});
+  await revisions();
+  await wait('second graph mentions revision', () => rows().length === 2);
+  search(first.slice(0,12));
+  check(rows().length === 2, 'short search includes names');
+  search('  ' + first.toUpperCase() + ' ');
+  check(rows().length === 1 && load(first), 'exact revision never matches a graph name');
+  language('en');
+  await open(first, 'grouped', '预算');
+  check(canvas('status').textContent.includes('Reselect inputs'), 'graph does not restore raw data');
+  await observe({loaded:version(), trace, paths});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [EXACT], indirect=True, ids=['review-by-revision'])
+def test_review_exact_revision_even_when_another_name_mentions_it(other_client, record_property):
+    observations, resume, api, _ = other_client
+    graph = _column(api('discover')['example']['graph'], '预算')
+    first = api('draft', graph=_json(graph))['revision']
+    resume.set()
+    assert observations.get(timeout=35) == {'lease': 'original', 'first': first}
+    api('draft', graph=_json(dict(graph, graph_id='review', name='复核自 ' + first)))
+    resume.set()
+    seen = observations.get(timeout=35)
+    assert seen.get('loaded') == first, seen
+    trace = _verify_trace(seen, record_property)
+    assert [c['revision'] for c in trace if c['command'] == 'analysis.show'] == [first]
+
+
 MULTILINE = DRIVER + r"""
   await open(first, 'grouped', '预算');
   check(canvas('name').value === '分析 复核 交接', 'single-line display keeps name boundaries');

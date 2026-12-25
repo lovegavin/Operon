@@ -50,15 +50,20 @@ def _encode(obj):
                       separators=(',', ':')).encode('utf-8')
 
 
+def _check_input_text(text):
+    # Match Studio without trimming any bytes from the frozen input.
+    if '\x00' in text or not re.search(r'[^\s\ufeff]', text):
+        raise AnalysisError('invalid_inputs', 'Expected non-blank UTF-8 input without NUL characters')
+
+
 def read_csv_stream(stream):
     """Preserve UTF-8 BOM and line endings for docs/protocol/capsule.md."""
     try:
         raw = getattr(stream, 'buffer', stream).read(_MAX_INPUT + 1)
-        if len(raw) > _MAX_INPUT:
+        if len(raw) > _MAX_INPUT or (isinstance(raw, str) and len(raw.encode('utf-8')) > _MAX_INPUT):
             raise AnalysisError('invalid_inputs', f'Inputs JSON exceeds {_MAX_INPUT} bytes')
         text = raw.decode('utf-8') if isinstance(raw, bytes) else raw
-        if not text.removeprefix('\ufeff').strip() or '\x00' in text:
-            raise AnalysisError('invalid_inputs', 'Expected non-empty UTF-8 CSV on stdin')
+        _check_input_text(text)
         return text
     except (OSError, ValueError) as exc:
         raise AnalysisError('invalid_inputs', 'Cannot read UTF-8 CSV from stdin') from exc
@@ -960,6 +965,7 @@ class Workspace(_RunStorage):
             inputs = _encode({'csv': csv})
             if len(inputs) > _MAX_INPUT:
                 raise ValueError(f'Inputs JSON exceeds {_MAX_INPUT} bytes')
+            _check_input_text(csv)
             rows = csv_reader.reader(io.StringIO(csv.removeprefix('\ufeff'), newline=''), strict=True)
             header = [name.strip() for name in next(rows, [])]
             if not header or not all(header) or len(set(header)) != len(header):
@@ -996,6 +1002,10 @@ class Workspace(_RunStorage):
         if graph.get('graph_id') != graph_id:
             raise AnalysisError('integrity_error', 'Current revision belongs to another graph')
         return revision
+
+    def draft(self, graph):
+        """Publish a first revision for human review, never edit an existing graph."""
+        return self.save(graph, create_only=True)
 
     def save(self, graph, base_revision=None, create_only=False, *, _require_approved=False, _keep_current=False):
         if not isinstance(create_only, bool):
@@ -1062,6 +1072,10 @@ class Workspace(_RunStorage):
             catalog = _graph_catalog(graph, data=self.data, building=True, sources=sources,
                                      require_approved=_require_approved)
             plan = frozen.freeze(graph, raw, catalog, sources=sources)
+            # freeze has validated keys and value types. Only apply the local
+            # input policy to new builds, not to imported or existing plans.
+            for text in raw.values():
+                _check_input_text(text)
             _check_table_columns(graph, catalog)
         except ValueError as exc:
             raise AnalysisError('build_failed', str(exc)) from exc

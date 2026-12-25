@@ -306,6 +306,28 @@
       "ticket": "none"
     },
     {
+      "name": "analysis.draft",
+      "kind": "invoke",
+      "description": "Create a new graph for human review on the canvas. Discover installed operators first. Ask about ambiguous inputs or intended final outputs. Use a new graph_id. Returns the normalized graph and exact revision for analysis.show and analysis.check. On revision_conflict, review the current revision; never overwrite it. No input data, capsule or run is created. Hand the revision to the user before execution.",
+      "args": [
+        {
+          "name": "graph",
+          "flag": "--graph",
+          "type": "string",
+          "required": true,
+          "description": "JSON string with graph_id, name, inputs (id to {file,type}), nodes (id, operator {library_id,library_version,operator_id}, params, inputs mapped to input.id or node.port), and explicit outputs mapped to node.port. See analysis.discover example.graph. No raw input contents, source or results."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
       "name": "analysis.save",
       "kind": "invoke",
       "description": "Validate and save all nodes and connections together, without raw data. Returns a revision and normalized graph. Use create_only=true for a new graph or base_revision for an edit. On revision_conflict, inspect the current revision and keep the user's draft.",
@@ -351,7 +373,7 @@
           "flag": "--revision",
           "type": "string",
           "required": true,
-          "description": "Exact revision from analysis.save or analysis.list."
+          "description": "Exact revision from analysis.draft, analysis.save or analysis.list."
         }
       ],
       "roles": [
@@ -373,7 +395,7 @@
           "flag": "--revision",
           "type": "string",
           "required": true,
-          "description": "Exact revision from analysis.save or analysis.list."
+          "description": "Exact revision from analysis.draft, analysis.save or analysis.list."
         }
       ],
       "roles": [
@@ -395,14 +417,14 @@
           "flag": "--revision",
           "type": "string",
           "required": true,
-          "description": "Exact revision from analysis.save or analysis.list."
+          "description": "Exact revision from analysis.draft, analysis.save or analysis.list."
         },
         {
           "name": "inputs",
           "flag": "--inputs",
           "type": "string",
           "required": true,
-          "description": "JSON object as a string mapping input IDs to UTF-8 file contents (not paths), e.g. {\"csv\":\"group,value\\nA,1\\n\"}."
+          "description": "JSON object as a string mapping input IDs to non-blank UTF-8 file contents without NUL characters (not paths), e.g. {\"csv\":\"group,value\\nA,1\\n\"}."
         }
       ],
       "roles": [
@@ -940,7 +962,14 @@
           "flag": "--expanded",
           "type": "boolean",
           "required": false,
-          "description": "Include graph names, progress and locally indexed outgoing jobs. Uncollected jobs are unconfirmed, with only the last saved progress if known. MCP also requires analysis.status, analysis.show, analysis.result, root.targets and analysis.collect with remote.check."
+          "description": "Include graph names and progress. Unless local_only is true, also include saved outgoing jobs with last known progress; uncollected jobs are unconfirmed. The combined MCP view requires analysis.status, analysis.show, analysis.result, root.targets and analysis.collect with remote.check."
+        },
+        {
+          "name": "local_only",
+          "flag": "--local-only",
+          "type": "boolean",
+          "required": false,
+          "description": "With expanded=true, read only your local queue. No outgoing jobs, peer profiles or remote counts. MCP accepts explicit analysis.jobs, analysis.status, analysis.show and analysis.result access without remote scopes."
         }
       ],
       "roles": [
@@ -2610,7 +2639,7 @@
           "flag": "--scope",
           "type": "string",
           "required": true,
-          "description": "Use @results to list, read and export this account's analysis results, or @analysis to also discover and run CSV grouping locally. Use either preset alone, or provide comma-separated command patterns. Even with *, name analysis.export-capsule, analysis.inspect-capsule, analysis.import-capsule or analysis.compare individually. Comparing or exporting a run also requires analysis.result."
+          "description": "Use @draft to discover operators, create new graphs, read and check revisions, build from supplied inputs and preview capsules without running. Use @results to list, read and export this account's analysis results, or @analysis to also discover and run CSV grouping locally. Use one preset alone, or provide comma-separated command patterns. Even with *, name analysis.export-capsule, analysis.inspect-capsule, analysis.import-capsule or analysis.compare individually. Comparing or exporting a run also requires analysis.result."
         },
         {
           "name": "expires",

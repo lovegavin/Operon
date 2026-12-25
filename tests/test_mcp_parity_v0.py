@@ -52,20 +52,29 @@ def test_analysis_presets_grant_only_explicit_tools_at_issue(tmp_path: Path):
     spec = next(t for t in mcp_server.tool_definitions() if t.command.id == 'mcp-token.issue')
     description = mcp_server.input_schema(spec.command)['properties']['scope']['description']
     read = 'analysis.list,analysis.result,analysis.export'
-    for preset, expected in (('@results', read), ('@analysis', 'analysis.discover,analysis.group,' + read)):
+    draft = 'analysis.discover,analysis.draft,analysis.show,analysis.check,analysis.build,analysis.preview'
+    for preset, expected in (('@results', read), ('@analysis', 'analysis.discover,analysis.group,' + read),
+                             ('@draft', draft)):
         assert preset in description
         args = {'account': 'admin', 'scope': preset, 'expires': '7d'}
         issued = mcp_server.dispatch_tool(root, owner_key, 'mcp-token.issue', args)
         assert issued['scope'] == expected
-        assert accounts.verify_mcp_key(issued['key'])['scope'] == expected
+        actor = accounts.verify_mcp_key(issued['key'])
+        assert actor['scope'] == expected
+        assert {t.command.id for t in mcp_server.tool_definitions(account=actor)} == set(expected.split(','))
         denied = ['analysis.run', 'analysis.review', 'remote.check', 'mcp-token.issue']
-        if preset == '@results':
+        if preset != '@analysis':
             denied.append('analysis.group')
+        if preset == '@draft':
+            denied.extend(['analysis.save', 'analysis.submit', 'analysis.delegate', 'analysis.list',
+                           'analysis.result', 'analysis.export', 'analysis.build-files', 'analysis.files'])
+        else:
+            denied.append('analysis.draft')
         for command in denied:
             reply = mcp_server.dispatch_tool(root, issued['key'], command, {})
             assert reply['error']['code'] == 'scope_denied'
     before = accounts.list_mcp_keys()
-    for invalid in ('@result', '@results,*', '   '):
+    for invalid in ('@result', '@results,*', '@draft,analysis.run', '   '):
         reply = mcp_server.dispatch_tool(root, owner_key, 'mcp-token.issue', dict(args, scope=invalid))
         assert 'error' in reply
     assert accounts.list_mcp_keys() == before
