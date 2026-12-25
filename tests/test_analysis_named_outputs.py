@@ -29,7 +29,8 @@ def _json(value):
 
 
 def _node(name, operator, inputs, **params):
-    return {'id': name, 'operator': {'name': operator, 'version': '1.0.0'}, 'inputs': inputs, 'params': params}
+    version = '1.0.1' if operator == 'table.group' else '1.0.0'
+    return {'id': name, 'operator': {'name': operator, 'version': version}, 'inputs': inputs, 'params': params}
 
 
 def _graph():
@@ -604,8 +605,13 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
     from test_analysis_metric_review import _sha
     from test_codex_queue_live import _select
 
-    raw = ('group,value\nA,1\nA,   \nB,0.000001\nC,0\nC,\nD,1e-400\nE,5e-324\nE,0\n'
-           'F,9007199254740993\nF,-9007199254740992\nG,1.0000000000001\n')
+    from test_codex_mcp_live import _failed
+    from test_table_group_precision import HEADER, MIXED
+
+    mixed = HEADER + MIXED
+    mean_case = mixed.replace('D,1e-400\n', '')
+    raw = mean_case.replace('E,5e-324\nE,0\n', '')
+    failures = []
     config, owner, cli, key = gateway
     readers = {'analysis__list', 'analysis__result', 'analysis__export'}
     sessions = {}
@@ -617,11 +623,21 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
                 sessions[scope] = {k: spec.get('description', '') for k, spec in tools.items()}
                 if scope == '@analysis':
                     assert set(tools) == readers | {'analysis__discover', 'analysis__group'}
+                    for text, reason in ((mixed, 'line 7'), (mean_case, 'mean')):
+                        reply = call('group', csv=text, group='group', value='value')
+                        details = _failed(reply)
+                        message = json.loads(reply['content'][0]['text'])['error']['message']
+                        assert reason in message
+                        failures.append(dict(csv=text, details=details, message=message))
                     original = _payload(call('group', csv=raw, group='group', value='value'))
                     ids = dict(capsule=original['capsule_id'], run=original['run_id'])
                     history = _payload(call('list'))
                 else:
                     assert set(tools) == readers
+                    for failure in failures:
+                        d = failure['details']
+                        for verb in ('result', 'export'):
+                            assert _failed(call(verb, capsule=d['capsule_id'], run=d['run_id'])) == d
                     record = _payload(call('result', **ids))
                     bundle = _payload(call('export', **ids))
         finally:
@@ -637,7 +653,11 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
         assert cli('analysis', 'list') == history
     finally:
         cli('logout')
-    assert history['capsules'] == [dict(capsule_id=ids['capsule'], runs=[ids['run']], revision=record['revision'])]
+    all_runs = [original, *(item['details'] for item in failures)]
+    assert len({r['run_id'] for r in all_runs}) == len({r['capsule_id'] for r in all_runs}) == 3
+    assert sorted(history['capsules'], key=lambda item: item['capsule_id']) == [
+        dict(capsule_id=r['capsule_id'], runs=[r['run_id']], revision=record['revision'])
+        for r in sorted(all_runs, key=lambda item: item['capsule_id'])]
     assert record['status'] == 'succeeded' and _sha(_json(record['result'])) == record['result_sha256']
     grouped, chart, summary = record['steps']
     assert [s['operator']['name'] for s in record['steps']] == ['table.group', 'chart.bar', 'report.summary']
@@ -686,7 +706,14 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
             report_mean_differs=Decimal(report[4]) != Decimal(row['mean']))
     record_property('native_group_precision', _json(dict(
         synthetic=True, model_judgement=False, acceptance=False, sessions=sessions, analysis_input_csv=raw,
-        grouped=grouped, export=bundle, observations=observations, history_unchanged=True)))
+        failures=failures, grouped=grouped, export=bundle, observations=observations, history_unchanged=True)))
+    assert grouped['operator']['version'] == '1.0.1'
+    assert set(observations) == set('ABCFG')
+    assert not any(any(row['differs'].values()) for row in observations.values())
+    assert observations['F']['width'] == '230.000' and observations['F']['recorded']['mean'] == '0.5'
+    assert observations['B']['zero_width_nonzero_mean'] and not observations['C']['zero_width_nonzero_mean']
+    assert observations['G']['svg_mean_differs'] and observations['G']['report_mean_differs']
     description = sessions['@results']['analysis__result']
     assert '精确' in description and '输入原文' in description and '零宽' in description
-    assert '浮点' in sessions['@analysis']['analysis__group']
+    hint = sessions['@analysis']['analysis__group']
+    assert all(term in hint for term in ('1.0.0', '1.0.1', '浮点', '十进制', '下溢'))

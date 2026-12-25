@@ -17,6 +17,10 @@ from ..graphs.bindings import normalize, validate_declaration
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("table.group", "1.0.1"): (
+        "179a03e30a2062ae5295efc705ba68982b48b07c98c5cbdfb3fb9939e9dc00aa",
+        "0f32aa562480c808c4b7362dbd83cb1811d00497936e8a151a26e2b83cc2255c",
+    ),
     ("table.group", "1.0.0"): (
         "97ff307aa9b1703caced8910343f8706e3833329ee73609d647414dc76588a87",
         "4505ce1e90e7f130a75d2e6cd459ea96497670fca924cbb8e9c25d8c732367b3",

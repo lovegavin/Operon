@@ -471,7 +471,7 @@ def test_studio_m49_search_shared_file_recovery_and_export(live_studio, actor, t
 
 
 @pytest.mark.parametrize('live_studio', ['await importFile()'], indirect=True, ids=['file'])
-def test_local_file_import_and_cli_identity(live_studio, tmp_path):
+def test_local_file_import_and_cli_identity(live_studio, tmp_path, record_property):
     observations, _, _, _ = live_studio
     observed = observations.get(timeout=45)
     assert 'error' not in observed, observed
@@ -488,7 +488,16 @@ def test_local_file_import_and_cli_identity(live_studio, tmp_path):
     assert record['result']['report'] == observed['report']
     built = cli('analysis', 'build', '--revision', record['revision'], '--csv-stdin', stdin=data)
     assert built['capsule_id'] == observed['capsule']
-    assert cli('analysis', 'list')['capsules'][0]['runs'] == [observed['run']]
+    edited = cli('analysis', 'build', '--revision', record['revision'], '--csv-stdin',
+                 stdin='店名,销售额\n北店,99\n'.encode())
+    assert edited['capsule_id'] == observed['edited'] != observed['capsule']
+    capsules = cli('analysis', 'list')['capsules']
+    assert len(capsules) == 2
+    assert {item['capsule_id']: item['runs'] for item in capsules} == {
+        observed['capsule']: [observed['run']], observed['edited']: []}
+    assert all(item['revision'] == record['revision'] for item in capsules)
+    record_property('file_capsules', json.dumps(dict(original=observed['capsule'], edited=observed['edited'],
+                    history=capsules, run=observed['run'], acceptance=False)))
 
 
 @pytest.mark.parametrize('live_studio', ['await dropFile()'], indirect=True, ids=['drop'])
@@ -1413,7 +1422,8 @@ async function exercise() {
     await choose(csv); input('csv', '店名,销售额\n北店,99\n');
     check(!picker.value, 'editing clears file');
     await click('build');
-    check(field('capsule').value && field('capsule').value !== capsule, 'edited text wins');
+    original.edited = field('capsule').value;
+    check(original.edited && original.edited !== capsule, 'edited text wins');
     await choose(csv); await logout();
     check(!picker.value, 'file cleared at logout');
     await observe(original);

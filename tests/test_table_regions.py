@@ -35,7 +35,8 @@ def test_catalog_search_description_and_complete_examples():
     assert _names(analysis.discover("地区代码")) == {_NAME}
     assert _names(analysis.discover("bar SVG")) == {"chart.bar"}
     assert _names(analysis.discover("报告")) == {"report.summary"}
-    assert _names(analysis.discover(version="1.0.0")) == _BASE | {_NAME}
+    assert _names(analysis.discover(version="1.0.0")) == {"report.summary", "chart.bar", _NAME}
+    assert _names(analysis.discover(version="1.0.1")) == {"table.group"}
     exact = analysis.discover("m49 column", name=_NAME, version="1.0.0")
     assert _names(exact) == {_NAME}
     description = exact["descriptions"][_NAME]

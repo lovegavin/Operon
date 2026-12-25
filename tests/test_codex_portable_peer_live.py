@@ -55,7 +55,7 @@ class Peer:
     def install(self):
         started = time.monotonic()
         archive = "../operon-1.0.0-portable-linux-x86_64.tar.gz"
-        wheel = "operon_table_library-1.0.0-py3-none-any.whl"
+        wheel = "operon_table_library-1.0.1-py3-none-any.whl"
         manifest = self.shell("cat ../SHA256SUMS").stdout.splitlines()
         checks = [f"{SHA}  {archive}"]
         for name in (wheel, "m49-regions.csv"):
@@ -524,7 +524,7 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
         label="logout",
     ))
     assert cli("analysis", "discover")["operators"] == []
-    peer.shell("Operon/tables install ../operon_table_library-1.0.0-py3-none-any.whl", label="install tables")
+    peer.shell("Operon/tables install ../operon_table_library-1.0.1-py3-none-any.whl", label="install tables")
     passwords = {}
     for account, role in (("supplier", "admin"), ("analyst", "agent")):
         ticket = cli("elevated", "issue", "--purpose", "account.create", "--password-stdin", stdin=owner + "\n")
@@ -931,7 +931,7 @@ def _workspace_pair(tmp_path, request, record_property, *, grant_worker=False):
         result = peer.cli("account", "grant-compute", "worker", ticket=ticket("account.grant-compute:worker"))
         assert result["compute_granted"] is True
     peer.cli("logout")
-    peer.shell("Operon/tables install ../operon_table_library-1.0.0-py3-none-any.whl", label="install tables")
+    peer.shell("Operon/tables install ../operon_table_library-1.0.1-py3-none-any.whl", label="install tables")
     remote = peer.shell("cd Operon/workspace && pwd -P").stdout.strip()
     assert remote.endswith("/" + peer.folder + "/Operon/workspace")
     peer.cli("login", "--user", "worker", "--password-stdin", stdin=password + "\n")

@@ -67,8 +67,8 @@ def test_installed_operator_can_be_discovered_and_frozen_without_site_packages(t
         analysis.TABLES = Path.cwd() / "absent"
         data = Path.cwd() / "data"
         found = analysis.discover(data=data)
-        identity = {"name": "table.group", "version": "1.0.0"}
-        assert [(op["name"], op["version"]) for op in found["operators"]] == [("table.group", "1.0.0")]
+        identity = {"name": "table.group", "version": "1.0.1"}
+        assert [(op["name"], op["version"]) for op in found["operators"]] == [("table.group", "1.0.1")]
         assert not found.get("unsupported_operators")
         ws = analysis.Workspace(data, {"username": "reader", "created_at": "fixture"})
         graph = {

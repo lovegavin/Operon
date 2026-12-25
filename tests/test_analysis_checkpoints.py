@@ -245,6 +245,99 @@ def test_remote_checkpoint_hint_requires_matching_outgoing_request(pair, monkeyp
     assert 'checkpoint' not in failure('step_failed', *lookup).details
 
 
+_BREAK_REPLACE = r"""
+import json, os, sys
+from pathlib import Path
+from operon.accounts import Accounts
+from operon.analysis_delegation import Inbox
+from operon.analysis_queue import work_once
+
+opts = json.load(sys.stdin)
+accounts = Accounts(Path(opts['data']), Path(opts['secrets']))
+replace = os.replace
+def interrupt(src, dst, *args, **kwargs):
+    if Path(dst).suffix == '.progress':
+        snap = json.loads(Path(src).read_bytes())
+        if not snap['running'] and len(snap['outcome']['record']['steps']) == 2:
+            print(Path(src).name, flush=True)
+            os._exit(78)
+    return replace(src, dst, *args, **kwargs)
+os.replace = interrupt
+if 'job' in opts:
+    Inbox(accounts, 'root-b', opts['session']).dispatch(opts['job'])
+else:
+    work_once(accounts)
+"""
+
+
+@pytest.mark.parametrize('remote', [False, True], ids=['queued', 'receiver'])
+def test_kill_before_checkpoint_replacement(remote, request, monkeypatch, record_property):
+    if remote:
+        _, peer, (job, plan) = request.getfixturevalue('pair')
+        peer.submit(job, plan)
+        run, capsule = job['run_id'], job['capsule_id']
+        accounts, base, binding = peer.accounts, peer.directory, analysis._digest(job)
+    else:
+        accounts, _, queue, ws, capsule = request.getfixturevalue('local')
+        run = queue.submit(capsule, 'partial')['run_id']
+        base, binding = ws.base, analysis._digest(queue._lookup(run))
+    opts = dict(data=str(accounts.data_root), secrets=str(accounts.secrets_root))
+    if remote:
+        opts.update(job=job, session=peer.session)
+    proc = subprocess.run([sys.executable, '-B', '-c', _BREAK_REPLACE], input=json.dumps(opts),
+                          text=True, capture_output=True, timeout=30, cwd=Path(__file__).resolve().parents[1])
+    assert proc.returncode == 78, proc.stderr
+    root = base / 'running'
+    scratch = root / proc.stdout.strip()
+    live = root / (run + '.progress')
+    prefix = analysis._read(live)['outcome']['record']['steps']
+    staged = analysis._read(scratch)['outcome']['record']['steps']
+    assert len(prefix) == 1 and len(staged) == 2 and staged[:1] == prefix
+    foreign = root / ('.' + analysis._digest([run, '0' * 64]) + '.tmp')
+    foreign.write_bytes(b'keep')
+    monkeypatch.setattr(interpreter, 'execute', lambda *a, **k: pytest.fail('unexpected automatic replay'))
+    if remote:
+        assert peer.status(job)['state'] == 'failed'
+        record = peer.fetch(job)['envelope']['record']
+    else:
+        assert work_once(accounts) and not work_once(accounts)
+        record = stored(ws, capsule, run)
+    assert record['error']['code'] == 'worker_interrupted' and record['steps'] == prefix and 'result' not in record
+    assert record['checkpoint_count'] == 1 and record['run_id'] == run and record['capsule_id'] == capsule
+    remaining = sorted(item.name for item in root.iterdir())
+    record_property('partial_checkpoint', json.dumps(dict(remote=remote, record=record, staged=staged,
+                    scratch=scratch.name, binding=binding, remaining=remaining, acceptance=False)))
+    assert remaining == [foreign.name] and foreign.read_bytes() == b'keep'
+    assert scratch.name == '.' + analysis._digest([run, binding]) + '.tmp'
+    assert not any((base / 'cache').iterdir())
+
+
+@pytest.mark.parametrize('before_claim', [True, False])
+def test_checkpoint_does_not_overwrite_existing_draft(local, monkeypatch, before_claim):
+    accounts, _, queue, ws, capsule = local
+    run = queue.submit(capsule, 'collision')['run_id']
+    binding = analysis._digest(queue._lookup(run))
+    draft = ws.base / 'running' / ('.' + analysis._digest([run, binding]) + '.tmp')
+    draft.parent.mkdir(exist_ok=True)
+    original = analysis._create
+
+    def collide(path, obj, **kwargs):
+        if path.suffix == '.progress':
+            draft.write_bytes(b'unknown')
+        return original(path, obj, **kwargs)
+
+    monkeypatch.setattr(interpreter, '_run', lambda *a: pytest.fail('unexpected execution'))
+    if before_claim:
+        draft.write_bytes(b'unknown')
+        assert not work_once(accounts)
+        assert queue.status(run)['state'] == 'queued'
+    else:
+        monkeypatch.setattr(analysis, '_create', collide)
+        assert work_once(accounts) and not work_once(accounts)
+        failure('checkpoint_failed', ws.result, capsule, run)
+    assert draft.read_bytes() == b'unknown'
+
+
 def test_checkpoint_io_failure_stops_before_next_step(local, monkeypatch):
     _, _, _, ws, capsule = local
     original = analysis._create

@@ -500,3 +500,66 @@ def test_selected_host_only_and_real_mirror_fallback(tmp_path, accounts, local_m
     provision = deploy_assets(data, plan=material, account=admin, expected_plan=_approved(selected))
     assert calls == ["/first.csv", "/mirror.csv"] and provision["network_downloads"] == 1
     assert len(provision["installed"]) == 2 and len(blob_store.list_assets(data)) == 2
+
+
+def test_table_selection_requires_the_same_implementations_when_saving(tmp_path, accounts, monkeypatch, record_property):
+    import shutil
+
+    from operon import root_cli
+
+    user = accounts.create("selector", "agent")
+    token = accounts.login("selector", user["password"], "test", "cli")["token"]
+    data = tmp_path / "data"
+    ws = analysis.Workspace(data, user["account"])
+    example = analysis.discover(name="table.m49_region")["example"]
+    saved_graph = ws.save(json.dumps(example["graph"]))
+    capsule = ws.build(saved_graph["revision"], json.dumps(example["inputs"]))["capsule_id"]
+    _install(tmp_path, "https://example.invalid")
+    selection = ("--library", "tables", "--operators", "table.m49_region,table.group")
+    versions = {"table.group": "1.0.1", "table.m49_region": "1.0.0"}
+    old = {**versions, "table.group": "1.0.0"}
+    rejected = {}
+
+    def snapshot():
+        return {p: p.read_bytes() for p in plan._plan_files(data)}
+
+    def resolve(*args, case=None, error=None):
+        before = snapshot()
+        out, err = io.StringIO(), io.StringIO()
+        command = ["--root", str(tmp_path), "--json", "--token", token, "asset", "resolve", *args, "--save"]
+        code = root_cli.main(command, stdout=out, stderr=err)
+        assert out.getvalue(), err.getvalue()
+        detail = json.loads(out.getvalue())["receipt"]["detail"]
+        if error:
+            assert code and detail["status"] == "failed" and detail["code"] == error
+            assert "plan_path" not in detail and "plan" not in detail and snapshot() == before
+            rejected[case] = detail["code"]
+        else:
+            assert code == 0 and detail["status"] == "succeeded"
+            assert plan.load_plan(Path(detail["plan_path"])) == detail["plan"]
+            return detail["plan"]
+
+    flag = "--expected-implementations"
+    changed = "operator_selection_changed"
+    for case, value in (("version", old), ("missing", {"table.group": "1.0.1"}),
+                        ("extra", {**versions, "chart.bar": "1.0.0"})):
+        resolve(*selection, flag, json.dumps(value), case=case, error=changed)
+    duplicate = '{"table.group":"1.0.0","table.group":"1.0.1","table.m49_region":"1.0.0"}'
+    resolve(*selection, flag, duplicate, case="duplicate", error="invalid_plan")
+    required = json.dumps(versions)
+    resolve("--library", NAME, "--operators", "count", flag, required, case="other", error="invalid_plan")
+    resolve("--capsule", capsule, flag, required, case="capsule", error="invalid_plan")
+    assert not snapshot()
+    current = resolve(*selection, flag, required)
+    assert current["source"]["implementations"] == versions
+    legacy = tmp_path / "old-tables"
+    shutil.copytree(analysis.TABLES, legacy, ignore=shutil.ignore_patterns("table.group"))
+    shutil.copytree(Path(__file__).parent / "fixtures/table_group_1_0_0", legacy / "table.group")
+    monkeypatch.setattr(analysis, "TABLES", legacy)
+    resolve(*selection, flag, required, case="changed", error=changed)
+    previous = resolve(*selection, "--version", "1.0.0")
+    assert previous["source"]["implementations"] == old
+    assert previous["entries"] == current["entries"] and previous["plan_id"] != current["plan_id"]
+    assert len(snapshot()) == 2
+    record_property("mixed_table_selection", json.dumps(dict(current=current, previous=previous, rejected=rejected,
+                                                             acceptance=False)))

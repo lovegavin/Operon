@@ -18,7 +18,7 @@ from scripts import portable_tables
 from scripts.package_release import attribution_files, check_release
 
 CSC = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
-TABLE_WHEEL = "operon_table_library-1.0.0-py3-none-any.whl"
+TABLE_WHEEL = "operon_table_library-1.0.1-py3-none-any.whl"
 
 
 def _require_file(path: Path) -> None:

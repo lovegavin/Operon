@@ -287,7 +287,7 @@ LIBRARY = DRIVER + r"""
   await click('refresh');
   const hint = field('install');
   const commands = action => ['./bin/tables', '.\\bin\\tables.cmd'].every(cmd =>
-    hint.innerText.includes(cmd + ' ' + action + ' "operon_table_library-1.0.0-py3-none-any.whl"'));
+    hint.innerText.includes(cmd + ' ' + action + ' "operon_table_library-1.0.1-py3-none-any.whl"'));
   check(!hint.hidden && hint.innerText.includes('安装目录') && hint.innerText.includes('同一软件包目录') &&
     commands('install'), 'installation commands');
   input('csv', '门店,净额\n北,11\n');

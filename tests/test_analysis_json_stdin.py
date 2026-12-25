@@ -33,7 +33,7 @@ def _pipe(base, *args, data):
 
 def _dual_graph():
     def group(column):
-        return {"id": column, "operator": {"name": "table.group", "version": "1.0.0"},
+        return {"id": column, "operator": {"name": "table.group", "version": "1.0.1"},
                 "inputs": {"csv": "input." + column}, "params": {"group": "门店", "value": "金额"}}
 
     return {"graph_id": "accounts", "name": "分店收支",

@@ -46,7 +46,12 @@ def test_counts_follow_saved_revision_without_library_or_graph_details(analysts,
 
 def test_count_each_connected_input_port_even_with_a_shared_source(tmp_path, monkeypatch, graph, catalog):
     workspace = analysis.Workspace(tmp_path, {'username': 'alice', 'created_at': 'test'})
-    monkeypatch.setattr(analysis, '_graph_catalog', lambda _, *, data: {k: (v, '') for k, v in catalog.items()})
+
+    def graph_catalog(_, *, data, require_approved):
+        assert data == workspace.data and require_approved is False
+        return {k: (v, '') for k, v in catalog.items()}
+
+    monkeypatch.setattr(analysis, '_graph_catalog', graph_catalog)
     graph['nodes'][0]['inputs']['right'] = 'b.rows'
     graph['outputs']['alias'] = graph['outputs']['merged']
     del graph['name']

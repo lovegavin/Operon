@@ -81,11 +81,22 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
                 tmp_path, error="operator_not_found")
         _detail(call("resolve", capsule=capsule, library="tables", operators=name, save=True),
                 tmp_path, error="invalid_plan")
+        versions = {op["name"]: op["version"] for op in catalog["operators"]}
+        assert catalog["table_implementations"] == versions
+        outdated = {**versions, "table.group": "1.0.0"}
+        refused = _detail(call("resolve", library="tables", operators=",".join(names), save=True,
+                               expected_implementations=json.dumps(outdated)), tmp_path,
+                          error="operator_selection_changed")
         assert not _detail(call("list"), tmp_path)["plans"]
         library = _detail(call("resolve", library="tables", operators=name, save=True), tmp_path)["plan"]
         frozen = _detail(call("resolve", capsule=capsule, save=True), tmp_path)["plan"]
         assert frozen == _detail(call("resolve", capsule=capsule, save=True), tmp_path)["plan"]
         full = _detail(call("resolve", library="tables", operators=",".join(names), save=True), tmp_path)["plan"]
+        matching = _detail(call("resolve", library="tables", operators=",".join(names), save=True,
+                                expected_implementations=json.dumps(versions)), tmp_path)["plan"]
+        assert full == matching and full["source"]["implementations"] == versions
+        record_property("codex_table_selection", json.dumps(dict(versions=versions, plan_id=full["plan_id"],
+                        rejected=refused["code"], acceptance=False)))
         assert sorted(full["operators"]) == names
         assert {f["id"]: f for f in full["source"]["files"]} == requirements
         assert full["entries"] == frozen["entries"]

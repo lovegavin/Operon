@@ -17,7 +17,7 @@ def plan():
     for name in ("table.group", "report.summary", "chart.bar"):
         folder = Path(__file__).resolve().parents[1] / "library" / "tables" / name
         metadata = json.loads((folder / "operator.json").read_bytes())
-        operators[name, "1.0.0"] = metadata, (folder / "operator.py").read_bytes().decode()
+        operators[name, metadata["version"]] = metadata, (folder / "operator.py").read_bytes().decode()
     graph = {
         "graph_id": "sales",
         "inputs": {"sales": {"type": "text", "file": "monthly.csv"}},
@@ -26,7 +26,7 @@ def plan():
              "params": {}, "inputs": {"groups": "totals.groups"}},
             {"id": "plot", "operator": {"name": "chart.bar", "version": "1.0.0"},
              "params": {}, "inputs": {"groups": "totals.groups"}},
-            {"id": "totals", "operator": {"name": "table.group", "version": "1.0.0"},
+            {"id": "totals", "operator": {"name": "table.group", "version": "1.0.1"},
              "params": {"group": "store", "value": "price"}, "inputs": {"csv": "input.sales"}},
         ],
         "outputs": {"chart": "plot.svg", "summary": "report.report"},
@@ -73,8 +73,10 @@ def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path):
     assert calls[0][1]["params"] == graph["nodes"][2]["params"]
     for index, step in enumerate(steps):
         assert step["status"] == "succeeded"
-        assert step["operator"]["version"] == "1.0.0"
-        metadata, source = operators[step["operator"]["name"], "1.0.0"]
+        name = step["operator"]["name"]
+        expected_version = "1.0.1" if name == "table.group" else "1.0.0"
+        assert step["operator"]["version"] == expected_version
+        metadata, source = operators[name, expected_version]
         assert calls[index][1]["source"] == source
         if index:
             assert calls[index][1]["inputs"] == {"groups": groups}

@@ -1047,9 +1047,9 @@ def test_cancellation_can_win_while_destination_is_checked(pair, monkeypatch):
     peer.submit(req, plan)
     check_destination = peer._runs._check_destination
 
-    def cancel_first(path):
+    def cancel_first(path, binding):
         assert peer.cancel(req)['state'] == 'cancelled'
-        check_destination(path)
+        check_destination(path, binding)
 
     monkeypatch.setattr(peer._runs, '_check_destination', cancel_first)
     monkeypatch.setattr(interpreter, 'execute', lambda *a, **kw: pytest.fail('unexpected execution'))

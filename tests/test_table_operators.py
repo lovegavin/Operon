@@ -33,7 +33,8 @@ class TableOperatorTests(unittest.TestCase):
         for name, (inputs, outputs, parameters) in specs.items():
             directory = LIBRARY / name
             self.assertEqual({p.name for p in directory.iterdir()}, {'operator.json', 'operator.py'})
-            expected = {'name': name, 'version': '1.0.0', 'inputs': inputs, 'outputs': outputs,
+            version = '1.0.1' if name == 'table.group' else '1.0.0'
+            expected = {'name': name, 'version': version, 'inputs': inputs, 'outputs': outputs,
                         'parameters': parameters, 'environment': [], 'assets': []}
             if name == 'table.m49_region':
                 expected['environment'] = ['m49_regions']

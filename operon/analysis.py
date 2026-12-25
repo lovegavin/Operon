@@ -91,14 +91,17 @@ def _publish(path, obj):
         raise AnalysisError('integrity_error', 'Existing record does not match its identity')
 
 
-def _create(path, obj, *, replace=False):
+def _create(path, obj, *, replace=False, draft=None):
     """Link an immutable snapshot once, or update a mutable index under its writer lock."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     data = _encode(obj)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        tmp = Path(stream.name)
+    if draft is None:
+        stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    else:
+        stream = open(draft, 'xb', opener=lambda name, flags: os.open(name, flags, 0o600))
+    tmp = Path(stream.name)
     try:
-        with tmp.open('wb') as out:
+        with stream as out:
             out.write(data)
             out.flush()
             os.fsync(out.fileno())
@@ -106,6 +109,7 @@ def _create(path, obj, *, replace=False):
             for attempt in range(6):
                 try:
                     os.replace(tmp, path)
+                    tmp = None
                     return True
                 except PermissionError as exc:
                     # A concurrent poll can briefly block MoveFileEx on Windows.
@@ -119,7 +123,8 @@ def _create(path, obj, *, replace=False):
             return False
         return True
     finally:
-        tmp.unlink(missing_ok=True)
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 @contextmanager
@@ -251,6 +256,7 @@ def _read(path):
 
 
 _TABLE_VERSION = '1.0.0'
+_GROUP_VERSION = '1.0.1'
 _REGION = 'table.m49_region'
 _DESCRIPTIONS = {
     'table.group': {
@@ -357,12 +363,12 @@ class _Catalog(dict):
         self.state = 'invalid' if self.invalid else 'incomplete' if self.missing else 'ready'
 
     def check(self, name, available, version=None):
-        if name not in self.invalid or version not in (None, _TABLE_VERSION):
+        default = _GROUP_VERSION if name == 'table.group' else _TABLE_VERSION
+        if name not in self.invalid or version not in (None, _TABLE_VERSION, default):
             return
-        # Standalone damage concerns the bundled implementation only.
-        if version is None and any(op == name and impl != _TABLE_VERSION for op, impl in available):
+        if version is None and any(op == name and impl != default for op, impl in available):
             return
-        key = name, _TABLE_VERSION
+        key = name, version or default
         if key not in available or not _supported(key, available[key]):
             raise AnalysisError('library_invalid', f'Cannot verify installed operator {name}')
 
@@ -380,9 +386,20 @@ def table_library(tables: Path | None = None):
     return (_catalog() if tables is None else _Catalog(tables)).public()
 
 
-def _group_graph(group, value):
+def _group_version(tables, catalog, conflicts):
+    # A damaged, unsupported or ambiguous current installation must not select older code.
+    current = ('table.group', _GROUP_VERSION)
+    previous = ('table.group', _TABLE_VERSION)
+    if (current not in catalog and current not in conflicts and 'table.group' not in tables.invalid
+            and previous in catalog and _supported(previous, catalog[previous])):
+        return _TABLE_VERSION
+    return _GROUP_VERSION
+
+
+def _group_graph(group, value, group_version=_GROUP_VERSION):
     def node(key, name, inputs, **params):
-        return {'id': key, 'operator': {'name': name, 'version': _TABLE_VERSION},
+        version = group_version if name == 'table.group' else _TABLE_VERSION
+        return {'id': key, 'operator': {'name': name, 'version': version},
                 'params': params, 'inputs': inputs}
 
     return {'graph_id': 'grouped_csv', 'name': 'Grouped CSV',
@@ -393,8 +410,8 @@ def _group_graph(group, value):
              'outputs': {'groups': 'grouped.groups', 'chart': 'chart.svg', 'report': 'summary.report'}}
 
 
-def _region_graph(group, value):
-    graph = _group_graph(group, value)
+def _region_graph(group, value, group_version=_GROUP_VERSION):
+    graph = _group_graph(group, value, group_version)
     graph.update(graph_id='grouped_m49_csv', name='Grouped CSV by UN M49 region')
     graph['nodes'][0]['inputs']['csv'] = 'regions.csv'
     graph['nodes'].insert(0, {
@@ -425,7 +442,7 @@ def _ambiguous(name, version):
                          {'name': name, 'version': version})
 
 
-def _graph_catalog(graph, *, data, building=False, sources=None):
+def _graph_catalog(graph, *, data, building=False, sources=None, require_approved=False):
     tables = _catalog()
     requested = set()
     if isinstance(graph.get('nodes'), list):
@@ -438,6 +455,8 @@ def _graph_catalog(graph, *, data, building=False, sources=None):
         if key in conflicts:
             raise _ambiguous(*key)
         tables.check(key[0], catalog, key[1])
+        if require_approved and key in catalog and not _supported(key, catalog[key]):
+            raise AnalysisError('invalid_plan', f'Unapproved operator {key[0]} {key[1]}')
     return catalog
 
 
@@ -448,8 +467,10 @@ def _table_assets(data, names=None, version=None):
     # Keep workspace conflicts, but never borrow a different library's source.
     if names is not None:
         available = tables
+        conflicts = conflicts.intersection(tables)
     for name in tables.invalid if names is None else names:
-        tables.check(name, available, _TABLE_VERSION)
+        default = _GROUP_VERSION if name == 'table.group' else _TABLE_VERSION
+        tables.check(name, available, (version if names is not None else None) or default)
     for key in sorted(conflicts):
         if key[0] in (names or _DESCRIPTIONS) and (version is None or key[1] == version):
             raise _ambiguous(*key)
@@ -477,7 +498,8 @@ def discover(query=None, name=None, version=None, *, data=None):
         approved = _supported(identity, pair)
         if approved:
             supported.add(identity)
-        elif key in tables.invalid and implementation == _TABLE_VERSION:
+        elif key in tables.invalid and (implementation == _TABLE_VERSION
+                                       or identity == ('table.group', _GROUP_VERSION)):
             continue
         if (name is not None and key != name) or (version is not None and implementation != version):
             continue
@@ -495,17 +517,21 @@ def discover(query=None, name=None, version=None, *, data=None):
                 unsupported.append({'name': key, 'version': implementation})
 
     example = None
+    group_version = _group_version(tables, catalog, conflicts)
+    if version and any(op['name'] == 'table.group' for op in operators):
+        group_version = version
     if name == _REGION:
-        graph = _region_graph('region', 'value')
+        graph = _region_graph('region', 'value', group_version)
         sample = 'region,value\n002,1\n142,4\n002,3\n'
     else:
-        graph = _group_graph('group', 'value')
+        graph = _group_graph('group', 'value', group_version)
         sample = 'group,value\nA,1\nB,4\nA,3\n'
     required = {(node['operator']['name'], node['operator']['version']) for node in graph['nodes']}
     if required <= supported and any((op['name'], op['version']) in required for op in operators):
         example = {'graph': graph, 'inputs': {'csv': sample}}
     result = {'operators': operators, 'descriptions': descriptions, 'target': 'local',
-              'max_inputs_json_bytes': _MAX_INPUT, 'example': example, 'table_library': tables.public()}
+              'max_inputs_json_bytes': _MAX_INPUT, 'example': example, 'table_library': tables.public(),
+              'table_implementations': dict(tables.keys())}
     multiple = {key: values for key, values in versions.items() if len(values) > 1}
     if multiple:
         result['descriptions_by_version'] = multiple
@@ -660,6 +686,23 @@ class _RunStorage:
         _local_paths(path)
         return path
 
+    def _draft(self, run, binding):
+        name = '.' + _digest([_id(_RUN, run), _id(_REVISION, binding)]) + '.tmp'
+        path = self.base / 'running' / name
+        _local_paths(self.base.parent, self.base, path.parent, path)
+        return path
+
+    def _discard_draft(self, run, binding):
+        # Only the recovering lease holder can discard an unpublished checkpoint.
+        path = self._draft(run, binding)
+        try:
+            _regular_file(path)
+            if path.lstat().st_nlink != 1:
+                raise AnalysisError('integrity_error', 'Unexpected checkpoint link')
+            path.unlink()
+        except FileNotFoundError:
+            pass
+
     def _retire_progress(self, run):
         self._progress(run).unlink(missing_ok=True)
 
@@ -808,7 +851,7 @@ class _RunStorage:
             obj = self._interruption(capsule, run, revision, steps, resume)
             saved = {'outcome': obj, 'running': running, 'sha256': _digest([binding, running, obj])}
             try:
-                _create(self._progress(run), saved, replace=True)
+                _create(self._progress(run), saved, replace=True, draft=self._draft(run, binding))
             except AnalysisError as exc:
                 raise ValueError('Cannot publish this step checkpoint') from exc
 
@@ -816,11 +859,12 @@ class _RunStorage:
                                      checkpoint=checkpoint if binding else None, **options)
         return self._envelope(capsule, run, revision, result, resume)
 
-    def _check_destination(self, result):
+    def _check_destination(self, result, binding):
         directory = result.parent
         _local_paths(self.base.parent, self.base, self.capsules, directory.parent, directory, result)
         staged = self._staging(result.stem)
-        if result.exists() or staged.exists() or self._progress(result.stem).exists():
+        if (result.exists() or staged.exists() or self._progress(result.stem).exists()
+                or self._draft(result.stem, binding).exists()):
             raise AnalysisError('integrity_error', 'Run identity already exists')
         # Probe with the same user as _create before claiming or starting this run.
         for target in (directory, staged.parent):
@@ -885,8 +929,13 @@ class Workspace(_RunStorage):
             raise AnalysisError('invalid_inputs', str(exc)) from exc
 
         def build():
-            saved = self.save(_encode(_group_graph(group, value)).decode('utf-8'))
-            return self.build(saved['revision'], inputs.decode('utf-8'))['capsule_id']
+            tables = _catalog()
+            catalog, _, conflicts = _available(self.data, tables, requested={
+                ('table.group', _GROUP_VERSION), ('table.group', _TABLE_VERSION)})
+            selected = _group_version(tables, catalog, conflicts)
+            graph = _group_graph(group, value, selected)
+            saved = self.save(_encode(graph).decode('utf-8'), _require_approved=True)
+            return self.build(saved['revision'], inputs.decode('utf-8'), _require_approved=True)['capsule_id']
 
         if request_id is None:
             return self.run(build())
@@ -911,13 +960,13 @@ class Workspace(_RunStorage):
             raise AnalysisError('integrity_error', 'Current revision belongs to another graph')
         return revision
 
-    def save(self, graph, base_revision=None, create_only=False):
+    def save(self, graph, base_revision=None, create_only=False, *, _require_approved=False):
         if not isinstance(create_only, bool):
             raise AnalysisError('invalid_argument', 'create_only must be a boolean')
         if create_only and base_revision is not None:
             raise AnalysisError('invalid_argument', 'Choose either create_only or base_revision')
         obj = _parse(graph, _MAX_GRAPH, 'invalid_graph')
-        catalog = _graph_catalog(obj, data=self.data)
+        catalog = _graph_catalog(obj, data=self.data, require_approved=_require_approved)
         try:
             if isinstance(obj.get('nodes'), list) and len(obj['nodes']) > 16:
                 raise ValueError('At most 16 nodes per local analysis')
@@ -952,12 +1001,13 @@ class Workspace(_RunStorage):
             raise AnalysisError('integrity_error', 'Graph revision digest mismatch')
         return {'revision': revision, 'graph': graph}
 
-    def build(self, revision, inputs):
+    def build(self, revision, inputs, *, _require_approved=False):
         graph = self.show(revision)['graph']
         raw = _parse(inputs, _MAX_INPUT, 'invalid_inputs')
         try:
             sources = {}
-            catalog = _graph_catalog(graph, data=self.data, building=True, sources=sources)
+            catalog = _graph_catalog(graph, data=self.data, building=True, sources=sources,
+                                     require_approved=_require_approved)
             plan = frozen.freeze(graph, raw, catalog, sources=sources)
             _check_table_columns(graph, catalog)
         except ValueError as exc:
@@ -1179,6 +1229,7 @@ class Workspace(_RunStorage):
             pending.unlink()
         elif not result.exists():
             _retire_cache(cache, binding['sha256'])
+            self._discard_draft(run, binding['sha256'])
             if self._progress(run).exists():
                 graph, _, operators = self._verified(capsule)
                 obj = self._lost(capsule, run, graph, operators, binding['sha256'], binding)
@@ -1218,10 +1269,10 @@ class Workspace(_RunStorage):
 
     def _start_sync(self, capsule, run, verified, claim=None, resume=None):
         result, marker, cache = self._sync_paths(capsule, run, claim)
-        self._check_destination(result)
+        binding = self._marker(capsule, run, _digest(verified[0]), claim, resume)
+        self._check_destination(result, binding['sha256'])
         if marker.exists() or cache.exists():
             raise AnalysisError('integrity_error', 'Run identity already exists')
-        binding = self._marker(capsule, run, _digest(verified[0]), claim, resume)
         if claim:
             _publish(self._request_directory(claim['key']) / 'claim.json', claim)
         _publish(marker, binding)

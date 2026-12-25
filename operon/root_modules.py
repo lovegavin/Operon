@@ -602,6 +602,13 @@ def _table_asset_plan(ctx, payload, *, names=None, capsule=None):
             detail.update(frozen_asset_plan=original, local_edits=False)
         else:
             document = workspace.asset_plan(creator, names=names, version=payload.get("version"))
+            expected = payload.get("expected_implementations")
+            if expected is not None:
+                from .analysis import _parse
+
+                if (not isinstance(expected, str)
+                        or _parse(expected, 4096, "invalid_plan") != document["source"]["implementations"]):
+                    raise AssetError("operator_selection_changed", "Selected table implementations changed")
         if persist:
             current = _asset_access(ctx, create=True)
             if current.created_at != access.created_at:
@@ -639,6 +646,7 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     capsule_id = payload.get("capsule")
     if ("requirements" in payload or "requirements_sha256" in payload
             or "schema" in payload
+            or (payload.get("expected_implementations") is not None and library_name != "tables")
             or (library_name is not None and capsule_id is not None)):
         return failure("asset", "resolve", "invalid_plan", "Choose a frozen capsule or an installed library")
     if isinstance(capsule_id, str) and capsule_id.startswith("cap_"):

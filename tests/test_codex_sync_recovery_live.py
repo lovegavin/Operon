@@ -20,7 +20,7 @@ from test_studio_analysis_live import studio_chrome
 
 def _tables(app, action):
     archive = Path(os.environ['OPERON_TEST_INITIATOR_ARCHIVE'])
-    wheel = 'operon_table_library-1.0.0-py3-none-any.whl'
+    wheel = 'operon_table_library-1.0.1-py3-none-any.whl'
     sums = (archive.parent / 'SHA256SUMS').read_text(encoding='ascii').splitlines()
     checksum, = [line.split()[0] for line in sums if line.endswith('  ' + wheel)]
     source = archive.parent / wheel
@@ -134,6 +134,10 @@ def test_codex_lost_gateway_reconciles_named_and_unnamed_runs(tmp_path, record_p
     scope = 'analysis.list,analysis.run,analysis.result,analysis.export'
     runs, pids, times, recovered = [], [], [], []
     request = dict(capsule=capsule, request_id='settlement')
+
+    def inventory():
+        return {item.name: item.lstat().st_size for item in sorted((directory / 'running').iterdir())}
+
     app.login('owner', app.owner)
     try:
         for index in range(3):
@@ -167,6 +171,7 @@ def test_codex_lost_gateway_reconciles_named_and_unnamed_runs(tmp_path, record_p
                         if index < 2:
                             runs.append(_interrupt(call, server, directory, request if not index else {'capsule': capsule}))
                             assert len(set(runs)) == len(runs)
+                            record_property('interrupted_files', json.dumps(dict(run=runs[-1], files=inventory())))
                             assert not (plan.parent / 'runs' / (runs[-1] + '.json')).exists()
                             continue
                         fresh, ids, exported = _fresh_run(call, capsule, runs)
@@ -181,7 +186,9 @@ def test_codex_lost_gateway_reconciles_named_and_unnamed_runs(tmp_path, record_p
         assert cli('analysis', 'export', '--capsule', capsule, '--run', ids['run']) == exported
         assert cli('analysis', 'result', '--capsule', capsule, '--run', ids['run']) == fresh
         assert plan.read_bytes() == original
-        assert not any((directory / 'running').iterdir()) and not any((directory / 'cache').iterdir())
+        remaining = inventory()
+        record_property('recovered_files', json.dumps(dict(runs=runs, remaining=remaining, acceptance=False)))
+        assert not remaining and not any((directory / 'cache').iterdir())
         assert len(list((plan.parent / 'runs').glob('*.json'))) == 3
     finally:
         cli('logout')
@@ -279,7 +286,7 @@ def test_remote_simultaneous_cli_loss_and_codex_recovery(tmp_path, record_proper
     live = os.environ['OPERON_TEST_SSH_BROWSER']
     login('alice', password)
     assert cli('analysis', 'discover')['operators'] == []
-    peer.shell('Operon/tables install ../operon_table_library-1.0.0-py3-none-any.whl', label='install')
+    peer.shell('Operon/tables install ../operon_table_library-1.0.1-py3-none-any.whl', label='install')
     saved, capsule = _freeze(cli)
     peer.shell('Operon/tables remove', label='remove')
     assert cli('analysis', 'discover')['operators'] == []

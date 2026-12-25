@@ -33,7 +33,7 @@ def put(workspace, path, data=SALES):
 def save(workspace, *keys):
     graph = analysis.discover()['example']['graph']
     graph['inputs'] = {key: {'file': key + '.csv', 'type': 'text'} for key in keys}
-    graph['nodes'] = [{'id': 'group_' + key, 'operator': {'name': 'table.group', 'version': '1.0.0'},
+    graph['nodes'] = [{'id': 'group_' + key, 'operator': {'name': 'table.group', 'version': '1.0.1'},
                        'inputs': {'csv': 'input.' + key}, 'params': {'group': 'group', 'value': 'value'}}
                       for key in keys]
     graph['outputs'] = {key: 'group_' + key + '.groups' for key in keys}

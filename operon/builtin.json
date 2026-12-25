@@ -156,7 +156,7 @@
     {
       "name": "analysis.group",
       "kind": "invoke",
-      "description": "Run a local grouped CSV analysis in one call only when both columns are unambiguous. If the requested measure fits multiple columns, first ask which one to use. 多列符合用户描述时，必须先询问并等待选择，不得自行选列或试算。 Saves a standard graph, freezes the supplied CSV and appends a run. Returns counts, sums, means, SVG, report and revision/capsule/run IDs. Skips blank values. 表库 1.0.0 分组用浮点数计算，大整数和极小的非零数可能失真。 If a reply is lost without a request_id, check analysis.list before retrying. Not for preview, remote execution or reading history.",
+      "description": "Run a local grouped CSV analysis in one call only when both columns are unambiguous. If the requested measure fits multiple columns, first ask which one to use. 多列符合用户描述时，必须先询问并等待选择，不得自行选列或试算。 Saves a standard graph, freezes the supplied CSV and appends a run. Returns counts, sums, means, SVG, report and revision/capsule/run IDs. Skips blank values. table.group 1.0.0 先转浮点数，可能丢失小量。1.0.1 按十进制原文求和，合计转为浮点数后计算均值，非零值下溢至零会报错。 If a reply is lost without a request_id, check analysis.list before retrying. Not for preview, remote execution or reading history.",
       "args": [
         {
           "name": "csv",
@@ -1047,7 +1047,7 @@
           "flag": "--graph",
           "type": "string",
           "required": true,
-          "description": "Graph JSON string. Replace the graph ID and exact column names in this example. {\"graph_id\":\"grouped_csv\",\"name\":\"Grouped CSV\",\"inputs\":{\"csv\":{\"file\":\"data.csv\",\"type\":\"text\"}},\"nodes\":[{\"id\":\"grouped\",\"operator\":{\"name\":\"table.group\",\"version\":\"1.0.0\"},\"params\":{\"group\":\"category\",\"value\":\"amount\"},\"inputs\":{\"csv\":\"input.csv\"}},{\"id\":\"chart\",\"operator\":{\"name\":\"chart.bar\",\"version\":\"1.0.0\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}},{\"id\":\"summary\",\"operator\":{\"name\":\"report.summary\",\"version\":\"1.0.0\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}}],\"outputs\":{\"groups\":\"grouped.groups\",\"chart\":\"chart.svg\",\"report\":\"summary.report\"}}"
+          "description": "Graph JSON string. Use the operator versions installed on the selected target. Replace the graph ID and exact column names in this example. {\"graph_id\":\"grouped_csv\",\"name\":\"Grouped CSV\",\"inputs\":{\"csv\":{\"file\":\"data.csv\",\"type\":\"text\"}},\"nodes\":[{\"id\":\"grouped\",\"operator\":{\"name\":\"table.group\",\"version\":\"1.0.1\"},\"params\":{\"group\":\"category\",\"value\":\"amount\"},\"inputs\":{\"csv\":\"input.csv\"}},{\"id\":\"chart\",\"operator\":{\"name\":\"chart.bar\",\"version\":\"1.0.0\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}},{\"id\":\"summary\",\"operator\":{\"name\":\"report.summary\",\"version\":\"1.0.0\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}}],\"outputs\":{\"groups\":\"grouped.groups\",\"chart\":\"chart.svg\",\"report\":\"summary.report\"}}"
         },
         {
           "name": "base_revision",
@@ -1804,7 +1804,14 @@
           "flag": "--version",
           "type": "string",
           "required": false,
-          "description": "Installed library version (default latest)."
+          "description": "Installed library version, or a common operator version for tables."
+        },
+        {
+          "name": "expected_implementations",
+          "flag": "--expected-implementations",
+          "type": "string",
+          "required": false,
+          "description": "For tables, require the selected operator names and versions to match this JSON object before saving."
         },
         {
           "name": "save",

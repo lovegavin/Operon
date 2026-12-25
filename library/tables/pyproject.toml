@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "operon-table-library"
-version = "1.0.0"
+version = "1.0.1"
 description = "Independent CSV grouping, UN M49 region labeling, bar chart and summary operators for Operon"
 requires-python = ">=3.11"
 

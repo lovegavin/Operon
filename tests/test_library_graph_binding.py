@@ -288,7 +288,8 @@ def test_stale_table_selection_never_republishes_a_workspace_source(ws, monkeypa
     else:
         (standalone / name).rename(root / "removed")
     for names in (name, "table.group," + name):
-        failed = _resolve(root, **{**choice, "operators": names})
+        failed = (_resolve(root, **choice) if names == name else
+                  _resolve(root, library="tables", operators=names))
         assert failed["status"] == "failed"
         assert failed["code"] == ("library_invalid" if damaged else "operator_not_found")
     assert _resolve(root, library="table", operators=name, version="7.0.0")["plan"] == workspace
@@ -300,11 +301,11 @@ def test_stale_table_selection_never_republishes_a_workspace_source(ws, monkeypa
 def test_package_identity_alone_never_grants_table_approval(ws, monkeypatch, change):
     example = analysis.discover()["example"]
     _install_table_packages(ws, change=change)
-    identity = {"name": "table.group", "version": "1.0.0"}
+    identity = {"name": "table.group", "version": "1.0.1"}
     conflict = analysis.discover(data=ws.data)
     assert conflict["ambiguous_operators"] == [identity] and conflict["example"] is None
     with pytest.raises(analysis.AnalysisError) as error:
-        ws.asset_plan({"username": ws.username}, names=["table.group"], version="1.0.0")
+        ws.asset_plan({"username": ws.username}, names=["table.group"], version="1.0.1")
     assert error.value.code == "operator_ambiguous"
     with pytest.raises(analysis.AnalysisError) as error:
         ws.save(json.dumps(example["graph"]))
@@ -379,7 +380,7 @@ def test_source_is_not_reopened_after_its_package_is_verified(ws, monkeypatch):
         built = ws.build(saved["revision"], json.dumps(example["inputs"]))
     path = ws.capsules / built["capsule_id"] / "plan.json"
     _, _, selected = frozen.verify(json.loads(path.read_bytes()), check_operators=interpreter.check_trusted)
-    assert selected["table.group", "1.0.0"] == approved["table.group", "1.0.0"]
+    assert selected["table.group", "1.0.1"] == approved["table.group", "1.0.1"]
     with pytest.raises(analysis.AnalysisError):
         ws.build(saved["revision"], json.dumps(example["inputs"]))
     assert analysis.discover(data=ws.data, name="table.group")["operators"] == []
@@ -448,7 +449,7 @@ def test_damaged_standalone_table_is_reported_but_verified_equivalent_package_is
     shutil.copytree(TABLES, damaged)
     (damaged / "table.group/operator.py").write_bytes(b"# damaged\n")
     monkeypatch.setattr(analysis, "TABLES", damaged)
-    report = analysis.discover(name="table.group", version="1.0.0", data=ws.data)
+    report = analysis.discover(name="table.group", version="1.0.1", data=ws.data)
     assert report["table_library"]["invalid"] == ["table.group"]
     assert [op["name"] for op in report["operators"]] == ["table.group"]
     assert report["example"] == example

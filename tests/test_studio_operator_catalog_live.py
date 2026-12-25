@@ -6,6 +6,9 @@ import shutil
 import pytest
 
 from operon import analysis
+from operon.assets.inspection import saved_inventory
+from test_analysis_queue import stored
+from test_table_group_precision import LEGACY, _install_group
 from test_studio_analysis_live import live_studio, studio_chrome
 
 
@@ -64,26 +67,29 @@ DRIVER = r"""
 
 
 DETAILS = DRIVER + r"""
-  check(versions.options.length === 2 && versions.options[1].value === '1.0.0' && versions.value === '' &&
+  check(Array.from(versions.options, o => o.value).sort().join() === ',1.0.0,1.0.1' && versions.value === '' &&
     el('prev').disabled && el('next').disabled && health.hidden, 'installed version and pagination');
   const catalog = {};
-  change(versions, '1.0.0');
   for (const name of names()) {
-    const item = row(name);
-    check(item.dataset.version === '1.0.0' && item.innerText.includes('1.0.0'), 'implementation version');
+    const item = row(name), version = name === 'table.group' ? '1.0.1' : '1.0.0';
+    check(item.dataset.version === version && item.innerText.includes(version), 'implementation version');
     const metadata = await inspect(name);
     const zh = detail.innerText, zhRow = row(name).innerText;
     language('en');
-    check(versions.value === '1.0.0' && raw() && detail.innerText !== zh, 'translate loaded detail');
+    check(versions.value === '' && raw() && detail.innerText !== zh, 'translate loaded detail');
     catalog[name] = {metadata, zh, zhRow, en:detail.innerText, enRow:row(name).innerText};
     language('zh');
     check(detail.innerText === zh, 'translate back');
   }
   const reads = calls.length;
-  change(search, '非空数值  CSV 1.0.0');
+  change(versions, '1.0.1');
+  check(names().join() === 'table.group', 'only grouping has the new version');
+  change(search, '非空数值  CSV 1.0.1');
   check(names().join() === 'table.group' && clear(), 'Chinese query hides unrelated selection');
   language('en');
   check(names().join() === 'table.group' && search.value.includes('非空数值'), 'search survives language change');
+  check(versions.value === '1.0.1', 'version survives language change');
+  change(versions, '');
   change(search, '  BAR   svg ');
   check(names().join() === 'chart.bar', 'case-insensitive English search');
   change(search, 'm49_regions 地区代码');
@@ -230,7 +236,7 @@ def test_operator_catalog_rejects_previous_session_replies(tables, live_studio, 
     resume.set()
     seen = observations.get(timeout=35)
     assert 'calls' in seen, seen
-    assert _requests(seen, record_property)[-1] == {'name': 'table.group', 'version': '1.0.0'}
+    assert _requests(seen, record_property)[-1] == {'name': 'table.group', 'version': '1.0.1'}
 
 
 RACE = DRIVER + r"""
@@ -296,7 +302,7 @@ PAGER = DRIVER + r"""
   };
   refresh();
   await wait('first 40', () => rows().length === 40 && !el('next').disabled);
-  check(el('prev').disabled && versions.options.length === 3, 'first page');
+  check(el('prev').disabled && versions.options.length === 4, 'first page');
   await inspect('table.group');
   el('next').click();
   language('en');
@@ -307,9 +313,9 @@ PAGER = DRIVER + r"""
   change(versions, '2.1.0');
   check(rows().length === 1 && row('table.group').dataset.version === '2.1.0' && el('next').disabled,
     'filter by implementation version');
-  change(versions, '1.0.0');
+  change(versions, '1.0.1');
   change(search, 'table.group');
-  check(rows().length === 1 && row('table.group').dataset.version === '1.0.0', 'narrow by name and version');
+  check(rows().length === 1 && row('table.group').dataset.version === '1.0.1', 'narrow by name and version');
   win.fetch = originalFetch;
   row('table.group').dispatchEvent(new win.KeyboardEvent('keydown', {bubbles:true,key:'Enter'}));
   await wait('keyboard detail', () => raw());
@@ -321,4 +327,135 @@ PAGER = DRIVER + r"""
 def test_operator_pager_and_exact_version_with_extended_browser_response(tables, live_studio, record_property):
     seen = live_studio[0].get(timeout=35)
     assert 'calls' in seen, seen
-    assert _requests(seen, record_property)[-1] == {'name': 'table.group', 'version': '1.0.0'}
+    assert _requests(seen, record_property)[-1] == {'name': 'table.group', 'version': '1.0.1'}
+
+
+SWAP = r"""
+  const graph = () => JSON.parse(field('graph').textContent);
+  const version = () => graph().nodes.find(n => n.operator.name === 'table.group').operator.version;
+  check(version() === '1.0.1', 'current template');
+  await observe({lease:'replace'});
+  const win = doc.defaultView, send = win.fetch, calls = [];
+  win.fetch = async (url, init) => {
+    const reply = await send.call(win, url, init);
+    if (url !== '/api/execute') return reply;
+    const {command} = JSON.parse(init.body);
+    calls.push(command);
+    if (command === 'analysis.show' && damage) {
+      const data = await reply.json();
+      data.result.graph.nodes[0].operator.version = '1.0.1';
+      return win.Response.json(data);
+    }
+    return reply;
+  };
+  input('csv', 'group,value,other\nF,bad,3\n');
+  await click('quick');
+  const failed = {run:field('run-id').value, capsule:field('capsule').value, rev:field('revision').textContent,
+    shown:graph(), status:field('status').textContent};
+  check(failed.run && failed.capsule && failed.status.includes('CSV line 2'), 'keep failed node');
+  input('csv', 'group,value,other\nF,9007199254740993,3\nF,-9007199254740992,4\n');
+  await click('quick');
+  const id = field('run-id').value, capsule = field('capsule').value;
+  const rev = field('revision').textContent, shown = graph(), status = field('status').textContent;
+  if (damage) {
+    check(failed.rev === '—' && failed.status.includes('无法核对') && status.includes('无法核对') &&
+      rev === '—' && id && capsule && field('recovery').hidden && field('build').disabled &&
+      field('result').hidden, 'unverified revision, no retry');
+    await click('lookup');
+    check(field('run-id').value === id && field('capsule').value === capsule, 'same IDs');
+  } else {
+    check(version() === '1.0.0' && failed.rev === rev && field('result-revision').textContent === rev,
+      'actual grouping version');
+  }
+  const out = await result();
+  let edit = null;
+  if (!damage) {
+    input('value', 'other');
+    const edited = await save();
+    check(edited !== rev && version() === '1.0.0', 'retain the executed binding on edit');
+    edit = {rev:edited, saved:graph()};
+  }
+  await observe({failed, out, shown, rev, status, edit, calls, damage});
+"""
+
+
+@pytest.mark.parametrize('live_studio', ['const damage = ' + case + ';\n' + SWAP for case in ('false', 'true')],
+                         indirect=True, ids=['changed', 'wrong-graph'])
+def test_quick_uses_the_executed_revision_after_library_change(tables, live_studio, tmp_path, record_property):
+    observations, resume, accounts, _ = live_studio
+    assert observations.get(timeout=35) == {'lease': 'replace'}
+    shutil.copytree(LEGACY, tables / 'table.group', dirs_exist_ok=True)
+    resume.set()
+    seen = observations.get(timeout=40)
+    assert 'out' in seen, seen
+    ws = analysis.Workspace(tmp_path / 'data', accounts.list(only='alice')[0])
+    failed, out = seen['failed'], seen['out']
+    first, second = (stored(ws, row['capsule'], row['run']) for row in (failed, out))
+    assert first['status'] == 'failed' and second['status'] == 'succeeded'
+    assert first['steps'][-1]['id'] == 'grouped' and '失败节点 · grouped' in failed['status']
+    assert 'analysis.run' not in seen['calls'] and 'analysis.submit' not in seen['calls']
+    assert len(list(ws.capsules.glob('*/runs/*.json'))) == 2
+    assert first['revision'] == second['revision'] and first['run_id'] != second['run_id']
+    assert seen['calls'].count('analysis.group') == seen['calls'].count('analysis.show') == 2
+    assert out['rows'] == [['F', '2', '0', '0']]
+    assert out['chart'] == second['result']['chart'] and out['report'] == second['result']['report']
+    if not seen['damage']:
+        assert seen['rev'] == second['revision']
+        assert failed['shown'] == seen['shown'] == ws.show(seen['rev'])['graph']
+        assert seen['edit']['saved'] == ws.show(seen['edit']['rev'])['graph']
+    record_property('studio_quick', json.dumps(dict(view=seen, failed=first, run=second, acceptance=False)))
+
+
+MIXED_TABLES = r"""
+  const q = selector => doc.querySelector(selector);
+  const boxes = () => [...doc.querySelectorAll('#asset-operators input[data-asset-operator]')];
+  await observe({lease:'install'});
+  q('#nav a[href="#/assets"]').click();
+  await wait('independent tables', () => q('#asset-plan-library').value === 'tables' && boxes().length);
+  const labels = boxes().map(el => [el.value, el.closest('label').textContent]);
+  check(labels.length === 4 && new Set(labels.map(row => row[0])).size === 4, 'unique tables');
+  for (const [name, version] of [['table.group','1.0.1'], ['table.m49_region','1.0.0']]) {
+    const el = boxes().find(item => item.value === name);
+    check(el && el.closest('label').textContent.includes(version), 'standalone version ' + name);
+    el.click();
+  }
+  const button = q('#asset-resolve-library'), editor = q('#asset-plan-editor');
+  const status = () => q('#asset-status').textContent;
+  await observe({lease:'switch'});
+  button.click();
+  await wait('selection changed', () => !button.disabled && status().includes('operator_selection_changed'));
+  check(editor.hidden && status().includes('重新选择'), 'no editor for mismatched plan');
+  const refused = status();
+  await observe({lease:'restore'});
+  button.click();
+  await wait('saved selection', () => !button.disabled && !editor.hidden);
+  await observe({labels, refused, status:status()});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [MIXED_TABLES], indirect=True, ids=['mixed'])
+def test_table_plan_tracks_the_standalone_versions_only(tables, live_studio, tmp_path, record_property):
+    observations, resume, _, _ = live_studio
+    data = tmp_path / 'data'
+    assert observations.get(timeout=35) == {'lease': 'install'}
+    _install_group(data, LEGACY, '7.0.0')
+    resume.set()
+    assert observations.get(timeout=35) == {'lease': 'switch'}
+    current = tables / 'table.group'
+    original = current.rename(tmp_path / 'current')
+    shutil.copytree(LEGACY, current)
+    resume.set()
+    assert observations.get(timeout=35) == {'lease': 'restore'}
+    assert saved_inventory(data) == ([], False)
+    current.rename(tmp_path / 'previous')
+    original.rename(current)
+    resume.set()
+    seen = observations.get(timeout=35)
+    assert 'labels' in seen, seen
+    plans, incomplete = saved_inventory(data)
+    assert not incomplete and len(plans) == 1
+    saved = plans[0]
+    assert saved['plan_id'] in seen['status']
+    assert saved['source']['implementations'] == {'table.group': '1.0.1', 'table.m49_region': '1.0.0'}
+    assert len(saved['entries']) == 1 and saved['entries'][0]['id'] == 'm49_regions'
+    record_property('studio_table_plan', json.dumps(dict(view=seen, plan=saved, acceptance=False)))

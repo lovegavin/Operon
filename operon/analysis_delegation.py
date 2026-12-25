@@ -729,6 +729,7 @@ class Inbox:
                         pending.unlink()
                     elif not path.exists():
                         _retire_cache(cache, binding)
+                        self._runs._discard_draft(run, binding)
                         obj = self._runs._lost(capsule, run, graph, operators, binding, request)
                         _publish(path, _with_source(request, obj))
                     self._runs._retire_progress(run)
@@ -759,7 +760,7 @@ class Inbox:
                 with self._allocation() as limits:
                     self._reserve(limits, starting=True)
                     try:
-                        self._runs._check_destination(directory / 'runs' / (run + '.json'))
+                        self._runs._check_destination(directory / 'runs' / (run + '.json'), binding)
                     except (AnalysisError, OSError):
                         # Cancellation may have won while the execution claim was still open.
                         if (job / 'claim.json').exists():

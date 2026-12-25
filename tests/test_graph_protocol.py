@@ -53,8 +53,10 @@ def test_graph_digest_is_recomputed_and_tamper_is_rejected_before_build(workspac
 @pytest.mark.parametrize("binding", [
     {"name": "table.group"},
     {"name": "table.group", "library_version": "1.0.0"},
+    {"name": "table.group", "library_version": "1.0.1"},
     {"name": "table.group", "version": "latest"},
     {"name": "table.group", "version": "1.0.0", "library": "tables"},
+    {"name": "table.group", "version": "1.0.1", "library": "tables"},
     "table.group",
 ])
 def test_unbound_or_library_bound_nodes_are_rejected(workspace, binding):
@@ -163,7 +165,7 @@ def test_group_column_missing_only_in_the_input_is_still_a_step_failure(workspac
 
 def test_unapproved_source_with_same_identity_does_not_inherit_column_rules(workspace, monkeypatch):
     catalog = dict(analysis._catalog())
-    key = "table.group", "1.0.0"
+    key = "table.group", "1.0.1"
     meta, _ = catalog[key]
     catalog[key] = (meta, "def run(inputs, params):\n    return {'groups': []}\n")
     monkeypatch.setattr(analysis, "_graph_catalog", lambda *args, **kwargs: catalog)

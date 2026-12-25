@@ -4762,7 +4762,7 @@ function renderTableLibrary(panel, info, compact = false) {
     if (info.missing.length) lines.push(L("缺少 ", "Missing ") + info.missing.join(", "));
     lines.push(L("已打包的胶囊仍可运行或查询。", "You can still run existing capsules and look up results."));
     const action = info.state === "absent" ? "install" : "repair";
-    const command = ' ' + action + ' "operon_table_library-1.0.0-py3-none-any.whl"';
+    const command = ' ' + action + ' "operon_table_library-1.0.1-py3-none-any.whl"';
     if (["windows", "linux", "macos"].includes(info.portable)) {
       const launcher = info.portable === "windows" ? ".\\tables.cmd" : "./tables";
       lines.push(L("在运行 Studio 的主机上，进入解压后可写的 Operon 文件夹，将文件名换成独立表库包的实际路径，执行以下命令后刷新。",
@@ -6506,13 +6506,37 @@ const analysisPage = (() => {
     }
   }
 
-  function selectGroupRun(record, template) {
-    if (!record?.revision || !record.capsule_id || !record.run_id) throw new Error("Invalid run identity");
-    const source = structuredClone(template);
-    source.nodes.find(node => node.operator.name === "table.group").params = {group: value("group"), value: value("value")};
-    openGraph(source, record.revision);
+  async function selectGroupRun(record, submission, epoch) {
+    const {group, value} = submission.args;
+    const digest = source => contentDigest(new TextEncoder().encode(canonicalAssetPlan(source)));
+    // A library update can change the quick graph while this page is open.
+    let matched = false;
+    try {
+      let source = structuredClone(submission.template);
+      source.nodes.find(node => node.operator.name === "table.group").params = {group, value};
+      if (await digest(source) !== record.revision) {
+        if (epoch !== state.sessionEpoch) return;
+        const saved = await request("show", {revision: record.revision});
+        if (epoch !== state.sessionEpoch) return;
+        source = saved.graph;
+        const params = source.nodes.find(node => node.operator.name === "table.group")?.params;
+        if (saved.revision !== record.revision || regionNode(source) || params?.group !== group ||
+            params.value !== value || await digest(source) !== record.revision) throw new Error("Invalid revision");
+      }
+      if (epoch !== state.sessionEpoch) return;
+      openGraph(source, record.revision);
+      matched = true;
+    } catch (error) {
+      if (epoch !== state.sessionEpoch) return;
+      if (error.status === 401 || ["not_logged_in", "unauthorized", "invalid_token"].includes(error.code)) {
+        signOutLocal();
+        return;
+      }
+      revision = baseRevision = "";
+    }
     selectCapsule(record.capsule_id);
     field("run-id").value = record.run_id;
+    return matched;
   }
 
   function renderOutput() {
@@ -6840,8 +6864,16 @@ const analysisPage = (() => {
             !/^run_[0-9a-f]{32}$/.test(record.run_id) || !/^cap_[0-9a-f]{64}$/.test(record.capsule_id) ||
             (action === "run" && record.capsule_id !== capsule)) throw new Error("Invalid run identity");
         pending = null;
-        if (action === "group") selectGroupRun(record, submission.template);
         confirmed = true;
+        if (action === "group") {
+          const matched = await selectGroupRun(record, submission, epoch);
+          if (epoch !== state.sessionEpoch) return;
+          if (!matched) {
+            notice = ["运行已完成，无法核对本次运行的图。请用保留的运行号查询结果。",
+              "Run completed. Could not verify the graph. Use Look up result with the saved run ID."];
+            return;
+          }
+        }
         await showResult(record.capsule_id, record.run_id, epoch, record);
       } else if (action === "build") {
         selectCapsule("");
@@ -7047,8 +7079,16 @@ const analysisPage = (() => {
       if (action === "run" && error.detail?.capsule_id === capsule && error.detail.run_id) {
         field("run-id").value = error.detail.run_id;
       }
-      if (action === "group" && error.detail?.status === "failed" && error.detail.revision &&
-          error.detail.capsule_id && error.detail.run_id) selectGroupRun(error.detail, submission.template);
+      if (action === "group" && submission && error.detail?.status === "failed" &&
+          /^[0-9a-f]{64}$/.test(error.detail.revision) && /^cap_[0-9a-f]{64}$/.test(error.detail.capsule_id) &&
+          /^run_[0-9a-f]{32}$/.test(error.detail.run_id)) {
+        const matched = await selectGroupRun(error.detail, submission, epoch);
+        if (epoch !== state.sessionEpoch) return;
+        if (!matched && failedStep) {
+          notice[0] += "\n无法核对本次运行的图，请用保留的运行号查询结果。";
+          notice[1] += "\nCould not verify the graph. Use Look up result with the saved run ID.";
+        }
+      }
       const point = error.detail?.checkpoint;
       if (["run", "group", "result"].includes(action) && error.detail?.status === "failed" &&
           error.detail.run_id === value("run-id") && error.detail.capsule_id === value("capsule") &&
@@ -8216,6 +8256,7 @@ function assetFailure(error, zh, en) {
     asset_plan_read_only: ["历史记录只供查看，请从冻结胶囊或已安装的算子库重新提取计划", "Read-only history. Extract a new plan from a frozen capsule or installed library."],
     asset_plan_id_mismatch: ["计划编号或内容摘要与文件不符", "The plan ID or digest differs from the file"],
     asset_plan_changed: ["计划已更改，请重新载入", "The plan changed. Reopen it to continue"],
+    operator_selection_changed: ["算子版本已变更，请刷新后重新选择", "Operator versions changed. Refresh and select again"],
     asset_plan_exists: ["已有此计划，可从列表中打开", "This plan already exists. Open it from the saved list"],
     asset_schema_invalid: ["请检查条目，计划中不能指定解释器或运行环境", "Remove interpreter or environment settings from the plan"],
     invalid_request: ["请求参数不完整", "Check the request fields"],
@@ -8676,7 +8717,7 @@ async function loadAssetPlanOperators() {
     if (library === "tables") {
       const catalog = await runQuery("analysis.discover");
       operators = catalog.operators.filter(op => validOperator(op) && row.operators.includes(op.name) &&
-        !operatorUnsupported(catalog, op)).map(op => ({
+        catalog.table_implementations?.[op.name] === op.version && !operatorUnsupported(catalog, op)).map(op => ({
         id: op.name, version: op.version, descriptions: operatorDescription(catalog, op),
         title: op.version + " · " + (operatorDescription(catalog, op)?.[currentLanguage()] || op.name),
       }));
@@ -8807,8 +8848,8 @@ async function resolveLibraryAssetPlan() {
   if (!selected.length) { assetStatus(["请至少勾选一个算子。", "Select at least one operator."], true); return; }
   const args = { library, operators: selected.join(","), save: true };
   if (library === "tables") {
-    const versions = new Set(state.assetOperators.filter(op => selected.includes(op.id)).map(op => op.version));
-    if (versions.size === 1) args.version = [...versions][0];
+    const chosen = state.assetOperators.filter(op => selected.includes(op.id));
+    args.expected_implementations = JSON.stringify(Object.fromEntries(chosen.map(op => [op.id, op.version])));
   } else {
     args.version = row.version;
   }
@@ -8844,6 +8885,10 @@ async function extractAssetPlan(button, args, progress) {
       throw outcome?.error || {code: "asset_resolve_failed"};
     }
     const plan = result.plan;
+    if (args.expected_implementations &&
+        canonicalAssetPlan(plan.source?.implementations) !== canonicalAssetPlan(JSON.parse(args.expected_implementations))) {
+      throw {code: "operator_selection_changed"};
+    }
     const verified = args.capsule && await checkedCapsuleAssetPlan(result, args.capsule);
     if (!current()) return;
     if (args.capsule && !verified) {

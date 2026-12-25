@@ -91,7 +91,7 @@ def test_damaged_standalone_installation_does_not_shadow_a_distinct_version(ws, 
     report = analysis.discover(data=ws.data)
     assert "table.group" in report["table_library"]["invalid"]
     assert identity in report["unsupported_operators"]
-    for call in (lambda: analysis.discover(data=ws.data, name="table.group", version="1.0.0"),
+    for call in (lambda: analysis.discover(data=ws.data, name="table.group", version="1.0.1"),
                  lambda: ws.save(json.dumps(example["graph"])),
                  lambda: ws.build(original["revision"], json.dumps(example["inputs"]))):
         with pytest.raises(analysis.AnalysisError) as rejected:

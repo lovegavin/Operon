@@ -1,6 +1,7 @@
 """Recovery after a synchronous process dies, per docs/protocol/capsule-run.md."""
 
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,10 +14,11 @@ import pytest
 from operon import analysis
 from operon.accounts import Accounts
 from operon.analysis_queue import LocalQueue, work_once
+from operon.root_state import read_root_id
 from test_analysis_queue import build, failure, snapshot, stored
 
 
-# Stall only *after* real assembly, a successful operator, or result publication.
+# Stall at real assembly, execution or publication boundaries.
 # The parent terminates this process without running finally blocks.
 _PAUSE = """
 from pathlib import Path
@@ -35,6 +37,18 @@ if stage == 'published':
         if path.parent.name == 'runs':
             pause()
     analysis._publish = publish_then_pause
+elif stage.startswith('progress'):
+    import json
+    replace = analysis.os.replace
+    def pause_before_replace(src, dst, *args, **kwargs):
+        if Path(dst).suffix == '.progress':
+            draft = json.loads(Path(src).read_bytes())
+            count = len(draft['outcome']['record']['steps'])
+            if stage == 'progress-%d-%d' % (count, draft['running']):
+                Path(signal + '.name').write_text(Path(src).name, encoding='utf-8')
+                pause()
+        return replace(src, dst, *args, **kwargs)
+    analysis.os.replace = pause_before_replace
 else:
     method = '_prepare' if stage == 'preparing' else '_run'
     original = getattr(analysis.interpreter, method)
@@ -149,6 +163,68 @@ def test_completed_run_survives_exit_before_index_retirement(local, tmp_path, mo
     assert not any((ws.base / 'cache').iterdir())
 
 
+@pytest.mark.parametrize('key', [None, 'draft'])
+@pytest.mark.parametrize('stage,prefix', [('progress-0-1', 0), ('progress-1-0', 0), ('progress-1-1', 1)])
+def test_killed_before_checkpoint_publication(local, tmp_path, monkeypatch, record_property, key, stage, prefix):
+    accounts, user, _, ws, capsule = local
+    root_after_login = read_root_id(tmp_path)
+    running = ws.base / 'running'
+    directory = ws.capsules / capsule
+    frozen = (directory / 'plan.json').read_bytes()
+    signal = tmp_path / 'paused'
+    options = ['--request-id', key] if key else []
+    with paused_cli(tmp_path, signal, stage, 'run', '--capsule', capsule, *options):
+        marker, = running.glob('*.json')
+        owner = analysis._read(marker)
+        run = owner['run_id']
+        assert not work_once(accounts)
+        draft = running / signal.with_suffix('.name').read_text(encoding='utf-8')
+        data = draft.read_bytes()
+        uncommitted = json.loads(data)
+        assert uncommitted['outcome']['record']['run_id'] == run
+        assert uncommitted['sha256'] == analysis._digest([owner['sha256'], uncommitted['running'],
+                                                         uncommitted['outcome']])
+        progress = ws._progress(run)
+        previous = analysis._read(progress)['outcome']['record']['steps'] if progress.exists() else []
+        assert len(previous) == prefix
+        unrelated = [running / 'tmpunknown', running / ('.' + analysis._digest([run, '0' * 64]) + '.tmp')]
+        for path in unrelated:
+            path.write_bytes(b'untouched')
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis.interpreter, 'execute', lambda *a, **k: pytest.fail('unexpected replay'))
+        assert work_once(accounts) and not work_once(accounts)
+        failure('worker_interrupted', ws.result, capsule, run)
+        if key:
+            failure('worker_interrupted', ws.run, capsule, key)
+    record = stored(ws, capsule, run)
+    assert record['steps'] == previous and record.get('checkpoint_count', 0) == prefix
+    record_property('unpublished', json.dumps(dict(run=run, capsule=capsule, binding=owner['sha256'],
+                    draft=draft.name, size=len(data), sha256=hashlib.sha256(data).hexdigest(),
+                    prefix=prefix, record=analysis._digest(record), remaining=sorted(p.name for p in running.iterdir()))))
+    assert set(running.iterdir()) == set(unrelated)
+    assert all(path.read_bytes() == b'untouched' for path in unrelated)
+    assert not any((ws.base / 'cache').iterdir())
+    prior = directory / 'runs' / (run + '.json')
+    before = prior.read_bytes()
+    # The fixture opens ws before CLI login initializes the root identity.
+    reopened = analysis.Workspace(accounts.data_root, user)
+    assert root_after_login and read_root_id(tmp_path) == root_after_login
+    assert reopened.base == ws.base and reopened._checkpoint_scope != ws._checkpoint_scope
+    if prefix:
+        assert record['checkpoint_scope'] == reopened._checkpoint_scope
+        failure('resume_unavailable', ws.run, capsule, 'stale', run)
+        resumed = reopened.run(capsule, 'resume', run)
+        assert resumed['run_id'] != run and resumed['reused_steps'] == prefix
+        assert resumed['steps'][:prefix] == previous
+        record_property('reopened_checkpoint', json.dumps(dict(parent=run, child=resumed['run_id'],
+                        old_scope=ws._checkpoint_scope, scope=record['checkpoint_scope'],
+                        reused=resumed['reused_steps'], checkpoint=record['checkpoint_sha256'],
+                        result=resumed['result_sha256'])))
+    else:
+        failure('resume_unavailable', reopened.run, capsule, 'empty', run)
+    assert prior.read_bytes() == before and (directory / 'plan.json').read_bytes() == frozen
+
+
 def abandon(ws, capsule, monkeypatch, key=None):
     """Leave an admitted invocation at the point of a lost executor return."""
     def lost(capsule, run, graph, raw, operators, cache, **opts):
@@ -168,6 +244,34 @@ def abandon(ws, capsule, monkeypatch, key=None):
     cache = ws.base / 'cache' / run
     assert (cache / binding['sha256'] / 'temporary').is_file()
     return marker, run, cache
+
+
+@pytest.mark.parametrize('kind', ['directory', 'hardlink', 'empty'])
+def test_only_discard_a_private_checkpoint_draft(local, monkeypatch, tmp_path, kind):
+    accounts, _, _, ws, capsule = local
+    marker, run, cache = abandon(ws, capsule, monkeypatch, 'lost')
+    binding = analysis._read(marker)['sha256']
+    draft = marker.parent / ('.' + analysis._digest([run, binding]) + '.tmp')
+    external = tmp_path / 'keep'
+    external.write_bytes(b'keep')
+    if kind == 'empty':
+        draft.touch()
+    else:
+        if kind == 'hardlink':
+            draft.hardlink_to(external)
+        else:
+            draft.mkdir()
+        assert not work_once(accounts)
+        assert marker.exists() and draft.exists() and external.read_bytes() == b'keep'
+        assert not (ws.capsules / capsule / 'runs' / (run + '.json')).exists()
+        if kind == 'hardlink':
+            draft.unlink()
+        else:
+            draft.rmdir()
+    assert work_once(accounts) and not work_once(accounts)
+    failure('worker_interrupted', ws.result, capsule, run)
+    assert not marker.exists() and not draft.exists() and not cache.exists()
+    assert external.read_bytes() == b'keep'
 
 
 def test_missing_claim_cannot_authorize_replacement_or_cleanup(local, monkeypatch):

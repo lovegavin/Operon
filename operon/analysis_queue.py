@@ -156,7 +156,7 @@ class LocalQueue:
                 entry['resume'] = resume
             if (self.base / 'pending').is_symlink() or (self.base / 'queue').is_symlink():
                 _damaged()
-            self.workspace._check_destination(self._result(entry))
+            self.workspace._check_destination(self._result(entry), _digest(entry))
             # Neither index can admit work by itself. Link the complete binding last.
             _publish(self.base / 'queue' / (run + '.json'), {'key': key, 'sha256': _digest(entry)})
             _publish(self.base / 'pending' / key, {'key': key})
@@ -317,7 +317,7 @@ class LocalQueue:
         fresh = not _present(job / 'action.json')
         _run_cache(cache, binding, fresh=fresh)
         if fresh:
-            self.workspace._check_destination(self._result(entry))
+            self.workspace._check_destination(self._result(entry), binding)
         if fresh and _create(job / 'action.json', {'action': 'execute', 'sha256': binding}):
             return 'start'
         if _action(job, entry) == 'execute':
@@ -339,11 +339,13 @@ class LocalQueue:
                 obj = self.workspace._staged(path, binding, capsule, run, entry['revision'], entry,
                                              expected=(_invalid(entry), _cancelled(entry)))
                 staged = path
-            elif self.workspace._progress(run).exists():
-                graph, _, operators = self.workspace._verified(capsule)
-                obj = self.workspace._lost(capsule, run, graph, operators, binding, entry)
             else:
-                obj = _failure(entry, 'worker_interrupted', 'Worker exited without a published result')
+                self.workspace._discard_draft(run, binding)
+                if self.workspace._progress(run).exists():
+                    graph, _, operators = self.workspace._verified(capsule)
+                    obj = self.workspace._lost(capsule, run, graph, operators, binding, entry)
+                else:
+                    obj = _failure(entry, 'worker_interrupted', 'Worker exited without a published result')
         elif action == 'cancel' or self._stop(entry):
             obj = _cancelled(entry)
         else:

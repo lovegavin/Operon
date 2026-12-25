@@ -96,7 +96,7 @@ def test_invalid_wheel_never_masks_or_substitutes_for_a_valid_download(inputs, t
     release = tmp_path / "release"
     release.mkdir()
     good = shutil.copyfile(inputs / WHEEL, release / WHEEL.name)
-    bad = good.with_name(good.name.replace("1.0.0", "9.0.0")) if damage == "identity" else good
+    bad = good.with_name("operon_table_library-9.0.0-py3-none-any.whl") if damage == "identity" else good
     with TestClient(create_gateway(tmp_path / "host", releases_dir=release)) as web:
         def names():
             return [f["name"] for f in web.get("/api/downloads").raise_for_status().json()["files"]]
