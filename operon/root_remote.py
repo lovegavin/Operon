@@ -137,6 +137,10 @@ class RemoteError(Exception):
         return {"code": self.code, "message": self.message}
 
 
+class ComputeAccessError(RemoteError):
+    """A local grant or binding check failed before a compute request was sent."""
+
+
 def _chmod(path, mode):
     if os.name != "posix":
         return
@@ -1284,6 +1288,9 @@ class RemoteAdapter:
         if profile["channel"] != "https":
             raise RemoteError("remote_unsupported_channel", "Choose a verified HTTPS service", exit_code=EXIT_USAGE)
         self._confirm_destination(profile, target["root_id"], target["account"])
+        if method == "status" and public_profile(profile, can_connect=False)["state"] == "expired":
+            raise RemoteError("remote_session_expired", "Sign in again with remote.login",
+                              details={"next_action": "remote.login"}, exit_code=EXIT_AUTH)
         actor, token = self.actor, self._session_for(profile)
         body = _compute_body(method, token, request, plan)
         if method == "submit":
@@ -1297,9 +1304,9 @@ class RemoteAdapter:
             plan_bytes = len(_encode(plan))
         access = self.check(name, expected_root_id=target["root_id"], expected_account=target["account"])
         if not access["compute_granted"] or not access.get("binding"):
-            raise RemoteError("permission_denied", "Compute submission unavailable", exit_code=EXIT_AUTH)
+            raise ComputeAccessError("permission_denied", "Compute submission unavailable", exit_code=EXIT_AUTH)
         if access["binding"] != target["binding"]:
-            raise RemoteError("remote_target_changed", "Review the compute account again", exit_code=EXIT_STATE)
+            raise ComputeAccessError("remote_target_changed", "Review the compute account again", exit_code=EXIT_STATE)
         if expected_limits is not None and access["quota"]["limits"] != expected_limits:
             raise RemoteError("confirmation_required", "Review the changed allocation again", exit_code=EXIT_STATE)
 

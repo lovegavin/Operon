@@ -141,6 +141,8 @@ class Outbox:
             destination = request['target']
             if (destination.get('root_id'), destination.get('account')) != (expected_root_id, expected_account):
                 raise AnalysisError('target_changed', 'This run belongs to another compute account')
+            if action == 'collect':
+                return self._collect_remote(adapter, target, request)
             if action == 'request_assets':
                 digest = self._asset_request_digest(request)
         access = adapter.check(target, expected_root_id=expected_root_id, expected_account=expected_account)
@@ -210,21 +212,43 @@ class Outbox:
                     raise AnalysisError('integrity_error', 'Unexpected asset request receipt')
                 return {'target': selected, 'capsule_id': request['capsule_id'], 'run_id': run,
                         'asset_plan_sha256': digest, 'submitted': True}
-            try:
-                status = adapter.compute(target, 'cancel' if action == 'cancel-remote' else 'status', request)
-            except RemoteError as error:
-                if error.code != 'not_found':
-                    raise
-                raise AnalysisError('not_found', 'The remote root has no record of this run. Review the capsule '
-                                     'and confirm a retry using the same pending run ID.') from None
+            status = self._query(adapter, target, 'cancel' if action == 'cancel-remote' else 'status', request)
+        return {**self._observe(request, status), 'target': selected}
+
+    @staticmethod
+    def _query(adapter, target, method, request):
+        from .root_remote import RemoteError
+
+        try:
+            return adapter.compute(target, method, request)
+        except RemoteError as error:
+            if error.code != 'not_found':
+                raise
+            raise AnalysisError('not_found', 'The remote root has no record of this run. Review the capsule '
+                                 'and confirm a retry using the same pending run ID.') from None
+
+    def _collect_remote(self, adapter, target, request):
+        from .root_remote import ComputeAccessError
+
+        # Each transport call verifies the saved destination and current grant independently.
+        try:
+            status = self._query(adapter, target, 'status', request)
+        except ComputeAccessError as error:
+            if error.code == 'permission_denied':
+                raise AnalysisError('permission_denied', 'Verify sign-in, compute permission and allocation') from None
+            if error.code == 'remote_target_changed':
+                raise AnalysisError('target_changed', 'Compute root or authorized account changed') from None
+            raise
+        peer = request['target']
+        selected = {'name': target, 'root_id': peer['root_id'], 'account': peer['account']}
         result = {**self._observe(request, status), 'target': selected}
-        if action == 'collect':
-            result['collected'] = result['state'] in ('succeeded', 'failed', 'cancelled')
-            if status['state'] in ('succeeded', 'failed', 'cancelled'):
-                reply = adapter.compute(target, 'fetch', request)
-                record = self.collect(run, peer, reply, expected_state=status['state'])
-                if 'reason' in record.get('error', {}):
-                    result.update(_asset_failure(record, self.workspace._plan(request['capsule_id'])[0]))
+        terminal = ('succeeded', 'failed', 'cancelled')
+        result['collected'] = result['state'] in terminal
+        if status['state'] in terminal:
+            reply = adapter.compute(target, 'fetch', request)
+            record = self.collect(request['run_id'], peer, reply, expected_state=status['state'])
+            if 'reason' in record.get('error', {}):
+                result.update(_asset_failure(record, self.workspace._plan(request['capsule_id'])[0]))
         return result
 
     def _asset_request_digest(self, request):

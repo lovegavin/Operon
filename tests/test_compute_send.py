@@ -273,3 +273,107 @@ def test_final_check_refuses_a_changed_allocation_before_sending(transport):
         adapter.compute("lab", "submit", request, plan, expected_limits=limits)
     assert error.value.code == "confirmation_required"
     assert peer.calls == ["root.info", "compute.access"]
+
+
+def _collect(adapter, peer, request, **changes):
+    dest = dict(target="lab", expected_root_id=request["target"]["root_id"], expected_account="worker",
+                run=request["run_id"])
+    return peer.out.transfer(adapter, "collect", **(dest | changes))
+
+
+def test_collect_checks_each_status_once_even_at_capacity(transport, record_property):
+    adapter, peer, request, _ = transport
+    target = dict(name="lab", root_id=request["target"]["root_id"], account="worker")
+    active = dict(completed=1, current=2, operator="chart.bar", total=3, reused=0)
+    between = dict(active, current=None, operator=None)
+    path = peer.out.directory / (request["run_id"] + ".progress")
+    for state, progress in [("queued", None), ("started", between), ("started", active),
+                            ("started", active), ("cancel_requested", active)]:
+        if state != "queued":
+            peer.access["quota"]["usage"].update(accepted_runs=1, running=1, reserved_steps=3)
+            peer.access["analysis_submission"] = False
+        status = dict(request, state=state)
+        if progress:
+            status["progress"] = progress
+        peer.replies.append(status)
+        assert _collect(adapter, peer, request) == dict(status, target=target, collected=False)
+        if progress:
+            saved = json.loads(path.read_bytes())
+            assert saved["progress"] == progress and saved["state"] == state
+        else:
+            assert not path.exists()
+    record_property("collect_calls", json.dumps(peer.calls))
+    assert peer.calls == ["root.info", "compute.access", "status"] * 5
+
+
+def test_collect_checks_fetch_separately(transport, record_property):
+    from hashlib import sha256
+
+    adapter, peer, request, plan = transport
+    capsule, run = request["capsule_id"], request["run_id"]
+    record = dict(capsule_id=capsule, run_id=run, revision=plan["manifest"]["graph.json"],
+                  status="failed", steps=[], error=dict(code="cancelled", message="Cancelled before execution"))
+    raw = json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
+    envelope = dict(record=record, sha256=sha256(raw).hexdigest())
+    peer.replies.extend([dict(request, state="cancelled"), dict(request=request, envelope=envelope)])
+    receipt = _collect(adapter, peer, request)
+    assert receipt["state"] == "cancelled" and receipt["collected"] is True and receipt["run_id"] == run
+    result = peer.out.workspace.capsules / capsule / "runs" / (run + ".json")
+    assert json.loads(result.read_bytes()) == envelope
+    record_property("collect_calls", json.dumps(peer.calls))
+    assert peer.calls == ["root.info", "compute.access", "status", "root.info", "compute.access", "fetch"]
+
+
+@pytest.mark.parametrize("case,kind,code", [
+    ("unknown", AnalysisError, "not_found"), ("root", AnalysisError, "target_changed"),
+    ("account", AnalysisError, "target_changed"), ("revoked", AnalysisError, "permission_denied"),
+    ("unallocated", AnalysisError, "permission_denied"), ("binding", AnalysisError, "target_changed"),
+    ("cost", RemoteError, "remote_protocol_error"), ("after_status", RemoteError, "permission_denied"),
+])
+def test_collect_stops_at_failed_check(transport, record_property, case, kind, code):
+    adapter, peer, request, _ = transport
+    local = {"unknown": dict(run="run_" + "0" * 32), "root": dict(expected_root_id="root:" + "1" * 32),
+             "account": dict(expected_account="other")}
+    revoked = dict(root_id=request["target"]["root_id"], account="worker",
+                   analysis_submission=False, compute_granted=False)
+    if case in ("revoked", "unallocated"):
+        peer.access = dict(revoked, compute_granted=case == "unallocated")
+    elif case == "binding":
+        peer.access["binding"] = "d" * 64
+    elif case == "cost":
+        peer.access["cost"] = 1
+    elif case == "after_status":
+        def revoke(method):
+            if method == "status":
+                peer.access = revoked
+
+        peer.callback = revoke
+        peer.replies.append(dict(request, state="cancelled"))
+    with pytest.raises(kind) as error:
+        _collect(adapter, peer, request, **local.get(case, {}))
+    assert error.value.code == code
+    calls = [] if case in local else ["root.info", "compute.access"]
+    if case == "after_status":
+        calls.extend(["status", "root.info", "compute.access"])
+    record_property("collect_calls", json.dumps(peer.calls))
+    assert peer.calls == calls
+
+
+def test_collect_preserves_expired_login_guidance(transport, monkeypatch):
+    from operon.root_remote import EXIT_AUTH
+
+    adapter, peer, request, _ = transport
+    monkeypatch.setattr("operon.root_remote._session_current", lambda expires: False)
+    with pytest.raises(RemoteError) as error:
+        _collect(adapter, peer, request)
+    assert error.value.code == "remote_session_expired" and error.value.exit_code == EXIT_AUTH
+    assert error.value.details == {"next_action": "remote.login"}
+    assert not peer.calls
+
+
+@pytest.mark.parametrize("code", ["permission_denied", "remote_target_changed"])
+def test_collect_keeps_service_rejections_distinct(transport, code):
+    adapter, peer, request, _ = transport
+    peer.replies.append(json.dumps({"ok": False, "error": {"code": code}}).encode())
+    refused(code, _collect, adapter, peer, request)
+    assert peer.calls == ["root.info", "compute.access", "status"]
