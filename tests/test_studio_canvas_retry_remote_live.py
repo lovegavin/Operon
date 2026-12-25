@@ -76,12 +76,15 @@ RECOVER = r"""
     c('receipt')?.dataset.run === run && c('receipt').dataset.capsule === capsule;
   const pending = () => visible(only()) && only().dataset.state === 'unconfirmed';
   await wait('restored pending transfer', pending);
+  const submission = () => Date.parse(only()?.querySelector('time')?.dateTime);
+  const submitted = submission();
+  check(submitted > 0, 'restored original submission time');
   watch(doc.defaultView);
   const first = only();
   first.click();
   await wait('collect from queue', () => selected() && visible(c('refresh')));
   check(!c('retry-remote') && !trace.length, 'no transfer or retry on selection');
-  await observe({lease:'pending', run, capsule});
+  await observe({lease:'pending', run, capsule, submitted});
 
   press('refresh');
   await wait('transport failure', () => calls('collect')[0]?.error && visible(c('refresh')));
@@ -119,6 +122,7 @@ RECOVER = r"""
 
   doc.defaultView.location.reload();
   await wait('reload with previous checkpoint', () => frame.contentDocument !== doc && pending());
+  check(submission() === submitted, 'same time after confirmed retry and reload');
   watch(frame.contentWindow);
   only().click();
   await wait('restored detail', () => selected() && visible(c('refresh')));
@@ -151,7 +155,7 @@ RECOVER = r"""
   check(!c('retry-remote') && c('progress').value === 3 &&
     !c('receipt').querySelector('.canvas-run-head').innerText.includes('chart.bar'),
     'terminal receipt without stale operator');
-  await observe({run, capsule, trace, content:c('outputs').textContent});
+  await observe({run, capsule, trace, submitted:submission(), content:c('outputs').textContent});
 """
 
 
@@ -234,6 +238,8 @@ def test_canvas_only_retries_missing_remote_run_after_confirmation(
         resume.set()
     done = observations.get(timeout=35)
     assert done.get('run') == run and done['capsule'] == capsule, done
+    stamp = local.parents[1] / 'queue' / (run + '.submitted')
+    assert first['submitted'] == done['submitted'] == json.loads(stamp.read_bytes())['submitted'] // 1_000_000
     assert actions.count('submit') == receiver.calls.count('submit') == receiver.calls.count('fetch') == 1
     delegated, = [item for item in done['trace'] if item['command'] == 'analysis.delegate']
     assert delegated['run'] == delegated['received'] == run and 'request_id' not in delegated
@@ -255,6 +261,7 @@ def test_canvas_only_retries_missing_remote_run_after_confirmation(
     usage = compute_usage(receiver.accounts, receiver.root_id, 'worker')['usage']
     assert usage['accepted_runs'] == 1 and usage['recorded_steps'] == 3
     record_property('canvas_https_retry', json.dumps(dict(
-        run=run, capsule=capsule, trace=done['trace'], destination=receiver.root_id, methods=receiver.calls,
+        run=run, capsule=capsule, submitted_ms=done['submitted'], trace=done['trace'], destination=receiver.root_id,
+        methods=receiver.calls,
         remote_errors=errors, usage=usage, last_known=progress, restored_heading=cached['head'],
         plan_sha256=hashlib.sha256(planned).hexdigest(), record_sha256=hashlib.sha256(record.read_bytes()).hexdigest())))

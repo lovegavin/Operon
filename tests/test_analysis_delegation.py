@@ -75,6 +75,7 @@ def test_prepare_recovers_first_receipt_after_exit(pair, stop, record_property):
     assert proc.returncode == 78 and not proc.stdout, proc.stderr
     claim, = (out.workspace.base / 'requests').glob('*/claim.json')
     first = analysis._read(claim)['run_id']
+    submitted = out._submission_path(first).read_bytes()
     assert (out.directory / (first + '.json')).exists() == (stop == 'outgoing')
     assert not peer.directory.exists()
     reopened = Outbox(Workspace(out.workspace.data, {'username': 'alice', 'created_at': 'test'}))
@@ -89,6 +90,7 @@ def test_prepare_recovers_first_receipt_after_exit(pair, stop, record_property):
     assert peer.submit(*reopened.submission(run, peer.target))['state'] == 'succeeded'
     assert reopened.collect(run, peer.target, peer.fetch(request))['run_id'] == run
     assert peer.usage()['usage']['accepted_runs'] == 1
+    assert reopened._submitted(request) > 0 and reopened._submission_path(run).read_bytes() == submitted
     assert reopened.workspace.list()['capsules'][0]['runs'] == [run]
     for path in reopened.workspace.base.rglob('*'):
         assert key not in path.name

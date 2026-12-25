@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon import analysis, analysis_queue, mcp_server, root_remote
+from operon import analysis, analysis_delegation, analysis_queue, mcp_server, root_remote
 from operon.accounts import Accounts
 from operon.analysis_delegation import Outbox
 from operon.analysis_queue import work_once
@@ -131,11 +131,11 @@ def test_outgoing_jobs_are_offline_unconfirmed_until_verified_collection(
     before = snapshot(accounts.data_root)
     assert queue.jobs() == {'jobs': [local_job]}
     rows = queue.jobs(expanded=True)['jobs']
-    assert [row['run_id'] for row in rows] == [local_job['run_id'], *sorted([pending, run])]
+    assert [row['run_id'] for row in rows] == [local_job['run_id'], pending, run]
     by_run = {row['run_id']: row for row in rows[1:]}
     for row in by_run.values():
         assert row['target'] == {'root_id': 'root-b', 'account': 'worker'}
-        assert row['submitted_ms'] is None and row['state'] == 'unconfirmed' and not row['collected']
+        assert row['submitted_ms'] > 0 and row['state'] == 'unconfirmed' and not row['collected']
         assert row['revision'] == rows[0]['revision'] and row['total'] == 3
     assert by_run[pending]['completed'] is None and 'progress' not in by_run[pending]
     assert by_run[run]['completed'] == by_run[run]['progress']['completed'] == 2
@@ -146,6 +146,7 @@ def test_outgoing_jobs_are_offline_unconfirmed_until_verified_collection(
     before = snapshot(accounts.data_root)
     final = queue.jobs(expanded=True)['jobs']
     collected = next(row for row in final if row['run_id'] == run)
+    assert collected['submitted_ms'] == by_run[run]['submitted_ms']
     assert collected['state'] == 'succeeded' and collected['collected'] and collected['completed'] == 3
     assert 'progress' not in collected and collected['compute_node'] == 'roomy'
     assert snapshot(accounts.data_root) == before
@@ -157,6 +158,52 @@ def test_outgoing_jobs_are_offline_unconfirmed_until_verified_collection(
     (out.directory / (pending + '.progress')).write_bytes(b'{}')
     assert queue.jobs(expanded=True) == {'jobs': [rows[0]], 'unavailable_count': 2}
     assert queue.jobs() == {'jobs': [local_job]}
+
+
+def test_remote_time_uses_first_submission_across_retry_restart_and_replay(local, pair, monkeypatch, record_property):
+    accounts, user, queue, ws, capsule = local
+    _, peer, _ = pair
+    out = Outbox(ws)
+    stamps = iter((15_799_001, 15_799_002, 26_123_004))
+    clock = SimpleNamespace(time_ns=lambda: next(stamps))
+    monkeypatch.setattr(analysis_delegation, 'time', clock)
+    monkeypatch.setattr(analysis_queue, 'time', clock)
+    first = out.prepare(capsule, peer.target, 'remote')
+    local_run = queue.submit(capsule, 'local')['run_id']
+    for key in ('remote', 'replay'):
+        queue = analysis_queue.LocalQueue(Accounts(accounts.data_root, accounts.secrets_root), user)
+        out = Outbox(queue.workspace)
+        run = out.prepare(capsule, peer.target, key)
+        request, plan = out.submission(run, peer.target)
+        assert request == dict(target=peer.target, capsule_id=capsule, run_id=run)
+        assert peer.submit(request, plan)['state'] == 'queued'
+        assert peer.execute(request)['state'] == 'succeeded'
+        out.collect(run, peer.target, peer.fetch(request))
+        assert out.prepare(capsule, peer.target, key) == run
+    rows = queue.jobs(expanded=True)['jobs']
+    assert [(row['run_id'], row['submitted_ms']) for row in rows] == [(first, 15), (local_run, 15), (run, 26)]
+    assert first != run and rows[0]['collected'] and rows[2]['collected']
+    assert peer.usage()['usage']['accepted_runs'] == 2
+    record_property('submission_times', json.dumps(rows))
+
+
+def test_undated_history_is_not_backfilled_and_cross_run_stamps_are_rejected(local, pair):
+    accounts, _, queue, ws, capsule = local
+    _, peer, _ = pair
+    out = Outbox(ws)
+    current = out.prepare(capsule, peer.target)
+    old = out.prepare(capsule, peer.target, 'undated')
+    stamp = out._submission_path(old)
+    stamp.unlink()
+    assert out.prepare(capsule, peer.target, 'undated') == old and not stamp.exists()
+    before = snapshot(accounts.data_root)
+    historic, dated = queue.jobs(expanded=True)['jobs']
+    assert historic['run_id'] == old and historic['submitted_ms'] is None
+    assert dated['run_id'] == current and dated['submitted_ms'] > 0
+    assert snapshot(accounts.data_root) == before
+    stamp.write_bytes(out._submission_path(current).read_bytes())
+    assert queue.jobs(expanded=True) == {'jobs': [dated], 'unavailable_count': 1}
+    assert queue.jobs() == {'jobs': []}
 
 
 def test_outgoing_name_only_from_unique_current_https_metadata(transport, tmp_path, monkeypatch):

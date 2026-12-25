@@ -119,7 +119,9 @@ DRIVER = r"""
   const run = card.dataset.run;
   check(progress().max === 2 && !c('outputs') && card.dataset.capsule === capsule &&
     card.innerText.includes('lab') && card.innerText.includes('worker'), 'remote progress, no partial result');
-  await observe({lease:'running', run});
+  const submitted = () => Date.parse(c('job-list').querySelector('[data-run="' + run + '"] time')?.dateTime);
+  await wait('initiator submission time', () => submitted() > 0);
+  await observe({lease:'running', run, submitted:submitted()});
   await wait('automatic collection', () => card.dataset.state === 'succeeded' && canUse(c('outputs')));
   check(card.dataset.run === run && card.dataset.capsule === capsule && progress().value === progress().max &&
     progress().max === 2 && canUse(c('rerun')), 'completed same run');
@@ -130,7 +132,23 @@ DRIVER = r"""
   });
   check(!page.hidden && !dialog.open && doc.location.origin === location.origin &&
     q('#whoami').textContent === 'alice', 'remain in local account');
-  await observe({run, result:c('outputs').textContent, steps, trace});
+  await observe({lease:'completed', run, submitted:submitted(), result:c('outputs').textContent, steps, trace});
+
+  press(c('rerun'));
+  await wait('verified replay on the same root', () => preview() && c('target').value === 'lab' &&
+    canUse(c('confirm-submit')) && dialog.innerText.includes(capsule));
+  press(c('confirm-submit'));
+  await wait('replay completed', () => card.dataset.state === 'succeeded' && card.dataset.run !== run &&
+    card.dataset.capsule === capsule && canUse(c('outputs')));
+  const replay = card.dataset.run, frame = win.frameElement;
+  const rows = () => Array.from(frame.contentDocument.querySelectorAll('#canvas-job-list [data-run]'), el => ({
+    run:el.dataset.run, submitted:Date.parse(el.querySelector('.job-time')?.dateTime), state:el.dataset.state
+  }));
+  await wait('both remote times', () => rows().length === 2 && rows().every(row => row.submitted > 0));
+  const before = rows();
+  win.location.reload();
+  await wait('restored remote jobs', () => frame.contentDocument !== doc && rows().length === 2);
+  await observe({replay, before, restored:rows()});
 """
 
 
@@ -185,6 +203,8 @@ def test_canvas_verifies_then_delegates_and_collects_iris(
 
     done = observed.get(timeout=35)
     assert done.get('run') == run, done
+    stamp = local.parents[1] / 'queue' / (run + '.submitted')
+    assert live['submitted'] == done['submitted'] == json.loads(stamp.read_bytes())['submitted'] // 1_000_000
     assert receiver.calls.count('submit') == receiver.calls.count('fetch') == 1
     receipt = (local / 'runs' / (run + '.json')).read_bytes()
     assert (remote / 'runs' / (run + '.json')).read_bytes() == receipt
@@ -219,8 +239,26 @@ def test_canvas_verifies_then_delegates_and_collects_iris(
                 assert row['capsule'] == capsule
     record_property('canvas_https_iris', json.dumps(dict(
         transport='https-loopback', source=root_fingerprint(tmp_path), destination=receiver.root_id,
-        account='worker', revision=ready['revision'], capsule=capsule, run=run, commands=commands,
+        account='worker', revision=ready['revision'], capsule=capsule, run=run, submitted_ms=live['submitted'],
+        commands=commands,
         methods=receiver.calls, usage=usage, iris_source_sha256=IRIS['sha256'], groups=groups, progress=progress,
         input_sha256=hashlib.sha256(_iris_csv().encode()).hexdigest(),
         before_confirmation_sent=False, result_sha256=record['result_sha256'],
         record_sha256=hashlib.sha256(receipt).hexdigest(), plan_sha256=hashlib.sha256(frozen).hexdigest())))
+
+    receiver.accounts.set_compute_limits('worker', receiver.root_id, actor='supervisor',
+        binding=receiver.accounts.compute_binding('worker', receiver.root_id),
+        limits=dict(max_plan_bytes=131072, max_runs=2, max_running=1, step_budget=4))
+    resume.set()
+    again = observed.get(timeout=35)
+    assert again.get('replay') and again['replay'] != run, again
+    replay = again['replay']
+    later = json.loads(stamp.with_name(replay + '.submitted').read_bytes())['submitted'] // 1_000_000
+    assert later > done['submitted']
+    assert again['before'] == again['restored'] == [
+        dict(run=replay, submitted=later, state='succeeded'),
+        dict(run=run, submitted=done['submitted'], state='succeeded')]
+    assert receiver.calls.count('submit') == receiver.calls.count('fetch') == 2
+    assert (local / 'runs' / (run + '.json')).read_bytes() == receipt
+    assert json.loads((local / 'runs' / (replay + '.json')).read_bytes())['record'] == dict(record, run_id=replay)
+    record_property('canvas_peer_submission_times', json.dumps(again))

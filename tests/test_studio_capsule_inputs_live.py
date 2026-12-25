@@ -100,13 +100,18 @@ DRIVER = 'const sales = ' + json.dumps(SALES) + ', costs = ' + json.dumps(COSTS)
     const reply = await send.call(win, url, init);
     if (hold && command === hold) {
       hold = null;
-      const read = reply.json.bind(reply);
-      reply.json = async () => {
-        const data = await read();
-        if (command === 'analysis.build') await observe({lease:'committed', capsule:data.result?.capsule_id});
-        await new Promise(done => { release = done; });
-        return data;
-      };
+      for (const method of ['json', 'text']) {
+        const read = reply[method].bind(reply);
+        reply[method] = async () => {
+          const data = await read();
+          if (command === 'analysis.build') {
+            const body = method === 'text' ? JSON.parse(data) : data;
+            await observe({lease:'committed', capsule:body.result?.capsule_id});
+          }
+          await new Promise(done => { release = done; });
+          return data;
+        };
+      }
     }
     return reply;
   };

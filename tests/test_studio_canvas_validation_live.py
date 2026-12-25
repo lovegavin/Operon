@@ -8,6 +8,8 @@ import pytest
 
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_operator_catalog_live import official_library, tables
+from test_fixed_library_package import make_package
+from operon.libraries import build_library_wheel, install_library
 
 
 @contextmanager
@@ -93,6 +95,222 @@ DRIVER = r"""/* canvas */
   addInput();
   edit(raw(), original);
 """
+
+
+DUPLICATE = DRIVER + r"""
+  group();
+  const first = await saveGraph();
+  const editor = () => control('[data-params-json]');
+  for (const key of ['value', '\\u0076alue']) {
+    if (!control('.canvas-advanced').open) control('.canvas-advanced summary').click();
+    const invalid = '{"group":"门店","value":"金额","' + key + '":"收入"}';
+    edit(editor(), invalid);
+    editor().dispatchEvent(new win.Event('change', {bubbles:true}));
+    check(!revision() && c('build').disabled && editor().value === invalid, 'keep duplicate draft');
+    if (enabled(c('save'))) await perform('save');
+    check(saves.length === 1 && !revision(), 'no duplicate sent');
+  }
+  const label = 'literal "value": 23, { \\ }';
+  edit(editor(), JSON.stringify({group:label, value:'金额'}));
+  editor().dispatchEvent(new win.Event('change', {bubbles:true}));
+  check(param('group').value === label, 'do not treat quoted text as keys');
+  await observe({first, saved:await saveGraph(), label});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [DUPLICATE], indirect=True, ids=['duplicate-fields'])
+def test_duplicate_json_parameters_cannot_overwrite_a_saved_revision(live_studio):
+    observed, _, _, url = live_studio
+    seen = observed.get(timeout=35)
+    assert 'saved' in seen and seen['saved'] != seen['first'], seen
+    with _alice(url) as api:
+        assert len(api('list')['graphs']) == 2
+        assert api('show', revision=seen['saved'])['graph']['nodes'][0]['params']['group'] == seen['label']
+
+
+@pytest.fixture
+def numeric_library(tmp_path):
+    folder, manifest = make_package(tmp_path)
+    manifest['operators'][0]['outputs'].update({'__proto__': 'json', 'constructor': 'json'})
+    fields = manifest['operators'][0]['parameters']
+    fields.update({name: dict(type='number', required=False) for name in ('threshold', 'zero', 'power')})
+    fields['__proto__'] = dict(type='integer', required=False)
+    (folder / 'library.json').write_text(json.dumps(manifest), encoding='utf-8')
+    install_library(tmp_path / 'data', build_library_wheel(folder))
+
+
+NUMERIC = DRIVER + r"""
+  op('prices.count').click();
+  edit(port('csv'), 'input.csv1', 'change');
+  edit(output('rows'), 'counts');
+  const huge = '1000000000000000000001', larger = '9'.repeat(320);
+  const editor = () => control('[data-params-json]');
+  check(!output('__proto__').value && !output('constructor').value, 'no inherited output names');
+  edit(output('__proto__'), 'extra,again');
+  edit(param('limit'), huge);
+  edit(param('threshold'), '5.0');
+  edit(param('zero'), '-0.0');
+  edit(param('power'), '1e20');
+  edit(param('__proto__'), larger);
+  check([huge, larger, '5.0', '-0.0', '1e20'].every(x => editor().value.includes(x)), 'literal JSON');
+  const first = await saveGraph();
+  c('open').click();
+  const load = () => q('[data-canvas-graph-load="' + first + '"]');
+  await wait('revision row', () => enabled(load()));
+  load().click();
+  await wait('reloaded', () => !q('#page-canvas').inert && !c('saved-pool').matches(':popover-open'));
+  node('n1').click();
+  check(param('limit').value === huge && param('threshold').value === '5.0' &&
+    param('zero').value === '-0.0' && param('__proto__').value === larger, 'exact fields on reload');
+  check(output('__proto__').value.split(/,\s*/).sort().join() === 'again,extra', 'keep both output aliases');
+  check((await saveGraph()) === first, 'resave must not change revision');
+  edit(param('threshold'), '5');
+  check(!revision(), 'integer is not identical to float');
+  menuAction('undo');
+  check(revision() === first, 'undo restores saved float and other exact numbers');
+  menuAction('redo');
+  node('n1').click();
+  check(!revision() && param('threshold').value === '5', 'redo restores integer');
+  check(!output('constructor').value && output('__proto__').value.includes('extra'), 'output aliases after redo');
+  const second = await saveGraph();
+  for (const [field, invalid] of [['limit','5.0'], ['threshold','1e'], ['threshold','1e999']]) {
+    edit(param(field), invalid);
+    check(!param(field).validity.valid && c('save').disabled && !revision(), 'reject ' + invalid);
+    node('input.csv1').click();
+    node('n1').click();
+    check(param(field).value === invalid && !param(field).validity.valid, 'keep incomplete number');
+    edit(param(field), field === 'limit' ? huge : '5');
+    check(revision() === second && enabled(c('save')), 'corrected field');
+  }
+  control('.canvas-advanced summary').click();
+  edit(editor(), '{"limit":9007199254740993,"threshold":5.0,"zero":-0.0,"power":1e20}');
+  editor().dispatchEvent(new win.Event('change', {bubbles:true}));
+  check(param('limit').value === '9007199254740993', 'from advanced editor');
+  edit(output('rows'), 'renamed');
+  await observe({first, second, third:await saveGraph()});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [NUMERIC], indirect=True, ids=['numbers'])
+def test_exact_number_fields_and_revision_identity(numeric_library, live_studio, record_property):
+    observed, _, _, url = live_studio
+    seen = observed.get(timeout=45)
+    assert 'third' in seen and len(set(seen.values())) == 3, seen
+    with _alice(url) as api:
+        assert len(api('list')['graphs']) == 3
+        for stage in ('first', 'second', 'third'):
+            doc = api('show', revision=seen[stage])['graph']
+            alias = 'renamed' if stage == 'third' else 'counts'
+            assert doc['outputs'] == {alias: 'n1.rows', 'extra': 'n1.__proto__', 'again': 'n1.__proto__'}
+            params = doc['nodes'][0]['params']
+            expected = dict(limit=9007199254740993, threshold=5.0, zero=-0.0, power=1e20)
+            if stage != 'third':
+                expected.update(limit=1000000000000000000001, __proto__=int('9' * 320))
+            if stage == 'second':
+                expected['threshold'] = 5
+            assert json.dumps(params, sort_keys=True) == json.dumps(expected, sort_keys=True)
+    record_property('revisions', json.dumps(seen))
+
+
+NUMERIC_LOSS = DRIVER + r"""
+  op('prices.count').click();
+  edit(port('csv'), 'input.csv1', 'change');
+  edit(output('rows'), 'counts');
+  const editor = () => control('[data-params-json]');
+  const rejected = ['1e-500','-1e-500','9007199254740993.0','1.00000000000000001','1e999'];
+  for (const token of rejected) {
+    edit(param('threshold'), token);
+    check(!param('threshold').validity.valid && c('save').disabled && editor().disabled, 'field ' + token);
+  }
+  edit(param('threshold'), '5e-324');
+  check(param('threshold').validity.valid && enabled(c('save')), 'minimum subnormal');
+  control('.canvas-advanced summary').click();
+  for (const token of rejected) {
+    const draft = '{"threshold":' + token + '}';
+    edit(editor(), draft);
+    editor().dispatchEvent(new win.Event('change', {bubbles:true}));
+    check(editor().value === draft && c('save').disabled && !revision(), 'draft ' + token);
+  }
+  check(!saves.length, 'no rounded number sent');
+  edit(editor(), '{"threshold":5e-324,"power":-120.00E-2,"zero":-0e-500}');
+  editor().dispatchEvent(new win.Event('change', {bubbles:true}));
+  const first = await saveGraph();
+  edit(param('threshold'), '1.25');
+  const originalFetch = win.fetch;
+  win.fetch = async (url, init) => {
+    const response = await originalFetch(url, init);
+    if (url !== '/api/execute' || JSON.parse(init.body).command !== 'analysis.save') return response;
+    const text = (await response.text()).replace(/"threshold":\s*1\.25/, '"threshold":1.5');
+    return new win.Response(text, {headers:{'Content-Type':'application/json'}});
+  };
+  await perform('save');
+  check(!revision() && c('build').disabled && param('threshold').value === '1.25', 'mismatched receipt');
+  await observe({first, rejected, requests:saves.length});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [NUMERIC_LOSS], indirect=True, ids=['numeric-loss'])
+def test_numbers_that_would_change_are_not_marked_saved(numeric_library, live_studio, record_property):
+    observed, _, _, url = live_studio
+    seen = observed.get(timeout=45)
+    assert seen.get('requests') == 2, seen
+    with _alice(url) as api:
+        assert len(api('list')['graphs']) == 2
+        params = api('show', revision=seen['first'])['graph']['nodes'][0]['params']
+        assert json.dumps(params, sort_keys=True) == '{"power": -1.2, "threshold": 5e-324, "zero": -0.0}'
+    record_property('rejected_numbers', json.dumps(seen))
+
+
+NUMERIC_PREVIEW = DRIVER + r"""
+  op('operon-seed.read_table').click();
+  edit(port('text'), 'input.csv1', 'change');
+  edit(param('columns'), '金额');
+  op('operon-seed.scale_features').click();
+  edit(port('form'), 'n1.form', 'change');
+  edit(output('form'), 'scaled');
+  edit(param('dim'), 'sample');
+  edit(param('max_value'), '5.0');
+  const saved = await saveGraph();
+  await perform('build');
+  const dialog = c('review-dialog'), capsule = c('result').textContent.trim();
+  const exact = () => [...dialog.querySelectorAll('pre')].some(pre =>
+    /"max_value":\s*5\.0\b/.test(pre.textContent));
+  check(dialog.open && dialog.dataset.view === 'preview' && exact(), 'preview shows the frozen float');
+  c('download-plan').click();
+  const download = () => c('downloads')?.querySelector('a[download]');
+  await wait('download capsule', download);
+  const bytes = await (await win.fetch(download().href)).arrayBuffer();
+  c('close-review').click();
+  node('n2').click();
+  edit(param('max_value'), '5');
+  check(!revision() && c('build').disabled && c('submit').disabled, 'stale plan discarded');
+  menuAction('undo');
+  check(revision() === saved && c('submit').disabled, 'undo restores revision, not a pending submission');
+  c('open-capsule').click();
+  const data = new win.DataTransfer();
+  data.items.add(new win.File([bytes], 'capsule.json', {type:'application/json'}));
+  c('transfer-file').files = data.files;
+  c('transfer-file').dispatchEvent(new win.Event('change', {bubbles:true}));
+  c('read-file').click();
+  await wait('inspect', () => dialog.dataset.view === 'inspect');
+  check(exact() && !c('confirm-submit'), 'offline import review shows the same numeric type');
+  await observe({saved, capsule});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [NUMERIC_PREVIEW], indirect=True, ids=['numeric-preview'])
+def test_exact_parameter_in_preview_and_capsule_review(official_library, live_studio, tmp_path, record_property):
+    seen = live_studio[0].get(timeout=45)
+    assert 'capsule' in seen, seen
+    plan, = (tmp_path / 'data/analysis').glob('*/capsules/*/plan.json')
+    assert plan.parent.name == seen['capsule']
+    document = json.loads(plan.read_bytes())
+    assert document['manifest']['graph.json'] == seen['saved']
+    scale = json.loads(document['files']['graph.json'])['nodes'][1]
+    value = scale['params']['max_value']
+    assert type(value) is float and value == 5.0
+    assert not list((plan.parent / 'runs').glob('*.json'))
+    record_property('frozen_numeric_parameter', json.dumps(dict(**seen, value=value)))
 
 
 UNDO = DRIVER + r"""
@@ -331,16 +549,20 @@ CONNECTIONS = LINKS + r"""
   edit(param('value'), '金额');
   const editor = () => control('[data-params-json]');
   const broken = '{"group":"门店",';
+  const attempts = saves.length;
   control('.canvas-advanced summary').click();
   edit(editor(), broken);
   editor().dispatchEvent(new win.Event('change', {bubbles:true}));
-  await rejected('malformed parameters');
+  check(c('save').disabled && c('build').disabled && !revision() && !q('#canvas-saved-rows [data-canvas-graph-load]') &&
+    c('status').textContent.includes('JSON') && saves.length === attempts, 'block malformed parameters locally');
   choose('input.csv1');
   check(raw().value === original, 'invalid draft leaves CSV intact');
   choose('n1');
-  check(editor().value === broken, 'retain unfinished JSON');
+  check(editor().value === broken && param('value').disabled && enabled(control('[data-discard-params]')),
+    'keep the draft until corrected or explicitly discarded');
+  control('[data-discard-params]').click();
   edit(param('value'), '金额');
-  check(JSON.parse(editor().value).group === '门店', 'structured edit replaces invalid JSON');
+  check(JSON.parse(editor().value).group === '门店', 'resume structured editing after discarding invalid JSON');
   op('chart.bar').click();
   check(choices('groups').join() === 'n1.groups', 'incompatible text excluded');
   connect('input.csv1', 'n2');

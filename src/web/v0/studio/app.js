@@ -106,12 +106,15 @@ function pretty(value) {
   return JSON.stringify(value, null, 2);
 }
 
-async function api(path, options = {}) {
+async function api(path, options = {}, parse) {
   const headers = { "content-type": "application/json", ...(options.headers || {}) };
   if (state.token) headers.authorization = `Bearer ${state.token}`;
   const response = await fetch(path, { ...options, headers });
   let document = null;
-  try { document = await response.json(); } catch (_) { document = {}; }
+  try { document = parse ? parse(await response.text()) : await response.json(); } catch (error) {
+    if (response.ok && parse) throw error;
+    document = {};
+  }
   if (!response.ok) {
     const detail = document.error && typeof document.error === "object" ? document.error : null;
     const code = detail ? detail.code : document.error;
@@ -625,10 +628,12 @@ async function runCommand(event) {
 }
 
 async function runQuery(command, args = {}) {
+  const graphReply = command === "analysis.show" || command === "analysis.inspect-capsule" ||
+    (command === "analysis.preview" && args.expanded);
   const document = await api("/api/execute", {
     method: "POST",
     body: JSON.stringify({ command, args }),
-  });
+  }, graphReply ? parseCanvasReply : undefined);
   if (!document.ok) {
     const error = new Error((document.error && document.error.message) || "command failed");
     error.code = (document.error && document.error.code) || "command_failed";
@@ -2021,7 +2026,8 @@ async function executeCommand(command, args, ticket, stdin) {
   const body = { command, args };
   if (ticket) body.ticket = ticket;
   if (stdin !== undefined && stdin !== null) body.stdin = stdin;
-  return api("/api/execute", { method: "POST", body: JSON.stringify(body) });
+  return api("/api/execute", { method: "POST", body: JSON.stringify(body) },
+    command === "analysis.save" ? parseCanvasReply : undefined);
 }
 
 async function askCredential(message, options = {}) {
@@ -3711,7 +3717,9 @@ function canvasViewportMetrics() {
 function canvasSnapshot() {
   // Preserve a raw input's identity across undo, without copying its content into history.
   return {
-    nodes: canvasState.nodes.map(node => node.raw ? {...node} : structuredClone(node)),
+    // Parameter scalars include immutable JSON number tokens that cannot be structured-cloned.
+    nodes: canvasState.nodes.map(node => node.raw ? {...node} :
+      {...node, params:{...node.params}, finals:{__proto__:null, ...node.finals}, invalidFields:{...node.invalidFields}}),
     edges: canvasState.edges.map((edge) => ({ ...edge })),
     seq: canvasState.seq,
     view: { x: canvasState.view.x, y: canvasState.view.y, zoom: canvasState.view.zoom },
@@ -3969,7 +3977,7 @@ function canvasAddInput() {
 }
 
 function canvasDefaults(spec) {
-  const params = {};
+  const params = Object.create(null);
   for (const [name, field] of Object.entries(spec.parameters)) {
     if (field && Object.prototype.hasOwnProperty.call(field, "default")) params[name] = field.default;
   }
@@ -3989,7 +3997,7 @@ async function canvasAddNode(operator, point) {
   do { key = "n" + canvasState.seq++; } while (canvasState.nodes.some(n => n.key === key));
   const node = {
     key, operator: operatorBinding(spec), title: spec.operator_id,
-    params: canvasDefaults(spec), finals: {}, ...(point || canvasNextPoint()),
+    params: canvasDefaults(spec), finals: Object.create(null), ...(point || canvasNextPoint()),
   };
   canvasState.nodes.push(node);
   canvasSelect(node);
@@ -4354,7 +4362,7 @@ function renderCanvasInspector() {
   }
   const bindings = canvasBindings(node);
   const inputs = Object.entries(spec.inputs).map(([name,type]) => {
-    const bound = bindings[name];
+    const bound = Object.hasOwn(bindings, name) ? bindings[name] : undefined;
     const choices = canvasSources(node, name);
     if (bound && !choices.has(bound)) choices.set(bound, null);
     return `<label class="field">${esc(name)} · ${esc(type)}
@@ -4371,7 +4379,8 @@ function renderCanvasInspector() {
     ${operatorUnsupported(canvasState.catalog, spec) ? `<p class="small">${esc(L(...operatorBindingIssue(canvasState.catalog, [spec]).message))}</p>` : ""}
     <div class="fields">${inputs.join("")}${fields.join("")}
     ${fields.length ? `<details class="canvas-advanced"><summary>${L("用 JSON 编辑参数", "Edit parameters as JSON")}</summary>
-      <textarea data-params-json rows="6" spellcheck="false">${esc(pretty(node.params))}</textarea></details>` : ""}
+      <textarea data-params-json rows="6" spellcheck="false"></textarea>
+      <button type="button" data-discard-params class="ghost" hidden>${L("放弃 JSON 草稿", "Discard JSON draft")}</button></details>` : ""}
     <strong>${L("最终输出", "Final outputs")}</strong>
     <p class="small muted">${L("给端口命名即可列为图的输出。多个名称用逗号分隔。留空仍记录该步输出。", "Name a port to include it in the graph outputs. Separate aliases with commas. Unnamed outputs remain in the step record.")}</p>
     ${outputs.join("")}</div>`);
@@ -4406,29 +4415,77 @@ function renderCanvasInspector() {
         showStringHint(input, input.value, isColumn);
         canvasSetParam(node, name, input.value);
       };
+    } else if (input.dataset.numeric) {
+      const showError = invalid => {
+        const warning = input.nextElementSibling;
+        warning.hidden = !invalid;
+        input.setCustomValidity(invalid ? warning.textContent : "");
+      };
+      showError(Object.hasOwn(node.invalidFields || {}, name));
+      input.oninput = () => {
+        let number;
+        try {
+          if (input.value !== "") {
+            if (input.dataset.numeric === "integer" && /[.Ee]/.test(input.value)) throw new Error();
+            number = canvasNumber(input.value);
+          }
+        } catch {
+          canvasPushHistory();
+          node.invalidFields = {...node.invalidFields, [name]:input.value};
+          showError(true);
+          if (reset) canvasShowUnset(reset, node, name);
+          syncCanvasEditor(host, node);
+          canvasSyncActions();
+          return;
+        }
+        showError(false);
+        canvasSetParam(node, name, number);
+      };
     } else input.oninput = () => canvasSetParam(node, name, canvasReadField(input));
   }
   const editor = host.querySelector("[data-params-json]");
   if (editor) {
-    editor.oninput = () => {
-      node.draft = editor.value;
+    syncCanvasEditor(host, node);
+    if (node.draft !== undefined) editor.closest("details").open = true;
+    host.querySelector("[data-discard-params]").onclick = () => {
+      delete node.draft;
+      renderCanvasInspector();
       canvasSyncActions();
     };
-    editor.value = node.draft ?? pretty(node.params);
+    editor.oninput = () => {
+      node.draft = editor.value;
+      syncCanvasEditor(host, node);
+      canvasSyncActions();
+    };
     editor.onchange = () => {
       try {
-        const parsed = JSON.parse(editor.value);
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+        const parsed = parseCanvasParams(editor.value, spec.parameters);
         delete node.draft;
+        delete node.invalidFields;
         canvasPushHistory();
         node.params = parsed;
         renderCanvas();
         renderCanvasInspector();
-      } catch {
-        canvasStatus("参数必须是 JSON 对象。", "Parameters must be a JSON object.");
+      } catch (error) {
+        if (error instanceof RangeError) canvasStatus(error.message, error.message);
+        else canvasStatus("请使用 JSON 对象，参数名不能重复，值须符合声明的类型。",
+          "Use a JSON object with unique parameter names and values of the declared types.");
       }
     };
   }
+}
+
+function syncCanvasEditor(host, node) {
+  const editor = host.querySelector("[data-params-json]");
+  if (!editor) return;
+  const drafting = node.draft !== undefined;
+  for (const field of host.querySelectorAll("[data-param]")) field.disabled = drafting;
+  for (const reset of host.querySelectorAll("[data-unset]")) canvasShowUnset(reset, node, reset.dataset.unset);
+  host.querySelector("[data-discard-params]").hidden = !drafting;
+  editor.disabled = Boolean(Object.keys(node.invalidFields || {}).length);
+  editor.placeholder = editor.disabled ? L("请先修正数值参数。", "Correct numeric parameters first.") : "";
+  const content = node.draft ?? (editor.disabled ? "" : pretty(node.params));
+  if (editor.value !== content) editor.value = content;
 }
 
 // Textareas display CR, LF and CRLF alike. Distinguish invisible U+FEFF from a literal escape in columns.
@@ -4442,13 +4499,81 @@ function showStringHint(input, text, isColumn) {
   hint.textContent = escaped ? json.replaceAll("\ufeff", "\\ufeff") : json;
 }
 
+// Compare significant decimal digits and scale, ignoring differences like 5.0 vs 50e-1.
+function canvasDecimal(source) {
+  const [mantissa, exponent = "0"] = source.split(/[Ee]/);
+  const [whole, fraction = ""] = mantissa.split(".");
+  const digits = (whole + fraction).replace(/^0+/, "");
+  if (!digits) return "0";
+  let end = digits.length;
+  while (digits[end - 1] === "0") end--;
+  return digits.slice(0, end) + "e" + (Number(exponent) - fraction.length + digits.length - end);
+}
+
+function canvasNumberHint(type) {
+  if (typeof JSON.rawJSON !== "function" || typeof JSON.isRawJSON !== "function")
+    return L("此浏览器不能无损保存数值，请更新浏览器。", "Update your browser to preserve numeric parameters.");
+  return type === "integer" ? L("请输入整数。", "Enter an integer.") :
+    L("请输入有限数值，如精度过高请减少有效位数。", "Enter a finite number. Reduce significant digits if needed.");
+}
+
+// Matching a saved revision (docs/protocol/graph.md) requires keeping 5, 5.0 and
+// large integer literals distinct. Only parameter values use exact number tokens.
+function canvasNumber(source) {
+  if (typeof source !== "string" || typeof JSON.rawJSON !== "function" || typeof JSON.isRawJSON !== "function")
+    throw new RangeError(L("此浏览器不能无损读取数值，请更新浏览器。", "Update your browser to preserve numeric parameters."));
+  if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[Ee][+-]?\d+)?$/.test(source)) throw new Error("Invalid number");
+  if (/[.Ee]/.test(source)) {
+    const magnitude = source.replace(/^-/, "");
+    const value = Number(magnitude);
+    if (!Number.isFinite(value) || canvasDecimal(magnitude) !== canvasDecimal(String(value)))
+      throw new RangeError(canvasNumberHint("number"));
+  }
+  return JSON.rawJSON(source === "-0" ? "0" : source);
+}
+
+function parseCanvasReply(text) {
+  const sources = new WeakMap();
+  const reply = JSON.parse(text, function(key, value, context) {
+    if (typeof value === "number") {
+      if (!sources.has(this)) sources.set(this, new Map());
+      sources.get(this).set(key, context?.source);
+    }
+    return value;
+  });
+  for (const {params} of reply.result?.graph?.nodes || []) {
+    for (const [key, token] of sources.get(params) || []) params[key] = canvasNumber(token);
+  }
+  return reply;
+}
+
+function parseCanvasParams(text, fields) {
+  const params = JSON.parse(text, (key, value, context) =>
+    typeof value === "number" ? canvasNumber(context?.source) : value);
+  if (!params || typeof params !== "object" || Array.isArray(params) || JSON.isRawJSON?.(params) ||
+      Object.values(params).some(v => typeof v !== "boolean" && typeof v !== "string" && !JSON.isRawJSON?.(v)))
+    throw new Error("Expected scalar parameters");
+  // After JSON syntax and scalar validation, every unquoted colon denotes one
+  // member. JSON.parse merges duplicate keys, including escaped equivalents.
+  const members = text.replace(/"(?:[^"\\]|\\.)*"/g, "").split(":").length - 1;
+  if (members !== Object.keys(params).length) throw new Error("Duplicate parameter");
+  for (const [name, value] of Object.entries(params)) {
+    const type = JSON.isRawJSON?.(value) ? (/[.Ee]/.test(value.rawJSON) ? "number" : "integer") : typeof value;
+    const expected = fields[name]?.type;
+    if (expected !== type && !(expected === "number" && type === "integer")) throw new Error("Invalid parameter type");
+  }
+  return params;
+}
+
 function canvasParam(node, name, field) {
-  return Object.hasOwn(node.params, name) ? node.params[name] : field.default;
+  const value = Object.hasOwn(node.params, name) ? node.params[name] : field.default;
+  return JSON.isRawJSON?.(value) ? value.rawJSON : value;
 }
 
 function canvasShowUnset(button, node, name) {
-  button.disabled = !Object.hasOwn(node.params, name) || node.draft !== undefined;
-  button.textContent = Object.hasOwn(node.params, name)
+  const assigned = Object.hasOwn(node.params, name) || Object.hasOwn(node.invalidFields || {}, name);
+  button.disabled = !assigned || node.draft !== undefined;
+  button.textContent = assigned
     ? L("取消指定", "Unset") : L("未指定", "Not set");
 }
 
@@ -4462,7 +4587,11 @@ function canvasFieldHtml(node, name, field, required) {
   } else if (type === "boolean") {
     control = `<input type="checkbox" data-param="${esc(name)}"${value ? " checked" : ""}>`;
   } else if (type === "integer" || type === "number") {
-    control = `<input type="number" step="${type === "integer" ? "1" : "any"}" data-param="${esc(name)}" value="${value === undefined || value === null ? "" : esc(String(value))}">`;
+    const raw = Object.hasOwn(node.invalidFields || {}, name) ? node.invalidFields[name] : value;
+    const hint = canvasNumberHint(type);
+    control = `<input type="text" inputmode="${type === "integer" ? "numeric" : "decimal"}"
+      autocomplete="off" data-numeric="${type}" data-param="${esc(name)}" value="${esc(raw)}">
+      <small class="error-text" role="alert" hidden>${hint}</small>`;
   } else if (type === "string") {
     control = `<textarea data-param="${esc(name)}" data-string rows="1" spellcheck="false"></textarea><code data-no-i18n hidden></code>`;
   } else {
@@ -4475,7 +4604,6 @@ function canvasFieldHtml(node, name, field, required) {
 
 function canvasReadField(input) {
   if (input.type === "checkbox") return input.checked;
-  if (input.type === "number") return input.value === "" ? undefined : Number(input.value);
   if (input.tagName === "TEXTAREA") {
     if (!input.value.trim()) return undefined;
     try {
@@ -4489,14 +4617,12 @@ function canvasReadField(input) {
 
 function canvasSetParam(node, name, value) {
   canvasPushHistory();
+  if (node.invalidFields) delete node.invalidFields[name];
   delete node.draft;
   if (value === undefined) delete node.params[name];
-  else node.params[name] = value;
+  else node.params = {...node.params, [name]:value};
   renderCanvas();
-  const reset = document.querySelector(`#canvas-inspector [data-unset="${name}"]`);
-  if (reset) canvasShowUnset(reset, node, name);
-  const advanced = document.querySelector("#canvas-inspector [data-params-json]");
-  if (advanced) advanced.value = JSON.stringify(node.params || {}, null, 2);
+  syncCanvasEditor($("#canvas-inspector"), node);
 }
 
 function canvasRemove(nodeKey) {
@@ -4518,6 +4644,7 @@ function canvasDocument() {
   const nodes = canvasState.nodes.filter(node => !node.raw);
   const outputs = new Map();
   for (const node of nodes) {
+    if (Object.keys(node.invalidFields || {}).length) throw new Error(L("请先修正数值参数。", "Correct numeric parameters first."));
     if (node.draft !== undefined) throw new Error(L("请先修正参数 JSON。", "Correct the parameter JSON first."));
     for (const [port, text] of Object.entries(node.finals)) {
       if (!text.trim()) continue;
@@ -4542,7 +4669,8 @@ function canvasDocument() {
 function canvasSyncActions() {
   const {busy, saved, nodes, reads, values, conflict} = canvasState;
   const valid = nodes.some(node => !node.raw) &&
-    nodes.every(node => node.idDraft === undefined && (node.raw || canvasSpec(node)));
+    nodes.every(node => node.idDraft === undefined && node.draft === undefined && !Object.keys(node.invalidFields || {}).length &&
+      (node.raw || canvasSpec(node)));
   let pristine = false;
   if (saved) {
     try { pristine = saved.snapshot === JSON.stringify(canvasDocument()); } catch { /* invalid draft */ }
@@ -4609,6 +4737,21 @@ function compareCanvas() {
   });
 }
 
+// The root sorts nodes by dependency and may reformat floats in its response.
+// Compare the actual bindings and values before using the local ordering as a snapshot.
+function canvasGraphKey(graph) {
+  const nodes = [...graph.nodes].sort((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  return JSON.stringify({...graph, nodes}, (_, value) => {
+    if (JSON.isRawJSON?.(value)) {
+      if (!/[.Ee]/.test(value.rawJSON)) return value;
+      const number = Number(value.rawJSON);
+      return JSON.rawJSON(Object.is(number, -0) ? "-0.0" : number.toExponential());
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+  });
+}
+
 function saveCanvas(keep = false) {
   return canvasOperation(async current => {
     const doc = canvasDocument();
@@ -4627,6 +4770,8 @@ function saveCanvas(keep = false) {
     }
     const {revision, graph: stored} = outcome.result;
     if (!/^[a-f0-9]{64}$/.test(revision) || stored?.graph_id !== id) throw new Error("Invalid revision");
+    if (canvasGraphKey(stored) !== canvasGraphKey(doc))
+      throw new Error(L("保存回执与草稿不一致，请重新核对修订。", "The saved graph differs from your draft. Review the revision."));
     canvasState.saved = {id, revision, snapshot: graph};
     canvasState.checked = null;
     canvasState.conflict = canvasState.capsule = null;
@@ -4649,7 +4794,7 @@ function loadCanvasSavedGraph(revision) {
       ({raw:true, inputRef:{}, title, key: "input." + title, file:input.file}));
     const edges = [];
     for (const item of doc.nodes) {
-      const finals = {};
+      const finals = Object.create(null);
       for (const [label, source] of Object.entries(doc.outputs)) {
         const [owner, port] = source.split(".");
         if (owner === item.id) finals[port] = Object.hasOwn(finals, port) ? finals[port] + ", " + label : label;
@@ -5473,8 +5618,8 @@ const canvasRuns = (() => {
     item.paused = item.canRetryRemote = false;
     item.progress = p || (item.progress && {...item.progress, current:null, operator:null});
     item.misses = 0;
-    // Only the expanded queue exposes the durable local admission time.
-    if (sending && item.row.local && reply.submitted_ms == null) restore();
+    // The expanded queue holds this root's submission time for local and delegated jobs.
+    if (sending && reply.submitted_ms == null) restore();
     return terminal && (item.row.local || !sending);
   }
 

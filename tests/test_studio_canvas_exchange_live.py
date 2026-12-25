@@ -232,12 +232,14 @@ BROWSE = SETUP + CHART + BUILD + FILES + r"""
     if (!gate) return post(url, init);
     deferred.delete(command);
     const response = await post(url, init);
-    const read = response.json.bind(response);
-    response.json = async () => {
-      const body = await read();
-      await new Promise(resolve => gate.release = resolve);
-      return body;
-    };
+    for (const method of ['json', 'text']) {
+      const read = response[method].bind(response);
+      response[method] = async () => {
+        const body = await read();
+        await new Promise(resolve => gate.release = resolve);
+        return body;
+      };
+    }
     return response;
   };
   const loaded = () => view('browse') && choices().length === 2;

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import os
+import time
 import uuid
 
 from .accounts import LIMIT_FIELDS, USERNAME_PATTERN, AccountsError
@@ -294,6 +295,24 @@ class Outbox:
         run, _ = self._prepare(capsule, target, request_id, allow_new=allow_new, resume=resume)
         return run
 
+    def _submission_path(self, run):
+        path = self.workspace.base / 'queue' / (_id(_RUN, run) + '.submitted')
+        _local_paths(self.workspace.base.parent, self.workspace.base, path.parent, path)
+        return path
+
+    def _submission_stamp(self, request, stamp):
+        return {'submitted': stamp, 'sha256': _digest([self.workspace.base.name, request, stamp])}
+
+    def _submitted(self, request):
+        path = self._submission_path(request['run_id'])
+        if not path.exists():
+            return None  # Historical requests have no reliable clock reading.
+        obj = _read(path)
+        stamp = obj.get('submitted')
+        if type(stamp) is not int or not 0 < stamp < 2**63 or obj != self._submission_stamp(request, stamp):
+            raise AnalysisError('integrity_error', 'Damaged delegation submission time')
+        return stamp
+
     def _prepare(self, capsule, target, request_id, *, allow_new, resume=None):
         # The caller provides an explicitly approved destination, not a connection alias.
         if (not isinstance(target, dict) or target.keys() != {'root_id', 'account', 'binding'}
@@ -301,9 +320,20 @@ class Outbox:
             raise AnalysisError('invalid_argument', 'A verified compute account is required')
         target = dict(target)
         self.workspace._verified(capsule)
+        request = {'target': target, 'capsule_id': capsule}
+        if resume:
+            request['resume'] = resume
+
+        def reserve():
+            # Bind the initiator's first submission time before publishing the claim.
+            # Neither retries nor the peer can change it; the wire request stays identical.
+            run = 'run_' + uuid.uuid4().hex
+            _publish(self._submission_path(run), self._submission_stamp(dict(request, run_id=run), time.time_ns()))
+            return run
+
         claim = None
         if request_id is None:
-            run = 'run_' + uuid.uuid4().hex
+            run = reserve()
         else:
             # A lost first response must not create a second run on the executing root.
             arguments = ['delegate', capsule, target]
@@ -317,12 +347,10 @@ class Outbox:
                 else:
                     if not allow_new:
                         raise AnalysisError('quota_exceeded', 'No capacity for a new run')
-                    run = 'run_' + uuid.uuid4().hex
+                    run = reserve()
                     job = self.workspace._request_directory(key)
                     _publish(job / 'claim.json', _request_claim(key, signature, capsule, run))
-        request = {'target': target, 'capsule_id': capsule, 'run_id': run}
-        if resume:
-            request['resume'] = resume
+        request['run_id'] = run
         path = self.directory / (run + '.json')
         _local_paths(self.directory, path)
         _publish(path, _stored(request))

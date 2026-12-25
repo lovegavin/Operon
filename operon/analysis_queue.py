@@ -247,7 +247,7 @@ class LocalQueue:
         self._generation()
         return self._status(self._lookup(run))
 
-    def _outgoing_status(self, outbox, request, details):
+    def _outgoing_status(self, outbox, request, details, submitted):
         from .analysis_delegation import _result_state
 
         graph, operators = details
@@ -276,11 +276,11 @@ class LocalQueue:
                     status.update(placement)
                     if progress is not None:
                         status['progress'] = progress
-                    return _expanded(status, graph)
+                    return _expanded(status, graph, submitted=submitted)
         record = self.workspace._verify_record(capsule, run, graph, operators, self.workspace._published(result))
         self.workspace._verify_reuse(record, graph, operators, request)
         status.update(state=_result_state(record), collected=True, **placement_fields(record))
-        return _expanded(status, graph, record=record)
+        return _expanded(status, graph, record=record, submitted=submitted)
 
     @_api
     def jobs(self, *, expanded=False):
@@ -313,22 +313,23 @@ class LocalQueue:
                 rows.append((entry['submitted'], entry['run_id'], status))
             except (AnalysisError, OSError):
                 unavailable += 1
-        result = {'jobs': [job for _, _, job in sorted(rows)]}
         if expanded:
             from .analysis_delegation import Outbox
 
             outbox = Outbox(self.workspace)
             _local_paths(self.base.parent, self.base, outbox.directory)
-            # Delegations lack a durable submission timestamp; never use filesystem mtimes.
-            for path in sorted(_entries(outbox.directory)):
+            for path in _entries(outbox.directory):
                 if path.suffix != '.json' or not _RUN.fullmatch(path.stem):
                     continue
                 try:
                     request = outbox._outgoing(path.stem)
-                    status = self._outgoing_status(outbox, request, details(request['capsule_id']))
-                    result['jobs'].append(status)
+                    submitted = outbox._submitted(request)
+                    status = self._outgoing_status(outbox, request, details(request['capsule_id']), submitted)
+                    # Undated historical requests precede the dated queue, without inventing a timestamp.
+                    rows.append((submitted if submitted is not None else -1, path.stem, status))
                 except (AnalysisError, OSError):
                     unavailable += 1
+        result = {'jobs': [job for _, _, job in sorted(rows)]}
         if unavailable:
             result['unavailable_count'] = unavailable
         return result
