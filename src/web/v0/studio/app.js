@@ -3933,6 +3933,8 @@ function renderCanvas() {
     const inputName = Object.keys(spec?.inputs || {})[0];
     const outputName = node.raw ? "" : Object.keys(spec?.outputs || {})[0];
     const paramCount = Object.keys(node.params || {}).length;
+    const subtitle = node.raw ? node.file : [node.key, libraryLabel(node.operator),
+      paramCount && L(`参数 ${paramCount}`, `${paramCount} params`)].filter(Boolean).join(" · ");
     return `<div class="workflow-node${canvasState.selected === node.key ? " is-selected selected" : ""}" data-node="${esc(node.key)}" style="left:${node.x}px;top:${node.y}px">
       <div class="node-port-row input-row">
         <span class="port-label" data-no-i18n>${node.raw ? L("原始输入", "Raw input") : esc(inputName || "—")}</span>
@@ -3943,7 +3945,7 @@ function renderCanvas() {
         <div class="node-icon">${operatorIconHtml({ id: node.raw ? "input" : node.operator.operator_id })}</div>
         <div class="node-copy" data-no-i18n>
           <strong data-no-i18n title="${esc(node.raw ? node.file : bindingLabel(node.operator))}">${esc(node.title)}</strong>
-          <p>${esc(node.raw ? node.file : node.key + " · " + libraryLabel(node.operator))}${paramCount ? ` · ${paramCount} ${L("个参数", "params")}` : ""}</p>
+          <p title="${esc(subtitle)}">${esc(subtitle)}</p>
         </div>
         <span class="node-state">${String(index + 1).padStart(2, "0")}</span>
       </div>
@@ -5114,6 +5116,8 @@ const canvasRuns = (() => {
     item.paused = item.canRetryRemote = false;
     item.progress = p || (item.progress && {...item.progress, current:null, operator:null});
     item.misses = 0;
+    // Only the expanded queue exposes the durable local admission time.
+    if (sending && item.row.local && reply.submitted_ms == null) restore();
     return terminal && (item.row.local || !sending);
   }
 
@@ -5261,7 +5265,7 @@ const canvasRuns = (() => {
       const url = URL.createObjectURL(new Blob([data], {type:"image/svg+xml;charset=utf-8"}));
       image.onload = image.onerror = () => URL.revokeObjectURL(url);
       image.src = url;
-      return image;
+      return {image, labels};
     } catch {
       return null;
     }
@@ -5288,9 +5292,18 @@ const canvasRuns = (() => {
         <tbody>${value.map(row => `<tr>${[row.group,row.count,row.sum].map(v =>
           `<td>${esc(v)}</td>`).join("")}<td title="${esc(row.mean)}">${displayMean(row.mean)}</td></tr>`).join("")}</tbody></table>`;
     } else if (kind === "chart") {
-      const image = outputImage(name, value);
-      if (image) {
-        host.append(image, document.createTextNode(image.alt));
+      const chart = outputImage(name, value);
+      if (chart) {
+        const {image, labels} = chart;
+        const legend = document.createElement("ol");
+        legend.className = "canvas-chart-legend";
+        legend.setAttribute("aria-label", L("按图中顺序列出的完整分组与均值","Full group names and means in chart order"));
+        for (const label of labels) {
+          const row = document.createElement("li");
+          row.textContent = label;
+          legend.append(row);
+        }
+        host.append(image, legend);
         image.onerror = () => {
           URL.revokeObjectURL(image.src);
           image.remove();
@@ -5332,7 +5345,7 @@ const canvasRuns = (() => {
         <svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8M10 4H4v16h16v-6"/></svg></span>`;
       if (chart) {
         hasImage = true;
-        card.append(chart);
+        card.append(chart.image);
       } else if (groups) {
         const rows = data.slice(0,3);
         card.insertAdjacentHTML("beforeend", `<span class="canvas-output-groups"><span>${L("分组","Group")}</span>
@@ -5369,8 +5382,9 @@ const canvasRuns = (() => {
     const place = item.row.local ? L("本机","Local") : item.row.name;
     const step = stale(item) || terminal(job) || !item.progress?.operator ? "" : bindingLabel(item.progress.operator);
     const submitted = item.submitted ?? job?.submitted_ms;
-    const time = Number.isSafeInteger(submitted) && submitted > 0 && submitted <= 8640000000000000
-      ? new Date(submitted).toLocaleString(L("zh-CN","en-US")) : "—";
+    const date = Number.isSafeInteger(submitted) && submitted > 0 && submitted <= 8640000000000000
+      ? new Date(submitted) : null;
+    const time = date ? date.toLocaleString(L("zh-CN","en-US")) : "—";
     const capsuleLabel = L("胶囊 ","Capsule ") + item.capsule.slice(4,12);
     const revisionLabel = L("修订 ","Revision ") + item.revision.slice(0,8);
     button.dataset.run = run;
@@ -5382,7 +5396,7 @@ const canvasRuns = (() => {
       <small>${esc([id,place,step].filter(Boolean).join(" · "))}${step ? "" :
         `<span class="job-compact"> · ${esc(capsuleLabel)}</span>`}</small></span>
       <span class="job-context">${esc(capsuleLabel)}<small>${esc(revisionLabel)}</small></span>
-      <span class="job-time">${esc(time)}</span>
+      <time class="job-time"${date ? ` datetime="${date.toISOString()}"` : ""}>${esc(time)}</time>
       <span class="job-status">${esc(jobLabel(item))}<small>${stepsDone(item) ?? "—"} / ${item.total}</small></span>`;
   }
 

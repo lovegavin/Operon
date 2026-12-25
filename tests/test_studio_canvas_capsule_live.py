@@ -71,6 +71,10 @@ BUILD = r"""
     !dialog.textContent.includes('北店') && !calls('submit').length, 'review before running');
 """
 DRIVER = SETUP + CHART + BUILD + r"""
+  const subtitle = q('.workflow-node[data-node="n1"] .node-copy p');
+  check(subtitle?.title === subtitle?.textContent && subtitle.title.includes('n1 · tables@1.0.2') &&
+    subtitle.title.endsWith('参数 2') && subtitle.scrollWidth <= subtitle.clientWidth,
+    'full library and parameter count fits node; hover exposes exact text');
   const sections = Array.from(dialog.querySelectorAll('pre'), el => JSON.parse(el.textContent));
   const graph = sections.find(section => section.graph_id === 'store_sales');
   const files = sections.find(section => Array.isArray(section) && section.some(file => file.path === 'graph.json'));
@@ -92,6 +96,13 @@ DRIVER = SETUP + CHART + BUILD + r"""
     const image = receipt.querySelector('.canvas-result-chart');
     await wait('static bar chart', () => visible(image) && image.complete && image.naturalWidth === 850);
     check(image.src.startsWith('blob:') && image.alt.includes('北店: 6'), 'chart from this verified output');
+    receipt.querySelector('[data-output="chart"]').click();
+    const view = c('output-view');
+    const legend = view.querySelector('.canvas-chart-legend li');
+    check(visible(legend) && legend.textContent === '北店: 6' &&
+      view.querySelector('pre').textContent === JSON.parse(c('outputs').textContent).chart,
+      'readable group legend leaves the original SVG untouched');
+    press('close-review');
     const source = c('outputs').closest('details');
     source.querySelector('summary').click();
     check(visible(c('outputs')), 'exact export available behind chart');

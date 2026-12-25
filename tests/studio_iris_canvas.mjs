@@ -63,7 +63,13 @@ export async function runCanvas(send, inputs) {
         visible(host.firstElementChild);
         output = {name, source};
         const image = host.querySelector("img"), table = host.querySelector("tbody");
-        if (image) output.alt = image.alt;
+        if (image) {
+          output.alt = image.alt;
+          output.legend = Array.from(host.querySelectorAll(".canvas-chart-legend li"), row => {
+            visible(row);
+            return row.innerText;
+          });
+        }
         else if (table) output.rows = Array.from(table.rows, row => Array.from(row.cells, c => c.innerText));
         else output.text = host.querySelector("pre").textContent;
       }
@@ -80,6 +86,7 @@ export async function runCanvas(send, inputs) {
         progress:q("#canvas-progress")?.value, total:q("#canvas-progress")?.max,
         queue:[...document.querySelectorAll("#canvas-job-list [data-run]")].map(el => ({
           run:el.dataset.run, capsule:el.dataset.capsule, label:el.innerText,
+          submitted:Date.parse(el.querySelector(".job-time")?.dateTime),
           state:el.dataset.state, selected:el.getAttribute("aria-pressed") === "true"}))};
     }, filePath && basename(filePath));
     const {data} = await send("Page.captureScreenshot", {format:"png", fromSurface:true});
@@ -235,6 +242,11 @@ export async function runCanvas(send, inputs) {
     await click("#canvas-zoom-fit");
     await shot("19-new-results");
     await click("#canvas-close-job");
+    await wait("three visible admission times", () => {
+      const times = Array.from(document.querySelectorAll("#canvas-job-list .job-time"));
+      return times.length === 3 && times.every(el => el.checkVisibility() &&
+        Number.isFinite(Date.parse(el.dateTime)) && el.innerText.trim() && el.innerText.trim() !== "—");
+    });
     await shot("20-queue");
     await click('#canvas-job-list [data-run="' + inputs.original + '"]');
     const old = await wait("original task details", completed, changed.run);
@@ -273,6 +285,12 @@ export async function runCanvas(send, inputs) {
   if (await page(() => document.querySelector(".canvas-edit-menu").open))
     await click(".canvas-edit-menu > summary");
   await click('.workflow-node[data-node="n1"]');
+  await page(() => {
+    const subtitle = document.querySelector('.workflow-node[data-node="n1"] .node-copy p');
+    if (!subtitle?.checkVisibility() || subtitle.title !== subtitle.innerText ||
+        subtitle.scrollWidth > subtitle.clientWidth || !subtitle.title.includes("tables@1.0.2"))
+      throw Error("Missing or clipped operator subtitle");
+  });
   await shot("03-graph");
   await click("#canvas-save");
   const revision = await wait("saved revision", () => !document.querySelector("#page-canvas").inert &&

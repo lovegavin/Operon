@@ -180,6 +180,7 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
     assert table["rows"] == [[str(row[k]) for k in ("group", "count", "sum", "mean")]
                              for row in expected["groups"]]
     assert plot["alt"] == " · ".join(["plot", *(bar["title"] for bar in expected["svg"])])
+    assert plot["legend"] == [bar["title"] for bar in expected["svg"]]
     assert report["text"] == expected["report"]
     assert frames[13]["run"] == replay["run"] and frames[18]["run"] == changed["run"]
     assert [f["view"] for f in frames[21:]] == ["export", "compare", "comparison"]
@@ -199,6 +200,7 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
     for row in frames[19]["queue"]:
         assert row["capsule"][4:12] in row["label"] and revision[:8] in row["label"]
         assert row["run"][4:12] in row["label"]
+        assert isinstance(row["submitted"], int) and row["submitted"] > 0
     assert [row["run"] for row in frames[20]["queue"] if row["selected"]] == [original["run"]]
     assert all(frame["revision"] == revision for frame in frames[3:])
     # Peer tests consume only these public Iris files saved by Studio's actual download links.

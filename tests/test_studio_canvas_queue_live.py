@@ -29,6 +29,8 @@ READY = SETUP + CHART + BUILD + r"""
   const progress = n => visible(detail('progress')) && detail('progress').max === 2 &&
     detail('progress').value === n;
   const snapshot = () => Object.fromEntries(rows().map(el => [el.dataset.run, el.dataset.state]));
+  const times = () => Object.fromEntries(rows().map(el =>
+    [el.dataset.run, Date.parse(el.querySelector('.job-time')?.dateTime)]));
   async function choose(run) {
     const button = row(run);
     check(button?.matches('button') && visible(button) && button.innerText.trim(), 'selectable job ' + run);
@@ -85,7 +87,10 @@ QUEUE = PAIR + r"""
     if (selected() !== second) changes.push(selected());
   });
   watcher.observe(receipt, {attributes:true, attributeOldValue:true, attributeFilter:['data-run']});
-  await observe({lease:'both', first, second, states:snapshot(), selected:selected()});
+  await wait('both admission times without a manual refresh', () =>
+    [first, second].every(id => Number.isFinite(times()[id]) &&
+      row(id).querySelector('.job-time').textContent !== '—'));
+  await observe({lease:'both', first, second, states:snapshot(), selected:selected(), times:times()});
   await wait('unselected first finished; second held at chart', () =>
     state(first) === 'succeeded' && state(second) === 'started' && progress(1));
   check(selected() === second && activeRow(second) && !changes.length && !detail('outputs'),
@@ -98,11 +103,11 @@ QUEUE = PAIR + r"""
   watcher.disconnect();
   const completed = [await read(first), await read(second)];
   check(calls('submit').length === 2 && !calls('run').length, 'two submissions before reload');
-  await observe({lease:'completed', completed, states:snapshot()});
+  await observe({lease:'completed', completed, states:snapshot(), times:times()});
   win.location.reload();
   await wait('both jobs restored after reload', () => frame.contentDocument !== doc && complete());
   const restored = [await read(first), await read(second)];
-  await observe({restored, states:snapshot()});
+  await observe({restored, states:snapshot(), times:times()});
 """
 
 
@@ -234,6 +239,8 @@ def test_canvas_queue_switches_details_and_restores_both_runs(live_studio, monke
         first, second = both['first'], both['second']
         assert first != second == both['selected']
         verify_states(both, {first: 'started', second: 'queued'})
+        assert both['times'] == {job['run_id']: job['submitted_ms']
+                                 for job in queue.jobs(expanded=True)['jobs']}
         assert attempted == ['table.group', 'chart.bar'] and not list(runs.glob('*.json'))
         release[0].set()
         resume.set()
@@ -270,6 +277,7 @@ def test_canvas_queue_switches_details_and_restores_both_runs(live_studio, monke
     resume.set()
     reopened = observed.get(timeout=40)
     assert reopened.get('restored') == completed['completed'], reopened
+    assert reopened['times'] == completed['times'] == both['times']
     verify_states(reopened, expected)
     assert plan_path.read_bytes() == original
     assert records == {file.stem: file.read_bytes() for file in runs.glob('*.json')}
