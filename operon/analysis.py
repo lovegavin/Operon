@@ -13,6 +13,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -102,8 +103,16 @@ def _create(path, obj, *, replace=False):
             out.flush()
             os.fsync(out.fileno())
         if replace:
-            os.replace(tmp, path)
-            return True
+            for attempt in range(6):
+                try:
+                    os.replace(tmp, path)
+                    return True
+                except PermissionError as exc:
+                    # A concurrent poll can briefly block MoveFileEx on Windows.
+                    if (os.name != 'nt' or path.parent.name != 'running' or path.suffix != '.progress'
+                            or getattr(exc, 'winerror', None) not in (5, 32) or attempt == 5):
+                        raise
+                    time.sleep(0.01 * (attempt + 1))
         try:
             os.link(tmp, path)
         except FileExistsError:
@@ -209,10 +218,28 @@ def _request_claim(key, signature, capsule, run, resume=None):
     return {**binding, 'sha256': _digest(binding)}
 
 
+def _read_snapshot(path):
+    # A worker can retire a pending receipt or progress snapshot while a poll reads it.
+    if os.name != 'nt' or path.parent.name != 'running' or path.suffix not in ('.progress', '.pending'):
+        return path.read_bytes()
+    import _winapi
+    import msvcrt
+
+    # FILE_SHARE_READ | FILE_SHARE_DELETE, FILE_FLAG_OPEN_REPARSE_POINT.
+    handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 5, 0, _winapi.OPEN_EXISTING, 0x00200000, 0)
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except OSError:
+        _winapi.CloseHandle(handle)
+        raise
+    with os.fdopen(fd, 'rb') as stream:
+        return stream.read()
+
+
 def _read(path):
     try:
         _regular_file(path)
-        data = path.read_bytes()
+        data = _read_snapshot(path)
         obj = json.loads(data)
         if not isinstance(obj, dict) or _encode(obj) != data:
             raise ValueError('invalid document')
@@ -750,7 +777,7 @@ class _RunStorage:
         obj, running = saved
         record = obj['record']
         completed, total = len(record['steps']), len(graph['nodes'])
-        if not running and completed < total:
+        if not running and (not completed or completed < request.get('resume', {}).get('count', 0)):
             return None
         return {'completed': completed, 'total': total, 'reused': record.get('reused_steps', 0),
                 'current': completed + 1 if running else None,

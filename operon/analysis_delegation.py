@@ -73,9 +73,9 @@ def _valid_progress(value, request, graph=None):
             or (graph is not None and total != len(graph['nodes']))
             or value['reused'] != request.get('resume', {}).get('count', 0)):
         return False
-    if done == total:
-        return value['current'] is None and value['operator'] is None
-    return (type(value['current']) is int and value['current'] == done + 1
+    if value['current'] is None:
+        return done > 0 and value['operator'] is None
+    return (done < total and type(value['current']) is int and value['current'] == done + 1
             and isinstance(value['operator'], str) and bool(value['operator'])
             and (graph is None or value['operator'] == graph['nodes'][done]['operator']['name']))
 
@@ -374,7 +374,8 @@ class Outbox:
             previous, prior = self._read_progress(path, request, graph)
             if previous == 'cancel_requested' or state == 'queued':
                 state = previous
-            if prior is not None and (value is None or value['completed'] <= prior['completed']):
+            if prior is not None and (value is None or value['completed'] < prior['completed']
+                                      or (value['completed'] == prior['completed'] and prior['current'] is not None)):
                 value = prior
             if (state, value) != (previous, prior):
                 saved = {'state': state, 'progress': value, 'sha256': _digest([request, state, value])}

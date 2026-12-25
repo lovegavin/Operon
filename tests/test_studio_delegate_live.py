@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from operon import root_remote
+from operon import analysis, root_remote
 from operon.accounts import Accounts
 from operon.analysis_delegation import compute_usage
 from operon.capsules import interpreter
@@ -175,11 +175,16 @@ DELEGATE = r"""
   check(prompts === (retry ? 3 : 2) && run && !field('collect').hidden && field('delegate').hidden, 'receipt');
   if (automatic) {
     const text = field('progress-text'), bar = field('progress');
-    await wait('automatic remote progress', () => !field('watch').hidden &&
-      text.textContent.includes('Operator 2 · chart.bar'));
-    check(bar.value === 1 && bar.max === 3 && text.textContent.includes(run) && field('result').hidden,
-      'only completed steps count');
-    await observe({probe:'submitted', run, caption:text.textContent});
+    async function progress(probe, id, count, marker) {
+      await wait(probe, () => !field('watch').hidden && text.textContent.includes(marker));
+      check(bar.hasAttribute('value') && bar.value === count && bar.max === 3 && bar.getClientRects().length &&
+        text.getClientRects().length && text.textContent.includes(id) && field('run-id').value === id &&
+        field('result').hidden, 'only completed steps count');
+      await observe({probe, run:id, caption:text.textContent, value:bar.value, max:bar.max});
+    }
+    await progress('first', run, 0, 'Operator 1 · table.group');
+    await progress('between', run, 1, 'Completed 1/3');
+    await progress('submitted', run, 1, 'Operator 2 · chart.bar');
     await wait('failed run collected', () => field('remote-status').textContent.includes('Run record collected'));
     check(field('watch').hidden && field('collect').hidden && field('run-id').value === run, 'stopped polling');
     await click('lookup');
@@ -193,6 +198,7 @@ DELEGATE = r"""
     await click('delegate');
     const resumed = field('run-id').value;
     check(prompts === 3 && resumed && resumed !== run, 'explicit remote resume');
+    await progress('complete', resumed, 3, 'Waiting for final receipt');
     await wait('resumed run collected', () => field('remote-status').textContent.includes('Collected'));
     check(field('watch').hidden && field('collect').hidden && options('runs').includes(resumed), 'final receipt');
     await click('lookup');
@@ -258,24 +264,67 @@ def test_studio_review_delegate_collect_and_revoke(live_studio, receiver, tmp_pa
 
         monkeypatch.setattr(root_remote, "_https_post", interrupt)
     if automatic:
-        original = interpreter._run
-        attempted = []
-        release = threading.Event()
+        original, create = interpreter._run, analysis._create
+        attempted, samples = [], []
+        running = incoming / binding / 'running'
+        start, between, release, complete = (threading.Event() for _ in range(4))
 
-        def pause_chart(*args):
+        def pause_after_write(path, obj, **kwargs):
+            result = create(path, obj, **kwargs)
+            if path.parent == running and path.suffix == '.progress' and not obj['running']:
+                record = obj['outcome']['record']
+                if 'resume_from' not in record and len(record['steps']) == 1:
+                    assert between.wait(30)
+                if 'resume_from' in record and len(record['steps']) == 3:
+                    assert complete.wait(30)
+            return result
+
+        def pause_step(*args):
             attempted.append(args[1][0]['name'])
+            if len(attempted) == 1:
+                assert start.wait(30)
             if len(attempted) == 2:
                 assert release.wait(30)
                 raise ValueError('test interruption')
             return original(*args)
 
-        monkeypatch.setattr(interpreter, '_run', pause_chart)
+        def sample(probe, count, operator=None, reused=0):
+            seen = observations.get(timeout=35)
+            assert seen.get('probe') == probe, seen
+            run = seen['run']
+            checkpoint = json.loads((running / (run + '.progress')).read_bytes())
+            record = checkpoint['outcome']['record']
+            assert record['capsule_id'] == capsule and record['run_id'] == run and len(record['steps']) == count
+            assert checkpoint['running'] is (operator is not None)
+            path, = (tmp_path / 'data/analysis').glob(f'*/outgoing/{run}.progress')
+            receipt = json.loads(path.read_bytes())
+            assert receipt['state'] == 'started'
+            assert receipt['progress'] == dict(completed=count, total=3, reused=reused, operator=operator,
+                                               current=count + 1 if operator else None)
+            caption = seen['caption']
+            assert f'Completed {count}/3 · Reused {reused}' in caption and 'Connection lost' not in caption
+            if probe == 'between':
+                assert 'Operator ' not in caption and 'Waiting for final receipt' not in caption
+            samples.append(dict(ui=seen, progress=receipt['progress'], running=checkpoint['running']))
+            return seen
+
+        monkeypatch.setattr(analysis, '_create', pause_after_write)
+        monkeypatch.setattr(interpreter, '_run', pause_step)
         resume.set()
         try:
-            live = observations.get(timeout=35)
-            assert live.get('probe') == 'submitted' and attempted == ['table.group', 'chart.bar'], live
+            initial = sample('first', 0, 'table.group')
+            start.set()
+            resume.set()
+            gap = sample('between', 1)
+            assert attempted == ['table.group'] and gap['run'] == initial['run']
+            between.set()
+            resume.set()
+            live = sample('submitted', 1, 'chart.bar')
+            assert live['run'] == gap['run'] and attempted == ['table.group', 'chart.bar'], live
             assert peer.calls.count('submit') == 1 and 'status' in peer.calls and 'fetch' not in peer.calls
         finally:
+            start.set()
+            between.set()
             release.set()
             resume.set()
         failure = observations.get(timeout=35)
@@ -287,8 +336,14 @@ def test_studio_review_delegate_collect_and_revoke(live_studio, receiver, tmp_pa
         peer.accounts.set_compute_limits('worker', peer.root_id, actor='supervisor', binding=binding,
                                          limits=dict(max_plan_bytes=131072, max_runs=2, max_running=1, step_budget=4))
         resume.set()
+        try:
+            waiting = sample('complete', 3, reused=1)
+            assert waiting['run'] != live['run'] and peer.calls.count('fetch') == 1
+        finally:
+            complete.set()
+            resume.set()
         final = observations.get(timeout=35)
-        assert final.get('rows') == [['East', '2', '10', '5']], final
+        assert final.get('rows') == [['East', '2', '10', '5']] and final['received'] == waiting['run'], final
         run = final['received']
         source, = (tmp_path / 'data/analysis').glob(f"*/capsules/{capsule}/runs/{run}.json")
         target = first.with_name(run + '.json')
@@ -299,7 +354,7 @@ def test_studio_review_delegate_collect_and_revoke(live_studio, receiver, tmp_pa
         assert peer.calls.count('submit') == peer.calls.count('fetch') == 2
         usage = compute_usage(peer.accounts, peer.root_id, 'worker')['usage']
         assert usage['accepted_runs'] == 2 and usage['recorded_steps'] == 4
-        record_property('remote_progress', json.dumps(dict(live=live, final=final, usage=usage,
+        record_property('remote_progress', json.dumps(dict(live=live, final=final, usage=usage, samples=samples,
                                                            attempted=attempted, requests=peer.calls)))
         return
     resume.set()

@@ -534,6 +534,41 @@ def test_resume_preserves_source_before_first_checkpoint(pair, monkeypatch, earl
     check(early, out.collect, run, peer.target, reply)
 
 
+def test_checkpoint_progress_between_remote_steps(pair, monkeypatch, record_property):
+    out, peer, (request, plan) = pair
+    run = request['run_id']
+    path = out.directory / (run + '.progress')
+    execute, samples = interpreter.execute, []
+
+    def observe(*args, checkpoint, **kwargs):
+        def poll(steps, *, running):
+            checkpoint(steps, running=running)
+            remote = peer.status(request)
+            local = Outbox(out.workspace)._observe(request, remote)
+            saved = analysis._read(path)
+            samples.append(dict(completed=len(steps), running=running, remote=remote.get('progress'),
+                                local=local.get('progress'), stored=saved['progress']))
+            assert remote['state'] == local['state'] == saved['state'] == 'started'
+            assert saved['sha256'] == analysis._digest([request, saved['state'], saved['progress']])
+
+        return execute(*args, checkpoint=poll, **kwargs)
+
+    monkeypatch.setattr(interpreter, 'execute', observe)
+    peer.submit(request, plan)
+    try:
+        assert peer.execute(request)['state'] == 'succeeded'
+    finally:
+        record_property('checkpoint_progress', json.dumps(dict(run=run, samples=samples)))
+    expected = []
+    for done, current, operator in ((0, 1, 'table.group'), (1, None, None), (1, 2, 'chart.bar'),
+                                    (2, None, None), (2, 3, 'report.summary'), (3, None, None)):
+        value = dict(completed=done, total=3, current=current, operator=operator, reused=0)
+        expected.append(dict(completed=done, running=current is not None, remote=value, local=value, stored=value))
+    assert samples == expected
+    assert out.collect(run, peer.target, peer.fetch(request))['status'] == 'succeeded'
+    assert not path.exists() and peer.usage()['usage']['accepted_runs'] == 1
+
+
 def test_late_progress_cannot_replace_newer_progress_or_a_collected_result(pair):
     out, peer, (request, plan) = pair
     run = request['run_id']
@@ -542,21 +577,29 @@ def test_late_progress_cannot_replace_newer_progress_or_a_collected_result(pair)
     next_step = dict(completed=1, total=3, current=2, operator='chart.bar', reused=0)
     late = dict(request, state='started', progress=first)
     latest = dict(request, state='started', progress=next_step)
+    gap = dict(latest, progress=dict(next_step, current=None, operator=None))
     assert out._observe(request, latest) == latest
     saved = path.read_bytes()
     reopened = Outbox(out.workspace)
     assert reopened._observe(request, late) == latest
+    assert reopened._observe(request, gap) == latest
     assert reopened._observe(request, dict(request, state='queued')) == latest
     assert saved == path.read_bytes() and b'outputs' not in saved
     for invalid in (dict(next_step, completed=True), dict(next_step, operator='unexpected'),
+                    dict(first, current=None, operator=None), dict(next_step, completed=3, current=4),
+                    dict(next_step, operator=''), dict(next_step, current=None), dict(next_step, operator=None),
                     dict(next_step, outputs={}), dict(next_step, current=1), dict(next_step, reused=1)):
         check('integrity_error', reopened._observe, request, dict(latest, progress=invalid))
+    cancelling = dict(latest, state='cancel_requested')
+    assert reopened._observe(request, dict(gap, state='cancel_requested')) == cancelling
+    assert reopened._observe(request, gap) == cancelling
     assert reopened._observe(request, dict(latest, state='cancel_requested'))['state'] == 'cancel_requested'
     assert reopened._observe(request, late)['state'] == 'cancel_requested'
     peer.submit(request, plan)
     assert peer.execute(request)['state'] == 'succeeded'
     reopened.collect(run, peer.target, peer.fetch(request))
     assert reopened._observe(request, late) == dict(request, state='succeeded')
+    assert reopened._observe(request, gap) == dict(request, state='succeeded')
     assert not path.exists()
 
 

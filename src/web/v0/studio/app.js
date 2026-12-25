@@ -5365,8 +5365,9 @@ const analysisPage = (() => {
   function validProgress(p) {
     return p && [p.completed, p.total, p.reused].every(Number.isSafeInteger) &&
       0 <= p.reused && p.reused <= p.completed && p.completed <= p.total && p.total > 0 &&
-      (p.completed === p.total ? p.current === null && p.operator === null :
-        p.current === p.completed + 1 && typeof p.operator === "string" && p.operator.length > 0);
+      (p.current === null ? p.completed > 0 && p.operator === null :
+        p.completed < p.total && p.current === p.completed + 1 &&
+        typeof p.operator === "string" && p.operator.length > 0);
   }
 
   function watching(item) {
@@ -5411,8 +5412,10 @@ const analysisPage = (() => {
       bar.max = p.total;
       bar.value = p.completed;
       lines.push(L("已完成 ", "Completed ") + p.completed + "/" + p.total + L(" · 复用 ", " · Reused ") + p.reused);
-      lines.push(p.current === null ? L("等待最终回执", "Waiting for final receipt") :
-        L("第 " + p.current + " 个算子", "Operator " + p.current) + " · " + p.operator);
+      if (p.completed === p.total) lines.push(L("等待最终回执", "Waiting for final receipt"));
+      else if (p.current !== null) {
+        lines.push(L("第 " + p.current + " 个算子", "Operator " + p.current) + " · " + p.operator);
+      }
     }
     if (watch.misses) lines.push(L("连接中断，保留上次进度。将自动重查，也可手动刷新。",
       "Connection lost. Showing last known progress. Retrying automatically. You can also refresh manually."));

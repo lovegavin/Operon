@@ -370,6 +370,110 @@ def test_only_supported_failures_can_resume_and_old_records_stay_readable(local,
     assert path.read_bytes() == old
 
 
+@pytest.mark.parametrize('resume', [False, True])
+def test_progress_between_steps(local, monkeypatch, resume, record_property):
+    accounts, _, queue, ws, capsule = local
+    parent = _parent(ws, capsule, monkeypatch, 3) if resume else None
+    if resume:
+        source = ws.capsules / capsule / 'runs' / (parent + '.json')
+        before = source.read_bytes()
+    run = queue.submit(capsule, 'observe', parent)['run_id']
+    create, samples = analysis._create, []
+
+    def observe(path, obj, **kwargs):
+        result = create(path, obj, **kwargs)
+        if path == ws._progress(run):
+            status = queue.status(run)
+            assert status['run_id'] == run and status['state'] == 'started'
+            samples.append((len(obj['outcome']['record']['steps']), obj['running'], status.get('progress')))
+        return result
+
+    calls = _fail_at(monkeypatch, 10)
+    monkeypatch.setattr(analysis, '_create', observe)
+    assert work_once(accounts) and not work_once(accounts)
+    record = ws.result(capsule, run)
+    record_property('step_progress', json.dumps(dict(run=run, parent=parent, capsule=capsule, samples=samples,
+                                                     calls=calls, steps=record['steps'], result=record['result_sha256'])))
+    names = ['table.group', 'chart.bar', 'report.summary']
+    reused = 2 if resume else 0
+    assert calls == names[reused:] and record.get('reused_steps', 0) == reused
+    assert queue.status(run)['state'] == 'succeeded' and not ws._progress(run).exists()
+    if resume:
+        assert record['resume_from'] == parent != run and source.read_bytes() == before
+        assert record['steps'][:2] == stored(ws, capsule, parent)['steps'][:2]
+
+    expected = []
+    for i, name in enumerate(names):
+        if i >= reused:
+            expected.append((i, True, dict(completed=i, total=3, reused=reused, current=i + 1, operator=name)))
+        gap = dict(completed=i + 1, total=3, reused=reused, current=None, operator=None)
+        expected.append((i + 1, False, gap if i + 1 >= reused else None))
+    assert samples == expected
+
+
+@pytest.mark.parametrize('suffix', ['.progress', '.pending'])
+def test_read_snapshot_while_publisher_has_delete_access(tmp_path, suffix, record_property):
+    path = tmp_path / 'running' / ('run_' + '1' * 32 + suffix)
+    saved = {'step': 1}
+    analysis._publish(path, saved)
+    before = path.read_bytes()
+    windows = sys.platform == 'win32'
+    if windows:
+        import _winapi
+        # Hold DELETE with full sharing. No rename or deletion is requested.
+        handle = _winapi.CreateFile(str(path), 0x10000, 7, 0, _winapi.OPEN_EXISTING, 0, 0)
+    try:
+        try:
+            actual = analysis._read(path)
+        except PermissionError as exc:
+            record_property('snapshot_read', json.dumps(dict(suffix=suffix, held=windows, errno=exc.errno)))
+            raise
+        assert actual == saved
+    finally:
+        if windows:
+            _winapi.CloseHandle(handle)
+    assert path.read_bytes() == before
+    record_property('snapshot_read', json.dumps(dict(suffix=suffix, held=windows, value=actual)))
+
+
+@pytest.mark.parametrize('persistent', [False, True])
+def test_checkpoint_replacement_during_poll(local, monkeypatch, persistent, record_property):
+    accounts, _, queue, ws, capsule = local
+    run = queue.submit(capsule, 'poll')['run_id']
+    progress = ws._progress(run)
+    replace, observed = analysis.os.replace, []
+
+    def during_read(src, dst, *args, **kwargs):
+        if dst != progress or (observed and (not persistent or sys.platform != 'win32')) or not progress.exists():
+            return replace(src, dst, *args, **kwargs)
+        assert len(observed) < 16
+        with progress.open('rb') as reader:
+            assert json.load(reader)['running'] is True
+            observed.append(None)
+            try:
+                return replace(src, dst, *args, **kwargs)
+            except PermissionError as exc:
+                observed[-1] = getattr(exc, 'winerror', None)
+                raise
+
+    calls = _fail_at(monkeypatch, 10)
+    monkeypatch.setattr(analysis.os, 'replace', during_read)
+    assert work_once(accounts) and not work_once(accounts)
+    record = stored(ws, capsule, run)
+    record_property('snapshot_replace', json.dumps(dict(run=run, persistent=persistent, observed=observed, calls=calls,
+                    status=record['status'], error=record.get('error', {}).get('code'),
+                    result=record.get('result_sha256'))))
+    assert observed and not progress.exists()
+    if sys.platform == 'win32' and persistent:
+        assert all(code in (5, 32) for code in observed)
+        assert record['error']['code'] == 'checkpoint_failed' and 'result' not in record
+        assert queue.status(run)['state'] == 'failed' and calls == ['table.group']
+        return
+    assert record['status'] == queue.status(run)['state'] == 'succeeded'
+    assert calls == ['table.group', 'chart.bar', 'report.summary']
+    assert len(ws.result(capsule, run)['steps']) == 3
+
+
 def test_interrupted_during_reuse_keeps_only_the_restored_prefix(local, monkeypatch):
     accounts, _, queue, ws, capsule = local
     prior = _parent(ws, capsule, monkeypatch, 3)

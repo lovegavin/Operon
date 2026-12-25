@@ -27,6 +27,7 @@ function el(name) {
   return elements.get(name);
 }
 const field = name => el("#analysis-" + name);
+for (const name of ["group","value"]) field(name).nextElementSibling = new Element();
 const questions = [], calls = [];
 let language = "en", confirm = false, reply;
 const context = vm.createContext({
