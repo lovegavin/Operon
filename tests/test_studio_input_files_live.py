@@ -336,6 +336,188 @@ def test_saved_inputs_do_not_depend_on_an_installed_library(monkeypatch, tmp_pat
     resume.set()
     assert observations.get(timeout=45) == {"rows": [["北", "1", "11", "11"]]}
 
+
+NAMED_CSV = DRIVER + r"""
+  await observe({lease:'ready'});
+  await click('refresh');
+  const saved = options('saved')[0];
+  const replacement = '\ufeff门店,净额\r\n002,5\r\n142,-2\r\n002,9\r\n';
+  const transfer = new win.DataTransfer();
+  transfer.items.add(new win.File([replacement], '新订单.csv', {type:'text/csv'}));
+  field('file').files = transfer.files;
+  field('file').dispatchEvent(new win.Event('change'));
+  await wait('read replacement', () => field('csv').value === replacement.replaceAll('\r\n', '\n'));
+  input('group', '门店');
+  input('value', '净额');
+  await click('find');
+  check(options('matches').length === 1 && !field('matches').value, 'one unselected prior run');
+  change(field('matches'), options('matches')[0]);
+  await click('open-match');
+  check(saved && field('revision').textContent === saved && field('saved').value === saved &&
+    field('csv').value === replacement.replaceAll('\r\n', '\n'), 'open named CSV without changing the input');
+  await click('lookup');
+  const original = await result(), mode = field('mode').value;
+  await click('build');
+  const direct = field('capsule').value;
+  check(direct && direct !== original.capsule && !field('run-id').value, 'new capsule without running');
+  field('copy').open = true;
+  input('copy-path', path);
+  await click('import-csv');
+  check(field('source').value === 'saved', 'saved CSV');
+  await click('open');
+  await click('build');
+  check(field('capsule').value === direct && !requests('run').length, 'same capsule from inspected copy');
+  await click('run');
+  const updated = await result();
+  await click('find');
+  check(options('matches').length === 2 && !field('matches').value, 'choose which run to inspect');
+  for (const item of [original, updated]) {
+    change(field('matches'), item.run);
+    await click('lookup');
+    check(JSON.stringify(await result()) === JSON.stringify(item), 'reopen the selected result');
+  }
+  for (const kind of ['groups', 'chart', 'report']) field('download-' + kind).click();
+  await observe({original, updated, mode, direct, raw:requests('build'), stored:requests('build-files'),
+    runs:requests('run').length, quick:requests('group').length, saves:requests('save').length});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [NAMED_CSV], indirect=True, ids=["named-csv"])
+@pytest.mark.parametrize("key, regional", [("orders", False), ("csv1", True)])
+def test_open_named_csv_and_rebuild_from_browser_and_saved_file(live_studio, tmp_path, record_property, key, regional):
+    from test_analysis_named_outputs import _supply
+    from test_studio_analysis_live import _studio_cli, verify_exports, wait_for_downloads
+
+    observations, resume, accounts, url = live_studio
+    assert observations.get(timeout=35) == {"lease": "ready"}
+    ws = _workspace(accounts)
+    graph = (analysis._region_graph if regional else analysis._group_graph)("门店", "净额")
+    graph["inputs"] = {key: {"type": "text", "file": "原始订单.csv"}}
+    graph["nodes"][0]["inputs"]["csv"] = "input." + key
+    cli = _studio_cli(tmp_path, "alice")
+    revision = cli("analysis", "save", "--graph-stdin", stdin=json.dumps(graph))["revision"]
+    inputs = {key: "门店,净额\n019,20\n"}
+    first = cli("analysis", "build", "--revision", revision, "--inputs-stdin", stdin=json.dumps(inputs))["capsule_id"]
+    assert ws._verified(first)[:2] == (graph, inputs)
+    if regional:
+        asset, = ws.assets(first)["files"]
+        owner = analysis.Workspace(accounts.data_root, accounts.list(only="owner")[0])
+        owner.link(_supply(tmp_path, "owner", asset))
+    prior = cli("analysis", "run", "--capsule", first)
+    assert prior["revision"] == revision and ws.result(first, prior["run_id"]) == prior
+    resume.set()
+    seen = observations.get(timeout=50)
+    assert "updated" in seen, seen
+    old, new = seen["original"], seen["updated"]
+    assert seen["mode"] == ("m49" if regional else "standard")
+    assert (old["capsule"], old["run"]) == (first, prior["run_id"])
+    assert old["rows"] == [["Americas" if regional else "019", "1", "20", "20"]]
+    assert new["capsule"] == seen["direct"] != first and new["run"] != old["run"]
+    assert new["rows"] == [["Africa" if regional else "002", "2", "14", "7"],
+                           ["Asia" if regional else "142", "1", "-2", "-2"]]
+    assert seen["runs"] == 1 and seen["quick"] == seen["saves"] == 0
+    text = "\ufeff门店,净额\r\n002,5\r\n142,-2\r\n002,9\r\n"
+    meta = {"path": PATH, "sha256": hashlib.sha256(text.encode()).hexdigest(), "bytes": len(text.encode())}
+    raw, = seen["raw"]
+    assert raw["revision"] == revision and json.loads(raw["inputs"]) == {key: text}
+    assert seen["stored"] == [{"revision": revision, "files": {key: meta}}]
+    assert ws._verified(new["capsule"])[1] == {key: text}
+    assert ws.show(revision)["graph"] == graph and ws.result(first, old["run"]) == prior
+    files = wait_for_downloads(tmp_path)
+    assert (files / "chart.svg").read_bytes() == new["chart"].encode()
+    assert (files / "report.txt").read_bytes() == new["report"].encode()
+    history = verify_exports(tmp_path, accounts, url, new, files)
+    assert len(history["graphs"]) == 1 and len(history["capsules"]) == 2
+    assert {(row["revision"], row["capsule_id"], tuple(row["runs"])) for row in history["capsules"]} == {
+        (revision, item["capsule"], (item["run"],)) for item in (old, new)}
+    downloads = {name: hashlib.sha256((files / name).read_bytes()).hexdigest()
+                 for name in ("groups.json", "chart.svg", "report.txt")}
+    seen["cli"] = {k: prior[k] for k in ("revision", "capsule_id", "run_id", "result_sha256", "status")}
+    record_property("named_csv", json.dumps(dict(seen, revision=revision, key=key, downloads=downloads,
+                                                   synthetic=True, acceptance=False)))
+
+
+NAMED_LIMIT = DRIVER + r"""
+  await observe({lease:'ready'});
+  await click('refresh');
+  const sample = field('csv').value;
+  const revisionFor = key => Array.from(field('saved').options).find(o => o.text.includes('Case ' + key)).value;
+  async function reopen(key) {
+    const saved = revisionFor(key);
+    change(field('saved'), saved);
+    await click('open');
+    check(field('revision').textContent === saved, 'open ' + key);
+  }
+  const encoder = new TextEncoder();
+  const prefix = '\ufeff门店,净额,备注\r\n' + ('北,2,' + 'x'.repeat(1000) + '\r\n').repeat(1000) + '北,2,';
+  const boundary = (key, start = prefix) => start + 'x'.repeat(1048576 - encoder.encode(JSON.stringify({[key]:start})).length);
+  const limited = () => field('status').textContent.includes('1 MiB');
+  async function readFile(text) {
+    const transfer = new win.DataTransfer();
+    transfer.items.add(new win.File([text], '订单.csv', {type:'text/csv'}));
+    field('file').files = transfer.files;
+    field('file').dispatchEvent(new win.Event('change'));
+    await wait('file limit', () => true);
+  }
+  await reopen('x');
+  const exact = boundary('x');
+  await readFile(exact);
+  check(field('csv').value === exact.replaceAll('\r\n', '\n'), 'short key fits exactly');
+  await click('quick');
+  check(limited() && !requests('group').length, 'quick uses the default key limit');
+  await reopen('orders');
+  await click('build');
+  check(limited() && !requests('build').length && !field('capsule').value, 'longer key blocked locally');
+  await reopen('x');
+  await click('build');
+  const capsule = field('capsule').value;
+  check(capsule && JSON.parse(requests('build')[0].inputs).x === exact, 'original bytes survived switching');
+  change(field('saved'), revisionFor('two'));
+  await click('open');
+  check(field('status').textContent.includes('这里只能编辑') && field('revision').textContent === revisionFor('x') &&
+    field('build').disabled, 'do not interpret multiple inputs as one');
+  await reopen('orders');
+  await readFile(boundary('orders') + 'x');
+  check(limited() && !field('csv').value, 'long key exceeds the file limit by one byte');
+  await readFile(boundary('orders'));
+  check(field('csv').value === boundary('orders').replaceAll('\r\n', '\n'), 'long key fits exactly');
+  const edited = boundary('csv', prefix.replaceAll('\r\n', '\n'));
+  input('csv', edited);
+  await click('build');
+  check(limited() && requests('build').length === 1, 'recheck edited CSV');
+  await click('quick');
+  const quickResult = await result();
+  check(requests('group').length === 1 && requests('group')[0].csv === edited, 'default quick command');
+  await reopen('orders');
+  await click('example');
+  check(sample && field('csv').value === sample && !field('file').value, 'example restores the default CSV');
+  await observe({capsule, quick:quickResult.capsule, rows:quickResult.rows, builds:requests('build').length});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [NAMED_LIMIT], indirect=True, ids=["switch-input-limit"])
+def test_csv_json_size_uses_the_opened_input_and_quick_uses_csv(live_studio):
+    from test_analysis_named_outputs import _graph
+
+    observations, resume, accounts, _ = live_studio
+    assert observations.get(timeout=35) == {"lease": "ready"}
+    ws = _workspace(accounts)
+    ws.save(json.dumps(dict(_graph(), name="Case two")))
+    for key in ("x", "orders"):
+        graph = analysis._group_graph("门店", "净额")
+        graph.update(name="Case " + key, graph_id="case_" + key)
+        graph["inputs"] = {key: graph["inputs"]["csv"]}
+        graph["nodes"][0]["inputs"]["csv"] = "input." + key
+        ws.save(json.dumps(graph))
+    resume.set()
+    seen = observations.get(timeout=45)
+    assert seen.get("builds") == 1 and seen["rows"] == [["北", "1001", "2002", "2"]], seen
+    for source, key in (("capsule", "x"), ("quick", "csv")):
+        graph, raw, *_ = ws._verified(seen[source])
+        assert list(graph["inputs"]) == list(raw) == [key]
+        assert len(json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode()) == 1048576
+
+
 HANDOFF = DRIVER + r"""
   await upload();
   await click('import-csv');

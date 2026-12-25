@@ -5229,6 +5229,22 @@ const analysisPage = (() => {
   // Textareas normalize CRLF. Freeze the original text until the user edits it.
   let importedCSV, inputLimit, activeRead;
   const csvText = () => importedCSV ?? field("csv").value;
+  const tooLarge = ["含 JSON 在内超过 1 MiB，请缩小文件。", "Over 1 MiB including JSON. Choose a smaller file."];
+
+  function csvKey(source = graph) {
+    const inputs = source?.inputs;
+    if (!inputs || Array.isArray(inputs)) return null;
+    const keys = Object.keys(inputs);
+    const key = keys[0];
+    return keys.length === 1 && /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(key) &&
+      inputs[key]?.type === "text" && typeof inputs[key].file === "string" ? key : null;
+  }
+
+  function csvJSON(key, csv) {
+    const inputs = JSON.stringify({[key]: csv});
+    return new TextEncoder().encode(inputs).length > inputLimit ? null : inputs;
+  }
+
   // A retry belongs to this signed-in page. Keep the exact payload (including CRLF)
   // only in memory until a definitive response, explicit dismissal or sign-out.
   let pending, jobs = [], unreadableJobs, jobNotice;
@@ -6456,9 +6472,11 @@ const analysisPage = (() => {
     const group = find("table.group"), plot = find("chart.bar"), report = find("report.summary");
     const region = regionNode(source);
     const groups = `${group?.id}.groups`;
-    if (!group || !plot || !report || nodes.length !== (region ? 4 : 3) || !source.inputs?.csv ||
-        Object.keys(source.inputs).length !== 1 || group.inputs?.csv !== (region ? `${region.id}.csv` : "input.csv") ||
-        (region && (region.inputs?.csv !== "input.csv" || region.params?.column !== group.params?.group)) ||
+    const key = csvKey(source);
+    const input = `input.${key}`;
+    if (!key || !group || !plot || !report || nodes.length !== (region ? 4 : 3) ||
+        group.inputs?.csv !== (region ? `${region.id}.csv` : input) ||
+        (region && (region.inputs?.csv !== input || region.params?.column !== group.params?.group)) ||
         plot.inputs?.groups !== groups || report.inputs?.groups !== groups ||
         source.outputs?.groups !== groups || source.outputs.chart !== `${plot.id}.svg` ||
         source.outputs.report !== `${report.id}.report` || Object.keys(source.outputs).length !== 3 ||
@@ -6489,7 +6507,7 @@ const analysisPage = (() => {
     field("copy-path").value = "";
     clearInput();
     field("file").value = "";
-    field("csv").value = source.inputs.csv;
+    field("csv").value = source.inputs[csvKey()];
     notice = null;
     update();
   }
@@ -6515,7 +6533,6 @@ const analysisPage = (() => {
     selectCapsule("");
     notice = ["正在本机读取…", "Reading locally…"];
     update();
-    const tooLarge = ["含 JSON 在内超过 1 MiB，请缩小文件。", "Over 1 MiB including JSON. Choose a smaller file."];
     try {
       const files = transfer ? transfer.files : picker.files;
       const items = Array.from(transfer?.items || []).filter(item => item.kind === "file");
@@ -6534,7 +6551,7 @@ const analysisPage = (() => {
         notice = ["请选择非空的 UTF-8 CSV 文件。", "Choose a non-empty UTF-8 CSV file."];
         return;
       }
-      if (new TextEncoder().encode(JSON.stringify({csv})).length > inputLimit) { notice = tooLarge; return; }
+      if (!csvJSON(csvKey() ?? "csv", csv)) { notice = tooLarge; return; }
       importedCSV = csv;
       field("copy-path").value = file.name;
       field("csv").value = csv;
@@ -6756,6 +6773,12 @@ const analysisPage = (() => {
       if (!canRetry()) return;
       action = pending.action;
     }
+    // Opening another revision can change the JSON size even when the file is unchanged.
+    let inputs;
+    if (action === "group" || (action === "build" && !fromStorage())) {
+      inputs = csvJSON(action === "group" ? "csv" : csvKey(), csvText());
+      if (!inputs) { notice = tooLarge; update(); return; }
+    }
     const expected = action === "keep" ? conflict.revision : baseRevision || null;
     if (action === "keep") action = "save";
     const epoch = state.sessionEpoch;
@@ -6922,8 +6945,8 @@ const analysisPage = (() => {
         await showResult(record.capsule_id, record.run_id, epoch, record);
       } else if (action === "build") {
         selectCapsule("");
-        const data = fromStorage() ? await request("build-files", {revision, files: {csv: selectedCSV}}) :
-          await request("build", {revision, inputs: JSON.stringify({csv: csvText()})});
+        const data = fromStorage() ? await request("build-files", {revision, files: {[csvKey()]: selectedCSV}}) :
+          await request("build", {revision, inputs});
         if (epoch !== state.sessionEpoch) return;
         if (data?.revision !== revision || !/^cap_[a-f0-9]{64}$/.test(data.capsule_id)) throw new Error("Invalid capsule revision");
         inputMessage = null;

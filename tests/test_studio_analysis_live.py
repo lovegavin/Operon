@@ -395,6 +395,20 @@ def test_studio_revise_recover_download_switch_and_rerun(live_studio, tmp_path):
     assert '"华西"：有效值 1 个，合计 -3，均值 -3' in observed['report']
 
 
+def _studio_cli(root, account):
+    def cli(*args, stdin=''):
+        command = [sys.executable, '-B', '-X', 'utf8', '-m', 'operon.entry', '--root', str(root), '--json']
+        proc = subprocess.run([*command, *args], input=stdin.encode(), capture_output=True, timeout=20)
+        if proc.returncode:
+            pytest.fail(f"{args[:2]} exited with code {proc.returncode}", pytrace=False)
+        return json.loads(proc.stdout)
+
+    password = account.capitalize() + '-Test-12345'
+    login = cli('login', '--user', account, '--password-stdin', stdin=password + '\n')
+    assert login['logged_in'] and login['username'] == account
+    return cli
+
+
 def verify_exports(root, accounts, url, observed, files, *, account='alice', verify=True):
     ids = {'capsule': observed['capsule'], 'run': observed['run']}
     password = account.capitalize() + '-Test-12345'
@@ -420,12 +434,7 @@ def verify_exports(root, accounts, url, observed, files, *, account='alice', ver
             assert item['bytes'] == len(data) and item['sha256'] == hashlib.sha256(data).hexdigest()
 
         base = ['-B', '-m', 'operon.entry', '--root', str(root)]
-        def cli(*args, stdin=''):
-            proc = subprocess.run([sys.executable, *base, '--json', *args], input=stdin,
-                                  encoding='utf-8', capture_output=True, timeout=20, check=True)
-            return json.loads(proc.stdout)
-
-        assert cli('login', '--user', account, '--password-stdin', stdin=password + '\n')['logged_in']
+        cli = _studio_cli(root, account)
         assert cli('analysis', 'export', '--capsule', ids['capsule'], '--run', ids['run']) == bundle
 
         async def via_stdio():
