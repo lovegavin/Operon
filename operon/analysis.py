@@ -277,6 +277,20 @@ def _read(path):
 
 _TABLE_VERSION = '1.0.2'
 _REGION = 'table.m49_region'
+_MATRIX_DESCRIPTIONS = {
+    'read_table': ('读取 CSV、TSV 或 JSON 表格，生成数值 Form；注释列用 info_columns 指定。',
+                   'Read a CSV, TSV or JSON table into a numeric Form. Set info_columns for annotations.'),
+    'to_csv': ('将数值 Form 和样本注释导出为 CSV。', 'Write a numeric Form and sample annotations to CSV.'),
+    'describe': ('数据概览：描述形状、缺失值和总体统计量。', 'Describe shape, missing values and global statistics.'),
+    'missing': ('按缺失率上限筛选样本或特征。', 'Filter samples or features by maximum missing fraction.'),
+    'scale_features': ('按总体标准差标准化，可限制绝对值。', 'Standardize by population deviation, with optional clipping.'),
+    'zscore': ('用样本标准差计算 Z 分数，缺失得分置零。', 'Compute sample z-scores and set missing scores to zero.'),
+    'robust_scale': ('用中位数和四分位距进行稳健标准化。', 'Scale by the median and interquartile range.'),
+    'winsorize': ('按百分位数对各特征缩尾。', 'Winsorize each feature at selected percentiles.'),
+    'rank_transform': ('秩变换，可转换为正态分数。', 'Transform ranks, optionally to normal scores.'),
+    'log_transform': ('加伪计数后做对数变换。', 'Apply a logarithm after adding a pseudocount.'),
+    'transpose': ('转置矩阵，保留各轴标签与注释。', 'Transpose a matrix, retaining axis labels and annotations.'),
+}
 _DESCRIPTIONS = {
     'table.group': {
         'en': 'Group CSV rows by one column. Count, sum and average nonblank measurements in another.',
@@ -500,7 +514,8 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
 
     words = (query or '').casefold().split()
     tables = _catalog()
-    catalog, titles, conflicts = _available(data, tables)
+    original = {} if not words and not any(filters) else None
+    catalog, titles, conflicts = _available(data, tables, original_catalog=original)
     if filters in conflicts:
         raise _ambiguous(filters)
     if operator_id and matches(_table_key(operator_id)):
@@ -519,6 +534,10 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
         title = titles.get(key, key[2])
         description = (_DESCRIPTIONS[key[2]] if approved and key == _table_key(key[2]) and key[2] in _DESCRIPTIONS
                        else {'en': title, 'zh': title})
+        if approved and key[:2] == ('operon-seed', '2.0.0'):
+            labels = _MATRIX_DESCRIPTIONS.get(key[2].removeprefix('operon-seed.'))
+            if labels:
+                description = {'zh': labels[0], 'en': labels[1]}
         text = ' '.join([*key, *description.values(), *meta['inputs'],
                          *meta['outputs'], *meta['parameters'], *meta['environment']]).casefold()
         if all(word in text for word in words):
@@ -541,6 +560,8 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
               'max_inputs_json_bytes': _MAX_INPUT, 'example': example, 'table_library': tables.public()}
     if unsupported:
         result['unsupported_operators'] = unsupported
+    if original:
+        result['official_catalog'] = original
     ambiguous = [operator_ref(key) for key in sorted(conflicts)
                  if matches(key) and all(word in ' '.join(key).casefold() for word in words)]
     if ambiguous:

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.build_official_library import build, original_index
 from operon.libraries.installer import (
     install_library,
     libraries_root,
@@ -28,6 +29,7 @@ GENERATOR = REPO_ROOT / "scripts" / "gen_library_manifest.py"
 
 NAME = "operon-seed"
 VERSION = "1.0.0"
+CURRENT = "2.0.0"
 
 
 def _sha256(path: Path) -> str:
@@ -50,8 +52,8 @@ def wheels(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
     second_dir = directory / "second"
     first_dir.mkdir()
     second_dir.mkdir()
-    first = Path(build_library_wheel(SEED_DIR, out=first_dir))
-    second = Path(build_library_wheel(SEED_DIR, out=second_dir))
+    first = build(first_dir)
+    second = build(second_dir)
     return first, second
 
 
@@ -124,16 +126,19 @@ def test_generator_checks_indexed_source_and_entry(kind: str) -> None:
 def test_wheel_is_deterministic(wheels: tuple[Path, Path]) -> None:
     first, second = wheels
 
-    expected = wheel_filename(NAME, VERSION)
+    expected = wheel_filename(NAME, CURRENT)
     assert first.name == expected
     assert second.name == expected
     assert _sha256(first) == _sha256(second)
 
     package = read_library_wheel(first)
     assert package["name"] == NAME
-    assert package["version"] == VERSION
-    assert package["manifest"]["library"] == {"name": NAME, "version": VERSION}
-    assert len(package["manifest"]["operators"]) == _operator_count()
+    assert package["version"] == CURRENT
+    assert package["manifest"]["library"] == {"name": NAME, "version": CURRENT}
+    assert len(package["manifest"]["operators"]) == 11
+    index = json.loads(package["files"]["catalog/original.json"])
+    assert index == original_index()
+    assert len(index["operators"]) == _operator_count() == 1079 and len(index["readers"]) == 111
 
 
 def test_install_list_and_resolve(tmp_path: Path, wheels: tuple[Path, Path]) -> None:
@@ -142,30 +147,30 @@ def test_install_list_and_resolve(tmp_path: Path, wheels: tuple[Path, Path]) -> 
 
     record = install_library(root, wheel)
     assert record["name"] == NAME
-    assert record["version"] == VERSION
+    assert record["version"] == CURRENT
     assert record["digest"] == _sha256(wheel)
     assert record["replaced"] is False
-    assert Path(record["path"]) == library_path(root, NAME, VERSION)
+    assert Path(record["path"]) == library_path(root, NAME, CURRENT)
     assert Path(record["path"]).parent.parent == libraries_root(root)
 
     listed = list_libraries(root)
     assert len(listed) == 1
     row = listed[0]
     assert row["name"] == NAME
-    assert row["version"] == VERSION
+    assert row["version"] == CURRENT
     assert row["digest"] == record["digest"]
     assert row["package_sha256"] == record["package_sha256"]
-    assert len(row["operators"]) == _operator_count()
+    assert len(row["operators"]) == 11
 
     resolved = resolve_library(root, NAME)
     assert resolved["name"] == NAME
-    assert resolved["version"] == VERSION
+    assert resolved["version"] == CURRENT
     assert resolved["package_sha256"] == record["package_sha256"]
     assert resolved["operators"] == row["operators"]
-    assert resolved["requires"] == {"python": ">=3.10", "sdk": SCHEMA_ID}
+    assert not {"requires", "slot", "interpreter"} & resolved.keys()
 
     operators = list_operators(root, library=NAME)
     assert len(operators) == len(row["operators"])
-    assert operators[0]["library"] == NAME
-    assert operators[0]["version"] == VERSION
-    assert operators[0]["id"] in row["operators"]
+    assert operators[0]["library_id"] == NAME
+    assert operators[0]["library_version"] == CURRENT
+    assert operators[0]["operator_id"] in row["operators"]

@@ -1,0 +1,60 @@
+"""Summarize finite matrix entries and named axes."""
+
+from statistics import mean, pstdev
+from sys import float_info
+
+
+PARAMETERS = {}
+OUTPUTS = {"summary": "json"}
+
+
+def _number(value):
+    return type(value) in (int, float) and -float_info.max <= value <= float_info.max
+
+
+def _matrix(form):
+    if not isinstance(form, dict):
+        raise ValueError("Expected a numeric matrix Form")
+    dims, labels, rows = form.get("dims"), form.get("labels"), form.get("data")
+    info, axes = form.get("info", {}), form.get("axis_info", {})
+    if (not isinstance(dims, list) or len(dims) != 2 or not all(isinstance(d, str) and d for d in dims)
+            or dims[0] == dims[1] or not isinstance(labels, dict) or labels.keys() != set(dims)):
+        raise ValueError("Expected two distinct labeled dimensions")
+    if (not isinstance(rows, list) or not rows or not isinstance(rows[0], list) or not rows[0]
+            or any(not isinstance(row, list) or len(row) != len(rows[0]) for row in rows)):
+        raise ValueError("Expected a non-empty rectangular matrix")
+    if not isinstance(info, dict) or not isinstance(axes, dict) or not axes.keys() <= set(dims):
+        raise ValueError("Invalid Form metadata")
+    if info.get("missing_code") is not None or any(x is not None and not _number(x) for row in rows for x in row):
+        raise ValueError("Use finite numbers and null for missing values")
+    bound = set()
+    for dim, size in zip(dims, (len(rows), len(rows[0]))):
+        mapping = labels[dim]
+        if (not isinstance(mapping, dict) or len(mapping) != size
+                or any(type(i) is not int for i in mapping.values()) or set(mapping.values()) != set(range(size))):
+            raise ValueError(f"Invalid labels for {dim}")
+        fields = axes.get(dim, [])
+        if not isinstance(fields, list):
+            raise ValueError(f"Invalid axis metadata for {dim}")
+        for field in fields:
+            if (not isinstance(field, str) or field in bound or not isinstance(info.get(field), list)
+                    or len(info[field]) != size or any(isinstance(x, list) for x in info[field])):
+                raise ValueError(f"Invalid axis field for {dim}")
+            bound.add(field)
+    return dims, rows
+
+
+def run(inputs, params):
+    form = inputs["form"]
+    dims, rows = _matrix(form)
+    values = [float(x) for row in rows for x in row if x is not None]
+    stats = {
+        "min": min(values, default=None),
+        "max": max(values, default=None),
+        "mean": mean(values) if values else None,
+        "std": pstdev(values) if values else None,
+        "n_valid": len(values),
+        "n_missing": len(rows) * len(rows[0]) - len(values),
+    }
+    return {"summary": {"shape": [len(rows), len(rows[0])], "dims": dims, "labels": form["labels"],
+                        "info": form.get("info", {}), "axis_info": form.get("axis_info", {}), "global": stats}}

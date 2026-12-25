@@ -1,4 +1,4 @@
-"""Fixed execution of approved frozen table operators (docs/protocol/capsule-run.md)."""
+"""Fixed execution of approved frozen operators (docs/protocol/capsule-run.md)."""
 
 from __future__ import annotations
 
@@ -19,6 +19,50 @@ from ..graphs.bindings import OperatorKey, _identity, normalize, validate_declar
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-seed", "2.0.0", "operon-seed.describe"): (
+        "5c97588dd485c93f2293653cf4d8d996a1c4b19003533aa7af44c0e482282aff",
+        "6b40eb7a9161287095ac352df051847354a474ac0cad56272cb618d533f2157b",
+    ),
+    ("operon-seed", "2.0.0", "operon-seed.log_transform"): (
+        "74fdcb017dcfe4f6d300f1ecc9742865f55663701854e0f7b34a6a95496d57a2",
+        "5fa7d3ae898535f4206bdba524697a57ad7ec6c8fd1841aea92f0234156b12b3",
+    ),
+    ("operon-seed", "2.0.0", "operon-seed.missing"): (
+        "9d6765f4ccf969ccf0f4fd988543f47101716d23acc893c7d3945ac28ee43496",
+        "71e5e990a1c4d882d1ba65550c98bf34e6164cd8f321ddbd19a41690699c996a",
+    ),
+    ("operon-seed", "2.0.0", "operon-seed.rank_transform"): (
+        "85b00b015d6cdc1300c72e6a9adfdca330c0f27f1afb04104f382a1cf4bcc78f",
+        "9feb111c8bab138682fbfcf85f1858cb6dfa20080cd504a0e4bcb5c7fe659b1b",
+    ),
+    ("operon-seed", "2.0.0", "operon-seed.read_table"): (
+        "9da066abec50e2a469ad0adc36e5765b225569eed8189f1d141d2ee846596182",
+        "ccd596ffe861ba6fc189a99e1455e56bc646ff43f7fad2952b7e29c7fe318e44",
+    ),
+    ("operon-seed", "2.0.0", "operon-seed.robust_scale"): (
+        "86c3a7e178be6c8f66a5f2fe74183252bf77afdcb8b6ca08c7ab0ac93c87b134",
+        "5d7851015ea0a8610d611838a38c939d4d6e6542e1a59401aec96b0510364678",
+    ),
+    ("operon-seed", "2.0.0", "operon-seed.scale_features"): (
+        "65c7814432630a37f2c82a16a6d64d602c4facd1c5a6a6530eccfa64f0390eb9",
+        "dc961e82565e10141820148a920dc45a110eaeb76613053c36ef8584f908889f",
+    ),
+    ("operon-seed", "2.0.0", "operon-seed.to_csv"): (
+        "0da2745081871948cea08b97b09a871a3565cbc1f674a065a45ab7666698d103",
+        "1bbc6bfb57d13e0e83d1b54ef4c0e67b6874a58db3b61e9c6c6869a5ee55f79e",
+    ),
+    ("operon-seed", "2.0.0", "operon-seed.transpose"): (
+        "b8c3fe481df128e07e3ce8abfa96a8d6e954821b5264e6559c94657250ccf420",
+        "0de807c60042b0a2cc125cf8d9f9de1531dd51a1f309cc425c4a8bbb7835cc27",
+    ),
+    ("operon-seed", "2.0.0", "operon-seed.winsorize"): (
+        "6246d616815461231bfaa0bcdb58cf3512381488d4567f0b76642747002aedd6",
+        "6c7b5fed9577b3bccec4aadeb624c15ee2072f4e03fcb667ae949cd9981326d6",
+    ),
+    ("operon-seed", "2.0.0", "operon-seed.zscore"): (
+        "10bb288b88c768afe45921b7648ec4dc5ea2a746dd55f807920ee6cecdf97419",
+        "8b3a406a9a8b4eb15ccf9d061f38953b8c5e99890ee956356c4598a726780194",
+    ),
     ("tables", "1.0.2", "table.group"): (
         "2ff4170cd3bcbb3d678fdf1575318403cfc72cd97a471148ef9f1ed1fda08260",
         "0f32aa562480c808c4b7362dbd83cb1811d00497936e8a151a26e2b83cc2255c",
@@ -179,6 +223,36 @@ def _step(node: dict, key: OperatorKey) -> dict:
             "metadata_sha256": metadata_hash, "source_sha256": source_hash}
 
 
+def _validate_form(form):
+    """Validate the numeric matrix ports both on execution and on record replay."""
+    if not isinstance(form, dict) or form.keys() != {"dims", "labels", "data", "info", "axis_info"}:
+        raise ValueError("expected a labeled matrix Form")
+    dims, data, labels = form["dims"], form["data"], form["labels"]
+    info, axes = form["info"], form["axis_info"]
+    if (not isinstance(dims, list) or len(dims) != 2 or not all(isinstance(d, str) and d for d in dims)
+            or dims[0] == dims[1] or not isinstance(labels, dict) or labels.keys() != set(dims)
+            or not isinstance(info, dict) or info.get("missing_code", False) is not None
+            or not isinstance(axes, dict) or not axes.keys() <= set(dims)):
+        raise ValueError("invalid Form axes or metadata")
+    if (not isinstance(data, list) or not data or not isinstance(data[0], list) or not data[0]
+            or any(not isinstance(row, list) or len(row) != len(data[0]) for row in data)
+            or any(x is not None and (type(x) not in (int, float) or not -sys.float_info.max <= x <= sys.float_info.max)
+                   for row in data for x in row)):
+        raise ValueError("expected rectangular numeric Form data")
+    bound = set()
+    for dim, size in zip(dims, (len(data), len(data[0])), strict=True):
+        index, names = labels[dim], axes.get(dim, [])
+        if (not isinstance(index, dict) or len(index) != size or not isinstance(names, list)
+                or not all(isinstance(k, str) and type(v) is int for k, v in index.items())
+                or set(index.values()) != set(range(size))):
+            raise ValueError("invalid Form label positions")
+        for name in names:
+            if (not isinstance(name, str) or name in bound or not isinstance(info.get(name), list)
+                    or len(info[name]) != size or any(isinstance(v, (dict, list)) for v in info[name])):
+                raise ValueError("invalid Form axis annotation")
+            bound.add(name)
+
+
 def _complete(step: dict, outputs: dict, metadata: dict, values: dict) -> None:
     declared = metadata["outputs"]
     if not isinstance(outputs, dict) or outputs.keys() != declared.keys():
@@ -186,6 +260,8 @@ def _complete(step: dict, outputs: dict, metadata: dict, values: dict) -> None:
     for port, kind in declared.items():
         if kind == "text" and not isinstance(outputs[port], str):
             raise ValueError(f"expected text on output {port}")
+        if kind == "form":
+            _validate_form(outputs[port])
     step.update(status="succeeded", outputs=outputs, outputs_sha256=_digest(outputs))
     values.update({f"{step['id']}.{port}": value for port, value in outputs.items()})
 

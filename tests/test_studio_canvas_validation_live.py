@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from test_studio_analysis_live import live_studio, studio_chrome
+from test_studio_operator_catalog_live import official_library, tables
 
 
 @contextmanager
@@ -137,7 +138,7 @@ def test_undo_does_not_reuse_replacement_file_under_same_input_name(live_studio,
     assert '门店,金额\n旧店,1\n' in files.values() and '新店' not in plan.read_text(encoding='utf-8')
 
 
-CONNECTIONS = DRIVER + r"""
+LINKS = DRIVER + r"""
   const choose = key => node(key).click();
   const connect = (source, target) => {
     const out = node(source).querySelector('.port-out'), into = node(target).querySelector('.port-in');
@@ -150,6 +151,60 @@ CONNECTIONS = DRIVER + r"""
   };
   const edges = () => c('edges').querySelectorAll('path.canvas-edge').length;
   const choices = key => [...port(key).options].map(row => row.value).filter(Boolean);
+"""
+
+
+FORM_LINKS = LINKS + r"""
+  edit(raw(), '门店,金额\n甲,1\n乙,2\n丙,3\n');
+  group();
+  op('operon-seed.read_table').click();
+  edit(port('text'), 'input.csv1', 'change');
+  edit(param('columns'), '金额');
+  op('operon-seed.describe').click();
+  edit(port('form'), 'n2.form', 'change');
+  edit(output('summary'), 'stats');
+  op('operon-seed.zscore').click();
+  edit(param('dim'), 'sample');
+  edit(output('form'), 'scaled');
+  check(choices('form').join() === 'n2.form', 'exclude grouped JSON, summary JSON and raw text');
+  connect('n2', 'n4');
+  check(edges() === 4 && port('form').value === 'n2.form', 'drag Form to Form');
+  for (const id of ['n1', 'n3', 'input.csv1']) {
+    connect(id, 'n4');
+    check(edges() === 4 && port('form').value === 'n2.form' && c('status').textContent.includes('类型'),
+      'reject incompatible source and preserve previous Form connection');
+  }
+  const saved = await saveGraph(), capsule = await build();
+  c('open').click();
+  const load = () => q('#canvas-saved-rows [data-canvas-graph-load="' + saved + '"]');
+  await wait('select saved graph', () => enabled(load()));
+  load().click();
+  await wait('reload without input', () => !q('#page-canvas').inert && c('build').disabled);
+  choose('n4');
+  check(revision() === saved && choices('form').join() === 'n2.form' &&
+    port('form').value === 'n2.form', 'restored typed binding');
+  await observe({saved, capsule, choices:choices('form')});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [FORM_LINKS], indirect=True, ids=['form-links'])
+def test_canvas_form_ports_exclude_plain_json(official_library, live_studio, record_property):
+    observed, _, _, url = live_studio
+    seen = observed.get(timeout=45)
+    assert seen.get('choices') == ['n2.form'], seen
+    with _alice(url) as api:
+        graph = api('show', revision=seen['saved'])['graph']
+        nodes = {node['id']: node for node in graph['nodes']}
+        assert nodes['n3']['inputs'] == nodes['n4']['inputs'] == {'form': 'n2.form'}
+        record = api('run', capsule=seen['capsule'])
+    assert record['status'] == 'succeeded' and record['revision'] == seen['saved']
+    assert record['result']['stats']['global']['mean'] == 2
+    assert record['result']['scaled']['data'] == [[-1], [0], [1]]
+    record_property('form_links', json.dumps(dict(
+        **seen, run=record['run_id'], wheel=official_library[1]['sha256'], acceptance=False)))
+
+
+CONNECTIONS = LINKS + r"""
   const rejected = async reason => {
     await perform('save');
     check(!revision() && !c('result').hidden && c('result').textContent && c('build').disabled &&

@@ -110,7 +110,7 @@ def validate_declaration(metadata: dict) -> None:
             raise ValueError(f"{name}: missing output ports")
         for port, kind in ports.items():
             _identifier(port, f"{name}.{field}")
-            if kind not in ("text", "json"):
+            if kind not in ("text", "json", "form"):
                 raise ValueError(f"{name}.{field}.{port}: unknown port type")
     for key, spec in _mapping(metadata["parameters"], f"{name}.parameters").items():
         _identifier(key, f"{name}.parameters")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -97,7 +98,8 @@ def _children(data, parts, validate):
             continue
 
 
-def select(data: Path, standalone: dict, *, requested=None, building=False, sources=None, entry_points=None):
+def select(data: Path, standalone: dict, *, requested=None, building=False, sources=None, entry_points=None,
+           original_catalog=None):
     """Resolve only exact implementation identities. Conflicts affect their own key."""
     selected = dict(standalone)
     titles, ambiguous, incomplete = {}, set(), set()
@@ -118,6 +120,11 @@ def select(data: Path, standalone: dict, *, requested=None, building=False, sour
                     continue
             except (AnalysisError, LibraryError, KeyError, OSError, ValueError, RecursionError):
                 continue
+            # This is a read-only directory, never a source of graph bindings.
+            if original_catalog is not None and (name, release) == ("operon-seed", "2.0.0"):
+                index = payload.get("catalog/original.json", b"")
+                if hashlib.sha256(index).hexdigest() == "385f5988d355104fd2fb549f6e76513dfe92fac505cf9e0ed8d3e1e2d830af44":
+                    original_catalog.update(parse_manifest(index))
             if freezing:
                 try:
                     library = {"name": name, "version": release}

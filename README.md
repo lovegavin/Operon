@@ -6,15 +6,18 @@ Operon 面向生命科学数据分析与科学计算。研究者可以在一张�
 
 ## 版本与便携包
 
-当前开发线为 **MVP**。计算根和表格算子库独立构建、独立发布。下表是本源码对应的产物名称，不表示已公开发行。首次从空白画布编排示例需要本机平台的根和表格算子库。使用分发包前，请核对提供方给出的 SHA-256。
+当前开发线为 **MVP**。计算根与算子库独立构建、独立发布。下表是本源码对应的产物名称，不表示已公开发行。首次从空白画布编排示例需要本机平台的根和表格算子库。使用分发包前，请核对提供方给出的 SHA-256。
 
 | 组件 | 发行文件 |
 | --- | --- |
 | Windows x64 计算根与 Studio | `operon-1.0.0-portable-windows-x86_64.zip` |
 | Linux x64 计算根与 Studio | `operon-1.0.0-portable-linux-x86_64.tar.gz` |
 | 表格算子库 | `operon_table_library-1.0.2-py3-none-any.whl` |
+| 官方通用算子库（可选） | `operon_library-operon-seed-2.0.0-py3-none-any.whl` |
 
 算子按“库 ID + 库版本 + 库内唯一算子 ID”识别，例如 `tables@1.0.2:table.group`。算子没有独立版本。打包时缺少指定版本，须安装原库或明确修改计算图；系统不会自动换用其他版本。
+
+安装可选的官方库 `operon-seed@2.0.0` 时，在 Studio 的算子库页面选择本地 wheel 并由管理员确认。新版包含 9 个统计及矩阵算子，以及 `read_table` 和 `to_csv` 两个转换算子。`read_table` 可将 CSV、TSV 和 JSON 数值表读为二维 Form。官方原库的 1,079 个算子和 111 个读取器仅供检索，不计入可运行数量。
 
 ## 首次启动
 
@@ -89,8 +92,11 @@ The current development line is an **MVP**. The root and table operator library 
 | Windows x64 root and Studio | `operon-1.0.0-portable-windows-x86_64.zip` |
 | Linux x64 root and Studio | `operon-1.0.0-portable-linux-x86_64.tar.gz` |
 | Table operator library | `operon_table_library-1.0.2-py3-none-any.whl` |
+| Official general-purpose library (optional) | `operon_library-operon-seed-2.0.0-py3-none-any.whl` |
 
 An operator is identified by its library ID, library version and ID within that release, for example `tables@1.0.2:table.group`. Operators have no separate version. If the required release is missing at build time, install it or explicitly edit the graph. No other version is substituted.
+
+To install the optional official library `operon-seed@2.0.0`, select the local wheel on the Studio libraries page and confirm as an administrator. It provides nine statistics and matrix operators plus two converters, `read_table` and `to_csv`. `read_table` reads CSV, TSV and JSON numeric tables into a two-dimensional Form. The original catalog’s 1,079 operators and 111 readers are for reference only and do not count toward the runnable total.
 
 ## First launch
 
