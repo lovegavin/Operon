@@ -1822,7 +1822,7 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
   overflow-wrap: anywhere;
 }
 #analysis-watch, #analysis-checkpoint, #analysis-step-resume { overflow-wrap: anywhere; }
-#analysis-progress-text, #analysis-job-status, #analysis-remote-status { overflow-wrap: anywhere; white-space: pre-line; }
+#analysis-status, #analysis-progress-text, #analysis-job-status, #analysis-remote-status { overflow-wrap: anywhere; white-space: pre-line; }
 #analysis-jobs { max-width: 100%; }
 #analysis-recovery, #analysis-conflict { border-left: 2px solid var(--accent); padding-left: 12px; margin-bottom: 12px; overflow-wrap: anywhere; }
 #analysis-comparison { max-height: 16rem; overflow: auto; }

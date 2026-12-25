@@ -257,7 +257,7 @@ let finish;
 const delayed = () => new Promise(resolve => {finish = result => resolve({ok:true,result});});
 // Changing the selected plan must discard delayed checks, including a change back to the same plan.
 const picker = el("#run-capsule"), destinations = el("#run-target");
-state.capsules = [{capsule_id:capsule, runs:[]}];
+state.capsules = [{capsule_id:capsule, revision:plan.revision, runs:[]}];
 picker.value = capsule;
 reply = delayed;
 analysis.checkRunTargets();
@@ -353,8 +353,9 @@ async function tick(answer, delay = 1500) {
   reply = answer;
   await scheduled.callback();
 }
-const failed = (remote,completed = 2) => () => ({ok:false,error:{code:"step_failed", message:"check inputs",
-  detail:{status:"failed",capsule_id:capsule,run_id:run,checkpoint:{completed,total:3,remote}}}});
+const failedRun = {status:"failed",capsule_id:capsule,run_id:run,revision:plan.revision};
+const failed = (remote,completed = 2,change = {}) => () => ({ok:false,error:{code:"step_failed",message:"check inputs",
+  detail:{...failedRun,failed_step:"sales_total",checkpoint:{completed,total:3,remote},...change}}});
 const resumed = {...offer,resume_from:run,reused_steps:2,steps:1};
 const progress = {completed:2,total:3,reused:2,current:3,operator:"chart.bar"};
 const activeReceipt = {...receipt,run_id:secondRun,state:"started",progress,collected:false};
@@ -384,7 +385,9 @@ input("run-id",secondRun);
 blocked();
 assert.equal(field("checkpoint").hidden,true);
 input("run-id",run);
-await action("lookup",failed(true,3));
+await action("lookup",() => ({ok:false,error:{code:"worker_interrupted",detail:{
+  ...failedRun,failed_step:null,checkpoint:{completed:3,total:3,remote:true}}}}));
+assert.ok(!field("resume").disabled && field("resume-note").textContent.includes("3/3"));
 await action("resume",{...resumed,reused_steps:3,steps:0});
 assert.equal(field("delegate").disabled,false);
 assert.match(field("scope").textContent,/Remaining steps 0/);
@@ -664,10 +667,68 @@ await action("lookup",historyError({}));
 assert.ok(field(ask).hidden && field(ask).disabled);
 assert.match(field("remote-status").textContent,/Asset request submitted/);
 assert.equal(timers.size,0);
+
+// Only the capsule page knows this revision.
+analysis.reset();
+state.capsules = [{capsule_id:capsule, revision:plan.revision, runs:[]}];
+input("capsule",capsule);
+input("run-id",run);
+await action("lookup",failed(false,2,{revision:"0".repeat(64)}));
+assert.ok(field("checkpoint").hidden && field("resume").disabled);
+assert.doesNotMatch(field("status").textContent,/Failed node|Run revision|check inputs/);
+
+// Unknown revision, then a lookup bound to a matching history row.
+state.capsules = [];
+input("capsule",capsule);
+input("run-id",run);
+await action("lookup",failed(false));
+assert.match(field("status").textContent,/Failed node · sales_total/);
+assert.equal(field("resume").disabled,false);
+input("group","x");
+input("value","y");
+await action("find",{group:"x",value:"y",matches:[failedRun]});
+field("matches").value = run;
+field("matches").onchange();
+assert.equal(field("matches").selectedOptions[0].dataset.revision,plan.revision);
+const invalidFailures = [
+  {status:"succeeded"},{capsule_id:"cap_" + "1".repeat(64)},{run_id:secondRun},
+  {revision:undefined},{revision:"bad"},{revision:"0".repeat(64)},{revision:[plan.revision]},
+  {failed_step:undefined},{failed_step:"input"},{failed_step:"bad.id"},{failed_step:["sales_total"]}
+];
+const noResume = (expected = run) => {
+  assert.ok(field("checkpoint").hidden && field("resume").disabled && !field("resume-note").textContent);
+  assert.ok(field("result").hidden && field("named").hidden && field("steps").hidden);
+  assert.ok(field("capsule").value === capsule && field("run-id").value === expected && !field("lookup").disabled);
+};
+const exportRun = {command:"analysis.export",args:{capsule,run}};
+for (const change of invalidFailures) {
+  const start = calls.length;
+  await action("lookup",failed(false,2,change));
+  noResume();
+  assert.doesNotMatch(field("status").textContent,/Failed node|Run revision|check inputs/);
+  await action("resume");
+  assert.deepEqual(calls.slice(start),[exportRun]);
+}
+await action("lookup",failed(false,3));
+noResume();
+assert.match(field("status").textContent,/Failed node · sales_total/);
+assert.match(field("status").textContent,/check inputs/);
+assert.doesNotMatch(field("status").textContent,/resume from the verified checkpoint/);
+
+// A failed export after confirmed success cannot turn that run into a failed execution.
+const confirmedStart = calls.length;
+await action("run",() => calls.at(-1).command === "analysis.run" ? {ok:true,result:{
+  status:"succeeded",capsule_id:capsule,run_id:secondRun,revision:plan.revision,result_sha256:"1".repeat(64)}} : failed(false,2,{run_id:secondRun})());
+assert.deepEqual(calls.slice(confirmedStart).map(c => c.command),["analysis.run","analysis.export"]);
+assert.deepEqual(calls.at(-1),{command:"analysis.export",args:{capsule,run:secondRun}});
+noResume(secondRun);
+assert.match(field("status").textContent,/Look up result/);
+assert.doesNotMatch(field("status").textContent,/Failed node|Run revision|check inputs/);
 console.log(JSON.stringify({status:"passed",network:false,acceptance:false,invalid_offers:invalid.length,
   asset_request:{manual:true,receipt_mismatches:badReceipts.length,history_mismatches:7,late_replies:4,unavailable:true,
     local_history_only:true,restored_after_lookup:true,refused_history:rejectedHistory.length,late_history:leaveHistory.length},
   progress:{local:true,remote:true,one_timer:true,lost_cancel:true,offline_backoff:true,stale_ignored:true},
+  step_failed:{capsule_page_mismatch:true,rejected:invalidFailures.length,no_resume_at_total:true,confirmed_export_refused:true},
   checkpoint:{local:true,remote:true,interruption_lookup:true,multiple_pending:true,zero_remaining:true,pending_retry:true,wrong_source_blocked:true},
   confirmed_retry_same_id:true,pending_recovered:true,multiple_pending:true,mismatched_receipt_blocked:true,legacy_check:true,local_before_review:true,late_picker_reply_ignored:true,changed_root_removed:true,storage_checked:true,eligible_https_picker:true,pending_retry_confirmed:true,manual_cancel:true,
   collected:["succeeded","failed","cancelled"],revocation:true,expiry:true,account_change:true,pending_account_change:true,late_receipt_ignored:true}));

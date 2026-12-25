@@ -300,19 +300,55 @@ REJECTION = DRIVER + r"""
   const bad = options('capsules').find(id => id !== capsule);
   input('capsule', bad);
   check(bad && empty(), 'select the other plan');
-  await click('run');
-  const failed = field('run-id').value;
-  check(failed && empty() && status.textContent.includes('CSV line 4'), 'failed step');
+  const runRevision = Array.from(field('capsules').options).find(o => o.value === bad).text;
+  const visible = el => el.checkVisibility({visibilityProperty:true}) && !!el.getClientRects().length;
+  const ready = key => visible(field(key)) && !field(key).matches(':disabled');
+  const noFiles = () => empty() && field('steps').hidden &&
+    ['groups','report'].every(key => !field('download-' + key).hasAttribute('href'));
+  const noCheckpoint = () => field('checkpoint').hidden && field('resume').disabled && !field('resume-note').textContent;
+  const view = () => ({
+    lang:doc.querySelector('#lang').value, text:status.innerText, note:field('resume-note').innerText,
+    visible:visible(status), lookup:ready('lookup'), noFiles:noFiles(), noCheckpoint:noCheckpoint(),
+    canResume:ready('resume') && visible(field('resume-note')),
+    sameRun:field('capsule').value === bad && field('run-id').value === failed
+  });
+  function languages() {
+    const en = view();
+    language('zh');
+    const zh = view();
+    language('en');
+    return {en,zh,back:view(),exports:reads.length};
+  }
   reads.length = 0;
+  await click('run');
+  const failed = field('run-id').value, submitted = languages();
   await click('lookup');
-  check(empty() && reads.length === 1 && reads[0].code === 'step_failed' &&
-    status.textContent.includes('CSV line 4'), 'failed lookup without fallback');
-  await observe({failed, bad});
+  const lookup = languages();
+  await observe({lease:'failure',failed,bad,runRevision,submitted,lookup,reads});
+
+  const originalFetch = win.fetch, wrong = '0'.repeat(64);
+  let simulatedRevision = null;
+  win.fetch = async (url, init) => {
+    const response = await originalFetch(url, init);
+    if (JSON.parse(init?.body || '{}').command !== 'analysis.export') return response;
+    const data = await response.clone().json();
+    if (data.error?.detail?.revision !== runRevision) return response;
+    data.error.detail.revision = wrong;
+    simulatedRevision = wrong;
+    return win.Response.json(data);
+  };
+  try { await click('lookup'); } finally { win.fetch = originalFetch; }
+  const rejected = view(), afterFault = reads.length;
+  await click('lookup');
+  const restored = view();
+  input('run-id', first);
+  const clearedAfterSwitch = field('run-id').value === first && !status.textContent && noCheckpoint() && noFiles();
+  await observe({simulatedRevision,rejected,afterFault,restored,cleared:clearedAfterSwitch,reads});
 """
 
 
 @pytest.mark.parametrize('live_studio', [REJECTION], indirect=True, ids=['rejection'])
-def test_named_outputs_reject_mismatched_files_and_failed_runs(named_run, tmp_path):
+def test_named_outputs_reject_mismatched_files_and_failed_runs(named_run, tmp_path, record_property):
     observations, resume, api, initial, _ = named_run
     seen = observations.get(timeout=45)
     assert seen.get('lease') == 'failed-input', seen
@@ -321,10 +357,41 @@ def test_named_outputs_reject_mismatched_files_and_failed_runs(named_run, tmp_pa
     bad = api('build', revision=initial['revision'], inputs=_json({**INPUTS, 'sales': SALES.replace('002,5', '002,x')}))
     resume.set()
     failed = observations.get(timeout=35)
-    assert failed.get('bad') == bad['capsule_id'], failed
+    record_property('studio_failed_run', _json(failed))
+    assert failed.get('lease') == 'failure', failed
+    resume.set()
+    recovery = observations.get(timeout=35)
+    record_property('studio_failure_recovery', _json(recovery))
+    assert failed['bad'] == bad['capsule_id'] and failed['failed']
     actual, = [p for p in api('list')['capsules'] if p['capsule_id'] == bad['capsule_id']]
     assert actual['runs'] == [failed['failed']]
+    assert actual['revision'] == failed['runRevision'] == initial['revision']
     assert not list((tmp_path / 'Downloads').iterdir())
+    assert failed['reads'] == [dict(args=dict(capsule=bad['capsule_id'], run=failed['failed']), code='step_failed')]
+    for index, stage in enumerate(('submitted', 'lookup')):
+        views = failed[stage]
+        assert views['exports'] == index and views['back'] == views['en']
+        for lang in ('en', 'zh'):
+            view = views[lang]
+            assert view['lang'] == lang and view['visible'] and view['lookup'] and view['sameRun'] and view['noFiles']
+            text, zh = view['text'], lang == 'zh'
+            assert "CSV line 4: expected a number in '收入'" in text
+            assert ('失败节点 · sales_total' if zh else 'Failed node · sales_total') in text
+            assert ('本次运行的图修订 · ' if zh else 'Run revision · ') + initial['revision'] in text
+            assert ('修改数据或连线后，请重新打包胶囊。' if zh else
+                    'Build a new capsule after changing the data or connections.') in text
+            if stage == 'submitted':
+                assert view['noCheckpoint'] and not view['canResume']
+            else:
+                assert view['canResume'] and failed['failed'] in view['note'] and '4/7' in view['note']
+                assert ('可从头运行或从已核验的断点继续。' if zh else 'Start over or resume from the verified checkpoint.') in text
+                assert ('续算仍使用原图和原数据。' if zh else 'Resuming uses the original graph and inputs.') in text
+    assert recovery.get('simulatedRevision') == '0' * 64, recovery
+    rejected = recovery['rejected']
+    assert rejected['sameRun'] and rejected['noFiles'] and rejected['noCheckpoint'] and not rejected['canResume']
+    assert 'sales_total' not in rejected['text'] and recovery['simulatedRevision'] not in rejected['text']
+    assert recovery['afterFault'] == 2 and recovery['reads'] == failed['reads'] * 3
+    assert recovery['restored'] == failed['lookup']['en'] and recovery['cleared']
 
 
 STEP_LOOKUP = DRIVER + r"""

@@ -6954,6 +6954,34 @@ const analysisPage = (() => {
         notice = action === "build" ? inputMessage : null;
         return;
       }
+      const failedStep = error.code === "step_failed" && ["run", "group", "result"].includes(action);
+      if (failedStep) {
+        if (confirmed) {
+          notice = ["已完成运行，但无法核验导出内容。请用保留的运行号查询结果。",
+            "Run completed, but the export could not be verified. Select Look up result with the saved run ID."];
+          return;
+        }
+        if (submission) pending = null;
+        if (value("capsule") !== (action === "group" ? "" : capsule) ||
+            value("run-id") !== (action === "result" ? run : "")) return;
+        const d = error.detail;
+        const wrongRevision = item => item.capsule_id === d.capsule_id && item.revision !== d.revision;
+        const match = field("matches").selectedOptions[0];
+        if (d?.status !== "failed" || !validJob({...d, state:"failed"}) ||
+            (action !== "group" && d.capsule_id !== capsule) || (action === "result" && d.run_id !== run) ||
+            typeof d.revision !== "string" || !/^[0-9a-f]{64}$/.test(d.revision) ||
+            capsules.some(wrongRevision) || state.capsules.some(wrongRevision) ||
+            (match?.value === d.run_id && match.dataset.capsule === d.capsule_id && match.dataset.revision !== d.revision) ||
+            typeof d.failed_step !== "string" || d.failed_step === "input" || !/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(d.failed_step)) {
+          notice = ["无法核验失败步骤，请核对胶囊号和运行号后再查询。",
+            "Could not verify the failed step. Check the capsule and run IDs before looking it up again."];
+          return;
+        }
+        const {failed_step:node, revision:rev} = d;
+        const reason = error.message || error.code;
+        notice = [`失败节点 · ${node}\n${reason}\n本次运行的图修订 · ${rev}\n修改数据或连线后，请重新打包胶囊。`,
+          `Failed node · ${node}\n${reason}\nRun revision · ${rev}\nBuild a new capsule after changing the data or connections.`];
+      }
       if (confirmed || action === "result") {
         clearResult();
         const id = value("run-id"), plan = value("capsule");
@@ -7026,15 +7054,22 @@ const analysisPage = (() => {
           error.detail.run_id === value("run-id") && error.detail.capsule_id === value("capsule") &&
           /^run_[0-9a-f]{32}$/.test(error.detail.run_id) && /^cap_[0-9a-f]{64}$/.test(error.detail.capsule_id) &&
           Number.isSafeInteger(point?.completed) && Number.isSafeInteger(point.total) &&
-          point.completed > 0 && point.completed <= point.total && typeof point.remote === "boolean") {
+          point.completed > 0 && (failedStep ? point.completed < point.total : point.completed <= point.total) &&
+          typeof point.remote === "boolean") {
         checkpoint = {...point, capsule:error.detail.capsule_id, run:error.detail.run_id};
         if (point.remote) field("transfer").open = true;
+        if (failedStep) {
+          notice[0] += "\n可从头运行或从已核验的断点继续。续算仍使用原图和原数据。";
+          notice[1] += "\nStart over or resume from the verified checkpoint. Resuming uses the original graph and inputs.";
+          return;
+        }
         const reason = error.message || error.code;
         const interruptedRun = error.code === "worker_interrupted";
         notice = [(interruptedRun ? "运行中断。" : "运行未完成。") + "可从头运行或从已核验的断点继续。\n" + reason,
           (interruptedRun ? "Run interrupted. " : "Run incomplete. ") + "Start over or resume from the verified checkpoint.\n" + reason];
         return;
       }
+      if (failedStep) return;
       if (error.code === "worker_interrupted" && error.detail?.status === "failed" &&
           error.detail.run_id === value("run-id") && error.detail.capsule_id === value("capsule")) {
         clearResult();
