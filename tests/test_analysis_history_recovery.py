@@ -18,9 +18,11 @@ PRIVATE = 'private-invalid-9071'
 
 
 def _prepare(ws):
-    other = ws.group('月份,数量\n六月,6', '月份', '数量')
     first, second = [ws.group(f'店,金额\n{label},{number}', **COLUMNS)
                      for number, label in enumerate(('甲', '乙'), 1)]
+    # Quick analyses share a graph ID and preserve its first current revision.
+    other = ws.group('月份,数量\n六月,6', '月份', '数量')
+    assert [g['revision'] for g in ws.list()['graphs'] if g['current']] == [first['revision']]
     old = ws.show(first['revision'])['graph']
     newer = ws.save(json.dumps({**old, 'name': '再编辑'}), base_revision=first['revision'])
     return first, second, newer, other
@@ -76,10 +78,18 @@ def test_history_survives_individual_damage_without_auto_repair_or_replay(tmp_pa
     else:
         assert latest == [newer['revision']]
     assert ws.export(second['capsule_id'], second['run_id']) == healthy
+    folder = ws.capsules / second['capsule_id']
+    downloads = ws.export_capsule(second['capsule_id'], second['run_id'])['files']
+    assert set(downloads) == {'plan.json', 'record.json'}
+    assert downloads['plan.json']['content'].encode() == (folder / 'plan.json').read_bytes()
+    assert downloads['record.json']['content'].encode() == (folder / 'runs' / (second['run_id'] + '.json')).read_bytes()
     if defect in ('plan', 'missing', 'run'):
         assert by_columns == {**COLUMNS, 'matches': [_match(second)], 'unavailable_count': 1}
-        failure({'missing': 'not_found', 'plan': 'invalid_plan', 'run': 'integrity_error'}[defect],
-                ws.export, first['capsule_id'], first['run_id'])
+        for export in (ws.export, ws.export_capsule):
+            failure({'missing': 'not_found', 'plan': 'invalid_plan', 'run': 'integrity_error'}[defect],
+                    export, first['capsule_id'], first['run_id'])
+        if defect == 'run':
+            assert set(ws.export_capsule(first['capsule_id'])['files']) == {'plan.json'}
     else:
         assert by_columns == {**COLUMNS, 'matches': sorted([_match(first), _match(second)], key=lambda r: r['capsule_id'])}
     unrelated = ws.list(group='月份', value='数量')

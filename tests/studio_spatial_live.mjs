@@ -52,7 +52,27 @@ export async function runSpatial(send, inputs) {
     const text = String(value);
     await point(s);
     const select = await page(s => document.querySelector(s).matches("select"), s);
-    if (select) {
+    if (select && selector.startsWith("[data-param=")) {
+      const moves = await page((s, value) => {
+        const field = document.querySelector(s);
+        const choices = [...field.options].filter(o => !o.disabled || o.selected);
+        const index = choices.findIndex(o => !o.disabled && o.value === value);
+        if (index < 0) throw Error("Missing " + value);
+        field.focus();
+        return index - choices.findIndex(o => o.selected);
+      }, s, text);
+      // Let Chromium deliver the native input and change events for the layout picker.
+      const key = moves > 0 ? "ArrowDown" : "ArrowUp";
+      for (let i = 0; i < Math.abs(moves); i++) {
+        for (const type of ["keyDown", "keyUp"])
+          await send("Input.dispatchKeyEvent", {type, key, code:key, windowsVirtualKeyCode:moves > 0 ? 40 : 38});
+      }
+      if (!await page((s, value) => {
+        const field = document.querySelector(s);
+        const params = JSON.parse(document.querySelector("#canvas-inspector [data-params-json]").value);
+        return params[field.dataset.param] === value;
+      }, s, text)) throw Error("Parameter was not committed " + s);
+    } else if (select) {
       await page((s, value) => {
         const field = document.querySelector(s);
         if (![...field.options].some(o => !o.disabled && o.value === value)) throw Error("Missing " + value);

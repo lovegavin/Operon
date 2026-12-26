@@ -9,7 +9,7 @@ from xml.etree import ElementTree
 import httpx
 import pytest
 
-from operon import analysis, mcp_server
+from operon import analysis, analysis_delegation, analysis_queue, mcp_server
 from operon.accounts import Accounts
 from test_analysis_http_mcp import gateway
 from test_analysis_surfaces import analysts
@@ -98,7 +98,9 @@ def test_only_final_bindings_are_exported_without_replay_or_library(tmp_path, mo
     before = ws.list()
     monkeypatch.setattr(analysis, '_catalog', lambda: pytest.fail('unexpected catalog access'))
     monkeypatch.setattr(analysis.interpreter, 'execute', lambda *a, **k: pytest.fail('unexpected replay'))
-    monkeypatch.setattr(analysis, '_create', lambda *a, **k: pytest.fail('unexpected write'))
+    # Record verification loads both job indexes. Restore each module's reference after the test.
+    for module in (analysis, analysis_delegation, analysis_queue):
+        monkeypatch.setattr(module, '_create', lambda *a, **k: pytest.fail('unexpected write'))
     assert record['result'].keys() == outputs.keys()
     _verify(record, ws.export(capsule, run, format='json'))
     if outputs.keys() == {'groups', 'chart', 'report'}:

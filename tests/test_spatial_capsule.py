@@ -1,6 +1,8 @@
 """Spot alignment, blind assignment and replay per docs/protocol/capsule-run.md."""
 
+import csv
 from hashlib import sha256
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -76,6 +78,42 @@ def _shuffle(reference):
     return header + "\n" + "".join(f"{key},{v}\n" for key, v in zip(ids, shuffled, strict=True))
 
 
+def check_public_rows(raw, record):
+    """Reconcile the matrix, four Form stages and plotted points with the two input files."""
+    header, *rows = csv.reader(StringIO(raw["counts"], newline=""), strict=True)
+    fields, features = header[:6], header[6:]
+    assert fields == ["spot", "row", "col", "x", "y", "total"]
+    assert len(rows) == 3639 and len(set(features)) == len(features) == 32
+    annotations = {name: [row[i] for row in rows] for i, name in enumerate(fields)}
+    spots = annotations["spot"]
+    assert len(set(spots)) == len(rows)
+    samples = {str(i): i for i in range(len(rows))}
+    outputs = {step["id"]: step["outputs"] for step in record["steps"]}
+    assert outputs["matrix"]["form"]["data"] == [[int(value) for value in row[6:]] for row in rows]
+    for stage in ("matrix", "depth", "scale", "smooth"):
+        form = outputs[stage]["form"]
+        assert form["dims"] == ["sample", "feature"] and form["axis_info"] == {"sample": fields}
+        assert form["labels"] == {"sample": samples, "feature": {key: i for i, key in enumerate(features)}}
+        assert {key: form["info"][key] for key in fields} == annotations
+    names, *pairs = csv.reader(StringIO(raw["reference"], newline=""), strict=True)
+    reference = dict(pairs)
+    assert names == ["spot", "label"] and len(pairs) == len(reference) and reference.keys() == set(spots)
+    labels = sorted(set(reference.values()) - {""})
+    assert record["result"]["metrics"]["labels"] == labels
+    domains = record["result"]["domains"]
+    assert domains["labels"] == {"sample": samples, "feature": {"cluster": 0}}
+    assert domains["info"]["spot"] == spots
+    for key in ("x", "y"):
+        assert domains["info"][key] == [int(value) for value in annotations[key]]
+    points = record["result"]["comparison"]["points"]
+    for row, (cluster,), point in zip(rows, domains["data"], points, strict=True):
+        spot, _, _, x, y, *_ = row
+        label = reference[spot]
+        assert point == [spot, int(x), int(y), cluster, labels.index(label) if label else None]
+    return dict(rows=len(rows), features=len(features), cells=len(rows) * len(features),
+                ordered_spots_sha256=analysis._digest(spots), points_sha256=analysis._digest(points))
+
+
 def _replay_without_libraries(ws, actual):
     capsule = actual["capsule_id"]
     plan = ws.export_capsule(capsule)
@@ -126,7 +164,10 @@ def test_public_spatial_replay(installed, record_property):
     ws = installed
     blind = _run(ws, graph(annotated=False), {"counts": raw["counts"]})
     actual = _run(ws, graph(annotated=True), raw)
-    permuted = _run(ws, graph(annotated=True), {**raw, "reference": _shuffle(raw["reference"])})
+    shuffled = {**raw, "reference": _shuffle(raw["reference"])}
+    permuted = _run(ws, graph(annotated=True), shuffled)
+    record_property("public_rows", json.dumps(check_public_rows(raw, actual)))
+    check_public_rows(shuffled, permuted)
     assert blind["steps"] == actual["steps"][:-1] == permuted["steps"][:-1]
     assert blind["result"]["domains"] == actual["result"]["domains"] == permuted["result"]["domains"]
     metrics = actual["result"]["metrics"]

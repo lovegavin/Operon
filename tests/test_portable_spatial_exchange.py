@@ -1,0 +1,46 @@
+"""Offline Studio-to-CLI replay on another OS under docs/protocol/capsule-run.md."""
+
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from operon.analysis import _digest
+from test_analysis_exchange_flow import replay_cli
+from test_codex_portable_peer_live import Initiator
+from test_portable_https_spatial import _reference
+from test_spatial_capsule import check_public_rows
+from test_studio_spatial_live import INPUT_DIGEST
+
+
+@pytest.mark.skipif(not os.getenv("OPERON_TEST_SPATIAL_PEER"), reason="Requires the other OS's Studio downloads")
+def test_replay_spatial_downloads_without_installed_libraries(tmp_path, record_property):
+    peer = Path(os.environ["OPERON_TEST_SPATIAL_PEER"])
+    studio, plan, original = _reference(peer)
+    source = studio["package"]
+    assert source["platform"] == ("linux" if os.name == "nt" else "win32")
+    assert source["mode"] == "portable" and source["archive_sha256"] == os.environ["OPERON_TEST_SPATIAL_PEER_SHA256"]
+    files = json.loads(plan)["files"]
+    raw = {name: files["inputs/" + sha256(name.encode()).hexdigest() + ".txt"] for name in ("counts", "reference")}
+    assert _digest(raw) == studio["input_sha256"] == INPUT_DIGEST
+    checked = check_public_rows(raw, original)
+    reference = peer / (original["run_id"] + ".json")
+    record = reference.read_bytes()
+    assert sha256(record).hexdigest() == studio["files"][reference.name]
+
+    app = Initiator(tmp_path, record_property)
+    assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
+    app.login("alice", app.analyst)
+    try:
+        replay, report = replay_cli(app, original, plan, record)
+        assert check_public_rows(raw, replay) == checked
+        assert all(item["match"] for item in report["comparison"]["outputs"])
+        assert app.call("analysis", "discover")["operators"] == []
+    finally:
+        app.call("logout")
+    assert reference.read_bytes() == record and (peer / (original["capsule_id"] + ".json")).read_bytes() == plan
+    record_property("offline_spatial", json.dumps(dict(
+        acceptance=False, source=source, destination=app.proof, input_sha256=INPUT_DIGEST,
+        entry=studio["entry"], checked=checked, replay=report), ensure_ascii=False))

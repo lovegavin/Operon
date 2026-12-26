@@ -20,10 +20,11 @@ from test_codex_https_portable_transfer_live import _execute
 from test_codex_portable_peer_live import Initiator, _login
 
 
-# Both reviewed graphs yield identical step outputs, but never share a plan.
+# Each reviewed binding has a distinct plan even when all step outputs match.
 PLAN_BY_SEED = {
     "2.0.2": "c78fa481f39da0820d7cb74e0cb65b1c78904fa77aa91459c0ae8f762b42f677",
     "2.0.3": "a0d3b45a01f4d6e463ab46a6e2c7f387bf9b4e6db9264ff22121ed1e2b4bc58e",
+    "2.1.0": "21bcecebc80850dc6c77c85d4ba2c2ddc87c1bdb8f7ccb56a89b27a6a7be2ed7",
 }
 RESULT_SHA256 = "d370ea163f6aec1cb6a7399bbb749f7c643eb1f787967b82868f5b4a01eb72f1"
 
@@ -219,6 +220,15 @@ def _verify_run(source, peer, web, local, incoming, reference, run, ref_path):
     assert _digest(row["steps"]) == _digest(reference["steps"])
     assert row["result_sha256"] == _digest(row["result"]) == RESULT_SHA256
     assert _digest(_execute(web, "analysis.result", capsule=cap, run=run)) == envelope["sha256"]
+    exported = _execute(web, "analysis.export-capsule", capsule=cap, run=run)
+    assert exported["capsule_id"] == cap and exported["run_id"] == run
+    assert exported["revision"] == reference["revision"]
+    plan = (local / "capsules" / cap / "plan.json").read_bytes()
+    assert exported["files"].keys() == {"plan.json", "record.json"}
+    for name, expected in (("plan.json", plan), ("record.json", data)):
+        file = exported["files"][name]
+        assert file["content"].encode("utf-8") == expected
+        assert file["bytes"] == len(expected) and file["sha256"] == sha256(expected).hexdigest()
     compared = source.call("analysis", "compare", "--capsule", cap, "--run", run,
                            "--reference-stdin", stdin=ref_path.read_text(encoding="utf-8"))
     assert compared["reference_run_id"] == ref_path.stem and compared["run_id"] == run
