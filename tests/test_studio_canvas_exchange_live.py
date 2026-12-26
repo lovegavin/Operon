@@ -187,10 +187,17 @@ def test_studio_shows_only_packaged_operator_notes(official_library, live_studio
         assert row['notes'].keys() == names
         if not names:
             continue
-        assert len(names) == 2 and len(json.loads(plan['files']['graph.json'])['nodes']) == 3
+        nodes = json.loads(plan['files']['graph.json'])['nodes']
+        assert len(names) == 2 and len(nodes) == 3
+        readers = [n for n in nodes if n['operator']['operator_id'] == 'operon-seed.read_table']
+        assert [n['params']['info_columns'] for n in readers] == ['spot', 'spot']
         for path, entry in row['notes'].items():
             text = plan['files'][path]
-            assert '| `spot` | sample |' in text
+            # A CSV round trip alone does not establish the spatial meaning of this column.
+            assert '| `spot` |' not in text and 'info.spot' not in text
+            assert '| `missing_code` | - |' in text
+            if entry['operator'] == 'operon-seed.to_csv':
+                assert '| `transform` | - |' in text and 'CSV omits' in text
             assert len(text.encode()) == entry['bytes']
             assert sha256(text.encode()).hexdigest() == entry['sha256'] == plan['manifest'][path]
     record_property('studio_packaged_notes', json.dumps(dict(
