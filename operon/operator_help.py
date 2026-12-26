@@ -102,6 +102,7 @@ _SCORE_STATE = {
                 {'value': 'zscore', 'zh': '样本标准差缩放', 'en': 'Sample z-score'}],
 }
 _PARAMETER_HELP = {
+    ('operon-matrix', '1.1.0', 'matrix.cpm'): {'sample_key': _SAMPLE_ID},
     ('operon-matrix', '1.0.0', 'matrix.select'): {
         'sample_key': _SAMPLE_ID,
         'samples': {'zh': '按顺序填写样本标识 JSON 数组，如 ["001","1"]。留空保留全部。',
@@ -182,6 +183,10 @@ _DESCRIPTIONS = {
 }
 
 
+for _operator in ('matrix.select', 'matrix.score_difference'):
+    _PARAMETER_HELP['operon-matrix', '1.1.0', _operator] = _PARAMETER_HELP['operon-matrix', '1.0.0', _operator]
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     library, version, name = key
@@ -191,12 +196,15 @@ def reviewed(key):
         labels = None
         if key in _READER_DESCRIPTIONS:
             labels = _READER_DESCRIPTIONS[key]
-        elif (library, version) == ('operon-matrix', '1.0.0'):
+        elif library == 'operon-matrix' and version in ('1.0.0', '1.1.0'):
             labels = {
                 'matrix.select': ('按样本标识和特征名筛选并重排矩阵。', 'Select and reorder matrix rows and columns by ID.'),
                 'matrix.score_difference': ('按样本标识和特征名对齐，逐格计算左侧标准分减右侧标准分。',
                                             'Align by sample ID and feature name. Subtract right standardized scores from left.'),
             }.get(name)
+            if version == '1.1.0' and name == 'matrix.cpm':
+                labels = ('按各样本的原始总计数换算每百万计数（CPM），不取对数。',
+                          'Compute counts per million (CPM) using full source totals, without a log transform.')
         elif library == 'operon-seed' and version in _MATRIX_RELEASES:
             labels = _MATRIX_DESCRIPTIONS.get(name.removeprefix('operon-seed.'))
         elif library == 'operon-spatial' and version in ('1.0.0', '1.0.1', '1.0.2', '1.1.0', '1.2.0', '1.3.0'):

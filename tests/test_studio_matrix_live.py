@@ -91,6 +91,89 @@ def test_studio_creates_a_two_input_matrix_comparison(matrix_library, live_studi
     record_property("studio_matrix", json.dumps(item, ensure_ascii=False))
 
 
+CPM_CANVAS = DRIVER + r"""
+  const choose = key => q('#canvas-sources [data-source="' + key + '"]').click();
+  edit(raw(), 'id,total,A,B\n001,4,1,1\n1,10,5,4\n');
+  choose('reader');
+  op('operon-seed.read_table').click();
+  edit(port('text'), 'input.csv1', 'change');
+  edit(param('format'), 'csv_header');
+  edit(param('info_columns'), 'id,total');
+  edit(param('representation'), 'counts');
+  choose('compute');
+  op('matrix.select').click();
+  edit(port('form'), 'n1.form', 'change');
+  edit(param('sample_key'), 'id');
+  edit(param('samples'), '["1","001"]');
+  edit(param('features'), '["B"]');
+  op('matrix.cpm').click();
+  edit(port('form'), 'n2.form', 'change');
+  edit(param('sample_key'), 'id');
+  choose('writer');
+  op('operon-seed.to_csv').click();
+  edit(port('form'), 'n3.form', 'change');
+  edit(output('csv'), 'per_million');
+  const revisionID = await saveGraph();
+  await perform('build');
+  const capsule = c('result').textContent.trim();
+  await wait('preview', () => enabled(c('confirm-submit')));
+  check(c('review-dialog').textContent.includes('pandas.DataFrame.mul/div'), 'frozen CPM comparison');
+  c('retain-forms').click();
+  c('confirm-submit').click();
+  const card = () => q('#canvas-output-cards [data-output="per_million"]');
+  await wait('CPM output', () => enabled(card()));
+  card().click();
+  const link = () => q('#canvas-downloads a[download="result.csv"]');
+  await wait('CSV', () => enabled(link()));
+  const csv = await (await win.fetch(link().href)).text();
+  check(saves.length === 1 && builds.length === 1, 'single build');
+  await observe({revisionID, capsule, run:c('receipt').dataset.run, csv});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [CPM_CANVAS], indirect=True, ids=["source-totals"])
+def test_studio_cpm_replayed_by_three_clients(matrix_library, live_studio, tmp_path, record_property):
+    import asyncio
+    from mcp.shared.memory import create_connected_server_and_client_session
+    from operon import mcp_server
+    from test_studio_analysis_live import _studio_cli
+
+    observed, _, accounts, url = live_studio
+    item = observed.get(timeout=55)
+    assert "csv" in item, item
+    assert item["csv"] == "B,id,total\r\n400000.0,1,10\r\n250000.0,001,4\r\n"
+    cap = item["capsule"]
+    with _alice(url) as api:
+        studio = api("result", capsule=cap, run=item["run"])
+        http = api("run", capsule=cap, retain_forms=True)
+        assert studio["steps"][2]["outputs"]["form"]["info"] == {
+            "id":["1","001"], "total":["10","4"], "transform":"cpm", "missing_code":None}
+        assert studio["steps"][2]["operator"]["library_version"] == "1.1.0"
+    cli = _studio_cli(tmp_path, "alice")
+    try:
+        from_cli = cli("analysis", "run", "--capsule", cap, "--retain-forms")
+    finally:
+        cli("logout")
+
+    async def execute():
+        key = accounts.issue_mcp_key("alice", scope="analysis.run")["key"]
+        server = mcp_server.build_server(tmp_path, key)
+        async with create_connected_server_and_client_session(server) as session:
+            response = await session.call_tool("analysis__run", dict(capsule=cap, retain_forms=True))
+        assert not response.isError, response.content
+        return json.loads(response.content[0].text)
+
+    records = dict(studio=studio, http=http, cli=from_cli, mcp=asyncio.run(execute()))
+    runs = {name:r["run_id"] for name,r in records.items()}
+    assert len(set(runs.values())) == 4
+    for current in records.values():
+        assert current["status"] == "succeeded" and not current.get("reused_steps")
+        assert current["capsule_id"] == cap and current["revision"] == item["revisionID"]
+        assert current["steps"] == studio["steps"] and current["result"] == {"per_million":item["csv"]}
+    record_property("studio_cpm", json.dumps(dict(capsule=cap, revision=item["revisionID"], runs=runs,
+                                                    result=studio["result_sha256"], csv=item["csv"])))
+
+
 def test_cli_http_mcp_rebuild_identical_plan_and_replay_six_steps(analysts, tmp_path, record_property):
     pytest.importorskip("sklearn")
     for library in (build_official_library, build_matrix_library):
@@ -101,7 +184,8 @@ def test_cli_http_mcp_rebuild_identical_plan_and_replay_six_steps(analysts, tmp_
     ids = {}
     for name, client in (("cli", alice.cli), ("http", alice.http), ("mcp", alice.mcp)):
         operators = client("discover", library_id="operon-matrix")["operators"]
-        assert {op["operator_id"] for op in operators} == {"matrix.select", "matrix.score_difference"}
+        assert {op["operator_id"] for op in operators} == {
+            "matrix.select", "matrix.score_difference", "matrix.cpm"}
         revision = client("save", graph=doc)["revision"]
         assert revision == analysis._digest(graph)
         cap = client("build", revision=revision, inputs=json.dumps({"source": TEXT}))["capsule_id"]

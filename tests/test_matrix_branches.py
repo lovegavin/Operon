@@ -363,7 +363,13 @@ def test_new_workspace_replays_frozen_matrix_without_libraries(tmp_path, task, r
     folder = Path(os.environ["OPERON_MATRIX_PEER"]) / task
     proof = json.loads((folder / "proof.json").read_bytes())
     assert {sys.platform, proof["platform"]} == {"win32", "linux"}
-    source = folder / "baseline"
+    out = Path(os.environ["OPERON_MATRIX_REPLAY"]) / task
+    assert set(proof["results"]) == {"difference"}
+    comparison = _replay_peer(tmp_path, folder / "baseline", folder, proof, out)
+    record_property("paired_replay", json.dumps(comparison))
+
+
+def _replay_peer(tmp_path, source, results, proof, out):
     archive = source / exchange.NAME
     assert _hash(archive) == proof["files"][exchange.NAME]
     assert _hash(source / "record.json") == proof["files"]["record.json"]
@@ -377,7 +383,10 @@ def test_new_workspace_replays_frozen_matrix_without_libraries(tmp_path, task, r
     replay = workspace.run(cap, retain_forms=True)
     assert not replay.get("reused_steps") and "resume_from" not in replay
     assert replay["run_id"] != proof["run"] and replay["file_sha256"] == proof["results"]
-    assert replay["result"]["difference"].encode() == (folder / "difference.csv").read_bytes()
+    assert replay["retain_forms"] is True and replay["status"] == "succeeded"
+    assert replay["revision"] == proof["revision"]
+    for name in proof["results"]:
+        assert replay["result"][name].encode() == (results / (name + ".csv")).read_bytes()
     reference = (source / "record.json").read_bytes().decode()
     comparison = workspace.compare(cap, replay["run_id"], reference)
     assert comparison["match"] and comparison["result_match"] and not comparison["port_differences"]
@@ -385,7 +394,9 @@ def test_new_workspace_replays_frozen_matrix_without_libraries(tmp_path, task, r
     assert analysis._digest(json.loads(reference)["record"]["steps"]) == analysis._digest(replay["steps"])
     assert _hash(archive) == proof["files"][exchange.NAME]
     assert _hash(source / "record.json") == proof["files"]["record.json"]
-    out = Path(os.environ["OPERON_MATRIX_REPLAY"]) / task
+    assert not comparison["remote"] and comparison["reused_steps"] == 0
+    assert all(row["match"] for row in comparison["steps"] + comparison["outputs"])
+    assert workspace.list()["capsules"] and not (workspace.capsules / cap / "runs" / (proof["run"] + ".json")).exists()
     out.mkdir(parents=True)
     local = workspace.export_capsule(cap, replay["run_id"], format="operon")["files"]
     with (out / "record.json").open("xb") as stream:
@@ -393,4 +404,4 @@ def test_new_workspace_replays_frozen_matrix_without_libraries(tmp_path, task, r
     assert _hash(out / "record.json") == local["record.json"]["sha256"]
     assert exchange.unpack(exchange.decode(local[exchange.NAME]["content"])) == exchange.unpack(raw)
     _write(out / "comparison.json", comparison)
-    record_property("paired_replay", json.dumps(comparison))
+    return comparison

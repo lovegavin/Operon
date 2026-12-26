@@ -14,9 +14,10 @@ from operon.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 
 
-LIBRARY = {"name": "operon-matrix", "version": "1.0.0"}
+LIBRARY = {"name": "operon-matrix", "version": "1.1.0"}
 SOURCES = ROOT / "library/matrix"
-TITLES = {"select": "Select and reorder a matrix by IDs",
+TITLES = {"cpm": "Counts per million using full sample totals",
+          "select": "Select and reorder a matrix by IDs",
           "score_difference": "Compare standardized scores by sample ID and feature"}
 
 
@@ -28,17 +29,21 @@ def declaration(source, dest):
                 environment=[], assets=[])
 
 
-def build(out):
+def build(out, *, version=LIBRARY["version"]):
+    members = {"1.0.0": ("select", "score_difference"), "1.1.0": tuple(TITLES)}
+    if version not in members:
+        raise ValueError("Unknown matrix library release")
+    library = dict(LIBRARY, version=version)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     operators = []
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         dest = Path(tmp)
-        for name in sorted(TITLES):
+        for name in sorted(members[version]):
             source = SOURCES / (name + ".py")
             operators.append(declaration(source, dest))
-            stage_files(source, dest, operators[-1], LIBRARY)
-        (dest / "library.json").write_bytes(canonical_json_bytes(dict(library=LIBRARY, operators=operators)))
+            stage_files(source, dest, operators[-1], library)
+        (dest / "library.json").write_bytes(canonical_json_bytes(dict(library=library, operators=operators)))
         return Path(build_library_wheel(dest, out))
 
 

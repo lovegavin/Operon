@@ -165,8 +165,22 @@ def description(binding):
                     "Omits other columns, annotations and properties. Input is unchanged.")
         else:
             return None
-    elif (library, version) == ("operon-matrix", "1.0.0"):
-        if operator == "matrix.select":
+    elif library == "operon-matrix" and version in ("1.0.0", "1.1.0"):
+        if version == "1.1.0" and operator == "matrix.cpm":
+            pair = ("要求 info.representation=counts、唯一文本样本标识及绑定在样本轴的 info.total。"
+                    "每格乘以一百万再除以完整原始总量，筛选特征后仍用原总量。拒绝缺失、负数、非整数及超出总量的计数。"
+                    "总量为不超过 2^53−1 的正整数或其十进制文本。拒绝已有 info.transform 或残留的 "
+                    "info.method、info.normal_score、info.lower、info.upper。保留标签、轴注释及其 info.encoders，"
+                    "移除数值编码、info.representation、info.alphabet 和 info.ploidy，写入 info.transform=cpm。"
+                    "请另行核实计量性质和总量来源，CSV 不保留处理标记。",
+                    "Requires info.representation=counts, unique text sample IDs and sample-bound info.total. "
+                    "Multiply each cell by one million and divide by the full source total even after feature selection. "
+                    "Rejects missing, negative or fractional counts and sums above the total. Totals are positive integers "
+                    "up to 2^53−1 or their decimal text. Rejects existing info.transform or stale info.method, "
+                    "info.normal_score, info.lower and info.upper. Keeps labels, axis annotations and their info.encoders. "
+                    "Drops value encodings, info.representation, info.alphabet and info.ploidy. Sets info.transform=cpm. "
+                    "Verify units and total provenance separately. CSV loses the processing state.")
+        elif operator == "matrix.select":
             pair = ("输入维度依次为 sample 和 feature。按所选顺序同步筛选标签与轴注释。保持数值和整表属性，移除 info.encoders 中失效的目标。",
                     "Requires sample rows and feature columns. Reorders and subsets labels and axis annotations together. "
                     "Keeps values and Form-wide properties, dropping obsolete targets from info.encoders.")
@@ -229,9 +243,14 @@ def usage(binding):
         depends.update(("missing_code", "encoders"))
         updates.add("encoders")
         removes.add("encoders")
-        if name == "matrix.score_difference":
+        if name == "matrix.cpm":
+            depends.add("total")
+            removes.update(("ploidy", "alphabet"))
+        if name in ("matrix.score_difference", "matrix.cpm"):
             depends.update(("representation", "transform", "method", "normal_score", "lower", "upper"))
-            writes.update(("missing_code", "transform"))
+            writes.add("transform")
+            if name == "matrix.score_difference":
+                writes.add("missing_code")
             removes.add("representation")
     elif library == "tables":
         if name in ("table.group", "table.m49_region"):

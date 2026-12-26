@@ -175,7 +175,7 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
         keys = [set(re.findall(r"(?<![A-Za-z_])info\.([a-z_]+)", text)) for text in help_info.values()]
         assert keys[0] == keys[1] and "missing_code" in keys[0] and keys[0] <= terms.keys()
         coverage[name] = dict(library=library, version=release, keys=sorted(keys[0]))
-    assert len(coverage) == len(listing["operators"]) == 26
+    assert len(coverage) == len(listing["operators"]) == 27
     assert set().union(*(row["keys"] for row in coverage.values())) == terms.keys()
     for word in ("total", "spot", "transform", "normal_score"):
         hits = analysis.discover(data=workspace.data, query="info." + word)
@@ -187,7 +187,7 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
 def test_official_uses_are_exactly_the_current_table(record_property):
     result = official_review()
     forward, reverse = result["by_operator"], result["by_keyword"]
-    assert len(forward) == 19 and all(any(entry.values()) for entry in forward.values())
+    assert len(forward) == 20 and all(any(entry.values()) for entry in forward.values())
     assert reverse.keys() == _form_info.catalog().keys()
     for name, entries in reverse.items():
         assert entries == {identity: [action for action, fields in actions.items() if name in fields]
@@ -208,8 +208,12 @@ def test_official_uses_are_exactly_the_current_table(record_property):
     assert not formats.keys() & reverse["missing_code"].keys()
     for name in ("transpose", "describe"):
         assert set().union(*forward[seed + name].values()) == {"missing_code"}
-    assert set(reverse["total"]) == {"operon-spatial@" + spatial.LIBRARY["version"] + ":spatial.normalize"}
-    normalize, = reverse["total"]
+    normalize = "operon-spatial@" + spatial.LIBRARY["version"] + ":spatial.normalize"
+    cpm = "operon-matrix@" + matrix.LIBRARY["version"] + ":matrix.cpm"
+    assert set(reverse["total"]) == {normalize, cpm}
+    assert reverse["total"][cpm] == ["depends"]
+    assert reverse["transform"][cpm] == ["depends", "writes"]
+    assert reverse["representation"][cpm] == ["depends", "removes"]
     for key in ("method", "normal_score", "lower", "upper"):
         assert reverse[key][normalize] == ["depends"]
     assert reverse["representation"][normalize] == ["depends", "removes"]

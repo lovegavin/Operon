@@ -1,0 +1,290 @@
+{
+  "source_sha256": "b89a7ebe25137266268f86375938620f83d1cd1b771c8b7281922fe6eac04b6e",
+  "cases": [
+    {
+      "input": {
+        "source": "Synthetic counts with known full totals including omitted features.",
+        "form": {
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "data": [
+            [
+              0,
+              1
+            ],
+            [
+              2,
+              5
+            ],
+            [
+              0,
+              0
+            ],
+            [
+              7,
+              4
+            ]
+          ],
+          "labels": {
+            "sample": {
+              "a": 0,
+              "b": 1,
+              "c": 2,
+              "d": 3
+            },
+            "feature": {
+              "A": 0,
+              "B": 1
+            }
+          },
+          "axis_info": {
+            "sample": [
+              "id",
+              "total",
+              "batch"
+            ],
+            "feature": [
+              "category"
+            ]
+          },
+          "info": {
+            "missing_code": null,
+            "representation": "counts",
+            "id": [
+              "001",
+              "1",
+              "甲",
+              "q,2"
+            ],
+            "total": [
+              "0003",
+              7,
+              "31",
+              99
+            ],
+            "batch": [
+              "A",
+              "A",
+              "B",
+              "C"
+            ],
+            "category": [
+              "X",
+              "Y"
+            ],
+            "encoders": {
+              "sample": {
+                "batch": {
+                  "A": 0,
+                  "B": 1,
+                  "C": 2
+                }
+              },
+              "feature": {
+                "A": {
+                  "none": 0
+                }
+              }
+            },
+            "extra": "retained"
+          }
+        }
+      },
+      "parameters": {
+        "sample_key": "id"
+      },
+      "reference": {
+        "implementation": "pandas.DataFrame.mul/div",
+        "version": "2.3.3"
+      },
+      "expected": {
+        "form": {
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "data": [
+            [
+              0.0,
+              333333.3333333333
+            ],
+            [
+              285714.28571428574,
+              714285.7142857143
+            ],
+            [
+              0.0,
+              0.0
+            ],
+            [
+              70707.07070707071,
+              40404.0404040404
+            ]
+          ],
+          "labels": {
+            "sample": {
+              "a": 0,
+              "b": 1,
+              "c": 2,
+              "d": 3
+            },
+            "feature": {
+              "A": 0,
+              "B": 1
+            }
+          },
+          "axis_info": {
+            "sample": [
+              "id",
+              "total",
+              "batch"
+            ],
+            "feature": [
+              "category"
+            ]
+          },
+          "info": {
+            "missing_code": null,
+            "transform": "cpm",
+            "id": [
+              "001",
+              "1",
+              "甲",
+              "q,2"
+            ],
+            "total": [
+              "0003",
+              7,
+              "31",
+              99
+            ],
+            "batch": [
+              "A",
+              "A",
+              "B",
+              "C"
+            ],
+            "category": [
+              "X",
+              "Y"
+            ],
+            "encoders": {
+              "sample": {
+                "batch": {
+                  "A": 0,
+                  "B": 1,
+                  "C": 2
+                }
+              }
+            },
+            "extra": "retained"
+          }
+        },
+        "summary": {
+          "samples": 4,
+          "features": 2,
+          "min_total": 3,
+          "max_total": 99
+        }
+      },
+      "observed": {
+        "form": {
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "data": [
+            [
+              0.0,
+              333333.3333333333
+            ],
+            [
+              285714.28571428574,
+              714285.7142857143
+            ],
+            [
+              0.0,
+              0.0
+            ],
+            [
+              70707.07070707071,
+              40404.0404040404
+            ]
+          ],
+          "labels": {
+            "sample": {
+              "a": 0,
+              "b": 1,
+              "c": 2,
+              "d": 3
+            },
+            "feature": {
+              "A": 0,
+              "B": 1
+            }
+          },
+          "axis_info": {
+            "sample": [
+              "id",
+              "total",
+              "batch"
+            ],
+            "feature": [
+              "category"
+            ]
+          },
+          "info": {
+            "missing_code": null,
+            "id": [
+              "001",
+              "1",
+              "甲",
+              "q,2"
+            ],
+            "total": [
+              "0003",
+              7,
+              "31",
+              99
+            ],
+            "batch": [
+              "A",
+              "A",
+              "B",
+              "C"
+            ],
+            "category": [
+              "X",
+              "Y"
+            ],
+            "extra": "retained",
+            "transform": "cpm",
+            "encoders": {
+              "sample": {
+                "batch": {
+                  "A": 0,
+                  "B": 1,
+                  "C": 2
+                }
+              }
+            }
+          }
+        },
+        "summary": {
+          "samples": 4,
+          "features": 2,
+          "min_total": 3,
+          "max_total": 99
+        }
+      },
+      "metric": "exact",
+      "tolerance": 0,
+      "deviation": 0,
+      "conclusion": "pass",
+      "scope": "Four labeled rows, two features, original totals as integers or text. Includes a zero subtotal.",
+      "limitations": "No missing counts. Units and the supplied totals need independent source confirmation."
+    }
+  ]
+}

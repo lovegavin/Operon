@@ -9,7 +9,7 @@ from sys import float_info
 import pytest
 
 from operon.capsules.validation import canonical
-from scripts.build_matrix_library import SOURCES, TITLES
+from scripts.build_matrix_library import SOURCES
 from scripts.check_form_info import check_output
 
 IDS = ["001", "1", "００１", "q,2"]
@@ -102,7 +102,7 @@ def measurement(name):
                 cases=[case])
 
 
-@pytest.mark.parametrize("name", sorted(TITLES))
+@pytest.mark.parametrize("name", sorted(REFERENCE))
 def test_reference_matches_recorded_inputs_metadata_and_cells(name, record_property):
     pytest.importorskip("pandas")
     current = measurement(name)
@@ -114,7 +114,7 @@ def test_reference_matches_recorded_inputs_metadata_and_cells(name, record_prope
     record_property("matrix_validation", canonical(dict(operator=name, measurements=current)).decode())
 
 
-@pytest.mark.parametrize("name", sorted(TITLES))
+@pytest.mark.parametrize("name", sorted(REFERENCE))
 @pytest.mark.parametrize("problem", ["duplicate", "blank", "numeric", "unbound", "marker", "shape", "indices",
                                       "bad_annotation", "nonfinite", "encoder", "axis", "reserved", "empty"])
 def test_invalid_matrix_inputs(name, problem):
