@@ -175,7 +175,7 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
         keys = [set(re.findall(r"(?<![A-Za-z_])info\.([a-z_]+)", text)) for text in help_info.values()]
         assert keys[0] == keys[1] and "missing_code" in keys[0] and keys[0] <= terms.keys()
         coverage[name] = dict(library=library, version=release, keys=sorted(keys[0]))
-    assert len(coverage) == len(listing["operators"]) == 27
+    assert len(coverage) == len(listing["operators"]) == 29
     assert set().union(*(row["keys"] for row in coverage.values())) == terms.keys()
     for word in ("total", "spot", "transform", "normal_score"):
         hits = analysis.discover(data=workspace.data, query="info." + word)
@@ -196,7 +196,11 @@ def test_official_uses_are_exactly_the_current_table(record_property):
     formats = result["readers_and_writers"]
     tables = "tables@" + analysis.table_library()["library_version"] + ":"
     reference = "operon-spatial@" + spatial.LIBRARY["version"] + ":spatial.read_reference"
-    assert formats.keys() == {seed + "read_table", seed + "to_csv", reference,
+    mtx = "operon-matrix@" + matrix.LIBRARY["version"] + ":matrix."
+    assert formats[mtx + "read_mtx"]["writes"] == ["missing_code", "representation", "total"]
+    assert formats[mtx + "to_mtx"]["depends"] == [
+        "lower", "method", "missing_code", "normal_score", "representation", "total", "transform", "upper"]
+    assert formats.keys() == {seed + "read_table", seed + "to_csv", reference, mtx + "read_mtx", mtx + "to_mtx",
                               tables + "table.group", tables + "table.m49_region",
                               tables + "chart.bar", tables + "report.summary"}
     assert formats[reference]["writes"] == ["encoders", "missing_code", "spot"]

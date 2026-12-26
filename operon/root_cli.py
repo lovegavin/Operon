@@ -766,7 +766,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
                     if verb == "export-capsule" else "use json for a map of all writer files in outputs.json"))
             elif field == "output":
                 action.add_argument("--output", metavar="NAME",
-                                    help="save one writer file as result.csv, result.svg or result.txt")
+                                    help="save one writer file (CSV, SVG, TXT, Matrix Market or TSV)")
             elif verb == "trace" and field == "sample_key":
                 action.add_argument("--sample-key", help="align non-spatial Forms by unique text IDs in this sample annotation")
             elif verb == "show" and field == "base_revision":

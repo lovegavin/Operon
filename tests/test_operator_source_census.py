@@ -147,13 +147,13 @@ def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_
     combined = _delivered([*base, add_on])
     extra = {k for k in combined if k not in released}
     assert {key: combined[key] for key in released} == released
-    assert extra == {("operon-matrix", "1.1.0", name) for name in (
-        "matrix.cpm", "matrix.select", "matrix.score_difference")}
-    assert len(released) == 24 and len(combined) == 27
+    assert extra == {("operon-matrix", "1.2.0", name) for name in (
+        "matrix.cpm", "matrix.select", "matrix.score_difference", "matrix.read_mtx", "matrix.to_mtx")}
+    assert len(released) == 24 and len(combined) == 29
     assert sum(len(v["comparisons"]) for v in released.values()) == 28
-    assert sum(len(v["comparisons"]) for v in combined.values()) == 31
+    assert sum(len(v["comparisons"]) for v in combined.values()) == 35
     report = _census([*base, add_on])
-    assert report["current_roles"] == {"reader": 4, "computation": 20, "writer": 3}
+    assert report["current_roles"] == {"reader": 5, "computation": 20, "writer": 4}
     assert not any(x["evidence_in_current_wheels"] for x in report["original"])
     original = report.pop("original")
     registered = report.pop("registered")

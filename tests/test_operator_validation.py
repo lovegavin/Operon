@@ -22,6 +22,7 @@ from test_official_form_formats import official, workspace
 def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_path, record_property):
     install_library(workspace.data, build_spatial_library.build(tmp_path / "wheels"))
     install_library(workspace.data, build_matrix_library.build(tmp_path / "wheels", version="1.0.0"))
+    install_library(workspace.data, build_matrix_library.build(tmp_path / "wheels", version="1.1.0"))
     install_library(workspace.data, build_matrix_library.build(tmp_path / "wheels"))
     catalog, _, ambiguous = analysis._available(workspace.data, analysis._catalog())
     assert not ambiguous
@@ -41,8 +42,8 @@ def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_
         rows.append(dict(identity=key, sha256=sha256(raw).hexdigest(), cases=len(result["cases"])))
     mvp = [row for row in rows if row["identity"][0] != "operon-matrix"]
     assert len(mvp) == 24 and sum(row["cases"] for row in mvp) == 28
-    current = [row for row in rows if row["identity"][:2] != ("operon-matrix", "1.0.0")]
-    assert len(rows) == 29 and len(current) == 27 and sum(row["cases"] for row in current) == 31
+    current = mvp + [row for row in rows if row["identity"][:2] == ("operon-matrix", "1.2.0")]
+    assert len(rows) == 34 and len(current) == 29 and sum(row["cases"] for row in current) == 35
     record_property("scientific_evidence", json.dumps(current))
 
 

@@ -165,8 +165,34 @@ def description(binding):
                     "Omits other columns, annotations and properties. Input is unchanged.")
         else:
             return None
-    elif library == "operon-matrix" and version in ("1.0.0", "1.1.0"):
-        if version == "1.1.0" and operator == "matrix.cpm":
+    elif library == "operon-matrix" and version in ("1.0.0", "1.1.0", "1.2.0"):
+        if version == "1.2.0" and operator == "matrix.read_mtx":
+            pair = ("读取未压缩的 Matrix Market 坐标整数通用矩阵，按特征行和样本列解码，未列值为零。"
+                    "同时传入无表头的特征 TSV（标识、可选名称与类型）和单列条码 TSV。要求标识和矩阵坐标分别唯一。"
+                    "输出样本行、特征列，样本注释 barcode，特征注释可含 feature_name 和 feature_type。"
+                    "写入 info.missing_code=null。仅按参数填写 info.representation，留空表示未知。"
+                    "只在明确确认完整原始计数时按列求和，写入样本轴 info.total。各轴最多 50000 项，矩阵最多 200000 格。"
+                    "单元值与总量上限为 2^53−1，完整计数各样本总量须为正。",
+                    "Read uncompressed Matrix Market coordinate integer general with feature rows and sample columns. "
+                    "Omitted entries are zero. Supply headerless feature TSV (ID, optional name and type) and a one-column "
+                    "barcode TSV. IDs and coordinates must be unique. Returns sample rows and feature columns with "
+                    "sample annotation barcode and optional feature_name and feature_type annotations. "
+                    "Sets info.missing_code=null. Omitted info.representation is unknown. Only confirmed complete counts "
+                    "produce sample-bound info.total from column sums. At most 50000 entries per axis and 200000 cells. "
+                    "Values and totals are bounded by 2^53−1. Confirmed totals must be positive.")
+        elif version == "1.2.0" and operator == "matrix.to_mtx":
+            pair = ("要求 info.representation 为 counts 或 copy_number，数值为不超过 2^53−1 的非负整数且无缺失。"
+                    "拒绝 info.transform 或残留的 info.method、info.normal_score、info.lower、info.upper。"
+                    "各轴最多 50000 项，矩阵最多 200000 格。写出特征行、样本列的 Matrix Market 整数坐标文件、"
+                    "条码 TSV 和特征 TSV。保留选定的唯一样本标识、特征标识及已绑定的 feature_name 和 feature_type。"
+                    "不写出 info.total、计量性质或其他注释。重读时须重新确认计量性质与完整性。输入保持不变。",
+                    "Requires info.representation counts or copy_number and complete nonnegative integers up to 2^53−1. "
+                    "Rejects info.transform and stale info.method, info.normal_score, info.lower or info.upper. "
+                    "At most 50000 entries per axis and 200000 cells. Writes Matrix Market integer coordinates with feature "
+                    "rows and sample columns, barcode TSV and feature TSV. Keeps the chosen distinct sample IDs, feature "
+                    "IDs and bound feature_name and feature_type. Omits info.total, units and all other annotations. "
+                    "Confirm units and completeness again on reread. Leaves the input unchanged.")
+        elif version in ("1.1.0", "1.2.0") and operator == "matrix.cpm":
             pair = ("要求 info.representation=counts、唯一文本样本标识及绑定在样本轴的 info.total。"
                     "每格乘以一百万再除以完整原始总量，筛选特征后仍用原总量。拒绝缺失、负数、非整数及超出总量的计数。"
                     "总量为不超过 2^53−1 的正整数或其十进制文本。拒绝已有 info.transform 或残留的 "
@@ -201,7 +227,8 @@ def description(binding):
     else:
         return None
     if pair:
-        if operator not in ("operon-seed.read_table", "spatial.read_reference", "table.group", "table.m49_region"):
+        if operator not in ("operon-seed.read_table", "spatial.read_reference", "table.group", "table.m49_region",
+                            "matrix.read_mtx"):
             return {"zh": "输入矩阵使用 info.missing_code=null。" + pair[0],
                     "en": "Input matrices use info.missing_code=null. " + pair[1].strip()}
         return {"zh": pair[0], "en": pair[1].strip()}
@@ -239,6 +266,10 @@ def usage(binding):
             writes.update(field.split("=")[0].removeprefix("info.") for field in _updates(version, local))
             if writes:
                 writes.add("missing_code")
+    elif library == "operon-matrix" and name == "matrix.read_mtx":
+        writes.update(("missing_code", "representation", "total"))
+    elif library == "operon-matrix" and name == "matrix.to_mtx":
+        depends.update(("missing_code", "representation", "transform", "method", "normal_score", "lower", "upper", "total"))
     elif library == "operon-matrix":
         depends.update(("missing_code", "encoders"))
         updates.add("encoders")

@@ -369,7 +369,7 @@ def test_new_workspace_replays_frozen_matrix_without_libraries(tmp_path, task, r
     record_property("paired_replay", json.dumps(comparison))
 
 
-def _replay_peer(tmp_path, source, results, proof, out):
+def _replay_peer(tmp_path, source, results, proof, out, *, filenames=None):
     archive = source / exchange.NAME
     assert _hash(archive) == proof["files"][exchange.NAME]
     assert _hash(source / "record.json") == proof["files"]["record.json"]
@@ -386,7 +386,8 @@ def _replay_peer(tmp_path, source, results, proof, out):
     assert replay["retain_forms"] is True and replay["status"] == "succeeded"
     assert replay["revision"] == proof["revision"]
     for name in proof["results"]:
-        assert replay["result"][name].encode() == (results / (name + ".csv")).read_bytes()
+        filename = name + ".csv" if filenames is None else filenames[name]
+        assert replay["result"][name].encode() == (results / filename).read_bytes()
     reference = (source / "record.json").read_bytes().decode()
     comparison = workspace.compare(cap, replay["run_id"], reference)
     assert comparison["match"] and comparison["result_match"] and not comparison["port_differences"]

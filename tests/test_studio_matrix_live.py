@@ -148,7 +148,7 @@ def test_studio_cpm_replayed_by_three_clients(matrix_library, live_studio, tmp_p
         http = api("run", capsule=cap, retain_forms=True)
         assert studio["steps"][2]["outputs"]["form"]["info"] == {
             "id":["1","001"], "total":["10","4"], "transform":"cpm", "missing_code":None}
-        assert studio["steps"][2]["operator"]["library_version"] == "1.1.0"
+        assert studio["steps"][2]["operator"]["library_version"] == build_matrix_library.LIBRARY["version"]
     cli = _studio_cli(tmp_path, "alice")
     try:
         from_cli = cli("analysis", "run", "--capsule", cap, "--retain-forms")
@@ -185,7 +185,7 @@ def test_cli_http_mcp_rebuild_identical_plan_and_replay_six_steps(analysts, tmp_
     for name, client in (("cli", alice.cli), ("http", alice.http), ("mcp", alice.mcp)):
         operators = client("discover", library_id="operon-matrix")["operators"]
         assert {op["operator_id"] for op in operators} == {
-            "matrix.select", "matrix.score_difference", "matrix.cpm"}
+            "matrix.select", "matrix.score_difference", "matrix.cpm", "matrix.read_mtx", "matrix.to_mtx"}
         revision = client("save", graph=doc)["revision"]
         assert revision == analysis._digest(graph)
         cap = client("build", revision=revision, inputs=json.dumps({"source": TEXT}))["capsule_id"]
@@ -201,3 +201,115 @@ def test_cli_http_mcp_rebuild_identical_plan_and_replay_six_steps(analysts, tmp_
     assert len(set(ids.values())) == 3
     record_property("matrix_clients", json.dumps(dict(capsule=cap, revision=revision, runs=ids,
                                                      result=record["result_sha256"])))
+
+
+
+MTX_CANVAS = DRIVER + r"""
+  const choose = key => q('#canvas-sources [data-source="' + key + '"]').click();
+  edit(raw(), '%%MatrixMarket matrix coordinate integer general\n3 2 4\n1 2 9\n2 2 6\n3 1 3\n1 1 2\n');
+  addInput();
+  edit(raw(), '01\tA\tGene Expression\n1\tB\tGene Expression\nβ\tC\tGene Expression\n');
+  addInput();
+  edit(raw(), '001\n1\n');
+  choose('reader');
+  op('matrix.read_mtx').click();
+  for (const [i,key] of ['matrix','features','barcodes'].entries())
+    edit(port(key), 'input.csv' + (i+1), 'change');
+  check(!param('representation').value && !param('complete_counts').checked, 'no inferred units');
+  check([...param('representation').options].some(o => o.value === 'copy_number'), 'copy number option');
+  edit(param('representation'), 'counts');
+  param('complete_counts').click();
+  choose('compute');
+  op('matrix.select').click();
+  edit(port('form'), 'n1.form', 'change');
+  edit(param('sample_key'), 'barcode');
+  edit(param('samples'), '["1","001"]');
+  edit(param('features'), '["β","01"]');
+  choose('writer');
+  op('matrix.to_mtx').click();
+  edit(port('form'), 'n2.form', 'change');
+  edit(param('sample_key'), 'barcode');
+  for (const key of ['matrix','features','barcodes'])
+    edit(output(key), 'chosen_' + key);
+  const revisionID = await saveGraph();
+  await perform('build');
+  const capsule = c('result').textContent.trim();
+  await wait('preview', () => enabled(c('confirm-submit')));
+  check(c('review-dialog').textContent.includes('scipy.io.mmread'), 'independent matrix comparison');
+  c('retain-forms').click();
+  c('confirm-submit').click();
+  const files = {};
+  for (const key of ['matrix','features','barcodes']) {
+    const card = () => q('#canvas-output-cards [data-output="chosen_' + key + '"]');
+    const name = key === 'matrix' ? 'matrix.mtx' : key + '.tsv';
+    await wait('writer card ' + key, () => enabled(card()));
+    check(card().textContent.includes(name), 'shows ' + name);
+    card().click();
+    const link = () => q('#canvas-downloads a[download="' + name + '"]');
+    await wait('writer download ' + key, () => enabled(link()));
+    files[key] = await (await win.fetch(link().href)).text();
+    c('close-review').click();
+  }
+  check(saves.length === 1 && builds.length === 1, 'single revision');
+  await observe({revisionID, capsule, run:c('receipt').dataset.run, files});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [MTX_CANVAS], indirect=True, ids=["mtx-files"])
+def test_studio_mtx_three_files_and_named_cli_http_mcp_exports(matrix_library, live_studio, tmp_path, record_property):
+    import asyncio
+    from hashlib import sha256
+    from mcp.shared.memory import create_connected_server_and_client_session
+    from operon import mcp_server
+    from test_matrix_market import _reference
+    from test_studio_analysis_live import _studio_cli
+
+    pytest.importorskip("scipy")
+    pytest.importorskip("pandas")
+    observed, _, accounts, url = live_studio
+    item = observed.get(timeout=55)
+    assert "files" in item, item
+    who = dict(capsule=item["capsule"], run=item["run"])
+    files = item["files"]
+    assert _reference(files) == dict(samples_by_features=[[0, 9], [3, 2]], barcodes=[["1"], ["001"]],
+                                     features=[["β", "C", "Gene Expression"], ["01", "A", "Gene Expression"]])
+    with _alice(url) as api:
+        record = api("result", **who)
+        assert record["revision"] == item["revisionID"] and record["status"] == "succeeded"
+        assert record["steps"][1]["outputs"]["form"]["info"]["total"] == [15, 5]
+        assert record["result"] == {"chosen_" + key: value for key, value in files.items()}
+        exports = {key: api("export", **who, output="chosen_" + key) for key in files}
+        http = api("run", capsule=who["capsule"], retain_forms=True)
+    cli = _studio_cli(tmp_path, "alice")
+    dest = tmp_path / "triplet"
+    try:
+        command = cli("analysis", "run", "--capsule", who["capsule"], "--retain-forms")
+        for key, text in files.items():
+            name = "matrix.mtx" if key == "matrix" else key + ".tsv"
+            item_out = cli("analysis", "export", "--capsule", who["capsule"], "--run", who["run"],
+                           "--output", "chosen_" + key, "--output-dir", str(dest))
+            assert (dest / name).read_bytes() == text.encode()
+            entry = exports[key]["files"][name]
+            assert entry["content"] == text
+            assert entry["sha256"] == item_out["files"][name]["sha256"] == sha256(text.encode()).hexdigest()
+    finally:
+        cli("logout")
+
+    async def via_mcp():
+        key = accounts.issue_mcp_key("alice")["key"]
+        server = mcp_server.build_server(tmp_path, key)
+        async with create_connected_server_and_client_session(server) as session:
+            for port in files:
+                reply = await session.call_tool("analysis__export", dict(who, output="chosen_" + port))
+                assert not reply.isError and json.loads(reply.content[0].text) == exports[port]
+            replay = await session.call_tool("analysis__run", dict(capsule=who["capsule"], retain_forms=True))
+            assert not replay.isError
+            return json.loads(replay.content[0].text)
+
+    records = dict(studio=record, http=http, cli=command, mcp=asyncio.run(via_mcp()))
+    assert all(r["steps"] == record["steps"] and r["result"] == record["result"]
+               and r["capsule_id"] == who["capsule"] and not r.get("reused_steps") for r in records.values())
+    runs = {k: v["run_id"] for k, v in records.items()}
+    assert len(set(runs.values())) == 4
+    record_property("mtx_studio", json.dumps(dict(capsule=who["capsule"], revision=item["revisionID"],
+                                                   runs=runs, files=record["file_sha256"], result=record["result_sha256"])))

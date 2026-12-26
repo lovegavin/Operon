@@ -7,7 +7,7 @@ import stat
 from contextlib import contextmanager
 from pathlib import Path
 
-from .analysis import (AnalysisError, Workspace, _MAX_EXCHANGE_RECORD, _RUN, _digest, _exchange_document, _id,
+from .analysis import (AnalysisError, Workspace, _MAX_EXCHANGE_RECORD, _MTX_FILES, _RUN, _digest, _exchange_document, _id,
                        _static_chart)
 from .analysis_files import _lstat, _move_staged, _open, _pinned_directory, _regular, _stage, _write_staged
 from .bytecode import io_path
@@ -79,7 +79,8 @@ def _artifacts(bundle, named, output=None):
     files, summary = {}, {}
     try:
         if output is not None:
-            allowed = {'result.csv': 'text/csv', 'result.svg': 'image/svg+xml', 'result.txt': 'text/plain'}
+            allowed = {'result.csv': 'text/csv', 'result.svg': 'image/svg+xml', 'result.txt': 'text/plain',
+                       **dict(_MTX_FILES.values())}
             name, = bundle['files'].keys()
             types = {name: allowed[name]}
         elif not named and 'groups_source' in bundle:

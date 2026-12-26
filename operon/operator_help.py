@@ -102,6 +102,19 @@ _SCORE_STATE = {
                 {'value': 'zscore', 'zh': '样本标准差缩放', 'en': 'Sample z-score'}],
 }
 _PARAMETER_HELP = {
+    ('operon-matrix', '1.2.0', 'matrix.read_mtx'): {
+        'representation': {
+            'zh': '仅依据数据来源确认计量性质。留空表示未知。',
+            'en': 'Confirm units from the source. Omit for unknown measurements.',
+            'choices': [{'value': 'counts', 'zh': '原始计数', 'en': 'Source counts'},
+                        {'value': 'copy_number', 'zh': '拷贝数', 'en': 'Copy number'}],
+        },
+        'complete_counts': {
+            'zh': '仅在所有样本的完整原始计数均包含在矩阵中时勾选。不可用于筛选过的特征子集。',
+            'en': 'Select only for complete source counts. Do not select for a filtered feature panel.',
+        },
+    },
+    ('operon-matrix', '1.2.0', 'matrix.to_mtx'): {'sample_key': _SAMPLE_ID},
     ('operon-matrix', '1.1.0', 'matrix.cpm'): {'sample_key': _SAMPLE_ID},
     ('operon-matrix', '1.0.0', 'matrix.select'): {
         'sample_key': _SAMPLE_ID,
@@ -185,6 +198,8 @@ _DESCRIPTIONS = {
 
 for _operator in ('matrix.select', 'matrix.score_difference'):
     _PARAMETER_HELP['operon-matrix', '1.1.0', _operator] = _PARAMETER_HELP['operon-matrix', '1.0.0', _operator]
+for _operator in ('matrix.select', 'matrix.score_difference', 'matrix.cpm'):
+    _PARAMETER_HELP['operon-matrix', '1.2.0', _operator] = _PARAMETER_HELP['operon-matrix', '1.1.0', _operator]
 
 
 def reviewed(key):
@@ -196,13 +211,19 @@ def reviewed(key):
         labels = None
         if key in _READER_DESCRIPTIONS:
             labels = _READER_DESCRIPTIONS[key]
-        elif library == 'operon-matrix' and version in ('1.0.0', '1.1.0'):
+        elif library == 'operon-matrix' and version in ('1.0.0', '1.1.0', '1.2.0'):
             labels = {
                 'matrix.select': ('按样本标识和特征名筛选并重排矩阵。', 'Select and reorder matrix rows and columns by ID.'),
                 'matrix.score_difference': ('按样本标识和特征名对齐，逐格计算左侧标准分减右侧标准分。',
                                             'Align by sample ID and feature name. Subtract right standardized scores from left.'),
             }.get(name)
-            if version == '1.1.0' and name == 'matrix.cpm':
+            if version == '1.2.0' and name == 'matrix.read_mtx':
+                labels = ('读取 Matrix Market 整数坐标矩阵、特征表和样本条码表。',
+                          'Read a Matrix Market integer coordinate matrix, features and barcodes.')
+            if version == '1.2.0' and name == 'matrix.to_mtx':
+                labels = ('写出 Matrix Market 整数坐标矩阵、特征表和样本条码表。',
+                          'Write a Matrix Market integer coordinate matrix, features and barcodes.')
+            if version in ('1.1.0', '1.2.0') and name == 'matrix.cpm':
                 labels = ('按各样本的原始总计数换算每百万计数（CPM），不取对数。',
                           'Compute counts per million (CPM) using full source totals, without a log transform.')
         elif library == 'operon-seed' and version in _MATRIX_RELEASES:

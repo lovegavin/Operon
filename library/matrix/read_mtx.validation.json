@@ -1,0 +1,348 @@
+{
+  "source_sha256": "0ea7486e6fb96e840338da8359304a2355ced52ce7c8089ee77007d93e99a874",
+  "cases": [
+    {
+      "input": {
+        "source": "Synthetic 4 by 3 NIST Matrix Market coordinate integer general example with TSV axes. Omitted entries and an explicit zero, unsorted coordinates and duplicate display names.",
+        "inputs": {
+          "matrix": "%%MatrixMarket matrix coordinate integer general\n% test\n4 3 6\n3 2 5\n1 1 7\n2 3 9\n4 1 2\n2 1 0\n1 2 4\n",
+          "features": "01\tA\tGene Expression\n1\tA\tGene Expression\nβ\tB\tGene Expression\nNA\t甲\tGene Expression\n",
+          "barcodes": "001\n1\nNA\n"
+        }
+      },
+      "parameters": {
+        "representation": "counts",
+        "complete_counts": true
+      },
+      "reference": {
+        "implementation": "scipy.io.mmread and pandas.read_csv",
+        "version": "SciPy 1.18.1, pandas 2.3.3"
+      },
+      "expected": {
+        "form": {
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "data": [
+            [
+              7,
+              0,
+              0,
+              2
+            ],
+            [
+              4,
+              0,
+              5,
+              0
+            ],
+            [
+              0,
+              9,
+              0,
+              0
+            ]
+          ],
+          "axis_info": {
+            "sample": [
+              "barcode",
+              "total"
+            ],
+            "feature": [
+              "feature_name",
+              "feature_type"
+            ]
+          },
+          "info": {
+            "missing_code": null,
+            "barcode": [
+              "001",
+              "1",
+              "NA"
+            ],
+            "feature_name": [
+              "A",
+              "A",
+              "B",
+              "甲"
+            ],
+            "feature_type": [
+              "Gene Expression",
+              "Gene Expression",
+              "Gene Expression",
+              "Gene Expression"
+            ],
+            "representation": "counts",
+            "total": [
+              9,
+              9,
+              9
+            ]
+          },
+          "labels": {
+            "feature": {
+              "01": 0,
+              "1": 1,
+              "β": 2,
+              "NA": 3
+            },
+            "sample": {
+              "001": 0,
+              "1": 1,
+              "NA": 2
+            }
+          }
+        }
+      },
+      "observed": {
+        "form": {
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "data": [
+            [
+              7,
+              0,
+              0,
+              2
+            ],
+            [
+              4,
+              0,
+              5,
+              0
+            ],
+            [
+              0,
+              9,
+              0,
+              0
+            ]
+          ],
+          "labels": {
+            "sample": {
+              "001": 0,
+              "1": 1,
+              "NA": 2
+            },
+            "feature": {
+              "01": 0,
+              "1": 1,
+              "β": 2,
+              "NA": 3
+            }
+          },
+          "info": {
+            "missing_code": null,
+            "barcode": [
+              "001",
+              "1",
+              "NA"
+            ],
+            "feature_name": [
+              "A",
+              "A",
+              "B",
+              "甲"
+            ],
+            "feature_type": [
+              "Gene Expression",
+              "Gene Expression",
+              "Gene Expression",
+              "Gene Expression"
+            ],
+            "representation": "counts",
+            "total": [
+              9,
+              9,
+              9
+            ]
+          },
+          "axis_info": {
+            "sample": [
+              "barcode",
+              "total"
+            ],
+            "feature": [
+              "feature_name",
+              "feature_type"
+            ]
+          }
+        }
+      },
+      "metric": "exact",
+      "tolerance": 0,
+      "deviation": 0,
+      "conclusion": "pass",
+      "scope": "Exact values, feature and sample IDs, order, feature annotations and declared measurement state. The writer is compared by independently decoding all three files.",
+      "limitations": "Uncompressed UTF-8 only. Duplicate coordinates are rejected and absent coordinates are zero. The files alone do not establish units or full sample totals. No claim for other MTX fields."
+    },
+    {
+      "input": {
+        "source": "Synthetic 4 by 3 NIST Matrix Market coordinate integer general example with TSV axes. Omitted entries and an explicit zero, unsorted coordinates and duplicate display names.",
+        "inputs": {
+          "matrix": "%%MatrixMarket matrix coordinate integer general\n% test\n4 3 6\n3 2 5\n1 1 7\n2 3 9\n4 1 2\n2 1 0\n1 2 4\n",
+          "features": "01\tA\tGene Expression\n1\tA\tGene Expression\nβ\tB\tGene Expression\nNA\t甲\tGene Expression\n",
+          "barcodes": "001\n1\nNA\n"
+        }
+      },
+      "parameters": {
+        "representation": "copy_number"
+      },
+      "reference": {
+        "implementation": "scipy.io.mmread and pandas.read_csv",
+        "version": "SciPy 1.18.1, pandas 2.3.3"
+      },
+      "expected": {
+        "form": {
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "data": [
+            [
+              7,
+              0,
+              0,
+              2
+            ],
+            [
+              4,
+              0,
+              5,
+              0
+            ],
+            [
+              0,
+              9,
+              0,
+              0
+            ]
+          ],
+          "axis_info": {
+            "sample": [
+              "barcode"
+            ],
+            "feature": [
+              "feature_name",
+              "feature_type"
+            ]
+          },
+          "info": {
+            "missing_code": null,
+            "barcode": [
+              "001",
+              "1",
+              "NA"
+            ],
+            "feature_name": [
+              "A",
+              "A",
+              "B",
+              "甲"
+            ],
+            "feature_type": [
+              "Gene Expression",
+              "Gene Expression",
+              "Gene Expression",
+              "Gene Expression"
+            ],
+            "representation": "copy_number"
+          },
+          "labels": {
+            "feature": {
+              "01": 0,
+              "1": 1,
+              "β": 2,
+              "NA": 3
+            },
+            "sample": {
+              "001": 0,
+              "1": 1,
+              "NA": 2
+            }
+          }
+        }
+      },
+      "observed": {
+        "form": {
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "data": [
+            [
+              7,
+              0,
+              0,
+              2
+            ],
+            [
+              4,
+              0,
+              5,
+              0
+            ],
+            [
+              0,
+              9,
+              0,
+              0
+            ]
+          ],
+          "labels": {
+            "sample": {
+              "001": 0,
+              "1": 1,
+              "NA": 2
+            },
+            "feature": {
+              "01": 0,
+              "1": 1,
+              "β": 2,
+              "NA": 3
+            }
+          },
+          "info": {
+            "missing_code": null,
+            "barcode": [
+              "001",
+              "1",
+              "NA"
+            ],
+            "feature_name": [
+              "A",
+              "A",
+              "B",
+              "甲"
+            ],
+            "feature_type": [
+              "Gene Expression",
+              "Gene Expression",
+              "Gene Expression",
+              "Gene Expression"
+            ],
+            "representation": "copy_number"
+          },
+          "axis_info": {
+            "sample": [
+              "barcode"
+            ],
+            "feature": [
+              "feature_name",
+              "feature_type"
+            ]
+          }
+        }
+      },
+      "metric": "exact",
+      "tolerance": 0,
+      "deviation": 0,
+      "conclusion": "pass",
+      "scope": "Exact values, feature and sample IDs, order, feature annotations and declared measurement state. The writer is compared by independently decoding all three files.",
+      "limitations": "Uncompressed UTF-8 only. Duplicate coordinates are rejected and absent coordinates are zero. The files alone do not establish units or full sample totals. No claim for other MTX fields."
+    }
+  ]
+}

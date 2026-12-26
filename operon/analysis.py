@@ -39,6 +39,11 @@ _REVISION = re.compile('[0-9a-f]{64}')
 _CAPSULE = re.compile('cap_[0-9a-f]{64}')
 _RUN = re.compile('run_[0-9a-f]{32}')
 _REQUEST = re.compile('[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
+_MTX_FILES = {
+    'matrix': ('matrix.mtx', 'text/plain'),
+    'features': ('features.tsv', 'text/tab-separated-values'),
+    'barcodes': ('barcodes.tsv', 'text/tab-separated-values'),
+}
 _MAX_INPUT = 1024 * 1024
 _MAX_GRAPH = graph_exchange.MAX_GRAPH
 _MAX_EXCHANGE_PLAN = exchange.MAX_PLAN
@@ -2169,6 +2174,8 @@ class Workspace(_RunStorage):
             value = result[output]
             if key in _CSV_WRITERS and port == 'csv':
                 artifacts = [('result.csv', 'text/csv', value)]
+            elif key == ('operon-matrix', '1.2.0', 'matrix.to_mtx') and port in _MTX_FILES:
+                artifacts = [(*_MTX_FILES[port], value)]
             elif key == _table_key('chart.bar') and port == 'svg':
                 if not _static_chart(value):
                     raise AnalysisError('integrity_error', 'Invalid static chart')
@@ -2178,7 +2185,7 @@ class Workspace(_RunStorage):
                     raise AnalysisError('integrity_error', 'Invalid text report')
                 artifacts = [('result.txt', 'text/plain', value)]
             else:
-                raise AnalysisError('unsupported_export', 'Select a CSV, SVG or text writer file')
+                raise AnalysisError('unsupported_export', 'Select a supported writer file')
         elif format == 'json':
             artifacts = [('outputs.json', 'application/json', _encode(result).decode('utf-8'))]
         else:

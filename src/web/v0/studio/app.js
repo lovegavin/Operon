@@ -6449,14 +6449,22 @@ const canvasRuns = (() => {
     host.append(panel);
   }
 
+  const writerFiles = new Map([
+    ["csv", ["result.csv", "text/csv", "CSV"]],
+    ["chart", ["result.svg", "image/svg+xml", "SVG"]],
+    ["report", ["result.txt", "text/plain", "TXT"]],
+    ["mtx.matrix", ["matrix.mtx", "text/plain", "matrix.mtx"]],
+    ["mtx.features", ["features.tsv", "text/tab-separated-values", "features.tsv"]],
+    ["mtx.barcodes", ["barcodes.tsv", "text/tab-separated-values", "barcodes.tsv"]],
+  ]);
+
   function prepareWriterOutput(item, output, kind) {
     const button = $("#canvas-prepare-output");
     const capsule = item.capsule, run = runId(item);
     button.onclick = () => transfer(button, async (current, box) => {
       const doc = await runQuery("analysis.export", {capsule, run, output});
       if (!current()) return;
-      const [filename, media, format] = kind === "csv" ? ["result.csv", "text/csv", "CSV"] :
-        kind === "chart" ? ["result.svg", "image/svg+xml", "SVG"] : ["result.txt", "text/plain", "TXT"];
+      const [filename, media, format] = writerFiles.get(kind);
       const file = doc.files?.[filename];
       const content = await verifiedContent(file, media);
       if (!current() || !currentRun(item) || selected !== item) return;
@@ -7098,7 +7106,7 @@ const canvasRuns = (() => {
     if (selected !== item || !currentRun(item)) return;
     const origin = [source, bindingLabel(step.operator)].join(" · ");
     const csv = kind === "csv";
-    const download = file && (csv || (!item.legacy && ["chart","report"].includes(kind)));
+    const download = file && writerFiles.has(kind) && (csv || !item.legacy);
     canvasReviewShell("output", spatial ? spatial.title + " · " + name : name,
       `<p><b>${file ? L("来源","Source") : L("计算日志","Computation log")}</b> · ${esc(origin)}</p>
        ${file && !item.legacy ? `<p>${L("文件字节","File bytes")} · <code id="canvas-file-digest">SHA-256 ${esc(item.record.file_sha256[name])}</code></p>` : ""}
@@ -7181,7 +7189,11 @@ const canvasRuns = (() => {
       const csv = file && step.operator.library_id === "operon-seed" && step.operator.operator_id === "operon-seed.to_csv" &&
         source === step.id + ".csv" && typeof data === "string";
       const report = file && tableOperator(step.operator, "report.summary") && source === step.id + ".report";
-      const kind = chart ? "chart" : groups ? "groups" : csv ? "csv" : report ? "report" : "value";
+      const matrix = file && step.operator.library_id === "operon-matrix" && step.operator.library_version === "1.2.0" &&
+        step.operator.operator_id === "matrix.to_mtx" && typeof data === "string";
+      const matrixKind = matrix && "mtx." + source.slice(owner.length + 1);
+      const kind = chart ? "chart" : groups ? "groups" : csv ? "csv" : report ? "report" :
+        writerFiles.has(matrixKind) ? matrixKind : "value";
       const caption = groupCaption(item, step, kind);
       const card = document.createElement("button");
       card.type = "button";
@@ -7204,6 +7216,10 @@ const canvasRuns = (() => {
         card.insertAdjacentHTML("beforeend", `<span class="canvas-output-file">result.csv</span>
           <span class="canvas-metric">${L("预览并下载 CSV", "Preview and download CSV")}</span>`);
         card.title = L("预览并下载 CSV","Preview and download CSV") + " · " + name;
+      } else if (matrix && writerFiles.has(kind)) {
+        const [filename] = writerFiles.get(kind);
+        card.insertAdjacentHTML("beforeend", `<span class="canvas-output-file">${filename}</span>
+          <span class="canvas-metric">${L("预览并下载", "Preview and download")}</span>`);
       } else if (spatial) {
         hasImage = true;
         renderSpatial(card, spatial, true);
