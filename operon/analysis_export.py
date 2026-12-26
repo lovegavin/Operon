@@ -242,7 +242,7 @@ def save_capsule_export(bundle, directory, *, protected):
             raise ValueError
         for name, media in types.items():
             files[name], summary[name] = _file(bundle['files'][name], media)
-        plan, (graph, _, operators) = Workspace._incoming_plan(files[exchange.NAME])
+        plan, (graph, _, operators), _ = Workspace._incoming_plan(files[exchange.NAME])
         capsule = plan['capsule_id']
         if bundle['capsule_id'] != capsule or bundle['revision'] != _digest(graph):
             raise ValueError

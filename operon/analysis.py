@@ -118,6 +118,53 @@ def _exchange_document(text, limit, code):
     return _parse(text, limit, code)
 
 
+def _publish_import(path, plan, original):
+    """Keep the first verified serialization without changing local plan storage."""
+    canonical = _encode(plan)
+    if path.parent.exists():
+        if not path.is_file() or path.read_bytes() != canonical:
+            raise AnalysisError('integrity_error', 'Existing capsule does not match its identity')
+        _exchange_bytes(path.parent, canonical)
+        return
+    # Publish both files together. An incomplete import must never look like a capsule.
+    path.parent.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.TemporaryDirectory(dir=path.parent.parent, prefix='.import-') as tmp:
+        staged = Path(tmp) / 'capsule'
+        _publish(staged / path.name, plan)
+        if original is not None and original != canonical:
+            source = staged / 'exchange'
+            source.mkdir(mode=0o700)
+            destination = source / hashlib.sha256(original).hexdigest()
+            with open(destination, 'xb', opener=lambda name, flags: os.open(name, flags, 0o600)) as stream:
+                stream.write(original)
+                stream.flush()
+                os.fsync(stream.fileno())
+        staged.rename(path.parent)
+
+
+def _exchange_bytes(directory, canonical):
+    """Only the outer JSON representation can differ from the verified local plan."""
+    source = directory / 'exchange'
+    try:
+        source.lstat()
+    except FileNotFoundError:
+        return canonical
+    try:
+        _local_paths(source)
+        path, = source.iterdir()
+        _regular_file(path)
+        with path.open('rb') as stream:
+            raw = stream.read(_MAX_EXCHANGE_PLAN + 1)
+        if len(raw) > _MAX_EXCHANGE_PLAN or hashlib.sha256(raw).hexdigest() != path.name:
+            raise ValueError
+        plan = _exchange_document(raw.decode('utf-8'), _MAX_EXCHANGE_PLAN, 'integrity_error')
+        if _encode(plan) != canonical:
+            raise ValueError
+        return raw
+    except (AnalysisError, OSError, ValueError):
+        raise AnalysisError('integrity_error', 'Damaged capsule exchange data') from None
+
+
 def _create(path, obj, *, replace=False, draft=None):
     """Link an immutable snapshot once, or update a mutable index under its writer lock."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1404,32 +1451,33 @@ class Workspace(_RunStorage):
         try:
             if isinstance(text, str) and text.startswith(exchange.PREFIX):
                 text = exchange.decode(text[len(exchange.PREFIX):])
-            if isinstance(text, bytes):
-                text = exchange.unpack(text).decode('utf-8')
+            original = exchange.unpack(text) if isinstance(text, bytes) else None
+            if original is not None:
+                text = original.decode('utf-8')
             plan = _exchange_document(text, _MAX_EXCHANGE_PLAN, 'invalid_plan')
             capsule = _id(_CAPSULE, plan.get('capsule_id'))
             # As for remote admission, check source approval before parsing supplied Python.
             verified = Workspace._verify_plan(capsule, plan)
             graph, _, operators = verified
             _check_table_columns(graph, operators)
-            return plan, verified
+            return plan, verified, original
         except (AnalysisError, ValueError, TypeError, KeyError, OverflowError, RecursionError) as exc:
             raise AnalysisError('invalid_plan', 'Cannot verify the frozen plan or its operator implementations') from exc
 
     def inspect_capsule(self, plan):
-        document, verified = self._incoming_plan(plan)
+        document, verified, _ = self._incoming_plan(plan)
         return self._describe_plan(document, *verified, expanded=True)
 
     def import_capsule(self, plan, capsule):
         """Publish only a verified docs/protocol/capsule.md plan. Neither edit a graph nor start a job."""
         _id(_CAPSULE, capsule)
-        document, (graph, _, _) = self._incoming_plan(plan)
+        document, (graph, _, _), original = self._incoming_plan(plan)
         if document['capsule_id'] != capsule:
             raise AnalysisError('capsule_changed', 'Review the selected capsule again before importing')
         path = self.capsules / capsule / 'plan.json'
         with _asset_writer(self.data):
             _local_paths(self.base.parent, self.base, self.capsules, path.parent, path)
-            _publish(path, document)
+            _publish_import(path, document, original)
         return {'capsule_id': capsule, 'revision': _digest(graph)}
 
     def export_capsule(self, capsule, run=None, format=None):
@@ -1437,9 +1485,13 @@ class Workspace(_RunStorage):
         if format not in (None, 'operon'):
             raise AnalysisError('invalid_argument', 'Use operon for single-file capsule exchange')
         plan, (graph, _, _) = self._plan(capsule)
-        document = _exchange_file(plan, _MAX_EXCHANGE_PLAN)
-        files = ({exchange.NAME: exchange.attachment(document['content'].encode('utf-8'))}
-                 if format == 'operon' else {exchange.PLAN: document})
+        if format == 'operon':
+            raw = _exchange_bytes(self.capsules / capsule, _encode(plan))
+            if len(raw) > _MAX_EXCHANGE_PLAN:
+                raise AnalysisError('exchange_too_large', 'Document exceeds the size allowed for offline transfer')
+            files = {exchange.NAME: exchange.attachment(raw)}
+        else:
+            files = {exchange.PLAN: _exchange_file(plan, _MAX_EXCHANGE_PLAN)}
         result = {'capsule_id': capsule, 'revision': _digest(graph), 'files': files}
         if run is not None:
             _, record = self._record(capsule, run)
