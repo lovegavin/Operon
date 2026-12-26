@@ -27,6 +27,9 @@ PLAN_BY_SEED = {
     "2.1.0": "21bcecebc80850dc6c77c85d4ba2c2ddc87c1bdb8f7ccb56a89b27a6a7be2ed7",
 }
 RESULT_SHA256 = "d370ea163f6aec1cb6a7399bbb749f7c643eb1f787967b82868f5b4a01eb72f1"
+WRITER_PLAN_SHA256 = "e1cdcce5b47c698116464304290dec21b71d2006846537f8158ac5b21137aa6d"
+WRITER_RESULT_SHA256 = "45f8a0e76f666127e63ecebaee3b471905cda591cd908c78d94b4bbc3ef95db9"
+CSV_SHA256 = "915d09c45593e248713304037d4ac3cfd6e80ca11536dadd0561803d10af9cdf"
 
 
 def _reference(folder):
@@ -37,7 +40,10 @@ def _reference(folder):
     graph = json.loads(frozen["files"]["graph.json"])
     seed, = {n["operator"]["library_version"] for n in graph["nodes"]
              if n["operator"]["library_id"] == "operon-seed"}
-    assert sha256(plan).hexdigest() == PLAN_BY_SEED[seed] == studio["files"][cap + ".json"]
+    writer = studio["entry"] == "writer"
+    expected_plan = WRITER_PLAN_SHA256 if writer else PLAN_BY_SEED[seed]
+    expected_result = WRITER_RESULT_SHA256 if writer else RESULT_SHA256
+    assert sha256(plan).hexdigest() == expected_plan == studio["files"][cap + ".json"]
     assert frozen["capsule_id"] == cap and frozen["manifest"]["graph.json"] == studio["revision"]
     assert {k: sha256(v.encode()).hexdigest() for k, v in frozen["files"].items()} == frozen["manifest"]
     records = []
@@ -49,11 +55,19 @@ def _reference(folder):
         row = envelope["record"]
         assert _digest(row) == envelope["sha256"] and row["run_id"] == run
         assert row["capsule_id"] == cap and row["revision"] == studio["revision"]
-        assert row["status"] == "succeeded" and row["result_sha256"] == _digest(row["result"]) == RESULT_SHA256
+        assert row["status"] == "succeeded" and row["result_sha256"] == _digest(row["result"]) == expected_result
         records.append(row)
     first, second = records
     assert first["run_id"] != second["run_id"] and first == dict(second, run_id=first["run_id"])
-    assert len(first["steps"]) == 7 and set(first["result"]) == set(graph["outputs"]) == {"comparison", "domains", "metrics"}
+    names = {"comparison", "domains", "metrics"}
+    if writer:
+        names.add("domains_csv")
+        assert graph["outputs"]["domains_csv"] == "write.csv"
+        assert _digest({k: v for k, v in first["result"].items() if k != "domains_csv"}) == RESULT_SHA256
+        data = (folder / "result.csv").read_bytes()
+        assert data == first["result"]["domains_csv"].encode()
+        assert sha256(data).hexdigest() == studio["files"]["result.csv"] == CSV_SHA256
+    assert len(first["steps"]) == 7 + int(writer) and set(first["result"]) == set(graph["outputs"]) == names
     for step, node in zip(first["steps"], graph["nodes"], strict=True):
         assert step["id"] == node["id"] and step["operator"] == node["operator"]
         assert step["status"] == "succeeded" and step["outputs_sha256"] == _digest(step["outputs"])
@@ -114,7 +128,7 @@ def _https(app, build, *, receive=False):
 
 
 @contextmanager
-def _pair(folder, build, record_property):
+def _pair(folder, build, record_property, *, steps=7):
     with ExitStack() as cleanup:
         source, origin, ca_a = _initialize(folder / "source", record_property)
         cleanup.callback(source.call, "logout")
@@ -143,9 +157,10 @@ def _pair(folder, build, record_property):
 
         grant = peer.call("account", "grant-compute", "alice", ticket=_ticket(peer, "account.grant-compute:alice"))
         assert grant["compute_granted"]
+        budget = steps * 2
         limits = peer.call("account", "set-compute-limits", "alice", "--max-plan-bytes", "4194304",
-                           "--max-runs", "2", "--max-running", "1", "--step-budget", "14",
-                           ticket=_ticket(peer, "account.set-compute-limits:alice:4194304:2:1:14"))["limits"]
+                           "--max-runs", "2", "--max-running", "1", "--step-budget", str(budget),
+                           ticket=_ticket(peer, f"account.set-compute-limits:alice:4194304:2:1:{budget}"))["limits"]
         web = cleanup.enter_context(_https(source, build))
         _login(web, "alice", source.analyst)
 
@@ -166,8 +181,9 @@ def _run(web, reference, pin, limits, size, attempt, receiver):
     review = _execute(web, "analysis.review", **target, capsule=cap)
     assert review["target"] == selected and review["capsule_id"] == cap and review["revision"] == reference["revision"]
     assert review["analysis_submission"] and review["cost"] == 0 and not review["sent"]
-    assert review["steps"] == 7 and review["plan_bytes"] == size and review["quota"]["limits"] == limits
-    assert review["quota"]["usage"]["recorded_steps"] == attempt * 7
+    steps = len(reference["steps"])
+    assert review["steps"] == steps and review["plan_bytes"] == size and review["quota"]["limits"] == limits
+    assert review["quota"]["usage"]["recorded_steps"] == attempt * steps
     assert bool(review.get("previously_collected")) == bool(attempt)
     if not attempt:
         assert not receiver.exists()
@@ -188,13 +204,13 @@ def _run(web, reference, pin, limits, size, attempt, receiver):
             break
         assert sample["state"] in ("queued", "started") and time.monotonic() < started + 120
         if progress:
-            assert progress["total"] == 7 and progress["reused"] == 0 and sample["state"] == "started"
-            assert done <= progress["completed"] <= 7
+            assert progress["total"] == steps and progress["reused"] == 0 and sample["state"] == "started"
+            assert done <= progress["completed"] <= steps
             done = progress["completed"]
             if progress["current"] is not None:
                 assert progress["current"] == done + 1 and progress["operator"] == reference["steps"][done]["operator"]
         time.sleep(.1)
-    assert any(p["progress"] and 0 < p["progress"]["completed"] < 7 and p["progress"]["current"]
+    assert any(p["progress"] and 0 < p["progress"]["completed"] < steps and p["progress"]["current"]
                for p in polls), polls
     assert _execute(web, "analysis.delegate", **args) == dict(receipt, state="succeeded")
     return dict(receipt=receipt, run_id=run, polls=polls, same_request_retry=True)
@@ -218,7 +234,13 @@ def _verify_run(source, peer, web, local, incoming, reference, run, ref_path):
     assert row["revision"] == reference["revision"] and row["status"] == "succeeded"
     assert not {"resume_from", "resume_sha256", "reused_steps"}.intersection(row)
     assert _digest(row["steps"]) == _digest(reference["steps"])
-    assert row["result_sha256"] == _digest(row["result"]) == RESULT_SHA256
+    assert row["result_sha256"] == _digest(row["result"]) == reference["result_sha256"]
+    if "domains_csv" in reference["result"]:
+        bundle = _execute(web, "analysis.export", capsule=cap, run=run, output="domains_csv")
+        content = reference["result"]["domains_csv"]
+        assert bundle["capsule_id"] == cap and bundle["run_id"] == run and bundle["output"] == "domains_csv"
+        assert bundle["files"] == {"result.csv": dict(media_type="text/csv", content=content,
+                                                       bytes=len(content.encode()), sha256=CSV_SHA256)}
     assert _digest(_execute(web, "analysis.result", capsule=cap, run=run)) == envelope["sha256"]
     exported = _execute(web, "analysis.export-capsule", capsule=cap, run=run)
     assert exported["capsule_id"] == cap and exported["run_id"] == run
@@ -234,7 +256,8 @@ def _verify_run(source, peer, web, local, incoming, reference, run, ref_path):
     assert compared["reference_run_id"] == ref_path.stem and compared["run_id"] == run
     assert compared["remote"] and compared["match"] and compared["result_match"]
     assert not compared["reference_authenticated"] and compared["reused_steps"] == compared["reference_reused_steps"] == 0
-    assert len(compared["steps"]) == 7 and len(compared["outputs"]) == 3
+    assert len(compared["steps"]) == len(reference["steps"])
+    assert len(compared["outputs"]) == len(reference["result"])
     for step, match in zip(row["steps"], compared["steps"], strict=True):
         assert match["match"] and match["id"] == step["id"] and match["operator"] == step["operator"]
         assert match["outputs_sha256"] == match["reference_sha256"] == step["outputs_sha256"]
@@ -254,7 +277,8 @@ def test_portable_https_spatial(record_property):
     original = path / (reference["run_id"] + ".json")
     assert studio["package"]["archive_sha256"] == os.environ["OPERON_TEST_INITIATOR_SHA256"]
     with TemporaryDirectory(prefix="operon-https-") as scratch:
-        with _pair(Path(scratch), studio["build"], record_property) as (source, peer, web, roots, limits):
+        steps = len(reference["steps"])
+        with _pair(Path(scratch), studio["build"], record_property, steps=steps) as (source, peer, web, roots, limits):
             assert source.call("analysis", "list") == {"graphs": [], "capsules": []}
             saved = source.call("analysis", "import-capsule", "--plan-stdin", "--capsule", cap, stdin=plan.decode())
             assert saved == dict(capsule_id=cap, revision=reference["revision"])
@@ -280,13 +304,13 @@ def test_portable_https_spatial(record_property):
                 original = local / relative / "runs" / (run + ".json")
             check = source.call("remote", "check", "lab")
             assert not check["analysis_submission"] and check["quota"]["limits"] == limits and check["cost"] == 0
-            assert check["quota"]["usage"] == dict(accepted_runs=2, running=0, queued=0, recorded_steps=14,
+            assert check["quota"]["usage"] == dict(accepted_runs=2, running=0, queued=0, recorded_steps=steps * 2,
                                                     reserved_steps=0, interrupted_steps=0, stored_plan_bytes=len(plan))
             jobs = _execute(web, "analysis.jobs", expanded=True)["jobs"]
             ids = {r["run_id"] for r in runs}
             assert len(jobs) == 2 and {j["run_id"] for j in jobs} == ids
             for job in jobs:
-                assert job["state"] == "succeeded" and job["collected"] and job["total"] == job["completed"] == 7
+                assert job["state"] == "succeeded" and job["collected"] and job["total"] == job["completed"] == steps
                 assert job["capsule_id"] == cap and job["revision"] == saved["revision"]
                 assert job["target"] == dict(name="lab", root_id=roots["peer"], account="alice")
             assert {p.name for p in (incoming / "jobs").iterdir()} == ids
@@ -300,7 +324,8 @@ def test_portable_https_spatial(record_property):
     assert not Path(scratch).exists()
     evidence = dict(acceptance=False, transport="HTTPS loopback", build=studio["build"], roots=roots,
                     archive_sha256=source.proof["archive_sha256"], original_files=studio["files"],
-                    plan_sha256=sha256(plan).hexdigest(), result_sha256=RESULT_SHA256, quota=check["quota"], jobs=jobs,
+                    plan_sha256=sha256(plan).hexdigest(), result_sha256=reference["result_sha256"],
+                    quota=check["quota"], jobs=jobs,
                     runs=runs, operators_installed=0, signed_out=True, cleaned=True,
                     elapsed_seconds=round(time.monotonic() - started, 3))
     record_property("portable_https_spatial", json.dumps(evidence, ensure_ascii=False))

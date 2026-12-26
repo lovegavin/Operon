@@ -11,7 +11,7 @@ from operon.analysis import _digest
 from test_analysis_exchange_flow import replay_cli
 from test_codex_portable_peer_live import Initiator
 from test_portable_https_spatial import _reference
-from test_spatial_capsule import check_public_rows
+from test_spatial_capsule import check_domain_csv, check_public_rows
 from test_studio_spatial_live import INPUT_DIGEST
 
 
@@ -37,6 +37,15 @@ def test_replay_spatial_downloads_without_installed_libraries(tmp_path, record_p
         replay, report = replay_cli(app, original, plan, record)
         assert check_public_rows(raw, replay) == checked
         assert all(item["match"] for item in report["comparison"]["outputs"])
+        if studio["entry"] == "writer":
+            dest = tmp_path / "received"
+            bundle = app.call("analysis", "export", "--capsule", replay["capsule_id"], "--run", replay["run_id"],
+                              "--output", "domains_csv", "--output-dir", str(dest))
+            data = (dest / "result.csv").read_bytes()
+            assert data == (peer / "result.csv").read_bytes()
+            proof = check_domain_csv(replay, data)
+            assert proof["sha256"] == bundle["files"]["result.csv"]["sha256"] == studio["files"]["result.csv"]
+            report["writer"] = proof
         assert app.call("analysis", "discover")["operators"] == []
     finally:
         app.call("logout")

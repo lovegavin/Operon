@@ -13,7 +13,7 @@ from operon import analysis
 from operon.libraries import install_library
 from scripts import build_official_library as official, build_spatial_library as spatial
 from test_codex_portable_peer_live import Initiator, _browser
-from test_spatial_capsule import graph
+from test_spatial_capsule import check_domain_csv, check_public_rows, graph
 from test_studio_analysis_live import studio_chrome
 
 
@@ -52,7 +52,7 @@ def check_run(path, item, frozen):
 
 
 @pytest.mark.skipif(not os.getenv("OPERON_SPATIAL_INPUTS"), reason="Requires the locally verified 151673 tables")
-@pytest.mark.parametrize("entry", ["saved", "blank"])
+@pytest.mark.parametrize("entry", ["saved", "blank", "writer"])
 def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     started = time.monotonic()
     folder = Path(os.environ["OPERON_SPATIAL_INPUTS"]).resolve()
@@ -60,8 +60,9 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     raw = {key: path.read_bytes().decode("utf-8") for key, path in paths.items()}
     assert sha256(analysis._encode(raw)).hexdigest() == INPUT_DIGEST
     frames = Path(os.getenv("OPERON_TEST_CANVAS_FRAMES", tmp_path / "frames")).resolve()
-    if entry == "blank":
-        frames = frames / "blank"
+    writer = entry == "writer"
+    if entry != "saved":
+        frames = frames / entry
     frames.mkdir(parents=True)
     app = Initiator(tmp_path, record_property)
     libs = {}
@@ -73,12 +74,13 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
         installed = install_library(app.root / "data", wheel)
         assert installed["digest"] == digest(wheel)
         libs[wheel.name] = installed["digest"]
-    spec = graph(annotated=True, name=TITLE)
+    spec = graph(annotated=True, name=TITLE, writer=writer)
+    step_count = len(spec["nodes"])
     app.login("alice", app.analyst)
     try:
         assert app.call("analysis", "list") == {"graphs": [], "capsules": []}
         revision = analysis._digest(spec)
-        if entry == "saved":
+        if entry != "blank":
             saved = app.call("analysis", "save", "--graph-stdin", stdin=json.dumps(spec, ensure_ascii=False))
             assert saved["revision"] == revision and saved["graph"] == spec
     finally:
@@ -95,7 +97,7 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
             assert assets[name] == digest(static / name)
         with _browser(web, tmp_path, studio_chrome) as studio:
             ui = studio("canvas-spatial", password=app.analyst, directory=str(frames), revision=revision,
-                        author=spec if entry == "blank" else None,
+                        author=spec if entry == "blank" else None, writer=writer,
                         name=TITLE, files={key: str(path) for key, path in paths.items()})
 
     first, replay = ui["first"], ui["replay"]
@@ -112,6 +114,22 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     assert original["steps"] == repeated["steps"] and original["result"] == repeated["result"]
     assert set(old_path.parent.glob("*.json")) == {old_path, new_path}
     downloads = {first["capsule"] + ".json": path, old_path.name: old_path, new_path.name: new_path}
+    if writer:
+        check_public_rows(raw, original)
+        assert set(original["result"]) == {"domains", "comparison", "metrics", "domains_csv"}
+        prior = {k: v for k, v in original["result"].items() if k != "domains_csv"}
+        assert analysis._digest(prior) == "d370ea163f6aec1cb6a7399bbb749f7c643eb1f787967b82868f5b4a01eb72f1"
+        app.login("alice", app.analyst)
+        try:
+            target = tmp_path / "cli"
+            bundle = app.call("analysis", "export", "--capsule", first["capsule"], "--run", first["run"],
+                              "--output", "domains_csv", "--output-dir", str(target))
+            downloads["result.csv"] = target / "result.csv"
+            written = check_domain_csv(original, downloads["result.csv"].read_bytes())
+            assert written["rows"] == 3639 and written["sha256"] == bundle["files"]["result.csv"]["sha256"]
+            record_property("writer_delivery", json.dumps(written))
+        finally:
+            app.call("logout")
     assert {p.name for p in (tmp_path / "Downloads").iterdir()} == set(downloads)
     for name, original_file in downloads.items():
         payload = (tmp_path / "Downloads" / name).read_bytes()
@@ -136,9 +154,9 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
         assert [s["nodes"][-1] for s in shots[3:10]] == [n["id"] for n in spec["nodes"]]
         assert all(not s["revision"] for s in shots[:11])
     saved_at = 11 if entry == "blank" else 4
-    assert len(shots) == saved_at + 18
+    assert len(shots) == saved_at + 18 + int(writer)
     assert shots[saved_at]["saved"] == revision
-    assert shots[saved_at]["edges"] == 9 and len(shots[saved_at]["nodes"]) == 9
+    assert shots[saved_at]["edges"] == 9 + int(writer) and len(shots[saved_at]["nodes"]) == step_count + 2
     assert all(earlier["elapsed_ms"] < later["elapsed_ms"] for earlier, later in zip(shots, shots[1:]))
     for index, shot in enumerate(shots, 1):
         image = frames / shot["file"]
@@ -157,16 +175,20 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     assert [shot["output"]["name"] for shot in shots if "output" in shot] == ["comparison", "domains", "metrics"]
     shots = shots[saved_at:]
     assert shots[10]["step"] == "matrix"
+    if writer:
+        assert shots[11]["file"].endswith("-download-csv.png") and shots[11]["view"] == "output"
+        assert shots[11]["run"] == first["run"] and shots[11]["progress"] == step_count
+        shots = shots[:11] + shots[12:]
     queued, active = shots[4:6]
     assert queued["run"] == active["run"] == first["run"]
-    assert queued["progress"] == 0 < active["progress"] < active["total"] == 7
+    assert queued["progress"] == 0 < active["progress"] < active["total"] == step_count
     assert active["state"] == "started"
     operator = original["steps"][active["progress"]]["operator"]
     assert operator["operator_id"] in active["operator"]
     for shot in [*shots[6:13], shots[-1]]:
-        assert shot["run"] == first["run"] and shot["progress"] == 7
+        assert shot["run"] == first["run"] and shot["progress"] == step_count
     for shot in shots[13:16]:
-        assert shot["run"] == replay["run"] and shot["progress"] == 7
+        assert shot["run"] == replay["run"] and shot["progress"] == step_count
     assert shots[-3]["view"] == "comparison"
     pair = {first["run"], replay["run"]}
     for shot in shots[13:]:

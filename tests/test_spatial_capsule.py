@@ -16,7 +16,7 @@ from operon.libraries import install_library, uninstall_library
 from scripts import build_official_library as official, build_spatial_library as spatial
 
 
-def graph(*, annotated, clusters=7, name="人脑皮层 · 空间分区 151673"):
+def graph(*, annotated, clusters=7, name="人脑皮层 · 空间分区 151673", writer=False):
     def node(name, op, inputs, **params):
         identity = official.LIBRARY if op.startswith("operon-seed.") else spatial.LIBRARY
         ref = dict(library_id=identity["name"], library_version=identity["version"], operator_id=op)
@@ -38,6 +38,9 @@ def graph(*, annotated, clusters=7, name="人脑皮层 · 空间分区 151673"):
         nodes.append(node("evaluate", "spatial.agreement",
                           {"assignments": "domains.assignments", "reference": "input.reference"}))
         outputs.update(comparison="evaluate.comparison", metrics="evaluate.summary")
+    if writer:
+        nodes.append(node("write", "operon-seed.to_csv", {"form": "domains.assignments"}))
+        outputs["domains_csv"] = "write.csv"
     return dict(graph_id="spatial_domains", name=name, inputs=inputs, nodes=nodes, outputs=outputs)
 
 
@@ -114,6 +117,18 @@ def check_public_rows(raw, record):
                 ordered_spots_sha256=analysis._digest(spots), points_sha256=analysis._digest(points))
 
 
+def check_domain_csv(record, data):
+    assert data == record["result"]["domains_csv"].encode("utf-8")
+    header, *rows = csv.reader(StringIO(data.decode("utf-8"), newline=""), strict=True)
+    assert header == ["cluster", "spot", "x", "y"]
+    form = record["result"]["domains"]
+    info = form["info"]
+    expected = [[str(cluster), spot, str(x), str(y)] for (cluster,), spot, x, y in
+                zip(form["data"], info["spot"], info["x"], info["y"], strict=True)]
+    assert rows == expected
+    return dict(rows=len(rows), columns=header, bytes=len(data), sha256=sha256(data).hexdigest())
+
+
 def _replay_without_libraries(ws, actual):
     capsule = actual["capsule_id"]
     plan = ws.export_capsule(capsule)
@@ -174,6 +189,12 @@ def test_public_spatial_replay(installed, record_property):
     assert (metrics["total"], metrics["evaluated"], metrics["unlabeled"]) == (3639, 3611, 28)
     assert metrics["ari"] == pytest.approx(0.3099148566994326, abs=1e-14)
     assert permuted["result"]["metrics"]["ari"] == pytest.approx(0.0006885694986050923, abs=1e-14)
+    with_writer = _run(ws, graph(annotated=False, writer=True), {"counts": raw["counts"]})
+    assert with_writer["steps"][:-1] == blind["steps"]
+    delivery = ws.export(with_writer["capsule_id"], with_writer["run_id"], output="domains_csv")
+    csv_info = check_domain_csv(with_writer, delivery["files"]["result.csv"]["content"].encode("utf-8"))
+    assert csv_info["rows"] == metrics["total"]
+    record_property("blind_domain_csv", json.dumps(dict(**_evidence(with_writer), **csv_info)))
     replay = _replay_without_libraries(ws, actual)
     record_property("public_section", json.dumps(dict(
         platform=platform.platform(), python=platform.python_version(), library=spatial.LIBRARY,
