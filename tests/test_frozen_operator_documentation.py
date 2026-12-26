@@ -225,3 +225,55 @@ def test_changed_source_cannot_claim_reviewed_operator_help(workspace):
     assert "info.transform=rank" not in changed["files"][path]
     with pytest.raises(ValueError, match="unapproved operator source"):
         frozen.verify(changed, check_operators=interpreter.check_trusted)
+
+
+def test_frozen_writers_disclose_display_loss_and_count_type(tmp_path, record_property):
+    from xml.etree import ElementTree
+
+    ws = analysis.Workspace(tmp_path / "data", {"username": "alice", "created_at": "test"})
+    label = "long sample label"
+    raw = f"group,value\nA,1.0000000000004\nB,1.0000000000003\n{label},1e-12\n"
+    run = ws.group(raw, "group", "value")
+    notes = _snapshots(json.loads((ws.capsules / run["capsule_id"] / "plan.json").read_bytes()))
+    groups = run["steps"][0]["outputs"]["groups"]
+    assert [g["mean"] for g in groups] == [1.0000000000004, 1.0000000000003, 1e-12]
+    assert all(type(g["count"]) is int for g in groups)
+    assert run["result"]["report"].count("合计 1，均值 1。") == 2
+    bars = ElementTree.fromstring(run["result"]["chart"]).findall("{*}g")
+    assert [bar.find("{*}title").text for bar in bars[:2]] == ["A: 1", "B: 1"]
+    assert bars[2].find("{*}title").text.startswith(label)
+    assert bars[2].find("{*}text").text.endswith("…")
+    assert float(bars[2].find("{*}rect").get("width")) == 0
+    for op in ("chart.bar", "report.summary"):
+        text = notes[op]["markdown"]
+        assert all(word in text for word in ("12 位有效数字", "12 significant digits", "JSON", "groups"))
+    chart = notes["chart.bar"]["markdown"]
+    assert all(word in chart for word in ("截短", "零宽", "truncated", "zero width"))
+    report = notes["report.summary"]["markdown"]
+    assert all(word in report for word in ("正整数", "positive integer", "1.0", "table.group", "table.m49_region"))
+    record_property("writer_display", json.dumps(dict(
+        capsule=run["capsule_id"], run=run["run_id"], groups=groups, files=run["file_sha256"],
+        descriptions={k: v["sha256"] for k, v in notes.items()})))
+
+
+def test_reference_reader_freezes_csv_layout_and_label_limits(workspace, tmp_path):
+    from operon.libraries import install_library
+    from scripts import build_spatial_library as spatial
+
+    install_library(workspace.data, spatial.build(tmp_path / "spatial"))
+    ref = dict(library_id=spatial.LIBRARY["name"], library_version=spatial.LIBRARY["version"],
+               operator_id="spatial.read_reference")
+    node = dict(id="labels", operator=ref, inputs={"text": "input.raw"}, params={})
+    graph = dict(graph_id="reference", nodes=[node], outputs={},
+                 inputs={"raw": dict(type="text", file="reference.csv")})
+    revision = workspace.save(json.dumps(graph))["revision"]
+    cap = workspace.build(revision, json.dumps({"raw": "spot,label\n001,A\n1,\n"}))["capsule_id"]
+    notes = _snapshots(json.loads((workspace.capsules / cap / "plan.json").read_bytes()))
+    text = notes["spatial.read_reference"]["markdown"]
+    assert all(word in text for word in ("spot,label", "表头", "header", "10,000", "1 to 10"))
+    actual = workspace.run(cap, retain_forms=True)["steps"][0]["outputs"]["form"]
+    assert actual["info"]["spot"] == ["001", "1"] and actual["data"] == [[0], [None]]
+    wrong = workspace.build(revision, json.dumps({"raw": "id,label\n001,A\n1,\n"}))["capsule_id"]
+    with pytest.raises(analysis.AnalysisError, match="spot,label") as error:
+        workspace.run(wrong)
+    assert error.value.code == "step_failed"

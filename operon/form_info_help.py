@@ -74,8 +74,10 @@ def _derived(fields):
 def _spatial(version, name):
     if version == "1.2.0":
         if name == "spatial.read_reference":
-            return ("按原序写入样本轴 info.spot。用 info.encoders.feature.label 将参考标签编码为数字，空标签使用 info.missing_code=null。",
-                    "Writes info.spot on the sample axis in file order. Encodes reference labels using "
+            return ("CSV 需有两列表头 spot,label，最多 10,000 个互不重复的点位，非空标签共 1 至 10 类。"
+                    "按原序写入样本轴 info.spot。用 info.encoders.feature.label 将参考标签编码为数字，空标签使用 info.missing_code=null。",
+                    "Requires the two-column CSV header spot,label, up to 10,000 unique spots and 1 to 10 distinct "
+                    "nonempty labels. Writes info.spot on the sample axis in file order. Encodes reference labels using "
                     "info.encoders.feature.label and uses info.missing_code=null for empty labels.")
         if name == "spatial.neighbors":
             return ("样本轴需要唯一的 info.spot 和网格坐标 info.row、info.col。邻居行号矩阵按原序保留这三项，缺位使用 info.missing_code=null。",
@@ -145,11 +147,22 @@ def description(binding):
             pair = ("组名作为样本标签，特征为计数、总和与均值。仅写入 info.missing_code=null。",
                     "Uses group names as sample labels and count, sum and mean as features. Writes only info.missing_code=null.")
         elif operator == "chart.bar":
-            pair = ("按样本标签和 mean 列绘图，不写入其他列、注释或属性。输入不变。",
-                    "Plots sample labels and the mean column only. Omits annotations and properties. Input is unchanged.")
+            pair = ("按样本标签和 mean 列的有限数值绘图。长标签可能截短，完整名称见 SVG 标题。"
+                    "图中和标题中的小数可能舍入到 12 位有效数字，极小的非零值可能显示为零宽条。"
+                    "使用分组读取器时，可在 JSON 日志的 groups 中核对均值。省略其他列、注释和属性。输入不变。",
+                    "Plots sample labels and finite means from the mean column. Long labels may be truncated. "
+                    "SVG titles keep the full names. Values in the plot and titles may be rounded to 12 significant digits. "
+                    "Bars for small nonzero values may have zero width. For grouped data, check the reader's groups "
+                    "entry in the JSON log. Omits other columns, annotations and properties. Input is unchanged.")
         elif operator == "report.summary":
-            pair = ("按样本标签与 count、sum、mean 列写出报告，不写入其他注释或属性。输入不变。",
-                    "Reports sample labels, count, sum and mean. Omits annotations and properties. Input is unchanged.")
+            pair = ("按样本标签与 count、sum、mean 列写出报告。count 必须是正整数，不接受浮点数 1.0。"
+                    "sum、mean 必须是有限数值，小数可能舍入到 12 位有效数字。"
+                    "使用 table.group 或 table.m49_region 时，可在 JSON 日志的 groups 中核对数值。"
+                    "省略其他列、注释和属性。输入不变。",
+                    "Reports sample labels, count, sum and mean. The count must be a positive integer. "
+                    "A float such as 1.0 is invalid. The sum and mean must be finite and may be rounded to "
+                    "12 significant digits. For table.group or table.m49_region, check groups in the JSON log. "
+                    "Omits other columns, annotations and properties. Input is unchanged.")
         else:
             return None
     elif library == "operon-spatial" and version in ("1.0.1", "1.0.2", "1.1.0", "1.2.0"):
