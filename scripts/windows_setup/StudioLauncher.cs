@@ -1,0 +1,273 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+
+namespace Operon
+{
+    internal static class StudioLauncher
+    {
+        const string Title = "Operon Studio";
+        static readonly string Install = AppDomain.CurrentDomain.BaseDirectory;
+        static readonly string Python = Path.Combine(Install, "python", "python.exe");
+        static readonly string Workspace = Path.Combine(Install, "workspace");
+
+        [STAThread]
+        static int Main(string[] args)
+        {
+            bool interactive = args.Length == 0;
+            bool check = args.Length == 1 && args[0] == "--check";
+            ushort port = 0;
+            if (!interactive && !check && (args.Length != 3 || args[0] != "--serve" ||
+                args[1] != "--port" || !UInt16.TryParse(args[2], NumberStyles.None,
+                CultureInfo.InvariantCulture, out port) || port == 0))
+                return 2;
+
+            string failure = "无法启动内置 Python。请检查 Operon 安装是否完整。";
+            try
+            {
+                if (!File.Exists(Python)) throw new FileNotFoundException();
+                failure = "无法安全管理 Operon 子进程。请在 Windows 桌面直接启动应用。";
+                BindLifetime();
+                if (check)
+                    return Run("--version").StartsWith("Operon ", StringComparison.Ordinal) ? 0 : 1;
+                failure = "工作区或数据目录是链接。请使用安装目录下的本地工作区。";
+                CheckDirectory(Workspace);
+                CheckDirectory(Path.Combine(Workspace, "data"));
+                if (!interactive) return Serve(false, port);
+
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                failure = "无法确认工作区的账户状态。请检查工作区权限和原有数据。\r\n\r\n" + Workspace;
+                if (!Claimed())
+                {
+                    var answer = MessageBox.Show(
+                        "是否在本机创建管理员账户 admin？\r\n\r\n工作区位置\r\n" + Workspace +
+                        "\r\n\r\n初始密码和恢复密钥只显示一次，请准备好安全的保存位置。",
+                        Title + " · 首次启动", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                        MessageBoxDefaultButton.Button2);
+                    if (answer != DialogResult.Yes) return 0;
+                    // Another launch may have claimed the workspace while the prompt was open.
+                    if (!Claimed())
+                    {
+                        failure = "无法创建初始管理员。请检查工作区权限或是否已有其他窗口完成初始化。";
+                        Run("account bootstrap-token");
+                        string created = Run("account bootstrap --user admin");
+                        failure = "管理员已创建，但无法显示登录凭据。请检查工作区，切勿重复初始化。";
+                        ShowCredentials(Field(created, "One-time password: "), Field(created, "Recovery secret: "));
+                    }
+                }
+
+                failure = "无法启动 Operon 服务。请检查安装和工作区权限。";
+                return Serve(true, 8765);
+            }
+            catch (Exception)
+            {
+                // CLI output and exception details can contain private account data.
+                if (interactive) MessageBox.Show(failure, Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return 1;
+            }
+        }
+
+        static void CheckDirectory(string path)
+        {
+            if (File.Exists(path) || (Directory.Exists(path) &&
+                (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0))
+                throw new InvalidDataException();
+        }
+
+        static bool Claimed()
+        {
+            // Match the CLI's claimed-root check without reading any password hashes.
+            string data = Path.Combine(Workspace, "data");
+            CheckDirectory(Path.Combine(data, "accounts"));
+            if (File.Exists(Path.Combine(data, "accounts", "accounts.json"))) return true;
+            if (!Directory.Exists(Workspace)) return false;
+
+            // A headless server can leave only its endpoint behind before first login.
+            // Other existing contents may belong to a previous or damaged installation.
+            foreach (var entry in new DirectoryInfo(Workspace).EnumerateFileSystemInfos())
+            {
+                if (entry.Name != "data" || !(entry is DirectoryInfo) ||
+                    (entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException();
+                foreach (var item in ((DirectoryInfo)entry).EnumerateFileSystemInfos())
+                    if (item.Name != "mcp-endpoint.json" || !(item is FileInfo) ||
+                        (item.Attributes & FileAttributes.ReparsePoint) != 0)
+                        throw new InvalidDataException();
+            }
+            return false;
+        }
+
+        static ProcessStartInfo Command(string arguments, bool console)
+        {
+            var info = new ProcessStartInfo(Python, "-I -B -X utf8 -m operon.entry " + arguments) {
+                WorkingDirectory = Install, UseShellExecute = false, CreateNoWindow = !console,
+                RedirectStandardOutput = !console, RedirectStandardError = !console
+            };
+            if (!console) info.StandardOutputEncoding = Encoding.UTF8;
+            info.EnvironmentVariables["OPERON_ROOT"] = Workspace;
+            info.EnvironmentVariables.Remove("OPERON_DATA");
+            info.EnvironmentVariables.Remove("OPERON_SECRETS");
+            return info;
+        }
+
+        static string Run(string arguments)
+        {
+            using (var process = Process.Start(Command(arguments, false)))
+            {
+                process.BeginErrorReadLine();
+                string output = process.StandardOutput.ReadToEnd();
+                process.WaitForExit();
+                if (process.ExitCode != 0) throw new InvalidOperationException();
+                return output;
+            }
+        }
+
+        static string Field(string output, string prefix)
+        {
+            using (var reader = new StringReader(output))
+            {
+                string line;
+                while ((line = reader.ReadLine()) != null)
+                    if (line.StartsWith(prefix, StringComparison.Ordinal) && line.Length > prefix.Length)
+                        return line.Substring(prefix.Length);
+            }
+            throw new InvalidDataException();
+        }
+
+        static void ShowCredentials(string password, string recovery)
+        {
+            using (var form = new Form())
+            using (var font = new Font("Microsoft YaHei UI", 10))
+            using (var mono = new Font("Consolas", 11))
+            {
+                form.Text = Title + " · 管理员账户";
+                form.Font = font;
+                form.AutoScaleDimensions = new SizeF(96, 96);
+                form.AutoScaleMode = AutoScaleMode.Dpi;
+                form.FormBorderStyle = FormBorderStyle.FixedDialog;
+                form.StartPosition = FormStartPosition.CenterScreen;
+                form.ControlBox = false;
+                form.ClientSize = new Size(552, 290);
+                form.Controls.Add(new Label {
+                    Text = "管理员 admin 已创建。请妥善保存以下两项凭据，关闭后不再显示。",
+                    AutoSize = true, Left = 20, Top = 20 });
+                AddSecret(form, mono, 58, "初始密码", password);
+                AddSecret(form, mono, 126, "恢复密钥", recovery);
+                form.Controls.Add(new Label {
+                    Text = "请分开保存。若使用复制功能，粘贴后请清空剪贴板。",
+                    AutoSize = true, Left = 20, Top = 192 });
+
+                var saved = new CheckBox {
+                    Text = "我已安全保存初始密码和恢复密钥", AutoSize = true, Left = 20, Top = 232 };
+                var proceed = new Button {
+                    Text = "打开工作区", Left = 406, Top = 224, Width = 124, Height = 38,
+                    DialogResult = DialogResult.OK, Enabled = false };
+                saved.CheckedChanged += delegate { proceed.Enabled = saved.Checked; };
+                form.FormClosing += delegate(object sender, FormClosingEventArgs e) {
+                    if (e.CloseReason == CloseReason.UserClosing && !saved.Checked) e.Cancel = true;
+                };
+                form.Controls.Add(saved);
+                form.Controls.Add(proceed);
+                form.ShowDialog();
+            }
+        }
+
+        static void AddSecret(Form form, Font mono, int y, string label, string value)
+        {
+            form.Controls.Add(new Label { Text = label, AutoSize = true, Left = 20, Top = y });
+            form.Controls.Add(new TextBox {
+                ReadOnly = true, ShortcutsEnabled = false, Text = value, Font = mono,
+                Left = 20, Top = y + 24, Width = 420, AccessibleName = label });
+            var copy = new Button { Text = "复制", Left = 450, Top = y + 21, Width = 80, Height = 32 };
+            copy.Click += delegate {
+                try
+                {
+                    var data = new DataObject();
+                    data.SetText(value, TextDataFormat.UnicodeText);
+                    // Opt out of Windows clipboard history and device sync.
+                    data.SetData("ExcludeClipboardContentFromMonitorProcessing", false, new MemoryStream(new byte[4]));
+                    Clipboard.SetDataObject(data, true);
+                    copy.Text = "已复制";
+                }
+                catch (ExternalException)
+                {
+                    MessageBox.Show(form, "剪贴板当前不可用，请重试或手动记录。", Title);
+                }
+            };
+            form.Controls.Add(copy);
+        }
+
+        static int Serve(bool interactive, ushort port)
+        {
+            if (interactive)
+            {
+                if (!AllocConsole()) throw new InvalidDataException("无法打开 Operon 服务窗口。");
+                Console.Title = Title + " · 按 Ctrl+C 停止服务";
+                Console.CancelKeyPress += delegate(object sender, ConsoleCancelEventArgs e) {
+                    // Python receives the same console event and shuts the gateway down.
+                    e.Cancel = true;
+                };
+                Console.WriteLine("正在启动 Operon Studio，请保留此窗口。按 Ctrl+C 可停止服务。");
+            }
+            string arguments = interactive ? "host serve --open" :
+                "host serve --host 127.0.0.1 --port " + port.ToString(CultureInfo.InvariantCulture);
+            using (var host = Process.Start(Command(arguments, interactive)))
+            {
+                if (!interactive)
+                {
+                    host.BeginOutputReadLine();
+                    host.BeginErrorReadLine();
+                }
+                host.WaitForExit();
+                if (interactive && host.ExitCode != 0 && host.ExitCode != 130)
+                    MessageBox.Show("服务意外停止。请确认端口 8765 未被占用，并检查工作区权限。",
+                        Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return host.ExitCode;
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct JobLimits
+        {
+            public long PerProcessTime, PerJobTime;
+            public uint LimitFlags;
+            public UIntPtr MinimumWorkingSet, MaximumWorkingSet;
+            public uint ActiveProcesses;
+            public UIntPtr Affinity;
+            public uint Priority, Scheduling;
+            public ulong ReadCount, WriteCount, OtherCount, ReadBytes, WriteBytes, OtherBytes;
+            public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
+        }
+
+        [DllImport("kernel32.dll")]
+        static extern bool AllocConsole();
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+        [DllImport("kernel32.dll")]
+        static extern bool SetInformationJobObject(IntPtr job, int kind, ref JobLimits limits, uint size);
+        [DllImport("kernel32.dll")]
+        static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+        static void BindLifetime()
+        {
+            // Assign the launcher before spawning Python: even abrupt parent termination
+            // cannot strand a new server between Process.Start and assignment. The OS
+            // closes the sole, non-inheritable job handle when this launcher exits.
+            const int ExtendedLimits = 9;
+            const uint KillOnClose = 0x2000;
+            IntPtr job = CreateJobObject(IntPtr.Zero, null);
+            var limits = new JobLimits { LimitFlags = KillOnClose };
+            using (Process self = Process.GetCurrentProcess())
+                if (job == IntPtr.Zero ||
+                    !SetInformationJobObject(job, ExtendedLimits, ref limits, (uint)Marshal.SizeOf(limits)) ||
+                    !AssignProcessToJobObject(job, self.Handle))
+                    throw new InvalidDataException("无法安全管理 Operon 子进程。请在 Windows 桌面直接启动应用。");
+        }
+    }
+}
