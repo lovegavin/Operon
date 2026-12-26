@@ -725,9 +725,11 @@ def _browser(web, tmp_path, browser, *, loopback_cert=None):
             pytest.fail(reason[:130], pytrace=False)
         return json.loads(result.stdout)
 
-    # Keep the isolated profile's Downloads directory exclusive to this Studio session.
+    # This temporary browser only visits the local Studio root. Background component
+    # downloads can otherwise appear alongside the files being checked.
     with subprocess.Popen([browser, "--headless", "--no-first-run", "--disable-background-networking",
-                           "--disable-component-update",
+                           "--disable-component-update", "--no-proxy-server",
+                           "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
                            "--remote-debugging-port=0", f"--user-data-dir={profile}", *trust, url],
                           cwd=tmp_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as chrome:
         try:
