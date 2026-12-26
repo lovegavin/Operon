@@ -25,6 +25,7 @@ WHEELS = {
     "2.2.0": "f8f1df8b13fdb2836a30b3fdcf408be8a0642f041b919436dbbcbb489d25760d",
     "2.3.0": "0a3bf2d600a77eac9f9f227cb34b283da200aaa1944a80120ee515edb0720907",
     "2.3.1": "6d91925fa434ceb3b8f12223948e14227d1096bc5bf61dc19aae851262ca4c6b",
+    "2.3.2": "205f25b28676d404061f23770e0f693ac3e57f9536997a4aa25138877e6ef039",
 }
 
 
@@ -87,8 +88,9 @@ def test_live_reader_versions_with_same_operator_id(tmp_path, record_property):
     assert pins["2.1.0"][1] == pins["2.2.0"][1] and pins["2.1.0"][0] != pins["2.2.0"][0]
     if "2.3.0" in pins:
         assert pins["2.3.0"][1] != pins["2.2.0"][1]
-    if "2.3.1" in pins:
-        assert pins["2.3.1"][1] == pins["2.3.0"][1] and pins["2.3.1"][0] != pins["2.3.0"][0]
+    for version in ("2.3.1", "2.3.2"):
+        if version in pins:
+            assert pins[version][1] == pins["2.3.0"][1] and pins[version][0] != pins["2.3.0"][0]
     app = _application(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
     observations = {}
@@ -114,7 +116,8 @@ def test_live_reader_versions_with_same_operator_id(tmp_path, record_property):
                 for version in ("2.2.0", "2.0.3", "2.1.0"):
                     install(version)
                 observe("coexisting", ["2.0.3", "2.1.0", "2.2.0"])
-                stages = {"2.3.0": ("four_versions", "coexisting"), "2.3.1": ("five_versions", "four_versions")}
+                stages = {"2.3.0": ("four_versions", "coexisting"), "2.3.1": ("five_versions", "four_versions"),
+                          "2.3.2": ("six_versions", "five_versions")}
                 for version, (event, _) in stages.items():
                     if version in wheels:
                         install(version)

@@ -1,7 +1,6 @@
 """Sample standardization, with missing scores set to zero."""
 
-from math import sqrt
-from struct import pack, unpack
+from math import isqrt, ldexp
 from sys import float_info
 
 
@@ -49,14 +48,27 @@ def _matrix(form):
     return dims, rows
 
 
-def _float32(value):
-    try:
-        result, = unpack("!f", pack("!f", value))
-    except OverflowError as error:
-        raise ValueError("Result exceeds the finite float32 range") from error
-    if not _number(result):
-        raise ValueError("Non-finite result")
-    return result
+def _sqrt32(square, denominator):
+    # Round sqrt(square / denominator) once. A binary64 step can land
+    # exactly on a binary32 midpoint, even when the true score lies to one side.
+    if not square:
+        return 0.0
+    shift = 23 - (square.bit_length() - denominator.bit_length()) // 2
+    if shift < 0:
+        denominator <<= -2 * shift
+    else:
+        shift = min(149, shift)
+        square <<= 2 * shift
+    # The bit lengths can overestimate the exponent by one. For a normal
+    # result we need at least 2**23 units, hence 2**46 in squared units.
+    if shift < 149 and square < denominator << 46:
+        square <<= 2
+        shift += 1
+    units = isqrt(square // denominator)
+    delta = 4 * square - (2 * units + 1) ** 2 * denominator
+    if delta > 0 or (delta == 0 and units % 2):
+        units += 1
+    return ldexp(units, -shift)
 
 
 def _derived(form, data, **updates):
@@ -100,7 +112,7 @@ def _standardized(vector):
         raise ValueError("Sample deviation exceeds the finite range")
     for x in values:
         residual = n * x - total
-        score = sqrt(residual * residual * (n - 1) / (n * scatter)) if scatter else 0.0
+        score = _sqrt32(residual * residual * (n - 1), n * scatter)
         yield -score if residual < 0 else score
 
 
@@ -112,12 +124,12 @@ def run(inputs, params):
         raise ValueError("Expected distinct sample and feature dimensions")
     sizes = dict(zip(dims, (len(rows), len(rows[0]))))
     summary = {"n_samples": sizes[sample], "n_features": sizes[feature]}
-    dim = params.get("dim", "feature")
+    dim = params.get("dim", feature)
     if dim not in dims or sizes[dim] < 2:
         raise ValueError("Expected a scaling dimension with at least two positions")
     scores = []
     for vector in (zip(*rows) if dim == dims[0] else rows):
         observed = _standardized(vector)
-        scores.append([_float32(next(observed)) if x is not None else 0.0 for x in vector])
+        scores.append([next(observed) if x is not None else 0.0 for x in vector])
     data = [list(row) for row in zip(*scores)] if dim == dims[0] else scores
     return {"form": _derived(inputs["form"], data), "summary": dict(summary, dim=dim)}

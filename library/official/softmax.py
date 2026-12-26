@@ -1,5 +1,7 @@
 """Softmax along a named matrix dimension, treating a missing input as zero."""
 
+from collections import Counter
+from decimal import Context, Decimal, localcontext
 from math import exp, fsum
 from struct import pack, unpack
 from sys import float_info
@@ -90,12 +92,54 @@ def _weight(x, peak):
     return exp(shift)
 
 
+def _resolve(filled, peak, scores, pending):
+    # Only vectors near a binary32 rounding boundary need this fallback.
+    counts = Counter(filled)
+    peak = Decimal(peak)
+    for digits in (32, 64, 128, 256, 512, 1024):
+        with localcontext(Context(prec=digits)):
+            # Smaller weights affect only the denominator, by less than
+            # len(filled) * 10**-digits. Include that in the error margin.
+            cutoff = -max(106, 3 * digits)
+            weights = {}
+            total = Decimal(0)
+            for x, count in counts.items():
+                shift = Decimal(x) - peak
+                if shift >= cutoff:
+                    weights[x] = shift.exp()
+                    total += count * weights[x]
+            margin = Decimal(len(filled) + 1000).scaleb(2 - digits)
+            for i, low, high in pending:
+                midpoint = Decimal((low + high) / 2)
+                weight = weights[filled[i]]
+                delta = weight - total * midpoint
+                if abs(delta) <= margin * weight:
+                    break
+                scores[i] = high if delta > 0 else low
+            else:
+                return
+    raise ValueError("Cannot resolve softmax rounding at float32 precision")
+
+
 def _scale(vector):
     filled = [0.0 if x is None else x for x in vector]
     peak = max(filled)
     weights = [_weight(x, peak) for x in filled]
     total = fsum(weights)
-    return [unpack("!f", pack("!f", x / total))[0] for x in weights]
+    scores, pending = [], []
+    for i, weight in enumerate(weights):
+        probability = weight / total
+        # Only shifts down to about -104 can affect a float32 output.
+        # Bracket the binary64 error of subtraction, exp and normalization.
+        lower = pack("!f", probability * (1 - 2**-45))
+        upper = pack("!f", probability * (1 + 2**-45))
+        low, = unpack("!f", lower)
+        scores.append(low)
+        if lower != upper:
+            pending.append((i, low, unpack("!f", upper)[0]))
+    if pending:
+        _resolve(filled, peak, scores, pending)
+    return scores
 
 
 def run(inputs, params):

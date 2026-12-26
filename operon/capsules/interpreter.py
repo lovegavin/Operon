@@ -59,6 +59,62 @@ _APPROVED = {
         "562f4b8d026b61b893907cda5e53872f6fe40241fa19bb84dd62594a0529c234",
         "1b2dfcd10f8f34cf1286e1c8b276884512741ec6a5c8cba169a91f66733a5ea5",
     ),
+    ("operon-seed", "2.3.2", "operon-seed.describe"): (
+        "a1797da9faed2759748835c1401dadb64428a6f90c85a14f41c6f43e095f1e95",
+        "23d624ae68dce5182c6efe52db20edb5bf9e26885c058fcaa71de985a776e16f",
+    ),
+    ("operon-seed", "2.3.2", "operon-seed.impute"): (
+        "1f9708c7381dfb68bbadf76de212e6dc0556e9df2ed824c12336da9349b80f01",
+        "aedf24a95311b9fb5670039037e099b030a8960515d9404a82804d61eb83fe05",
+    ),
+    ("operon-seed", "2.3.2", "operon-seed.log_transform"): (
+        "5b966aeab095e4d211db2200b21ba53209d73d6cd3b84abf810eacadca9790b4",
+        "2aa32e8d2c0003e9cfa02d5f0ccadd3582e255481590dc70a5fb9cd1e4745921",
+    ),
+    ("operon-seed", "2.3.2", "operon-seed.min_max_scale"): (
+        "8d6239a91f5ef96295240f4c277950187077ffb134b70f8b14d76da21e9c6aaa",
+        "95131bc26d8534b2de6b12638d889f3b271785cb282378e59c02a0c41005f519",
+    ),
+    ("operon-seed", "2.3.2", "operon-seed.missing"): (
+        "71fded30b66449b8c509e6678cbed6c4b44b38a478c76576768167ac54b2ea2f",
+        "71e5e990a1c4d882d1ba65550c98bf34e6164cd8f321ddbd19a41690699c996a",
+    ),
+    ("operon-seed", "2.3.2", "operon-seed.rank_transform"): (
+        "5df8106b9bd5875eef1023c94b5d87d4d50062e7a10515b876822f93f531734e",
+        "eecc5a4b1a86be428b537b6087409bede6cab98476504457a8bdcd922d0ebf3f",
+    ),
+    ("operon-seed", "2.3.2", "operon-seed.read_table"): (
+        "070f8a19c5114ceab5adb6e779d3f9faf22d2721cef06259143e144117328232",
+        "79216e94bbfe50784038ac71c7b6542181cfc0d8d410e3d0b3c1ebf3d5f29bb2",
+    ),
+    ("operon-seed", "2.3.2", "operon-seed.robust_scale"): (
+        "076ffef18da7fb9f8fa65c3680ea9e93973b457d0fc1ac641c20e2f81850d7e4",
+        "feea35dc5bfbf51f7038156b6f3ea34ded65b6eb5825ae48c351091173856a5a",
+    ),
+    ("operon-seed", "2.3.2", "operon-seed.scale_features"): (
+        "f33d2455efdbfd68e5233327175c6328c805cacd0501f6c383af45a945dc4265",
+        "5ae45c28378b288a3b7ea055d78764b207bf7a8009ff0f49b7064b3cd350734f",
+    ),
+    ("operon-seed", "2.3.2", "operon-seed.softmax"): (
+        "6564266ac10f367d77f2af1f731200cd2ecc4d3f55180e860ebb0c4e455ce2d5",
+        "1bdfe92733d79d8046d51896a1f3173a5b8df48ed73f0ad711b776989ee76612",
+    ),
+    ("operon-seed", "2.3.2", "operon-seed.to_csv"): (
+        "f19ff76bbf8d60d787f78774c04e6c215c17871964452e6a976301f712561281",
+        "cb0eb2dc9b1a152bfa9d4fd44f95997e714bd36f13770722f66a50e8b6422a4f",
+    ),
+    ("operon-seed", "2.3.2", "operon-seed.transpose"): (
+        "d7df5ecc4547ad1dc5d2634a789bd7d600024ccd16b86b5e3b257f28c644dbdc",
+        "de1923151c85125cb24e234c4ee564d47a7c5218872b806f887daddd40fcc9ba",
+    ),
+    ("operon-seed", "2.3.2", "operon-seed.winsorize"): (
+        "361f64ea399aec7c509339ec25fb647d10ccefb1e9e2ad2cb4ac729235b19515",
+        "d47556644cf32e77cc1ff789b2007f90dca1ef01a4f190184da8bf93f6d61bce",
+    ),
+    ("operon-seed", "2.3.2", "operon-seed.zscore"): (
+        "372d330ce168054974480d6540279d81e7aa2c7271bd613eac0e229076917807",
+        "4983e2f5c5ccd8d4dcba3131af0d6889e473f6c8da188b0ef2423b014f22e591",
+    ),
     ("operon-seed", "2.3.1", "operon-seed.describe"): (
         "c940a6c43a2dcc55630c6df0ff8b0f8e9c983b255d2cff9ccd302051d406190e",
         "23d624ae68dce5182c6efe52db20edb5bf9e26885c058fcaa71de985a776e16f",

@@ -1,6 +1,6 @@
 """Population standardization with optional clipping and null preservation."""
 
-from math import sqrt
+from math import isqrt, ldexp
 from struct import pack, unpack
 from sys import float_info
 
@@ -48,14 +48,27 @@ def _matrix(form):
     return dims, rows
 
 
-def _float32(value):
-    try:
-        result, = unpack("!f", pack("!f", value))
-    except OverflowError as error:
-        raise ValueError("Result exceeds the finite float32 range") from error
-    if not _number(result):
-        raise ValueError("Non-finite result")
-    return result
+def _sqrt32(square, denominator):
+    # Round sqrt(square / denominator) once. A binary64 step can land
+    # exactly on a binary32 midpoint, even when the true score lies to one side.
+    if not square:
+        return 0.0
+    shift = 23 - (square.bit_length() - denominator.bit_length()) // 2
+    if shift < 0:
+        denominator <<= -2 * shift
+    else:
+        shift = min(149, shift)
+        square <<= 2 * shift
+    # The bit lengths can overestimate the exponent by one. For a normal
+    # result we need at least 2**23 units, hence 2**46 in squared units.
+    if shift < 149 and square < denominator << 46:
+        square <<= 2
+        shift += 1
+    units = isqrt(square // denominator)
+    delta = 4 * square - (2 * units + 1) ** 2 * denominator
+    if delta > 0 or (delta == 0 and units % 2):
+        units += 1
+    return ldexp(units, -shift)
 
 
 def _derived(form, data, **updates):
@@ -85,7 +98,7 @@ def _derived(form, data, **updates):
     return dict(form, info=info, data=data)
 
 
-def _standardized(vector):
+def _standardized(vector, limit):
     # All denominators are powers of two. Keep the mean and variance in
     # integer units until the dimensionless ratio is ready to round.
     ratios = [x.as_integer_ratio() for x in vector if x is not None]
@@ -95,10 +108,19 @@ def _standardized(vector):
     total = sum(values)
     # n times the sum of squared deviations, avoiding a division by n.
     scatter = n * sum(x * x for x in values) - total * total
+    if limit is not None:
+        a, b = limit.as_integer_ratio()
+        threshold, factor = scatter * a * a, b * b
     for x in values:
         residual = n * x - total
-        score = sqrt(residual * residual / scatter) if scatter else 0.0
-        yield -score if residual < 0 else score
+        square = residual * residual
+        # Count a strict crossing even if the exact score rounds to the limit.
+        clipped = limit is not None and square * factor > threshold
+        if clipped:
+            score, = unpack("!f", pack("!f", limit))
+        else:
+            score = _sqrt32(square, scatter)
+        yield (-score if residual < 0 else score), clipped
 
 
 def run(inputs, params):
@@ -113,18 +135,16 @@ def run(inputs, params):
     scores = []
     missing = clipped = 0
     for vector in (zip(*rows) if dim == dims[0] else rows):
-        observed = _standardized(vector)
+        observed = _standardized(vector, limit)
         result = []
         for value in vector:
             if value is None:
                 missing += 1
                 result.append(None)
                 continue
-            score = next(observed)
-            if limit is not None and abs(score) > limit:
-                score = min(limit, max(-limit, score))
-                clipped += 1
-            result.append(_float32(score))
+            score, was_clipped = next(observed)
+            clipped += was_clipped
+            result.append(score)
         scores.append(result)
     data = [list(row) for row in zip(*scores)] if dim == dims[0] else scores
     summary = {"dim": dim, "max_value": limit, "shape": [len(rows), len(rows[0])],

@@ -21,7 +21,8 @@ from test_studio_spatial_live import INPUT_DIGEST, TITLE
 @pytest.mark.parametrize("previous,variable", [
     ("2.1.0", "OPERON_SPATIAL_SEED_210"),
     ("2.2.0", "OPERON_SPATIAL_SEED_220"),
-], ids=["seed_210", "seed_220"])
+    ("2.3.1", "OPERON_SPATIAL_SEED_231"),
+], ids=["seed_210", "seed_220", "seed_231"])
 @pytest.mark.parametrize("writer", [False, True], ids=["seven_steps", "eight_steps"])
 def test_old_and_new_spatial_capsules_without_libraries(installed, previous, variable, writer, record_property):
     if not os.getenv(variable):
@@ -73,7 +74,9 @@ def test_old_and_new_spatial_capsules_without_libraries(installed, previous, var
             previous_pin = interpreter._APPROVED[_identity(prior["operator"])]
             assert (prior["metadata_sha256"], prior["source_sha256"]) == previous_pin
             assert (step["metadata_sha256"], step["source_sha256"]) == interpreter._APPROVED[_identity(binding)]
-            changed = release in ("2.3.0", "2.3.1") and step["id"] in ("matrix", "write")
+            changed = (release != previous and (
+                (previous in ("2.1.0", "2.2.0") and step["id"] in ("matrix", "write"))
+                or step["id"] == "scale"))
             assert (step["source_sha256"] != prior["source_sha256"]) == changed
             assert step["outputs_sha256"] == analysis._digest(step["outputs"]) == prior["outputs_sha256"]
         assert (ws.capsules / capsule / "plan.json").read_bytes() == plan

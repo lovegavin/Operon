@@ -1,6 +1,6 @@
 """Center on the median and divide by the interquartile range."""
 
-from struct import pack, unpack
+from math import ldexp
 from sys import float_info
 
 
@@ -48,14 +48,28 @@ def _matrix(form):
     return dims, rows
 
 
-def _float32(value):
-    try:
-        result, = unpack("!f", pack("!f", value))
-    except OverflowError as error:
-        raise ValueError("Result exceeds the finite float32 range") from error
-    if not _number(result):
-        raise ValueError("Non-finite result")
-    return result
+def _ratio32(numerator, denominator):
+    # Compare the exact ratio with a binary32 midpoint before rounding.
+    if not numerator:
+        return 0.0
+    magnitude = abs(numerator)
+    shift = 23 + denominator.bit_length() - magnitude.bit_length()
+    if shift < 0:
+        denominator <<= -shift
+    else:
+        shift = min(149, shift)
+        magnitude <<= shift
+    # Correct the one-bit uncertainty in the exponent of a ratio.
+    if shift < 149 and magnitude < denominator << 23:
+        magnitude <<= 1
+        shift += 1
+    units, remainder = divmod(magnitude, denominator)
+    if 2 * remainder > denominator or (2 * remainder == denominator and units % 2):
+        units += 1
+    if shift < -104 or (shift == -104 and units == 2**24):
+        raise ValueError("Result exceeds the finite float32 range")
+    score = ldexp(units, -shift)
+    return -score if numerator < 0 else score
 
 
 def _derived(form, data, **updates):
@@ -105,10 +119,7 @@ def _standardized(vector):
     if spread > 4 * unit * int(float_info.max):
         raise ValueError("Interquartile range exceeds the finite range")
     for x in values:
-        try:
-            yield (4 * x - center) / (spread or 4 * unit)
-        except OverflowError as error:
-            raise ValueError("Result exceeds the finite float32 range") from error
+        yield _ratio32(4 * x - center, spread or 4 * unit)
 
 
 def run(inputs, params):
@@ -119,13 +130,13 @@ def run(inputs, params):
         raise ValueError("Expected distinct sample and feature dimensions")
     sizes = dict(zip(dims, (len(rows), len(rows[0]))))
     summary = {"n_samples": sizes[sample], "n_features": sizes[feature]}
-    dim = params.get("dim", "sample")
+    dim = params.get("dim", sample)
     if dim not in dims:
         raise ValueError("Unknown scaling dimension")
     scores = []
     for vector in (zip(*rows) if dim == dims[0] else rows):
         observed = _standardized(vector)
-        scores.append([_float32(next(observed)) if x is not None else 0.0 for x in vector])
+        scores.append([next(observed) if x is not None else 0.0 for x in vector])
     data = [list(row) for row in zip(*scores)] if dim == dims[0] else scores
     result = _derived(inputs["form"], data, transform="robust_scale")
     return {"form": result, "summary": dict(summary, dim=dim)}

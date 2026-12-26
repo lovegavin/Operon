@@ -209,7 +209,7 @@ def test_installed_parameters_match_canvas_choices_and_fit(official_library, liv
             if name == 'read_table':
                 assert '001' in fields['info_columns']['help'] and 'id,batch' in fields['info_columns']['help']
                 exact = '大整数' if locale == 'zh' else 'large integers'
-                assert (exact in fields['columns']['help']) == (wheel['version'] in ('2.3.0', '2.3.1'))
+                assert (exact in fields['columns']['help']) == (wheel['version'] in ('2.3.0', '2.3.1', '2.3.2'))
             elif name == 'impute':
                 assert ('一整列或一整行均缺失' if locale == 'zh' else
                         'entirely missing group') in fields['method']['help']
