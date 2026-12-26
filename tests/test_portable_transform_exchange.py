@@ -11,6 +11,7 @@ import sys
 import pytest
 
 from operon.analysis import _digest
+from operon.capsules import exchange
 from scripts.build_official_library import LIBRARY, build, inspect_wheel
 from test_analysis_exchange_flow import analysis_cli, export_cli, replay_cli
 from test_codex_library_graph_live import _application, _change
@@ -88,13 +89,20 @@ def _produce(app, wheel, platform, dest):
         for step in record["steps"]:
             assert [step["metadata_sha256"], step["source_sha256"]] == pins["operators"][step["operator"]["operator_id"]]
         files = export_cli(app, cap, revision, record)
-        files["result.csv"] = _check(app, record, files["plan.json"], platform, dest)
+        plan = files.pop("plan.json")
+        files["result.csv"] = _check(app, record, plan, platform, dest)
+        saved = analysis_cli(app, "export-capsule", "--capsule", cap, "--run", record["run_id"],
+                             "--output-dir", str(dest))
+        assert saved["files"].keys() == {exchange.NAME, "record.json"}
+        assert (dest / "record.json").read_bytes() == files["record.json"]
+        files[exchange.NAME] = (dest / exchange.NAME).read_bytes()
+        assert exchange.unpack(files[exchange.NAME]) == plan
     finally:
         app.call("logout")
     proof = dict(acceptance=False, package=app.proof, seed=LIBRARY, wheel_sha256=pins["sha256"], format=kind,
                  input_sha256=sha256(raw.encode()).hexdigest(), capsule=cap, revision=revision, run=record["run_id"],
                  steps={s["id"]: s["outputs_sha256"] for s in record["steps"]}, result=record["result_sha256"],
-                 files={name: sha256(data).hexdigest() for name, data in files.items()})
+                 plan_sha256=sha256(plan).hexdigest(), files={name: sha256(data).hexdigest() for name, data in files.items()})
     return files, proof
 
 
@@ -125,8 +133,10 @@ def test_replay_transform_capsule_without_libraries(tmp_path, record_property):
     assert source["archive_sha256"] == os.environ["OPERON_TEST_TRANSFORM_PEER_SHA256"]
     kind, raw = INPUTS[platform]
     assert proof["format"] == kind and proof["input_sha256"] == sha256(raw.encode()).hexdigest()
-    files = {name: (peer / name).read_bytes() for name in ("plan.json", "record.json", "result.csv")}
+    files = {name: (peer / name).read_bytes() for name in (exchange.NAME, "record.json", "result.csv")}
     assert proof["files"] == {name: sha256(data).hexdigest() for name, data in files.items()}
+    plan = exchange.unpack(files[exchange.NAME])
+    assert sha256(plan).hexdigest() == proof["plan_sha256"]
     original = json.loads(files["record.json"])["record"]
     assert proof["seed"] == LIBRARY and proof["capsule"] == original["capsule_id"]
     assert proof["revision"] == original["revision"] and proof["run"] == original["run_id"]
@@ -137,10 +147,11 @@ def test_replay_transform_capsule_without_libraries(tmp_path, record_property):
     app.login("alice", app.analyst)
     try:
         assert analysis_cli(app, "discover")["operators"] == []
-        replay, report = replay_cli(app, original, files["plan.json"], files["record.json"])
+        replay, report = replay_cli(app, original, plan, files["record.json"], capsule_file=peer / exchange.NAME)
         assert {item["name"]: item["match"] for item in report["comparison"]["outputs"]} == {
             "scores": True, "scores_csv": True}
-        assert _check(app, replay, files["plan.json"], platform, tmp_path / "result") == files["result.csv"]
+        assert _check(app, replay, plan, platform, tmp_path / "result") == files["result.csv"]
+        assert (peer / exchange.NAME).read_bytes() == files[exchange.NAME]
         assert analysis_cli(app, "discover")["operators"] == []
     finally:
         app.call("logout")
