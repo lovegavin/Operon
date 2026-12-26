@@ -291,8 +291,9 @@ _SPATIAL_DESCRIPTIONS = {
     'spatial.agreement': ('按点位标识对齐分区和参考标签，计算调整兰德指数 ARI。',
                           'Compare assignments by spot ID with reference labels using adjusted Rand index (ARI).'),
 }
-_MATRIX_RELEASES = ('2.0.0', '2.0.1', '2.0.2', '2.0.3', '2.1.0')
-_TABLE_READER = ('operon-seed', '2.1.0', 'operon-seed.read_table')
+_LAYOUT_RELEASES = ('2.1.0', '2.2.0')
+_MATRIX_RELEASES = ('2.0.0', '2.0.1', '2.0.2', '2.0.3', *_LAYOUT_RELEASES)
+_TABLE_READERS = tuple(('operon-seed', v, 'operon-seed.read_table') for v in _LAYOUT_RELEASES)
 _CSV_WRITERS = {('operon-seed', version, 'operon-seed.to_csv') for version in _MATRIX_RELEASES}
 _READER_HELP = {
     'format': {
@@ -323,12 +324,46 @@ _READER_HELP = {
 }
 
 
-def _reader_example():
+_TRANSFORM_HELP = {
+    'dim': {
+        'zh': '沿哪个维度计算。默认 feature，逐行计算。填写 sample 可逐列计算。',
+        'en': 'Dimension to operate along. For a sample-by-feature matrix, feature (default) works '
+              'row by row and sample works column by column.',
+    },
+    'sample_dim': {'zh': '样本维度名称，默认为 sample。', 'en': 'Sample dimension name, default sample.'},
+    'feature_dim': {'zh': '特征维度名称，默认为 feature。也用于 dim 的默认值。',
+                    'en': 'Feature dimension name, default feature. Also the default for dim.'},
+}
+_IMPUTE_HELP = {
+    'method': {
+        'zh': '若一整列或一整行均缺失，均值和中位数改用全表统计值，并在摘要中列出对应标签。',
+        'en': 'For an entirely missing group, mean and median use the full matrix statistic '
+              'and report that label in the summary.',
+        'choices': [
+            {'value': 'median', 'zh': '中位数', 'en': 'Median'},
+            {'value': 'mean', 'zh': '均值', 'en': 'Mean'},
+            {'value': 'min', 'zh': '全表最小值乘以倍率', 'en': 'Global minimum times scale'},
+        ],
+    },
+    'dim': {'zh': '填写 feature 按特征填补，或 sample 按样本填补。最小值始终取自全表。',
+            'en': 'Use feature to fill per feature or sample to fill per sample. The minimum is always global.'},
+    'min_scale': {'zh': '仅用于最小值法。填写正数，默认为 1。',
+                  'en': 'Positive multiplier for the minimum method, default 1.'},
+}
+_PARAMETER_HELP = {
+    **dict.fromkeys(_TABLE_READERS, _READER_HELP),
+    ('operon-seed', '2.2.0', 'operon-seed.impute'): _IMPUTE_HELP,
+    ('operon-seed', '2.2.0', 'operon-seed.min_max_scale'): _TRANSFORM_HELP,
+    ('operon-seed', '2.2.0', 'operon-seed.softmax'): _TRANSFORM_HELP,
+}
+
+
+def _reader_example(reader):
     return {
         'graph': {
             'graph_id': 'read_measurements',
             'inputs': {'source': {'file': 'measurements.csv', 'type': 'text'}},
-            'nodes': [{'id': 'reader', 'operator': operator_ref(_TABLE_READER),
+            'nodes': [{'id': 'reader', 'operator': operator_ref(reader),
                        'inputs': {'text': 'input.source'},
                        'params': {'format': 'csv_no_header', 'column_names': 'batch,value',
                                   'info_columns': 'batch', 'columns': 'value'}}],
@@ -345,6 +380,12 @@ _MATRIX_DESCRIPTIONS = {
                'CSV writer. Encode a numeric Form and sample annotations as CSV. Select csv as a final output to preview and download it.'),
     'describe': ('数据概览：描述形状、缺失值和总体统计量。', 'Describe shape, missing values and global statistics.'),
     'missing': ('按缺失率上限筛选样本或特征。', 'Filter samples or features by maximum missing fraction.'),
+    'impute': ('填补缺失值，保留原有观测值。可选均值、中位数或全表最小值。',
+               'Impute missing values with the mean, median or global minimum. Preserve observed values.'),
+    'min_max_scale': ('最小最大缩放到 0 至 1。缺失值和常量序列置零。',
+                      'Min-max scaling to [0, 1]. Set missing values and constant vectors to zero.'),
+    'softmax': ('沿指定维度计算 Softmax 概率。缺失值按零参与计算。',
+                'Compute softmax probabilities along one dimension. Treat missing inputs as zero.'),
     'scale_features': ('按总体标准差标准化，可限制绝对值。', 'Standardize by population deviation, with optional clipping.'),
     'zscore': ('用样本标准差计算 Z 分数，缺失得分置零。', 'Compute sample z-scores and set missing scores to zero.'),
     'robust_scale': ('用中位数和四分位距进行稳健标准化。', 'Scale by the median and interquartile range.'),
@@ -597,7 +638,7 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
         description = (_DESCRIPTIONS[key[2]] if approved and key == _table_key(key[2]) and key[2] in _DESCRIPTIONS
                        else {'en': title, 'zh': title})
         if approved:
-            if key == _TABLE_READER:
+            if key in _TABLE_READERS:
                 labels = ('表格读取器。读取 CSV、TSV 或 JSON 为数值 Form。请选择表头格式，用 info_columns 保留标识和分组。',
                           'Table reader. Read CSV, TSV or JSON into a numeric Form. Select the header layout and use '
                           'info_columns for identifiers and groups.')
@@ -613,17 +654,17 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
                  *meta['parameters'], *meta['environment']]
         for asset in meta['assets']:
             terms.extend((asset['id'], asset['mount'], asset['selector']['sha256']))
-        if approved and key == _TABLE_READER:
-            for help_text in _READER_HELP.values():
-                terms.extend((help_text['zh'], help_text['en']))
-                for choice in help_text.get('choices', ()):
-                    terms.extend(choice.values())
+        hints = _PARAMETER_HELP.get(key, {}) if approved else {}
+        for help_text in hints.values():
+            terms.extend((help_text['zh'], help_text['en']))
+            for choice in help_text.get('choices', ()):
+                terms.extend(choice.values())
         text = ' '.join(terms).casefold()
         if all(word in text for word in words):
             operators.append(meta)
             entry = {**operator_ref(key), **description}
-            if approved and key == _TABLE_READER:
-                entry['parameter_help'] = deepcopy(_READER_HELP)
+            if hints:
+                entry['parameter_help'] = deepcopy(hints)
             descriptions.append(entry)
             if not approved:
                 unsupported.append(operator_ref(key))
@@ -638,8 +679,12 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
     required = {_identity(node['operator']) for node in graph['nodes']}
     if required <= supported and any(_identity(op) in required for op in operators):
         example = {'graph': graph, 'inputs': {'csv': sample}}
-    elif _TABLE_READER in supported and any(_identity(op) == _TABLE_READER for op in operators):
-        example = _reader_example()
+    else:
+        visible = supported.intersection(_identity(op) for op in operators)
+        for key in reversed(_TABLE_READERS):
+            if key in visible:
+                example = _reader_example(key)
+                break
     result = {'operators': operators, 'operator_descriptions': descriptions, 'target': 'local',
               'max_inputs_json_bytes': _MAX_INPUT, 'example': example, 'table_library': tables.public()}
     if unsupported:

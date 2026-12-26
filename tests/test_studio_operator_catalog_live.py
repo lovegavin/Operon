@@ -586,7 +586,7 @@ OFFICIAL_INDEX = r"""/* canvas */
         'search scope follows ' + source);
       const rows = [...list.querySelectorAll('[data-operator]')];
       check(tab(source).getAttribute('aria-pressed') === 'true' &&
-        rows.some(row => row.dataset.operator === id && row.dataset.version === '2.1.0') &&
+        rows.some(row => row.dataset.operator === id && row.dataset.version === '2.2.0') &&
         rows.length === counts[source] && !ids().length, 'installed ' + source);
       if (source === 'writer') {
         check(rows[0].dataset.library === 'operon-seed' &&
@@ -595,7 +595,10 @@ OFFICIAL_INDEX = r"""/* canvas */
       }
     }
     tab('installed').click();
-    for (const [terms, id] of [['operon-seed@2.1.0 无表头 CSV_NO_HEADER','operon-seed.read_table'],
+    for (const [terms, id] of [['operon-seed@2.2.0 无表头 CSV_NO_HEADER','operon-seed.read_table'],
+                              ['中位数 MEDIAN min_scale','operon-seed.impute'],
+                              ['min_max_scale dim','operon-seed.min_max_scale'],
+                              ['SOFTMAX feature_dim','operon-seed.softmax'],
                               ['读取器','operon-seed.read_table'], ['writer','operon-seed.to_csv'],
                               ['写出器','operon-seed.to_csv'],
                               ['tables@1.0.2 m49-regions.csv C6DDCD90','table.m49_region']]) {
@@ -606,7 +609,7 @@ OFFICIAL_INDEX = r"""/* canvas */
     query('');
     const allowed = list.querySelector('[data-operator="operon-seed.describe"]');
     check(tab('installed').getAttribute('aria-pressed') === 'true' && !ids().length && allowed &&
-      allowed.title.includes('operon-seed.describe') && allowed.title.includes('operon-seed@2.1.0'),
+      allowed.title.includes('operon-seed.describe') && allowed.title.includes('operon-seed@2.2.0'),
       'available operators first; exact current release on hover');
     if (prefix === 'canvas') {
       check(allowed.draggable && allowed.querySelector('.palette-name').innerText === 'describe',

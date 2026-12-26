@@ -25,9 +25,13 @@ PLAN_BY_SEED = {
     "2.0.2": "c78fa481f39da0820d7cb74e0cb65b1c78904fa77aa91459c0ae8f762b42f677",
     "2.0.3": "a0d3b45a01f4d6e463ab46a6e2c7f387bf9b4e6db9264ff22121ed1e2b4bc58e",
     "2.1.0": "21bcecebc80850dc6c77c85d4ba2c2ddc87c1bdb8f7ccb56a89b27a6a7be2ed7",
+    "2.2.0": "19fd7a74cdfcdce6bcd5bb70e3d9c8e654e3b710166f756017abbd8defaea657",
+}
+WRITER_PLAN_BY_SEED = {
+    "2.1.0": "e1cdcce5b47c698116464304290dec21b71d2006846537f8158ac5b21137aa6d",
+    "2.2.0": "73b054dd1b0a886c054cb75d33f0b8a16dc7a0198bd445da1204857498d74ebe",
 }
 RESULT_SHA256 = "d370ea163f6aec1cb6a7399bbb749f7c643eb1f787967b82868f5b4a01eb72f1"
-WRITER_PLAN_SHA256 = "e1cdcce5b47c698116464304290dec21b71d2006846537f8158ac5b21137aa6d"
 WRITER_RESULT_SHA256 = "45f8a0e76f666127e63ecebaee3b471905cda591cd908c78d94b4bbc3ef95db9"
 CSV_SHA256 = "915d09c45593e248713304037d4ac3cfd6e80ca11536dadd0561803d10af9cdf"
 
@@ -41,7 +45,7 @@ def _reference(folder):
     seed, = {n["operator"]["library_version"] for n in graph["nodes"]
              if n["operator"]["library_id"] == "operon-seed"}
     writer = studio["entry"] == "writer"
-    expected_plan = WRITER_PLAN_SHA256 if writer else PLAN_BY_SEED[seed]
+    expected_plan = (WRITER_PLAN_BY_SEED if writer else PLAN_BY_SEED)[seed]
     expected_result = WRITER_RESULT_SHA256 if writer else RESULT_SHA256
     assert sha256(plan).hexdigest() == expected_plan == studio["files"][cap + ".json"]
     assert frozen["capsule_id"] == cap and frozen["manifest"]["graph.json"] == studio["revision"]

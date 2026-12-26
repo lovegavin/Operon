@@ -29,7 +29,7 @@ def _make(alice):
 
 def test_writer_export_selects_one_verified_final_port(analysts, tmp_path, record_property):
     from operon.libraries import install_library, uninstall_library
-    from scripts.build_official_library import build
+    from scripts.build_official_library import LIBRARY, build
     from test_official_form_formats import _node
 
     alice, bob = analysts
@@ -46,7 +46,7 @@ def test_writer_export_selects_one_verified_final_port(analysts, tmp_path, recor
     capsule = alice.cli('build', revision=revision, inputs=inputs)['capsule_id']
     record = alice.http('run', capsule=capsule)
     ids = _args(record)
-    uninstall_library(tmp_path / 'data', 'operon-seed', '2.1.0')
+    uninstall_library(tmp_path / 'data', LIBRARY['name'], LIBRARY['version'])
     expected = 'value,id\r\n-1.0,001\r\n1.0,1\r\n,"西,侧"\r\n'.encode()
     before = snapshot(tmp_path / 'data/analysis')
     bundle = alice.cli('export', **ids, output='CON')

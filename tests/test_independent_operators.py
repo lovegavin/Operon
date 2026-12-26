@@ -21,6 +21,9 @@ from test_spatial_capsule import graph
     (official, "to_csv", "from read_table import run"),
     (official, "read_table", "from runtime.slot import Context"),
     (official, "zscore", "from .shared import scale"),
+    (official, "min_max_scale", "import zscore"),
+    (official, "softmax", "from min_max_scale import _matrix"),
+    (official, "impute", "from src.core import Form"),
     (spatial, "smooth", "import neighbors"),
     (spatial, "partition", "from importlib import import_module\nimport_module('shared_math')"),
 ])
@@ -47,13 +50,21 @@ def test_each_frozen_operator_runs_with_only_its_own_source_and_declared_assets(
                        "001,0,0,10,2,100,8,0\n1,0,2,13,2,200,16,0\n"
                        "s2,1,9,20,4,100,0,8\ns3,1,11,24,4,100,0,8\n"),
                reference="spot,label\ns3,B\n001,A\n1,\ns2,B\n", csv="area,value\n002,1\n142,2\n002,3\n")
+    raw["table"] = "001,2,1\n1,,5\n007,6,3\n"
+    matrix = dict(graph_id="measures", inputs={"table": {"file": "data.csv", "type": "text"}},
+                  nodes=[_node("read_table", "input.table", format="csv_no_header",
+                               column_names="id,x,y", info_columns="id"),
+                         _node("impute", "read_table.form", method="median", dim="feature"),
+                         _node("min_max_scale", "impute.form", dim="sample"),
+                         _node("softmax", "min_max_scale.form")],
+                  outputs={"scores": "min_max_scale.form", "probabilities": "softmax.form"})
     for name in ("describe", "log_transform", "missing", "rank_transform", "robust_scale",
                  "transpose", "winsorize", "zscore"):
         params = {"dim": "sample"} if name == "missing" else {}
-        spec["nodes"].append(_node(name, "matrix.form", **params))
-        spec["outputs"][name] = name + ".summary"
+        matrix["nodes"].append(_node(name, "impute.form", **params))
+        matrix["outputs"][name] = name + ".summary"
     cases = []
-    for document in (spec, analysis._region_graph("area", "value")):
+    for document in (spec, analysis._region_graph("area", "value"), matrix):
         saved = ws.save(json.dumps(document))
         inputs = {name: raw[name] for name in document["inputs"]}
         cap = ws.build(saved["revision"], json.dumps(inputs))["capsule_id"]
@@ -66,13 +77,19 @@ def test_each_frozen_operator_runs_with_only_its_own_source_and_declared_assets(
     assert not analysis.discover(data=ws.data)["operators"]
     proofs = [_verify_sources(ws, tmp_path, cap, inputs) for cap, inputs in cases]
     keys = [_identity(item["operator"]) for proof in proofs for item in proof["operators"]]
-    assert set(keys) == selected and len(keys) == len(selected)
+    assert set(keys) == selected
+    assert len(keys) == len(selected) + 1
+    assert keys.count(_identity(matrix["nodes"][0]["operator"])) == 2
     assert ws.result(cases[0][0], proofs[0]["run"])["result"]["metrics"]["ari"] == 1
     assert ws.result(cases[1][0], proofs[1]["run"])["result"]["groups"] == [
         {"group": "Africa", "count": 2, "sum": 4, "mean": 2},
         {"group": "Asia", "count": 1, "sum": 2, "mean": 2}]
+    measures = ws.result(cases[2][0], proofs[2]["run"])["result"]
+    assert measures["scores"]["data"] == [[0, 0], [0.5, 1], [1, 0.5]]
+    assert measures["probabilities"]["info"]["id"] == ["001", "1", "007"]
+    assert measures["probabilities"]["data"][0] == [0.5, 0.5]
     record_property("independent_sources", json.dumps(dict(
-        installed_during_execution=False, acceptance=False, count=len(keys), capsules=proofs)))
+        installed_during_execution=False, acceptance=False, count=len(selected), steps=len(keys), capsules=proofs)))
 
 
 def _verify_sources(ws, tmp_path, cap, raw):
@@ -98,7 +115,7 @@ def _verify_sources(ws, tmp_path, cap, raw):
         assert sources.collect("entry.py", {"entry.py": source}, assets=meta["assets"]) == source
         interpreter.check_trusted({key: (meta, source)})
         args = {port: values[ref] for port, ref in node["inputs"].items()}
-        folder = tmp_path / ("only-" + node["id"])
+        folder = tmp_path / (ordered["graph_id"] + "-" + node["id"])
         env = interpreter._prepare(folder, meta, ws.data)
         mounts = {item["mount"]: item["selector"]["sha256"] for item in meta["assets"]}
         assert {p.name: sha256(p.read_bytes()).hexdigest() for p in folder.iterdir()} == mounts

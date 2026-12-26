@@ -824,7 +824,7 @@ function tableOperator(op, id) {
 // A display filter for the reviewed implementations in docs/protocol/operator.md.
 // It never enters an operator declaration or determines whether the root can run it.
 function catalogRole(op) {
-  if (op.library_id === "operon-seed" && ["2.0.0","2.0.1","2.0.2","2.0.3","2.1.0"].includes(op.library_version)) {
+  if (op.library_id === "operon-seed" && ["2.0.0","2.0.1","2.0.2","2.0.3","2.1.0","2.2.0"].includes(op.library_version)) {
     if (op.operator_id === "operon-seed.read_table") return "reader";
     if (op.operator_id === "operon-seed.to_csv") return "writer";
   }
@@ -4710,6 +4710,10 @@ function canvasShowUnset(button, node, name) {
     ? L("取消指定", "Unset") : L("未指定", "Not set");
 }
 
+function canvasTableLayout(node, key) {
+  return key === "format" && catalogRole(node.operator) === "reader";
+}
+
 function canvasFieldHtml(node, name, field, required, help) {
   const value = canvasParam(node, name, field);
   const label = `${esc(field.title || name)}${required ? " *" : ""}`;
@@ -4720,7 +4724,8 @@ function canvasFieldHtml(node, name, field, required, help) {
       `<option value="${esc(item.value)}"${item.value === value ? " selected" : ""}>${esc(item[currentLanguage()])}</option>`);
     if (value !== undefined && !help.choices.some(item => item.value === value))
       choices.unshift(`<option selected disabled>${esc(L("无效选项", "Invalid choice"))} · ${esc(value)}</option>`);
-    control = `<select data-param="${esc(name)}" required><option value="" disabled${value === undefined ? " selected" : ""}>${L("请选择", "Choose a format")}</option>${choices.join("")}</select>`;
+    const prompt = canvasTableLayout(node, name) ? L("请选择", "Choose a format") : L("请选择", "Choose an option");
+    control = `<select data-param="${esc(name)}"${required ? " required" : ""}><option value="" disabled${value === undefined ? " selected" : ""}>${prompt}</option>${choices.join("")}</select>`;
   } else if (Array.isArray(field.enum) && field.enum.length) {
     control = `<select data-param="${esc(name)}">${field.enum.map((option) => `<option value="${esc(String(option))}"${String(option) === String(value) ? " selected" : ""}>${esc(String(option))}</option>`).join("")}</select>`;
   } else if (type === "boolean") {
@@ -4786,9 +4791,13 @@ function canvasDocument() {
   for (const node of nodes) {
     if (Object.keys(node.invalidFields || {}).length) throw new Error(L("请先修正数值参数。", "Correct numeric parameters first."));
     if (node.draft !== undefined) throw new Error(L("请先修正参数 JSON。", "Correct the parameter JSON first."));
-    for (const [key, help] of Object.entries(canvasSpec(node)?.description?.parameter_help || {})) {
-      if (help.choices && !help.choices.some(item => item.value === node.params[key]))
+    const spec = canvasSpec(node);
+    for (const [key, help] of Object.entries(spec?.description?.parameter_help || {})) {
+      if (!help.choices?.length || (!spec.parameters[key]?.required && !Object.hasOwn(node.params, key))) continue;
+      if (help.choices.some(item => item.value === node.params[key])) continue;
+      if (canvasTableLayout(node, key))
         throw new Error(L(`${node.key} 请确认表格格式及是否有表头。`, `${node.key} Choose the table format and header layout.`));
+      throw new Error(L(`${node.key} 请为 ${key} 选择有效选项。`, `${node.key} Choose a valid option for ${key}.`));
     }
     for (const [port, text] of Object.entries(node.finals)) {
       if (!text.trim()) continue;

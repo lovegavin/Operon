@@ -90,7 +90,7 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
         assert app.call("analysis", "list") == {"graphs": [], "capsules": []}
         catalog = app.call("analysis", "discover")
         entries = catalog["operators"]
-        expected_sizes = {"operon-seed": 11, "operon-spatial": 5}
+        expected_sizes = {"operon-seed": 14, "operon-spatial": 5}
         if tables or not portable:
             expected_sizes["tables"] = 4
         ids = [item["library_id"] for item in entries]

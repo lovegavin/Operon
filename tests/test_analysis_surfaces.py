@@ -109,14 +109,14 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
 
     alice, _ = analysts
     install_library(tmp_path / "data", build(tmp_path / "dist"))
-    criteria = dict(library_id="operon-seed", library_version="2.1.0", operator_id="operon-seed.read_table")
+    criteria = dict(library_id="operon-seed", library_version="2.2.0", operator_id="operon-seed.read_table")
     listing = alice.mcp("discover", **criteria)
     assert listing == alice.http("discover", **criteria) == alice.cli("discover", **criteria)
     writer = alice.cli("discover", operator_id="operon-seed.to_csv")
     assert writer["operators"][0]["inputs"] == {"form": "form"}
     assert writer["operators"][0]["outputs"] == {"csv": "text"}
     for read in (alice.cli, alice.http, alice.mcp):
-        assert read("discover", query="operon-seed@2.1.0 无表头 CSV_NO_HEADER") == listing
+        assert read("discover", query="operon-seed@2.2.0 无表头 CSV_NO_HEADER") == listing
         for word in ("读取器", "reader"):
             assert read("discover", query=word) == listing
         for word in ("写出器", "CSV writer"):
@@ -153,6 +153,69 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
     assert result["steps"] == alice.http("run", capsule=cap)["steps"]
     record_property("group_identity", json.dumps(dict(capsule=cap, revision=revision,
                     groups=result["result"]["groups"], result_sha256=result["result_sha256"])))
+
+
+def test_transform_chain_and_failed_imputation_across_surfaces(analysts, tmp_path, record_property):
+    from operon.libraries import install_library, uninstall_library
+    from scripts.build_official_library import LIBRARY, build
+    from test_official_form_formats import _node
+
+    alice, _ = analysts
+    install_library(tmp_path / "data", build(tmp_path / "dist"))
+    clients = (alice.cli, alice.http, alice.mcp)
+    for name, terms in (("impute", "填补 median min_scale"), ("min_max_scale", "最小最大缩放"),
+                        ("softmax", "概率 softmax")):
+        entry = alice.http("discover", operator_id="operon-seed." + name)
+        op, = entry["operators"]
+        desc, = entry["operator_descriptions"]
+        assert op["library_version"] == LIBRARY["version"] and op["inputs"] == {"form": "form"}
+        assert op["outputs"] == {"form": "form", "summary": "json"}
+        assert not entry.get("unsupported_operators")
+        assert desc["parameter_help"].keys() == op["parameters"].keys()
+        for read in clients:
+            assert read("discover", query=terms) == entry
+    graph = dict(graph_id="transforms", inputs={"raw": {"type": "text", "file": "measure.tsv"}},
+                 nodes=[_node("read_table", "input.raw", format="tsv_no_header",
+                              column_names="id,x,y", info_columns="id"),
+                        _node("impute", "read_table.form", dim="feature"),
+                        _node("min_max_scale", "impute.form", dim="sample"),
+                        _node("softmax", "min_max_scale.form"),
+                        _node("to_csv", "softmax.form")],
+                 outputs={"csv": "to_csv.csv", "summary": "impute.summary"})
+    for submit in clients:
+        submit("save", graph=json.dumps(graph), error="invalid_graph")
+    graph["nodes"][1]["params"]["method"] = "mean"
+    saved = alice.mcp("save", graph=json.dumps(graph))
+    revision = saved["revision"]
+    raw = "001\t1\t3\n1\t\t2\n007\t5\t1\n"
+    cap = alice.http("build", revision=revision, inputs=json.dumps({"raw": raw}))["capsule_id"]
+    empty = alice.cli("build", revision=revision, inputs=json.dumps({"raw": "001\t\t\n1\t\t\n"}))["capsule_id"]
+    uninstall_library(tmp_path / "data", LIBRARY["name"], LIBRARY["version"])
+    runs = [submit("run", capsule=cap) for submit in clients]
+    first = runs[0]
+    assert len({run["run_id"] for run in runs}) == 3
+    assert all(run["steps"] == first["steps"] and run["result"] == first["result"] for run in runs)
+    assert [step["operator"] for step in first["steps"]] == [node["operator"] for node in graph["nodes"]]
+    assert first["result"]["summary"]["n_imputed"] == 1
+    assert first["steps"][1]["outputs"]["form"]["data"] == [[1, 3], [3, 2], [5, 1]]
+    assert first["steps"][2]["outputs"]["form"]["data"] == [[0, 1], [.5, .5], [1, 0]]
+    expected = ("x,y,id\r\n0.2689414322376251,0.7310585975646973,001\r\n"
+                "0.5,0.5,1\r\n0.7310585975646973,0.2689414322376251,007\r\n")
+    assert first["result"]["csv"] == expected
+    failure = alice.mcp("run", capsule=empty, error="step_failed")["details"]
+    assert failure["failed_step"] == "impute"
+    failed = dict(capsule=empty, run=failure["run_id"])
+    for read in clients:
+        out = read("export", capsule=cap, run=first["run_id"], output="csv")
+        assert out["files"]["result.csv"]["content"] == expected
+        read("export", **failed, output="csv", error="step_failed")
+        record = read("result", **failed, include_failed=True)["record"]
+        assert "result" not in record and [s["id"] for s in record["steps"]] == ["read_table", "impute"]
+        assert record["checkpoint"]["completed"] == 1
+    record_property("transform_surfaces", json.dumps(dict(
+        acceptance=False, capsule=cap, revision=revision, runs=[run["run_id"] for run in runs],
+        result_sha256=first["result_sha256"], csv_sha256=out["files"]["result.csv"]["sha256"],
+        failed=failed, stopped_at=failure["failed_step"])))
 
 
 def test_missing_asset_admin_supply_and_same_capsule_recovery(analysts, tmp_path, monkeypatch):

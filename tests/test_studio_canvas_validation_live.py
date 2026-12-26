@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from hashlib import sha256
 import json
+from math import exp
 
 import httpx
 import pytest
@@ -273,7 +274,8 @@ HEADERLESS = DRIVER + r"""
   check([...param('format').options].slice(1).map(o => o.value).join() ===
     'csv_header,csv_no_header,tsv_header,tsv_no_header,json', 'declared layouts');
   if (enabled(c('save'))) await perform('save');
-  check(saves.length === 0 && builds.length === 0, 'no implicit header');
+  check(saves.length === 0 && builds.length === 0 && c('result').textContent.includes('表头'),
+    'no implicit header and a table-specific hint');
   edit(param('format'), 'csv_no_header');
   edit(param('column_names'), 'batch,value');
   edit(param('info_columns'), 'batch');
@@ -295,6 +297,105 @@ def test_canvas_reader_requires_layout_and_keeps_text_ids(official_library, live
     form = run['result']['measurements']
     assert form['data'] == [[2], [8], [4]] and form['info']['batch'] == ['001', '1', '001']
     record_property('headerless_canvas', json.dumps(dict(**seen, result=run['result_sha256'])))
+
+
+TRANSFORMS = DRIVER + r"""
+  const choose = key => q('#canvas-sources [data-source="' + key + '"]').click();
+  const language = async lang => {
+    if (q('#lang').value === lang) return;
+    await workspacePage('profile');
+    edit(q('#lang'), lang, 'change');
+    await workspacePage('canvas');
+    await wait('translated inspector', () => enabled(op('operon-seed.impute')) && enabled(param('method')));
+  };
+  edit(raw(), '001,2,10\n1,,8\n002,4,6\n2,4,4\n003,10,2\n');
+  choose('reader');
+  op('operon-seed.read_table').click();
+  edit(port('text'), 'input.csv1', 'change');
+  edit(param('format'), 'csv_no_header');
+  edit(param('column_names'), 'id,x,y');
+  edit(param('info_columns'), 'id');
+  choose('compute');
+  op('operon-seed.impute').click();
+  edit(port('form'), 'n1.form', 'change');
+  edit(param('dim'), 'feature');
+  edit(output('summary'), 'filled');
+  const methods = {}, errors = {};
+  for (const lang of ['zh','en']) {
+    await language(lang);
+    const method = param('method');
+    check(method.required && method.value === '' && method.selectedOptions[0].disabled &&
+      !method.selectedOptions[0].text.includes('format'), 'no implicit imputation method');
+    methods[lang] = [...method.options].slice(1).map(option => [option.value, option.text]);
+    await perform('save');
+    errors[lang] = c('result').textContent;
+    check(!saves.length && !builds.length && errors[lang].includes('method') &&
+      !/header|表头/i.test(errors[lang]), 'method failure names its field');
+  }
+  edit(param('method'), 'median');
+  await language('zh');
+  check(param('method').value === 'median' && param('dim').value === 'feature',
+    'language switch preserves both method and dimension');
+  op('operon-seed.min_max_scale').click();
+  edit(port('form'), 'n2.form', 'change');
+  check(param('dim').closest('label').innerText.includes('逐列'), 'column scaling hint');
+  edit(param('dim'), 'sample');
+  op('operon-seed.softmax').click();
+  edit(port('form'), 'n3.form', 'change');
+  check(param('dim').closest('label').innerText.includes('逐行'), 'default row normalization hint');
+  choose('writer');
+  op('operon-seed.to_csv').click();
+  edit(port('form'), 'n4.form', 'change');
+  edit(output('csv'), 'probabilities');
+  const saved = await saveGraph();
+  await perform('build');
+  const capsule = c('result').textContent.trim();
+  await wait('ready', () => enabled(c('confirm-submit')));
+  c('confirm-submit').click();
+  const card = () => q('#canvas-output-cards [data-output="probabilities"]');
+  await wait('finished', () => enabled(card()));
+  card().click();
+  const link = () => q('#canvas-downloads a[download="result.csv"]');
+  await wait('CSV output', () => enabled(link()));
+  const csv = await (await win.fetch(link().href)).text();
+  const ids = [...q('.csv-preview table').rows].map(row => row.cells[2].innerText);
+  check(saves.length === 1 && builds.length === 1, 'only valid graph saved and built');
+  await observe({saved,capsule,run:c('receipt').dataset.run,methods,errors,csv,ids});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [TRANSFORMS], indirect=True, ids=['transform-writer'])
+def test_canvas_transform_choices_and_csv(official_library, live_studio, tmp_path, record_property):
+    seen = live_studio[0].get(timeout=45)
+    assert 'csv' in seen, seen
+    assert seen['methods'] == {
+        'zh': [['median', '中位数'], ['mean', '均值'], ['min', '全表最小值乘以倍率']],
+        'en': [['median', 'Median'], ['mean', 'Mean'], ['min', 'Global minimum times scale']],
+    }
+    path, = (tmp_path / 'data/analysis').glob('*/capsules/*/runs/*.json')
+    record = json.loads(path.read_bytes())['record']
+    assert record['run_id'] == seen['run'] and record['capsule_id'] == seen['capsule']
+    assert record['revision'] == seen['saved'] and record['status'] == 'succeeded'
+    steps = record['steps']
+    assert [step['operator'] for step in steps] == [
+        dict(library_id='operon-seed', library_version='2.2.0', operator_id='operon-seed.' + name)
+        for name in ('read_table', 'impute', 'min_max_scale', 'softmax', 'to_csv')]
+    ids = ['001', '1', '002', '2', '003']
+    assert seen['ids'] == ['id', *ids]
+    original, filled, scaled, probabilities = [step['outputs']['form'] for step in steps[:-1]]
+    assert all(form['info']['id'] == ids for form in (original, filled, scaled, probabilities))
+    assert original['data'][1] == [None, 8] and filled['data'][1] == [4, 8]
+    summary = record['result']['filled']
+    assert summary['method'] == 'median' and summary['n_imputed'] == 1
+    assert scaled['data'] == [[0, 1], [.25, .75], [.25, .5], [.25, .25], [1, 0]]
+    lines = ['x,y,id']
+    for key, (x, y), (p, q) in zip(ids, scaled['data'], probabilities['data'], strict=True):
+        expected = 1 / (1 + exp(y - x))
+        assert (p, q) == pytest.approx((expected, 1 - expected), abs=5e-8)
+        lines.append(f'{p},{q},{key}')
+    assert seen['csv'] == record['result']['probabilities'] == '\r\n'.join(lines) + '\r\n'
+    record_property('canvas_transforms', json.dumps(dict(
+        **seen, result_sha256=record['result_sha256'], wheel=official_library[1]['sha256'], acceptance=False)))
 
 
 WRITER_PREVIEW = DRIVER + r"""
@@ -622,6 +723,7 @@ FORM_LINKS = LINKS + r"""
   op('operon-seed.describe').click();
   edit(port('form'), 'n2.form', 'change');
   edit(output('summary'), 'stats');
+  edit(c('search'), 'operon-seed.zscore');
   op('operon-seed.zscore').click();
   edit(param('dim'), 'sample');
   edit(output('form'), 'scaled');

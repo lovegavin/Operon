@@ -2,6 +2,8 @@
 
 from copy import deepcopy
 import csv
+from decimal import Decimal, localcontext
+from fractions import Fraction
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -12,19 +14,21 @@ import sys
 import numpy as np
 import pytest
 import scipy
-from scipy import stats
+from scipy import special, stats
 
 from operon.graphs.bindings import validate_declaration
 from operon.libraries.manifest import operator_entries
 from operon.libraries.package import read_library_wheel
-from scripts.build_official_library import build, inspect_wheel
+from scripts.build_official_library import LIBRARY, build, inspect_wheel
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "library/official"
 OBSERVATIONS = ROOT / "tests/fixtures/observations"
 OPERATORS = ("describe", "scale_features", "zscore", "winsorize", "missing",
-             "rank_transform", "robust_scale", "log_transform", "transpose")
+             "rank_transform", "robust_scale", "log_transform", "transpose",
+             "min_max_scale", "softmax", "impute")
+FULL_PRECISION = {"missing", "transpose", "impute"}
 MASK = [(0, 0), (49, 0), (49, 1), (50, 0), (50, 1), (50, 2), (149, 0)]
 RUN_SOURCE = """
 import json, runpy, sys
@@ -122,6 +126,40 @@ def _check_filter(form, result, x, params):
     return np.take(x, indices, axis=axis)
 
 
+def _check_imputation(form, result, x, params):
+    dim, method = params["dim"], params["method"]
+    assert result["form"]["info"] == dict(form["info"], representation="impute")
+    missing = np.isnan(x)
+    count = int(missing.sum())
+    scale = params.get("min_scale", 1.0) if method == "min" else None
+    summary = dict(method=method, dim=dim, min_scale=scale, n_total=x.size,
+                   n_missing_before=count, n_imputed=count, fill_value=None,
+                   per_feature_fill=None, all_missing_features=[])
+    expected = x.copy()
+    if count and method == "min":
+        summary["fill_value"] = np.nanmin(x) * scale
+        expected[missing] = summary["fill_value"]
+    elif count:
+        axis = form["dims"].index(dim)
+        if method == "median":
+            values = np.nanmedian(x, axis=1 - axis)
+        else:
+            # Use enough decimal digits for all 150 binary64 Iris observations.
+            def mean(vector):
+                observed = vector[~np.isnan(vector)]
+                with localcontext() as context:
+                    context.prec = 80
+                    return float(sum(map(Decimal.from_float, observed)) / len(observed))
+
+            values = np.apply_along_axis(mean, 1 - axis, x)
+            np.testing.assert_allclose(np.nanmean(x, axis=1 - axis), values, rtol=2e-15, atol=0)
+        labels = form["labels"][dim]
+        summary["per_feature_fill"] = {key: values[i] for key, i in labels.items()}
+        expected = np.where(missing, np.expand_dims(values, 1 - axis), x)
+    assert result["summary"] == summary
+    return expected
+
+
 def _reference(name, params, form, result, x):
     summary = result["summary"]
     sizes = {"n_samples": 150, "n_features": 4}
@@ -144,6 +182,18 @@ def _reference(name, params, form, result, x):
         return x.T
     assert output["dims"] == form["dims"]
     assert output["axis_info"] == form["axis_info"]
+    if name == "impute":
+        return _check_imputation(form, result, x, params)
+    if name in ("min_max_scale", "softmax"):
+        dim = params.get("dim", "feature")
+        axis = form["dims"].index(dim)
+        assert summary == dict(sizes, dim=dim)
+        assert output["info"] == form["info"]
+        if name == "softmax":
+            return special.softmax(np.nan_to_num(x), axis=axis)
+        low = np.nanmin(x, axis=axis, keepdims=True)
+        span = np.nanmax(x, axis=axis, keepdims=True) - low
+        return np.divide(x - low, span, out=np.zeros_like(x), where=np.isfinite(x) & (span != 0))
     if name in ("scale_features", "log_transform"):
         representation = "scaled" if name == "scale_features" else "log_transform"
         assert output["info"] == dict(form["info"], representation=representation)
@@ -203,6 +253,17 @@ def _reference(name, params, form, result, x):
     ("winsorize", {"lower": 8.25, "upper": 90.1}, True, "numpy.nanmean, percentile linear, clip"),
     ("missing", {"dim": "sample", "threshold": 0.25}, True, "numpy.isnan, mean, take"),
     ("missing", {"dim": "feature", "threshold": 2 / 150}, True, "numpy.isnan, mean, take"),
+    ("impute", {"method": "median", "dim": "feature"}, False, "identity"),
+    ("impute", {"method": "min", "dim": "feature", "min_scale": 0.5}, True, "numpy.nanmin"),
+    *(("impute", {"method": method, "dim": dim}, True, reference)
+      for method, reference in (("median", "numpy.nanmedian"), ("mean", "numpy.nanmean and decimal.Decimal"))
+      for dim in ("sample", "feature")),
+    ("min_max_scale", {}, False, "numpy.nanmin, nanmax"),
+    ("min_max_scale", {"dim": "feature"}, True, "numpy.nanmin, nanmax"),
+    ("min_max_scale", {"dim": "sample"}, True, "numpy.nanmin, nanmax"),
+    ("softmax", {}, False, "scipy.special.softmax"),
+    ("softmax", {"dim": "feature"}, True, "numpy.nan_to_num and scipy.special.softmax"),
+    ("softmax", {"dim": "sample"}, True, "numpy.nan_to_num and scipy.special.softmax"),
     ("robust_scale", {}, False, "numpy.nanpercentile linear"),
     ("robust_scale", {"dim": "feature"}, True, "numpy.nanpercentile linear"),
     ("log_transform", {}, False, "numpy.log2"),
@@ -237,7 +298,7 @@ def test_standalone_iris(tmp_path, record_property, built, name, params, masked,
         expected = _reference(name, params, form, result, x)
         if expected is not None:
             actual = np.array(result["form"]["data"], dtype=float)
-            rounded = expected if name in {"missing", "transpose"} else expected.astype("f4").astype("f8")
+            rounded = expected if name in FULL_PRECISION else expected.astype("f4").astype("f8")
             proof.update(cells=expected.size, missing=int(np.isnan(expected).sum()),
                          max_abs_error=float(np.nanmax(np.abs(actual - expected))),
                          matches_rounded=bool(np.array_equal(actual, rounded, equal_nan=True)))
@@ -262,9 +323,10 @@ def test_invalid_form_rejected(name):
         {"axis_info": {"sample": ["batch"]}, "info": {"batch": [1]}},
         {"axis_info": {"sample": ["batch"], "feature": ["batch"]}, "info": {"batch": [1, 2]}},
     ]
+    params = {"missing": {"dim": "sample"}, "impute": {"dim": "feature", "method": "mean"}}.get(name, {})
     for change in invalid:
         with pytest.raises(ValueError):
-            _run(name, dict(reference, **change), {"dim": "sample"} if name == "missing" else {})
+            _run(name, dict(reference, **change), params)
 
 
 @pytest.mark.parametrize("name,params", [
@@ -277,6 +339,12 @@ def test_invalid_form_rejected(name):
     ("rank_transform", {"method": "bad"}), ("transpose", {"order": "feature,feature"}),
     ("transpose", {"order": "feature"}), ("log_transform", {"base": "1"}),
     ("log_transform", {"pseudocount": 0}),
+    ("impute", {"method": "min"}), ("impute", {"dim": "feature"}),
+    ("impute", {"method": "mean", "dim": "absent"}), ("impute", {"method": "mode", "dim": "sample"}),
+    *(("impute", {"method": "min", "dim": "sample", "min_scale": scale})
+      for scale in (0, -1, True, float("inf"), float("nan"), 10**400)),
+    *((name, params) for name in ("min_max_scale", "softmax")
+      for params in ({"dim": "absent"}, {"sample_dim": "feature"}, {"feature_dim": "absent"})),
 ])
 def test_invalid_parameters_or_empty_selection(name, params):
     with pytest.raises(ValueError):
@@ -286,7 +354,7 @@ def test_invalid_parameters_or_empty_selection(name, params):
 def test_degenerate_vectors():
     form = _form([[1, 1, None], [1, None, None], [1, None, None]])
     assert _run("scale_features", form, {})["form"]["data"] == [[0, 0, None], [0, None, None], [0, None, None]]
-    for name in ("zscore", "robust_scale"):
+    for name in ("zscore", "robust_scale", "min_max_scale"):
         assert _run(name, form, {"dim": "sample"})["form"]["data"] == [[0, 0, 0]] * 3
     assert _run("winsorize", form, {})["form"]["data"] == [[1, 1, 0]] * 3
     assert _run("rank_transform", form, {})["form"]["data"] == [[2, 2, 2]] * 3
@@ -295,6 +363,141 @@ def test_degenerate_vectors():
     assert _run("describe", _form([[None]]), {})["summary"]["global"] == {
         "min": None, "max": None, "mean": None, "std": None, "n_valid": 0, "n_missing": 1,
     }
+
+
+@pytest.mark.parametrize("method,first,global_fill", [("mean", 6, 68 / 5), ("median", 4, 10)])
+@pytest.mark.parametrize("dim", ["sample", "feature"])
+def test_impute_reports_only_empty_labels_and_uses_observations_only(method, first, global_fill, dim):
+    data = [[1, None, 10, None], [4, None, None, None], [13, None, 40, None], [None] * 4]
+    expected = [[x, global_fill, y, global_fill] for x, y in ((1, 10), (4, 25), (13, 40), (first, 25))]
+    if dim == "sample":
+        data = [list(col) for col in zip(*data)]
+        expected = [list(col) for col in zip(*expected)]
+    form = _form(data)
+    form["labels"][dim] = {"空": 3, "1": 2, "零": 1, "001": 0}
+    form["axis_info"][dim] = ["group"]
+    form["info"]["group"] = ["A", "001", "A", "1"]
+    options = {"dim": dim, "method": method}
+    result = _run("impute", form, options)
+    assert result["form"] == dict(form, data=expected, info=dict(form["info"], representation="impute"))
+    assert result["summary"] == dict(
+        dim=dim, method=method, min_scale=None, n_total=16, n_missing_before=11, n_imputed=11,
+        fill_value=None, all_missing_features=["零", "空"],
+        per_feature_fill={"001": first, "零": global_fill, "1": 25, "空": global_fill})
+    transposed = _run("transpose", form, {})["form"]
+    alternate = _run("impute", transposed, options)
+    assert alternate["summary"] == result["summary"]
+    assert _run("transpose", alternate["form"], {})["form"] == result["form"]
+
+
+@pytest.mark.parametrize("method", ["min", "mean", "median"])
+def test_impute_preserves_observed_numbers_and_rejects_no_observations(method):
+    peak = sys.float_info.max
+    form = _form([[2**60 + 1, -0.0, peak], [2**60 + 3, 0.125, peak], [None, None, None]])
+    params = {"dim": "feature", "method": method}
+    result = _run("impute", form, params)
+    data = result["form"]["data"]
+    assert json.dumps(data[:2]) == json.dumps(form["data"][:2])
+    if method == "min":
+        assert data[2] == [0, 0, 0]
+    else:
+        assert data[2] == [2**60 + 2, 0.0625, peak]
+    with pytest.raises(ValueError, match="without observations"):
+        _run("impute", _form([[None, None]]), params)
+
+
+@pytest.mark.parametrize("method", ["mean", "median"])
+@pytest.mark.parametrize("base", [2**60, -(2**60)])
+def test_impute_retains_exact_integer_midpoints_for_mixed_input(method, base):
+    row = [float(base), base + 2, None]
+    form = _form([row, [None] * 3])
+    result = _run("impute", form, {"dim": "sample", "method": method})
+    data = result["form"]["data"]
+    assert json.dumps(data[0][:2]) == json.dumps(row[:2])
+    # The per-label and global midpoints are both integers that binary64 cannot encode.
+    expected = base + 1
+    assert data[0][2] == expected and data[1] == [expected] * 3
+    assert result["summary"]["per_feature_fill"] == {"0": expected, "1": expected}
+    assert result["summary"]["all_missing_features"] == ["1"]
+
+
+@pytest.mark.parametrize("method", ["mean", "median"])
+@pytest.mark.parametrize("tiny", [2.0**-1074, -(2.0**-1074)])
+def test_impute_rejects_nonzero_fill_rounded_to_zero(method, tiny):
+    params = {"dim": "sample", "method": method}
+    with pytest.raises(ValueError):
+        _run("impute", _form([[tiny, 0, None]]), params)
+    control = [[tiny, -tiny, None], [tiny * 2, 0, None]]
+    result = _run("impute", _form(control), params)
+    assert result["form"]["data"] == [[tiny, -tiny, 0], [tiny * 2, 0, tiny]]
+
+
+def test_impute_preserves_exact_scaled_integer_minimum():
+    form = _form([[2**61 + 2, None, 2**62]])
+    result = _run("impute", form, {"method": "min", "dim": "sample", "min_scale": 0.5})
+    assert result["form"]["data"] == [[2**61 + 2, 2**60 + 1, 2**62]]
+    assert result["summary"]["fill_value"] == 2**60 + 1
+
+
+@pytest.mark.parametrize("minimum,scale", [(sys.float_info.max, 2), (2.0**-1074, 0.25)])
+def test_unrepresentable_minimum_fill_is_rejected(minimum, scale):
+    with pytest.raises(ValueError, match="finite"):
+        _run("impute", _form([[minimum, None]]), {"method": "min", "dim": "sample", "min_scale": scale})
+
+
+@pytest.mark.parametrize("name", ["min_max_scale", "softmax"])
+def test_custom_feature_name_sets_default_axis_and_summary(name):
+    form = _form([[3, 4, 1], [1, 1, 4]])
+    form["dims"] = ["row", "measurement"]
+    form["labels"] = dict(zip(form["dims"], form["labels"].values(), strict=True))
+    result = _run(name, form, {"sample_dim": "row", "feature_dim": "measurement"})
+    assert result["summary"] == {"dim": "measurement", "n_samples": 2, "n_features": 3}
+    expected = ([[2 / 3, 1, 0], [0, 0, 1]] if name == "min_max_scale"
+                else special.softmax(form["data"], axis=1))
+    assert result["form"] == dict(form, data=np.array(expected, dtype="f4").tolist())
+
+
+def test_min_max_handles_extreme_and_adjacent_inputs():
+    peak, tiny = sys.float_info.max, 2.0**-1074
+    form = _form([[-peak, 0, peak, None], [0, tiny, 2 * tiny, None],
+                  [2**60, 2**60 + 1, 2**60 + 2, None]])
+    assert _run("min_max_scale", form, {})["form"]["data"] == [[0, 0.5, 1, 0]] * 3
+
+
+def test_min_max_rounds_once_on_both_sides_of_binary32_midpoints():
+    # Both ratios become exact midpoints if first rounded to binary64.
+    below = [0, 2**59 + 3 * 2**35 - 1, 2**60]
+    above = [0.0, 17179870207.0, 34359738366.0]
+    middle = 0.5 + 2**-24
+    for row, side in ((above, 1), (below, -1)):
+        midpoint = middle - side * 2**-25
+        ratio = Fraction(row[1]) / Fraction(row[2])
+        assert float(ratio) == midpoint and (ratio - Fraction(midpoint)) * side > 0
+    result = _run("min_max_scale", _form([above, below]), {})
+    assert result["form"]["data"] == [[0, middle, 1]] * 2
+
+
+def test_min_max_ties_to_even_for_normal_and_subnormal_results():
+    half = 2.0**-150
+    form = _form([[0, 0.5 + 2**-25, 0.5 + 3 * 2**-25, 1],
+                  [0, half, 3 * half, 1],
+                  [0, 5 * half, 2.0**-126 - half, 1]])
+    assert _run("min_max_scale", form, {})["form"]["data"] == [
+        [0, 0.5, 0.5 + 2**-23, 1],
+        [0, 0, 2.0**-148, 1],
+        [0, 2.0**-148, 2.0**-126, 1],
+    ]
+
+
+def test_softmax_preserves_small_differences_and_handles_missing_logits():
+    peak = sys.float_info.max
+    data = [[-peak, 0, peak], [int(peak), -int(peak), peak], [None] * 3,
+            [float(2**60), 2**60 + 1, 2**60 + 2], [-1, None, -2]]
+    reference = special.softmax([[0, 1, 2], [-1, 0, -2]], axis=1)
+    expected = [[0, 0, 1], [0.5, 0, 0.5], [1 / 3] * 3, *reference]
+    result = _run("softmax", _form(data), {})["form"]["data"]
+    np.testing.assert_array_equal(result, np.array(expected, dtype="f4"))
+    np.testing.assert_allclose(np.sum(result, axis=1), 1, rtol=2**-24, atol=0)
 
 
 def test_subset_metadata_and_order():
@@ -308,8 +511,10 @@ def test_subset_metadata_and_order():
     assert output["info"]["identity"] == [2, 4]
     assert output["info"]["unbound"] == [8, 9, 10]
     assert output["info"]["encoders"] == {"feature": {"a": {}, "identity": {}}}
-    for name in ("scale_features", "log_transform", "winsorize", "zscore", "robust_scale", "rank_transform"):
-        info = _run(name, form, {})["form"]["info"]
+    for name in ("scale_features", "log_transform", "winsorize", "zscore", "robust_scale", "rank_transform",
+                 "impute", "min_max_scale", "softmax"):
+        params = {"method": "median", "dim": "feature"} if name == "impute" else {}
+        info = _run(name, form, params)["form"]["info"]
         assert info["encoders"] == {"feature": {"identity": {}}}
         assert "alphabet" not in info and "ploidy" not in info
 
@@ -318,16 +523,18 @@ def test_subset_metadata_and_order():
     ("scale_features", "representation"), ("log_transform", "alphabet"), ("zscore", "ploidy"),
     ("winsorize", "transform"), ("winsorize", "upper"), ("rank_transform", "method"),
     ("rank_transform", "normal_score"), ("robust_scale", "transform"),
+    ("impute", "representation"), ("min_max_scale", "encoders"), ("softmax", "alphabet"),
 ])
 def test_reserved_metadata_must_not_overwrite_an_axis_annotation(name, field):
     form = _form([[1, 2], [3, 4]])
     form["axis_info"]["sample"] = [field]
     form["info"][field] = ["a", "b"]
     with pytest.raises(ValueError, match=field):
-        _run(name, form, {})
+        _run(name, form, {"method": "median", "dim": "feature"} if name == "impute" else {})
 
 
-@pytest.mark.parametrize("name", ["scale_features", "robust_scale", "rank_transform", "winsorize", "zscore"])
+@pytest.mark.parametrize("name", ["scale_features", "robust_scale", "rank_transform", "winsorize", "zscore",
+                                  "min_max_scale", "softmax"])
 def test_axis_names_survive_transposition(name):
     form = _form([[1, None, 3], [4, 5, 6], [1, 0, 1], [1, 8, 4]])
     baseline = _run(name, form, {})["form"]
@@ -337,10 +544,10 @@ def test_axis_names_survive_transposition(name):
     assert _run("transpose", form, {"order": "sample,feature"})["form"] == form
 
 
-@pytest.mark.parametrize("name", ["winsorize", "rank_transform", "zscore"])
+@pytest.mark.parametrize("name", ["winsorize", "rank_transform", "zscore", "min_max_scale", "softmax"])
 def test_single_sample_error(name):
     with pytest.raises(ValueError):
-        _run(name, _form([[2, 3]]), {"dim": "sample"} if name == "zscore" else {})
+        _run(name, _form([[2, 3]]), {"dim": "sample"} if name in {"zscore", "min_max_scale", "softmax"} else {})
 
 
 def test_transpose_preserves_every_iris_value_and_json_number_type():
@@ -441,10 +648,12 @@ def test_frozen_iris_statistics(tmp_path, record_property, built):
     csv_text = "\n".join(lines) + "\n"
 
     def ref(name):
-        return {"library_id": "operon-seed", "library_version": "2.1.0", "operator_id": "operon-seed." + name}
+        return {"library_id": LIBRARY["name"], "library_version": LIBRARY["version"],
+                "operator_id": LIBRARY["name"] + "." + name}
 
     opts = {"missing": {"dim": "sample", "threshold": 0.25}, "scale_features": {"max_value": 1.2},
-            "rank_transform": {"normal_score": True}, "zscore": {"dim": "sample"}}
+            "rank_transform": {"normal_score": True}, "zscore": {"dim": "sample"},
+            "impute": {"method": "mean", "dim": "feature"}, "min_max_scale": {"dim": "sample"}}
     nodes = [dict(id="reader", operator=ref("read_table"), inputs={"text": "input.csv"},
                   params={"format": "csv_header", "info_columns": "species"})]
     outputs = {}
@@ -459,7 +668,7 @@ def test_frozen_iris_statistics(tmp_path, record_property, built):
     plan_hash = sha256(plan.read_bytes()).hexdigest()
     first = ws.run(cap, "installed")
     assert first["status"] == "succeeded"
-    uninstall_library(ws.data, "operon-seed", "2.1.0")
+    uninstall_library(ws.data, LIBRARY["name"], LIBRARY["version"])
     repeat = ws.run(cap, "replay")
     assert first["run_id"] != repeat["run_id"]
     assert first["steps"] == repeat["steps"] and first["result"] == repeat["result"]
@@ -480,7 +689,7 @@ def test_frozen_iris_statistics(tmp_path, record_property, built):
         metrics[name] = {"outputs_sha256": step["outputs_sha256"]}
         if expected is not None:
             actual = np.asarray(result["form"]["data"], dtype=float)
-            rounded = expected if name in {"missing", "transpose"} else expected.astype("f4").astype("f8")
+            rounded = expected if name in FULL_PRECISION else expected.astype("f4").astype("f8")
             np.testing.assert_array_equal(actual, rounded)
             metrics[name].update(cells=expected.size, max_abs_error=float(np.nanmax(np.abs(actual - expected))))
     record_property("official_frozen", json.dumps(dict(

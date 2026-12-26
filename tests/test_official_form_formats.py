@@ -12,8 +12,8 @@ from zipfile import ZipFile
 import pytest
 
 from operon import analysis
-from operon.libraries import install_library
-from scripts.build_official_library import build, inspect_wheel
+from operon.libraries import install_library, uninstall_library
+from scripts.build_official_library import LIBRARY, build, inspect_wheel
 
 
 # Same four observations: include a true zero, blanks, numeric-looking labels,
@@ -40,7 +40,7 @@ def _inputs():
 
 
 def _node(name, source, **params):
-    ref = {"library_id": "operon-seed", "library_version": "2.1.0", "operator_id": "operon-seed." + name}
+    ref = {"library_id": LIBRARY["name"], "library_version": LIBRARY["version"], "operator_id": "operon-seed." + name}
     port = "text" if name == "read_table" else "form"
     return dict(id=name, operator=ref, inputs={port: source}, params=params)
 
@@ -99,8 +99,6 @@ def _check_result(record):
 
 
 def test_frozen_adjacent_measurements_after_uninstall(workspace, record_property):
-    from operon.libraries import uninstall_library
-
     names = ("scale_features", "robust_scale", "zscore")
     graph = dict(graph_id="offset", inputs={"table": {"type": "text", "file": "offset.csv"}},
                  nodes=[_node("read_table", "input.table", format="csv_header"),
@@ -110,7 +108,7 @@ def test_frozen_adjacent_measurements_after_uninstall(workspace, record_property
     revision = workspace.save(json.dumps(graph))["revision"]
     capsule = workspace.build(revision, json.dumps({"table": text}))["capsule_id"]
     frozen = workspace.export_capsule(capsule)
-    uninstall_library(workspace.data, "operon-seed", "2.1.0")
+    uninstall_library(workspace.data, LIBRARY["name"], LIBRARY["version"])
     run = workspace.run(capsule)
     assert run["status"] == "succeeded" and not run.get("reused_steps")
     assert run["steps"][0]["outputs"]["form"]["data"] == [[2**53], [2**53 + 2]]
@@ -257,8 +255,6 @@ def test_abalone_all_rows_and_layouts(workspace, record_property):
 
 @pytest.mark.skipif(not os.getenv("OPERON_PREVIOUS_SEED"), reason="Local 2.0.3 release wheel required")
 def test_prior_graph_and_capsule_keep_their_binding(workspace, record_property):
-    from operon.libraries import uninstall_library
-
     wheel = Path(os.environ["OPERON_PREVIOUS_SEED"])
     assert sha256(wheel.read_bytes()).hexdigest() == "b761f3ecbfca2d977f09dcd6f586c5fbd60d5a3105d530eeb5864a409abbfbbf"
     install_library(workspace.data, wheel)
@@ -273,11 +269,82 @@ def test_prior_graph_and_capsule_keep_their_binding(workspace, record_property):
     first = workspace.run(cap)
     assert first["result"]["matrix"]["info"]["batch"] == ["001", "1"]
     uninstall_library(workspace.data, "operon-seed", "2.0.3")
-    with pytest.raises(analysis.AnalysisError):
+    with pytest.raises(analysis.AnalysisError, match="unavailable operator") as caught:
         workspace.build(revision, inputs)
+    assert caught.value.code == "build_failed"
     replay = workspace.run(cap)
     assert replay["steps"] == first["steps"] and replay["steps"][0]["operator"] == node["operator"]
     assert replay["run_id"] != first["run_id"] and not replay.get("reused_steps")
     assert workspace.export_capsule(cap) == frozen
     record_property("prior_seed", json.dumps(dict(capsule=cap, runs=[first["run_id"], replay["run_id"]],
                                                  result=first["result_sha256"])))
+
+
+@pytest.mark.skipif(not os.getenv("OPERON_SEED_210"), reason="Local 2.1.0 release wheel required")
+def test_reader_examples_and_writer_exports_keep_exact_releases(workspace, record_property):
+    """Exercise two revisions of one graph under docs/protocol/graph.md."""
+    wheel = Path(os.environ["OPERON_SEED_210"])
+    checksum = sha256(wheel.read_bytes()).hexdigest()
+    assert checksum == "923873eee08787d4c4094212512aeaf4793c87092c2a2858fbd56ca519380978"
+    install_library(workspace.data, wheel)
+    current = LIBRARY["version"]
+    prior = "2.1.0"
+    reader = "operon-seed.read_table"
+    name = LIBRARY["name"]
+    both = analysis.discover(data=workspace.data, operator_id=reader)
+    assert {op["library_version"] for op in both["operators"]} == {prior, current}
+    assert not both.get("unsupported_operators")
+    expected = "value,batch\r\n2.0,001\r\n4.0,1\r\n6.0,001\r\n"
+    cases = {}
+    for version in (prior, current):
+        binding = dict(library_id=name, library_version=version, operator_id=reader)
+        listing = analysis.discover(data=workspace.data, **binding)
+        assert analysis.discover(data=workspace.data, query=f"{name}@{version} 无表头 csv_no_header") == listing
+        op, = listing["operators"]
+        desc, = listing["operator_descriptions"]
+        assert all(op[k] == desc[k] == v for k, v in binding.items())
+        hints = desc["parameter_help"]
+        assert hints.keys() == op["parameters"].keys()
+        assert {c["value"] for c in hints["format"]["choices"]} == {
+            "csv_header", "csv_no_header", "tsv_header", "tsv_no_header", "json"}
+        assert all("001" in hints["info_columns"][lang] for lang in ("zh", "en"))
+        example = listing["example"]
+        spec = example["graph"]
+        node, = spec["nodes"]
+        assert node["operator"] == binding and node["params"]["format"] == "csv_no_header"
+        writer = _node("to_csv", "reader.form")
+        writer["operator"]["library_version"] = version
+        spec["nodes"].append(writer)
+        spec["outputs"]["table"] = "to_csv.csv"
+        inputs = json.dumps(example["inputs"])
+        revision = workspace.save(json.dumps(spec))["revision"]
+        cap = workspace.build(revision, inputs)["capsule_id"]
+        plan = workspace.export_capsule(cap)
+        first = workspace.run(cap)
+        assert first["result"]["measurements"]["info"]["batch"] == ["001", "1", "001"]
+        assert first["result"]["table"] == expected
+        assert [step["operator"] for step in first["steps"]] == [n["operator"] for n in spec["nodes"]]
+        cases[version] = revision, inputs, spec, cap, plan, first
+    assert len({case[0] for case in cases.values()}) == len({case[3] for case in cases.values()}) == 2
+
+    evidence = {}
+    for version, (revision, inputs, spec, cap, plan, first) in cases.items():
+        # The newer installation remains available when the old graph loses its binding.
+        assert workspace.build(revision, inputs)["capsule_id"] == cap
+        uninstall_library(workspace.data, name, version)
+        assert workspace.show(revision)["graph"] == spec
+        with pytest.raises(analysis.AnalysisError, match="unavailable operator") as caught:
+            workspace.build(revision, inputs)
+        assert caught.value.code == "build_failed" and version in str(caught.value)
+        replay = workspace.run(cap)
+        assert replay["run_id"] != first["run_id"] and not replay.get("reused_steps")
+        assert replay["steps"] == first["steps"] and replay["result_sha256"] == first["result_sha256"]
+        bundle = workspace.export(cap, replay["run_id"], output="table")
+        assert bundle["files"] == {"result.csv": dict(content=expected, bytes=len(expected.encode()),
+                                                      sha256=sha256(expected.encode()).hexdigest(), media_type="text/csv")}
+        assert workspace.export_capsule(cap) == plan and workspace.result(cap, first["run_id"]) == first
+        evidence[version] = dict(revision=revision, capsule=cap, runs=[first["run_id"], replay["run_id"]],
+                                 plan_sha256=plan["files"]["plan.json"]["sha256"], result=first["result_sha256"],
+                                 csv_sha256=bundle["files"]["result.csv"]["sha256"], rejected=caught.value.code)
+    assert evidence[prior]["result"] == evidence[current]["result"]
+    record_property("seed_versions", json.dumps(dict(acceptance=False, wheel_210=checksum, cases=evidence)))

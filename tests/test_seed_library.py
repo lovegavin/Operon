@@ -29,7 +29,7 @@ GENERATOR = REPO_ROOT / "scripts" / "gen_library_manifest.py"
 
 NAME = "operon-seed"
 VERSION = "1.0.0"
-CURRENT = "2.1.0"
+CURRENT = "2.2.0"
 
 
 def _sha256(path: Path) -> str:
@@ -135,7 +135,7 @@ def test_wheel_is_deterministic(wheels: tuple[Path, Path]) -> None:
     assert package["name"] == NAME
     assert package["version"] == CURRENT
     assert package["manifest"]["library"] == {"name": NAME, "version": CURRENT}
-    assert len(package["manifest"]["operators"]) == 11
+    assert len(package["manifest"]["operators"]) == 14
     index = json.loads(package["files"]["catalog/original.json"])
     assert index == original_index()
     assert len(index["operators"]) == _operator_count() == 1079 and len(index["readers"]) == 111
@@ -160,7 +160,7 @@ def test_install_list_and_resolve(tmp_path: Path, wheels: tuple[Path, Path]) -> 
     assert row["version"] == CURRENT
     assert row["digest"] == record["digest"]
     assert row["package_sha256"] == record["package_sha256"]
-    assert len(row["operators"]) == 11
+    assert len(row["operators"]) == 14
 
     resolved = resolve_library(root, NAME)
     assert resolved["name"] == NAME
