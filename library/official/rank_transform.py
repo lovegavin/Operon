@@ -1,5 +1,6 @@
 """Mean-impute and rank within each feature, optionally returning normal scores."""
 
+from fractions import Fraction
 from itertools import groupby
 from statistics import NormalDist, mean
 from struct import pack, unpack
@@ -121,9 +122,16 @@ def run(inputs, params):
     columns = zip(*rows) if sample == dims[0] else rows
     transformed = []
     for column in columns:
-        valid = [float(x) for x in column if x is not None]
-        fill = mean(valid) if valid else 0.0
-        values = [float(x) if x is not None else fill for x in column]
+        values = column
+        if None in column:
+            valid = [x for x in column if x is not None]
+            # At 2**52 the binary64 spacing reaches one. Rounding a missing
+            # midpoint there may turn distinct measurements into a tie.
+            if any(abs(x) >= 2**52 for x in valid):
+                fill = sum(map(Fraction, valid)) / len(valid)
+            else:
+                fill = mean(valid) if valid else 0.0
+            values = [x if x is not None else fill for x in column]
         ranks = _ranks(values, method)
         if normal:
             gaussian = NormalDist()

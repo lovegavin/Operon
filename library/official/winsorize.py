@@ -1,5 +1,7 @@
 """Mean-impute, then clip each feature at inclusive percentiles."""
 
+from fractions import Fraction
+from math import ldexp
 from statistics import mean
 from struct import pack, unpack
 from sys import float_info
@@ -51,6 +53,19 @@ def _matrix(form):
 
 
 def _float32(value):
+    # Rounding an exact integer or interpolated fraction to binary64 first
+    # can put it on the wrong side of a binary32 midpoint.
+    if type(value) is not float and value and (type(value) is not int or abs(value) >= 2**53):
+        n, d = abs(value).as_integer_ratio()
+        exponent = n.bit_length() - d.bit_length()
+        if n << max(-exponent, 0) < d << max(exponent, 0):
+            exponent -= 1
+        if exponent > 127:
+            raise ValueError("Result exceeds the finite float32 range")
+        shift = max(-149, exponent - 23)
+        ticks = round(Fraction(n << max(-shift, 0), d << max(shift, 0)))
+        magnitude = ldexp(ticks, shift)
+        value = -magnitude if value < 0 else magnitude
     try:
         result, = unpack("!f", pack("!f", value))
     except OverflowError as error:
@@ -60,13 +75,17 @@ def _float32(value):
     return result
 
 
-def _percentile(ordered, percentile):
-    index = (len(ordered) - 1) * (percentile / 100)
+def _percentile(ordered, percentile, exact):
+    ratio = Fraction(percentile) / 100 if exact else percentile / 100
+    index = (len(ordered) - 1) * ratio
     left = int(index)
     fraction = index - left
     if not fraction:
         return ordered[left]
-    return (1 - fraction) * ordered[left] + fraction * ordered[left + 1]
+    if not exact:
+        return (1 - fraction) * ordered[left] + fraction * ordered[left + 1]
+    bound = (1 - fraction) * Fraction(ordered[left]) + fraction * Fraction(ordered[left + 1])
+    return bound.numerator if bound.denominator == 1 else bound
 
 
 def _derived(form, data, **updates):
@@ -112,12 +131,20 @@ def run(inputs, params):
     columns = zip(*rows) if sample == dims[0] else rows
     transformed = []
     for column in columns:
-        valid = [float(x) for x in column if x is not None]
-        fill = mean(valid) if valid else 0.0
-        values = [float(x) if x is not None else fill for x in column]
+        valid = [x for x in column if x is not None]
+        # Include float inputs near the integer spacing boundary. Their
+        # interpolated bounds need not be representable as binary64.
+        exact = any(abs(x) >= 2**52 for x in valid)
+        values = column
+        if len(valid) < len(column):
+            if exact:
+                fill = sum(map(Fraction, valid)) / len(valid)
+            else:
+                fill = mean(valid) if valid else 0.0
+            values = [x if x is not None else fill for x in column]
         ordered = sorted(values)
-        low = _percentile(ordered, lower)
-        high = _percentile(ordered, upper)
+        low = _percentile(ordered, lower, exact)
+        high = _percentile(ordered, upper, exact)
         transformed.append([_float32(min(high, max(low, x))) for x in values])
     data = [list(row) for row in zip(*transformed)] if sample == dims[0] else transformed
     limits = {"lower": float(lower), "upper": float(upper)}

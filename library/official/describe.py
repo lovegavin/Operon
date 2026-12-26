@@ -1,5 +1,6 @@
 """Summarize finite matrix entries and named axes."""
 
+from math import isqrt
 from statistics import mean, pstdev
 from sys import float_info
 
@@ -44,15 +45,44 @@ def _matrix(form):
     return dims, rows
 
 
+def _moments(values):
+    if not values:
+        return None, None
+    # statistics accumulates the original integers and floats exactly. Restore
+    # whole-number results that cannot be represented by its binary64 return.
+    center, spread = mean(values), pstdev(values)
+    if abs(center) >= 2**53 or spread >= 2**53:
+        # The input denominators are powers of two, so the largest is
+        # a common unit for integer arithmetic without rounding any cell.
+        unit = max(x.as_integer_ratio()[1] for x in values)
+        total = squares = 0
+        for x in values:
+            n, d = x.as_integer_ratio()
+            scaled = n * (unit // d)
+            total += scaled
+            squares += scaled * scaled
+        divisor = unit * len(values)
+        whole, remainder = divmod(total, divisor)
+        if not remainder and whole != center:
+            center = whole
+        if spread >= 2**53:
+            squared, remainder = divmod(len(values) * squares - total * total, divisor**2)
+            root = isqrt(squared)
+            if not remainder and root * root == squared and root != spread:
+                spread = root
+    return center, spread
+
+
 def run(inputs, params):
     form = inputs["form"]
     dims, rows = _matrix(form)
-    values = [float(x) for row in rows for x in row if x is not None]
+    values = [x for row in rows for x in row if x is not None]
+    center, spread = _moments(values)
     stats = {
         "min": min(values, default=None),
         "max": max(values, default=None),
-        "mean": mean(values) if values else None,
-        "std": pstdev(values) if values else None,
+        "mean": center,
+        "std": spread,
         "n_valid": len(values),
         "n_missing": len(rows) * len(rows[0]) - len(values),
     }

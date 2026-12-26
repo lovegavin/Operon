@@ -1,7 +1,8 @@
 """Logarithmic transform of finite values with a positive pseudocount."""
 
-from math import e, log, log1p
-from statistics import mean, pstdev, quantiles
+from fractions import Fraction
+from math import e, fsum, isqrt, log, log1p
+from statistics import mean, pstdev
 from struct import pack, unpack
 from sys import float_info
 
@@ -89,11 +90,39 @@ def _derived(form, data, **updates):
 def _stats(values):
     if not values:
         return dict.fromkeys(("min", "max", "mean", "std", "q25", "q50", "q75"))
-    quartiles = quantiles(values, n=4, method="inclusive") if len(values) > 1 else values * 3
-    if not all(map(_number, quartiles)):
-        raise ValueError("Quartiles exceed the finite range")
-    return {"min": min(values), "max": max(values), "mean": mean(values), "std": pstdev(values),
-            "q25": quartiles[0], "q50": quartiles[1], "q75": quartiles[2]}
+    ordered = sorted(values)
+
+    def quartile(k):
+        index, remainder = divmod((len(ordered) - 1) * k, 4)
+        if not remainder:
+            return ordered[index]
+        low, high = Fraction(ordered[index]), Fraction(ordered[index + 1])
+        value = ((4 - remainder) * low + remainder * high) / 4
+        rounded = float(value)
+        return value.numerator if value.denominator == 1 and value.numerator != rounded else rounded
+
+    center, spread = mean(values), pstdev(values)
+    if abs(center) >= 2**53 or spread >= 2**53:
+        # The input denominators are powers of two, so the largest is
+        # a common unit for integer arithmetic without rounding any cell.
+        unit = max(x.as_integer_ratio()[1] for x in values)
+        total = squares = 0
+        for x in values:
+            n, d = x.as_integer_ratio()
+            scaled = n * (unit // d)
+            total += scaled
+            squares += scaled * scaled
+        divisor = unit * len(values)
+        whole, remainder = divmod(total, divisor)
+        if not remainder and whole != center:
+            center = whole
+        if spread >= 2**53:
+            squared, remainder = divmod(len(values) * squares - total * total, divisor**2)
+            root = isqrt(squared)
+            if not remainder and root * root == squared and root != spread:
+                spread = root
+    return {"min": ordered[0], "max": ordered[-1], "mean": center, "std": spread,
+            "q25": quartile(1), "q50": quartile(2), "q75": quartile(3)}
 
 
 def run(inputs, params):
@@ -107,7 +136,7 @@ def run(inputs, params):
         raise ValueError("pseudocount must be positive")
     base = e if base_input == "e" else float(base_input)
     log_base = log(base)
-    pseudocount = float(pseudocount)
+    large_offset = type(pseudocount) is int and pseudocount >= 2**53
     data = []
     before, after = [], []
     for row in rows:
@@ -116,18 +145,30 @@ def run(inputs, params):
             if x is None:
                 transformed.append(None)
                 continue
-            before.append(float(x))
-            shifted = x + pseudocount
-            if shifted <= 0:
-                # Non-finite log values cannot be represented as JSON numbers.
+            before.append(x)
+            if x <= -pseudocount:
                 transformed.append(None)
+                continue
+            if pseudocount == 1:
+                logarithm = log1p(x)
             else:
-                y = _float32((log1p(x) if pseudocount == 1.0 else log(shifted)) / log_base)
-                after.append(y)
-                transformed.append(y)
+                # A large integer must not be rounded before cancellation.
+                exact = large_offset or (type(x) is int and abs(x) >= 2**53)
+                shifted = Fraction(x) + Fraction(pseudocount) if exact else x + pseudocount
+                if shifted > float_info.max:
+                    logarithm = log(x / 2 + pseudocount / 2) + log(2)
+                elif 0.5 <= shifted <= 1.5:
+                    delta = shifted - 1 if exact else fsum((x, pseudocount, -1))
+                    logarithm = log1p(delta)
+                else:
+                    logarithm = log(shifted)
+            y = _float32(logarithm / log_base)
+            after.append(y)
+            transformed.append(y)
         data.append(transformed)
+    label = str(pseudocount).removesuffix(".0")
     summary = {"base": base, "base_input": base_input, "pseudocount": pseudocount,
-               "formula": f"log_{base:g}(x + {pseudocount:g})",
+               "formula": f"log_{base:g}(x + {label})",
                "n_valid": len(after), "n_missing": len(rows) * len(rows[0]) - len(after),
                "before": _stats(before), "after": _stats(after)}
     return {"form": _derived(form, data, representation="log_transform"), "summary": summary}

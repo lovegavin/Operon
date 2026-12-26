@@ -291,7 +291,7 @@ _SPATIAL_DESCRIPTIONS = {
     'spatial.agreement': ('按点位标识对齐分区和参考标签，计算调整兰德指数 ARI。',
                           'Compare assignments by spot ID with reference labels using adjusted Rand index (ARI).'),
 }
-_LAYOUT_RELEASES = ('2.1.0', '2.2.0', '2.3.0')
+_LAYOUT_RELEASES = ('2.1.0', '2.2.0', '2.3.0', '2.3.1')
 _MATRIX_RELEASES = ('2.0.0', '2.0.1', '2.0.2', '2.0.3', *_LAYOUT_RELEASES)
 _TABLE_READERS = tuple(('operon-seed', v, 'operon-seed.read_table') for v in _LAYOUT_RELEASES)
 _CSV_WRITERS = {('operon-seed', version, 'operon-seed.to_csv') for version in _MATRIX_RELEASES}
@@ -368,9 +368,10 @@ _IMPUTE_HELP = {
 }
 _PARAMETER_HELP = {
     **dict.fromkeys(_TABLE_READERS, _READER_HELP),
-    ('operon-seed', '2.3.0', 'operon-seed.read_table'): _EXACT_READER_HELP,
+    **{('operon-seed', version, 'operon-seed.read_table'): _EXACT_READER_HELP
+       for version in ('2.3.0', '2.3.1')},
     **{('operon-seed', version, 'operon-seed.' + name): hints
-       for version in ('2.2.0', '2.3.0')
+       for version in ('2.2.0', '2.3.0', '2.3.1')
        for name, hints in (('impute', _IMPUTE_HELP), ('min_max_scale', _TRANSFORM_HELP),
                            ('softmax', _TRANSFORM_HELP))},
 }
