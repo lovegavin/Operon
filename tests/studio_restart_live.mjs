@@ -163,7 +163,11 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     const report = field("report").textContent;
     check(!field("result").hidden && field("step-detail").hidden && !field("chart-notes")?.querySelector("em"),
           "missing result or interpreted group label");
-    if (!sampleBars) return {...ids, rows, messages, report};
+    if (!sampleBars) {
+      const visible = Array.from(field("rows").rows, row => Array.from(row.cells, cell => cell.innerText));
+      const svg = await (await fetch(field("chart").src)).text();
+      return {...ids, rows, messages, report, visible, svg};
+    }
 
     const points = rows.map((_, i) => [300, 64 + 40*i]);
     const first = await sample(field("chart"), points);

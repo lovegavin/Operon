@@ -645,11 +645,13 @@ def test_grouped_chart_precision_and_downloads(tmp_path, record_property, studio
                        "Mean,1.234567890123456\n<em>tiny</em>,1.234567890123456e-8\n"
                        "zero,0\nsmall,2e-6\nextra,1e-13\n")
     ordinary = HEADER + "A,999999999999\nA,999999999999\nB,0\n"
+    keys = [(" A", 2**53), ("A", 2**53 + 1), ("A ", -(2**53 + 1)), ("A  B", 2**60 + 1), ("A B", 2**60)]
+    exact = HEADER + "".join(f'"{name}",{value}\n' for name, value in keys)
     views = {}
     with app.serve() as web, _browser(web, tmp_path, studio_chrome) as studio:
         ready = studio("precision-open", password=app.analyst)
         assert ready == {"ready": True}
-        for name, csv in [("labels", labels), ("ordinary", ordinary), ("mixed", example)]:
+        for name, csv in [("labels", labels), ("ordinary", ordinary), ("exact", exact), ("mixed", example)]:
             path = tmp_path / ("分组 " + name + ".csv")
             path.write_bytes(csv.encode())
             views[name] = studio("precision", file=str(path), csv=csv, sampleBars=name == "mixed")
@@ -666,9 +668,9 @@ def test_grouped_chart_precision_and_downloads(tmp_path, record_property, studio
     finally:
         app.call("logout")
     hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files.iterdir() if p.is_file()}
-    record_property("chart_precision", json.dumps(dict(views=views, inputs=[labels, ordinary, example],
+    record_property("chart_precision", json.dumps(dict(views=views, inputs=[labels, ordinary, exact, example],
                     history=history, record=record, downloads=hashes, synthetic=True, acceptance=False)))
-    assert len(history["capsules"]) == 3
+    assert len(history["capsules"]) == 4
     assert {r["capsule_id"]: r["runs"] for r in history["capsules"]} == {v["capsule"]: [v["run"]] for v in views.values()}
     assert record["revision"] == seen["revision"] and record["result_sha256"] == bundle["result_sha256"]
     assert [s["operator"] for s in record["steps"]] == TABLE_BINDINGS
@@ -686,7 +688,13 @@ def test_grouped_chart_precision_and_downloads(tmp_path, record_property, studio
     ink, paper = [23, 120, 118, 255], [255] * 4
     for chart in (seen["first"], seen["step"]):
         assert chart["size"] == [850, 288] and chart["pixels"] == [ink, paper, paper, ink, ink]
-    assert "2e+12" in views["ordinary"]["report"]
+    assert '"A"：有效值 2 个，合计 1999999999998，均值 999999999999。' in views["ordinary"]["report"]
+    precise = views["exact"]
+    assert precise["visible"] == precise["rows"] == [[k, "1", str(v), str(v)] for k, v in keys]
+    titles = ElementTree.fromstring(precise["svg"]).findall("{*}g/{*}title")
+    assert [title.text for title in titles] == [f"{key}: {value}" for key, value in keys]
+    for key, value in keys:
+        assert f'"{key}"：有效值 1 个，合计 {value}，均值 {value}。' in precise["report"]
     for lang, width, difference, rounding in [("en", "zero width", "differ", "rounded"),
                                                ("zh", "柱宽为零", "不同", "舍入")]:
         note = seen["messages"][lang]["chart"]
@@ -695,6 +703,7 @@ def test_grouped_chart_precision_and_downloads(tmp_path, record_property, studio
         assert difference in changed and "G = 1.0000000000001" in changed and "B =" not in changed
         assert all(key + " =" not in note for key in "ACF")
         assert views["ordinary"]["messages"][lang]["chart"] == ""
+        assert precise["messages"][lang]["chart"] == ""
         assert all(rounding in view["messages"][lang]["report"] for view in views.values())
         other = views["labels"]["messages"][lang]["chart"]
         narrow, changed = other.splitlines()
