@@ -117,6 +117,20 @@ function parseAnalysisResult(text) {
   });
 }
 
+function resultScalar(value) {
+  return JSON.isRawJSON?.(value) ? value.rawJSON : value;
+}
+
+// Order integer tokens without rounding neighboring means to the same double.
+// Keep the original tokens for display and for verifying the frozen result.
+function groupNumber(value) {
+  if (Number.isFinite(value)) return value;
+  if (!JSON.isRawJSON?.(value)) return;
+  const token = value.rawJSON;
+  if (/^-?\d+$/.test(token)) return BigInt(token);
+  if (Number.isFinite(Number(token))) return Number(token);
+}
+
 function resultParser(command) {
   return ["analysis.run", "analysis.result", "analysis.group"].includes(command) ? parseAnalysisResult : undefined;
 }
@@ -1929,12 +1943,13 @@ async function chooseCapsuleGraph(revision, recheck = false) {
       renderCapsuleInput(item);
       capsulePage.inputs.set(key, item);
       picker.onchange = () => readCapsuleFile(item, picker.files[0]);
-      area.oninput = () => {
+      const readEdit = textEditReader(area);
+      area.oninput = event => {
         item.read = null;
         item.failed = false;
         picker.value = item.error.textContent = result.textContent = "";
         syncLocalFile(picker);
-        item.value = area.value;
+        item.value = readEdit(item.value, event);
         refreshBuildButton();
       };
       host.appendChild(wrap);
@@ -4356,6 +4371,39 @@ function canvasDiscardBuild() {
   canvasStatus("内容已更改，请重新打包。", "Content changed. Build the capsule again.");
 }
 
+// A textarea exposes CR, LF and CRLF as LF. Splice only the edit back into
+// the original file so unrelated quoted fields retain their exact contents.
+function textEditReader(area) {
+  let selection;
+  area.onbeforeinput = () => {
+    selection = {start:area.selectionStart, end:area.selectionEnd};
+  };
+  return (previous, event) => {
+    const bounds = selection;
+    selection = null;
+    const after = area.value;
+    if (!previous?.includes("\r") || (!bounds && !event.inputType)) return after;
+    const before = previous.replace(/\r\n?/g, "\n");
+    if (before === after) return previous;
+    // Limit both matches to the unselected text, even among identical lines.
+    let start = 0, end = before.length, next = after.length;
+    const left = bounds ? Math.min(bounds.start, area.selectionStart) : before.length;
+    while (start < left && start < next && before[start] === after[start]) start++;
+    const right = Math.max(start, bounds?.end ?? 0);
+    while (end > right && next > start && before[end - 1] === after[next - 1]) {
+      end--;
+      next--;
+    }
+    const inserted = after.slice(start, next);
+    // Each CRLF occupies one more UTF-16 unit than its textarea representation.
+    for (let i = previous.indexOf("\r\n"); i >= 0 && i < end; i = previous.indexOf("\r\n", i + 2)) {
+      if (i < start) start++;
+      end++;
+    }
+    return previous.slice(0, start) + inserted + previous.slice(end);
+  };
+}
+
 function validInputText(text) {
   // Include the extra whitespace recognized by Python; preserve the original text.
   return typeof text === "string" && !text.includes("\0") && /[^\s\x1c-\x1f\x85]/u.test(text);
@@ -4496,9 +4544,10 @@ function renderCanvasInspector() {
       <p class="muted small">${L("保存图不含文本。打包时所有输入合计不超过 1 MiB，含 JSON。", "Saving excludes the text. Building accepts at most 1 MiB for all inputs including JSON.")}</p>`);
     const area = host.querySelector("[data-input-text]");
     area.value = canvasState.values.get(node.inputRef) ?? "";
-    area.oninput = () => {
+    const readEdit = textEditReader(area);
+    area.oninput = event => {
       canvasState.reads.delete(node.inputRef);
-      canvasState.values.set(node.inputRef, area.value);
+      canvasState.values.set(node.inputRef, readEdit(canvasState.values.get(node.inputRef), event));
       canvasState.filenames.delete(node.inputRef);
       const picker = host.querySelector("[data-input-file]");
       picker.value = "";
@@ -6080,7 +6129,7 @@ const canvasRuns = (() => {
   }
 
   function displayMean(value) {
-    if (!Number.isFinite(value) || Number.isInteger(value)) return esc(value);
+    if (!Number.isFinite(value) || Number.isInteger(value)) return esc(resultScalar(value));
     const rounded = Number(value.toPrecision(15));
     return esc(Number.isFinite(rounded) ? rounded : value);
   }
@@ -6096,11 +6145,13 @@ const canvasRuns = (() => {
     if (kind === "groups") return metric;
     // Follow this frozen edge even when the graph has several branches or the editor has changed.
     const rows = item.completed.find(s => s.id === source.id)?.outputs.groups;
-    if (!Array.isArray(rows) || !rows.length || !rows.every(row => Number.isFinite(row?.mean))) return metric;
+    if (!Array.isArray(rows) || !rows.length) return metric;
     let low = 0, high = 0;
-    for (const {mean} of rows) {
-      low = Math.min(low, mean);
-      high = Math.max(high, mean);
+    for (const row of rows) {
+      const mean = groupNumber(row?.mean);
+      if (mean === undefined) return metric;
+      if (mean < groupNumber(low)) low = row.mean;
+      if (mean > groupNumber(high)) high = row.mean;
     }
     const range = low === high ? L("全部为 0", "All zero")
       : L(`${displayMean(low)} 至 ${displayMean(high)}`, `${displayMean(low)} to ${displayMean(high)}`);
@@ -6128,7 +6179,7 @@ const canvasRuns = (() => {
       const headers = [L("分组","Group"),L("数量","Count"),L("合计","Sum"),L("均值","Mean")];
       host.innerHTML = `<table><thead><tr>${headers.map(h => `<th>${h}</th>`).join("")}</tr></thead>
         <tbody>${value.map(row => `<tr>${[row.group,row.count,row.sum].map(v =>
-          `<td>${esc(v)}</td>`).join("")}<td title="${esc(row.mean)}">${displayMean(row.mean)}</td></tr>`).join("")}</tbody></table>`;
+          `<td>${esc(resultScalar(v))}</td>`).join("")}<td title="${esc(resultScalar(row.mean))}">${displayMean(row.mean)}</td></tr>`).join("")}</tbody></table>`;
     } else if (kind === "chart") {
       const chart = outputImage(name, value);
       if (chart) {
@@ -6181,7 +6232,7 @@ const canvasRuns = (() => {
       const chart = tableOperator(step.operator, "chart.bar") && source === step.id + ".svg" && outputImage(name, data);
       const groups = tableOperator(step.operator, "table.group") && source === step.id + ".groups" &&
         Array.isArray(data) && data.length && data.every(row => typeof row?.group === "string" &&
-          Number.isInteger(row.count) && Number.isFinite(row.sum) && Number.isFinite(row.mean));
+          Number.isInteger(row.count) && groupNumber(row.sum) !== undefined && groupNumber(row.mean) !== undefined);
       const csv = catalogRole(step.operator) === "writer" && source === step.id + ".csv" && typeof data === "string";
       const kind = chart ? "chart" : groups ? "groups" : csv ? "csv" : "value";
       const caption = groupCaption(item, step, kind);
@@ -6214,7 +6265,7 @@ const canvasRuns = (() => {
       } else if (groups) {
         const rows = data.slice(0,3);
         card.insertAdjacentHTML("beforeend", `<span class="canvas-output-groups"><span>${L("分组","Group")}</span>
-          <span>${L("均值","Mean")}</span>${rows.map(row => `<span>${esc(row.group)}</span><span title="${esc(row.mean)}">${displayMean(row.mean)}</span>`).join("")}</span>`);
+          <span>${L("均值","Mean")}</span>${rows.map(row => `<span>${esc(row.group)}</span><span title="${esc(resultScalar(row.mean))}">${displayMean(row.mean)}</span>`).join("")}</span>`);
       } else {
         const text = typeof data === "string" ? data : pretty(data);
         const summary = document.createElement("span");
@@ -7012,14 +7063,17 @@ function showChartNotes(box, chart, groups) {
     const width = rect?.getAttribute("width") || "";
     const text = value?.textContent || "";
     const row = groups[i];
+    const mean = groupNumber(row.mean);
     if (bar.childElementCount !== 4 || [...bar.children].some(node => node.childElementCount) ||
         title.localName !== "title" || label.localName !== "text" ||
         rect.localName !== "rect" || value.localName !== "text" || title.textContent !== row.group + ": " + text ||
         !/^\d+(?:\.\d+)?$/.test(width) || !Number.isFinite(Number(width)) ||
         !/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(text) || !Number.isFinite(Number(text)) ||
-        !Number.isFinite(row.mean)) return fallback();
-    if (row.mean !== 0 && /^0+(?:\.0+)?$/.test(width)) invisible.push(row);
-    if (Number(text) !== row.mean) different.push(row);
+        mean === undefined) return fallback();
+    if (mean && /^0+(?:\.0+)?$/.test(width)) invisible.push(row);
+    const magnitude = token => canvasDecimal(token.replace(/^-/, ""));
+    if (Number(text) !== Number(mean) || (JSON.isRawJSON?.(row.mean) &&
+        magnitude(text) !== magnitude(row.mean.rawJSON))) different.push(row);
   }
   for (const [rows, message] of [[invisible, "These nonzero means have bars of zero width."],
                                  [different, "Chart labels differ from these recorded means."]]) {
@@ -7031,7 +7085,7 @@ function showChartNotes(box, chart, groups) {
       name.dataset.noI18n = "";
       name.textContent = row.group;
       const mean = document.createElement("bdi");
-      mean.textContent = row.mean;
+      mean.textContent = resultScalar(row.mean);
       line.append(index ? " · " : " ", name, " = ", mean);
     }
     if (rows.length > 3) line.append(" ", "See the table above for more groups.");
@@ -7061,7 +7115,7 @@ async function showGroupedFiles(record, field, current) {
   for (const row of groups) {
     const tr = field("rows").insertRow();
     for (const key of ["group", "count", "sum", "mean"])
-      tr.insertCell().textContent = JSON.isRawJSON?.(row[key]) ? row[key].rawJSON : row[key];
+      tr.insertCell().textContent = resultScalar(row[key]);
   }
   field("report").textContent = report;
   for (const [name, content, type] of [["groups", table, "application/json"],
@@ -7241,7 +7295,7 @@ const analysisPage = (() => {
   const graphNames = new Map();
   let catalog, regionBinding, checkedFiles, savedPlanId, savedPlanEdited, libraryInfo, namedOutputs;
   let stepTarget, stepRows, stepError, readingSteps;
-  // Textareas normalize CRLF. Freeze the original text until the user edits it.
+  // Keep the exact file text and subsequent edits separately from the textarea.
   let importedCSV, inputLimit, activeRead;
   const csvText = () => importedCSV ?? field("csv").value;
   const tooLarge = ["含 JSON 在内超过 1 MiB，请缩小文件。", "Over 1 MiB including JSON. Choose a smaller file."];
@@ -8522,12 +8576,12 @@ const analysisPage = (() => {
 
   function useExample(source = example) {
     openGraph(source.graph);
-    importedCSV = null;
+    importedCSV = source.inputs[csvKey()];
     field("source").value = "browser";
     field("copy-path").value = "";
     clearInput();
     field("file").value = "";
-    field("csv").value = source.inputs[csvKey()];
+    field("csv").value = importedCSV;
     notice = null;
     update();
   }
@@ -9345,14 +9399,15 @@ const analysisPage = (() => {
       "capsule-files": "capsule-files", "save-plan": "save-plan", link: "link",
       delegate: "delegate", collect: "collect", "cancel-remote": "cancel-remote", "request-assets": "request-assets",
       quick: "group", build: "build", preview: "preview", review: "review", run: "run", lookup: "result"})) field(button).onclick = () => perform(action);
+    const readCSVEdit = textEditReader(field("csv"));
     for (const name of ["csv", "group", "value", "capsule", "run-id"]) {
-      field(name).oninput = () => {
+      field(name).oninput = event => {
         leaveAssetRequest();
         notice = null;
         clearMatches();
         if (name === "csv") {
           inputMessage = null;
-          importedCSV = null;
+          importedCSV = readCSVEdit(importedCSV, event);
           field("file").value = "";
         }
         if ((name === "group" || name === "value") && graph) syncColumns({[name]: trimColumn(field(name).value)});
