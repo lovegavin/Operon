@@ -2389,11 +2389,17 @@ input[type="file"]:hover::file-selector-button { background: #e8eeff; border-col
 .canvas-transfer button, #canvas-available-plans button {
   color: #374d9f; border: 1px solid #d7dff1; background: #f5f7fd; border-radius: 7px; padding: 7px 10px; cursor: pointer;
 }
+#canvas-capsule-drop { padding: 14px; border: 1px dashed #a6b8df; border-radius: 10px; background: #f8faff; }
+#canvas-capsule-drop label { margin: 0 0 10px; }
+#canvas-capsule-drop .canvas-file-control { background: white; }
+#canvas-capsule-drop.dragging { border-color: #465dc8; background: #eaf0ff; }
 #canvas-available-plans { display: grid; gap: 5px; max-height: 202px; overflow-y: auto; }
 #canvas-available-plans button { text-align: left; }
 #canvas-available-plans[inert] { opacity: .6; }
 #canvas-available-plans button:hover, .canvas-transfer button:hover { background: #eaf0ff; }
 #canvas-downloads a, #canvas-downloads code { display: block; }
+#canvas-downloads code { white-space: pre-wrap; }
+.canvas-review-dialog[data-view="export"] footer:has(button[hidden]) { display: none; }
 #canvas-downloads a { font-weight: 600; color: #334da9; margin: 12px 0 3px; }
 #canvas-comparison summary b { float: right; color: #16704e; }
 #canvas-comparison details[data-match="false"] summary { background: #fff2eb; }

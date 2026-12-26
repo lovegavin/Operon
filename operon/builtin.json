@@ -468,7 +468,7 @@
     {
       "name": "analysis.export-capsule",
       "kind": "query",
-      "description": "Export the exact frozen plan.json, including private raw inputs and operator source. Only with explicit permission to disclose them. Optionally include a successful run as a separate record.json. Returns UTF-8 content, size and SHA-256 per file. No transfer or rerun.",
+      "description": "Export a frozen capsule, including private raw inputs and operator source. Only with explicit permission to disclose them. Use format=operon for a .operon file or omit format for the plan.json document. A successful reference run travels separately as record.json. Returns content, byte size and SHA-256 per file. No transfer or rerun.",
       "args": [
         {
           "name": "capsule",
@@ -483,6 +483,13 @@
           "type": "string",
           "required": false,
           "description": "Include this successful run's reference record and outputs. MCP also requires analysis.result. Omit to export only the plan."
+        },
+        {
+          "name": "format",
+          "flag": "--format",
+          "type": "string",
+          "required": false,
+          "description": "Use operon for capsule.operon with base64-encoded content. The separate record.json remains UTF-8."
         }
       ],
       "roles": [
@@ -504,7 +511,7 @@
           "flag": "--plan",
           "type": "string",
           "required": true,
-          "description": "Complete plan.json text, not a path or export wrapper (up to 8 MiB UTF-8)."
+          "description": "Supply data:application/vnd.operon.capsule;base64, followed by the base64 content of one .operon file (up to 9 MiB decoded), or complete plan.json text (up to 8 MiB UTF-8)."
         }
       ],
       "roles": [
@@ -526,7 +533,7 @@
           "flag": "--plan",
           "type": "string",
           "required": true,
-          "description": "Complete inspected plan.json text, not a path (up to 8 MiB UTF-8)."
+          "description": "Use the same inspected .operon data URI or plan.json text, together with the confirmed capsule_id."
         },
         {
           "name": "capsule",

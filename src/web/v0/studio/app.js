@@ -5512,7 +5512,7 @@ const canvasRuns = (() => {
         <p>${L(`重新组装全部环境，核验并复用前 ${resumePlan.completed} / ${resumePlan.total} 步。若断点失效，停止续算。`,
                `Rebuild all environments and verify the first ${resumePlan.completed} of ${resumePlan.total} steps for reuse. Stop if the checkpoint is invalid.`)}</p></div>` : ""}
       ${frozenDetails(frozen)}
-      <div class="canvas-transfer"><button type="button" id="canvas-download-plan">${L("生成下载链接","Prepare download")}</button>
+      <div class="canvas-transfer"><button type="button" id="canvas-download-plan">${L("准备下载 .operon","Prepare .operon download")}</button>
         <span>${L("包含原始输入和算子源码，不含运行结果。","Includes raw inputs and operator source, without results.")}</span></div>
       <div id="canvas-downloads" role="status"></div>
       <label for="canvas-target">${L("执行根","Execution root")}</label><select id="canvas-target"></select>
@@ -5530,6 +5530,7 @@ const canvasRuns = (() => {
     const list = $("#canvas-available-plans");
     const field = $("#canvas-transfer-file");
     const fileAction = $("#canvas-read-file");
+    const fileReady = fileAction && !fileAction.disabled;
     if (list) list.inert = true;
     if (field) field.disabled = true;
     if (fileAction) fileAction.disabled = true;
@@ -5552,27 +5553,59 @@ const canvasRuns = (() => {
         control.disabled = false;
         if (list) list.inert = false;
         if (field) field.disabled = false;
-        if (fileAction) fileAction.disabled = !field.files.length;
+        if (fileAction) fileAction.disabled = !fileReady;
       }
     }
   }
 
-  function filePicker(label, limit, action, onRead) {
+  function readArchive(file) {
+    // Use the capsule media type even when the OS reports a generic ZIP type.
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reader.onabort = () => reject(reader.error);
+      reader.readAsDataURL(file.slice(0, file.size, CAPSULE_MEDIA_TYPE));
+    });
+  }
+
+  function filePicker(kind, onRead) {
+    const capsule = kind === "capsule";
     const field = $("#canvas-transfer-file"), button = $("#canvas-read-file");
-    $("label[for=canvas-transfer-file]").textContent = label + " · JSON ≤ " + limit + " MiB";
-    button.textContent = action;
+    const label = capsule
+      ? L("选择或拖入 .operon 胶囊（≤ 9 MiB）或旧版计划 JSON（≤ 8 MiB）",
+          "Choose or drop an .operon capsule (≤ 9 MiB) or a legacy JSON plan (≤ 8 MiB)")
+      : L("参考记录 · JSON ≤ 32 MiB","Reference record · JSON ≤ 32 MiB");
+    $("label[for=canvas-transfer-file]").textContent = label;
+    field.setAttribute("aria-label", label);
+    field.accept = (capsule ? ".operon," + CAPSULE_MEDIA_TYPE + "," : "") + ".json,application/json";
+    button.textContent = capsule ? L("核验并预览","Verify and preview") : L("逐步核对","Compare step by step");
+    const archive = file => capsule && /\.operon$/i.test(file.name);
     field.onchange = () => {
-      updateFileStatus(field, field.files[0]?.name || L("未选择文件","No file selected"));
-      $("#canvas-review-note").textContent = "";
-      button.disabled = !field.files.length;
+      const file = field.files[0], note = $("#canvas-review-note");
+      updateFileStatus(field, file?.name || L("未选择文件","No file selected"));
+      note.textContent = "";
+      button.disabled = true;
+      if (!file) return;
+      if (!archive(file) && !/\.json$/i.test(file.name)) {
+        note.textContent = capsule ? L("请选择 .operon 或 .json 文件。","Choose an .operon or .json file.") :
+          L("请选择 .json 运行记录。","Choose a .json run record.");
+        return;
+      }
+      const limit = archive(file) ? CAPSULE_ARCHIVE_LIMIT : (capsule ? 8 : 32) * 1024 * 1024;
+      if (!file.size || file.size > limit) {
+        note.textContent = L("请选择大小符合限制的非空文件。","Choose a nonempty file within the size limit.");
+        return;
+      }
+      button.disabled = false;
     };
     button.onclick = () => transfer(button, async (current, output) => {
       const file = field.files[0];
       let content;
       try {
-        content = await readGraphInput(file, limit * 1024 * 1024);
+        content = archive(file) ? await readArchive(file) : await readGraphInput(file, (capsule ? 8 : 32) * 1024 * 1024);
       } catch {
-        if (current()) output.textContent = L("请按大小限制选择非空 UTF-8 文件。","Choose a nonempty UTF-8 file within the size limit.");
+        if (current()) output.textContent = archive(file) ? L("无法读取胶囊文件。","Cannot read the capsule file.") :
+          L("请选择非空的 UTF-8 JSON 文件。","Choose a nonempty UTF-8 JSON file.");
         return;
       }
       if (current() && file === field.files[0]) await onRead(content, current);
@@ -5580,7 +5613,7 @@ const canvasRuns = (() => {
   }
 
   const picker = () => '<label for="canvas-transfer-file"></label>' +
-    canvasFileControl('id="canvas-transfer-file" accept=".json,application/json"', L("未选择文件","No file selected"), L("选择 JSON 文件","Choose a JSON file"));
+    canvasFileControl('id="canvas-transfer-file"', L("未选择文件","No file selected"), L("选择文件","Choose file"));
   const readButton = '<button type="button" id="canvas-read-file" disabled></button>';
 
   function browse() {
@@ -5589,10 +5622,10 @@ const canvasRuns = (() => {
     canvasReviewShell("browse", L("打开胶囊","Open capsule"), `
       <p>${L("预览会把文件发送到当前工作空间核验。确认导入只保存胶囊，不改动画布，也不启动运行。",
         "Preview sends the file to this workspace for verification. Import saves only the capsule. It does not change your graph or start a run.")}</p>
-      ${picker()}
+      <div id="canvas-capsule-drop">${picker()}</div>
       <h3>${L("工作空间中的胶囊","Workspace capsules")}</h3>
       <div id="canvas-available-plans" role="status"></div>`, readButton);
-    filePicker(L("胶囊文件","Capsule file"), 8, L("核验并预览","Verify and preview"), async (content, current) => {
+    filePicker("capsule", async (content, current) => {
       const frozen = await runQuery("analysis.inspect-capsule", {plan:content});
       if (!current()) return;
       const {capsule_id:id, revision} = frozen;
@@ -5608,6 +5641,38 @@ const canvasRuns = (() => {
       });
     });
     listCapsules($("#canvas-available-plans"));
+  }
+
+  function dropCapsule(event) {
+    event.preventDefault();
+    if (event.type === "drop" && !isVisible() && event.currentTarget === $("#canvas")) {
+      if (!Array.from(event.dataTransfer.files).some(file => /\.(operon|json)$/i.test(file.name))) return;
+      browse();
+    }
+    const zone = $("#canvas-capsule-drop");
+    if (!zone) return;
+    const field = $("#canvas-transfer-file");
+    if (event.type === "dragleave") {
+      if (!event.currentTarget.contains(event.relatedTarget)) zone.classList.remove("dragging");
+      return;
+    }
+    const data = event.dataTransfer;
+    if (event.type === "dragover") {
+      data.dropEffect = field.disabled ? "none" : "copy";
+      zone.classList.toggle("dragging", !field.disabled);
+      return;
+    }
+    zone.classList.remove("dragging");
+    if (field.disabled) return;
+    const files = Array.from(data.items || []).filter(item => item.kind === "file");
+    if (data.files.length !== 1 || files.length > 1 || files[0]?.webkitGetAsEntry?.()?.isDirectory) {
+      field.value = "";
+      field.onchange();
+      $("#canvas-review-note").textContent = L("请每次拖入一个胶囊文件。","Drop one capsule file at a time.");
+      return;
+    }
+    field.files = data.files;
+    field.onchange();
   }
 
   async function listCapsules(box) {
@@ -5660,25 +5725,23 @@ const canvasRuns = (() => {
   function prepareExport(capsule, revision, run) {
     const control = $("#canvas-download-plan");
     return transfer(control, async (current, box) => {
-      const doc = await runQuery("analysis.export-capsule", run ? {capsule,run} : {capsule});
+      const doc = await runQuery("analysis.export-capsule", {capsule, run, format:"operon"});
       if (!current()) return;
       if (doc.capsule_id !== capsule || doc.revision !== revision || doc.run_id !== run) throw new Error("Unexpected export");
-      const files = [["plan.json",capsule,L("下载胶囊","Download capsule")]];
-      if (run) files.push(["record.json",run,L("下载运行记录","Download record")]);
-      const verified = await Promise.all(files.map(async ([name,id,label]) => {
-        const file = doc.files[name];
-        const content = await verifiedContent(file, "application/json");
-        const data = JSON.parse(content);
-        if (name === "plan.json" ? data.capsule_id !== capsule || data.manifest?.["graph.json"] !== revision :
-            data.record?.capsule_id !== capsule || data.record.run_id !== run ||
-            data.record.revision !== revision || data.record.status !== "succeeded") throw new Error("Unexpected document");
-        return {file, content, id, label};
-      }));
+      const archive = doc.files?.["capsule.operon"], reference = doc.files?.["record.json"];
+      if (!archive || Object.keys(doc.files).length !== (run ? 2 : 1)) throw new Error("Unexpected export files");
+      const binary = await verifiedContent(archive, CAPSULE_MEDIA_TYPE);
+      let text;
+      if (run) {
+        text = await verifiedContent(reference, "application/json");
+        const {record} = JSON.parse(text);
+        if (record?.capsule_id !== capsule || record.run_id !== run ||
+            record.revision !== revision || record.status !== "succeeded") throw new Error("Unexpected record");
+      }
       if (!current()) return;
       box.replaceChildren();
-      for (const {file, content, id, label} of verified) {
-        appendDownload(box, file, content, id + ".json", label);
-      }
+      appendDownload(box, archive, binary, capsule + ".operon", L("下载胶囊","Download capsule"));
+      if (run) appendDownload(box, reference, text, run + ".json", L("下载运行记录","Download record"));
       control.hidden = true;
     }, $("#canvas-downloads"));
   }
@@ -5690,7 +5753,7 @@ const canvasRuns = (() => {
     link.textContent = label + " · " + file.bytes + " B";
     link.download = filename;
     const info = document.createElement("code");
-    info.textContent = filename + " · SHA-256: " + file.sha256;
+    info.textContent = filename + "\nSHA-256  " + file.sha256;
     box.append(link, info);
   }
 
@@ -5777,7 +5840,7 @@ const canvasRuns = (() => {
       <p>${L("选择同一胶囊的另一份成功记录。文件会发送到当前工作空间进行比对，不写入运行队列，也不会用于续算。",
         "Choose another successful record for this capsule. The workspace compares this file without adding it to your queue or using it to resume a run.")}</p>
       ${picker()}`, readButton);
-    filePicker(L("参考记录","Reference record"), 32, L("逐步核对","Compare step by step"), async (reference, current) => {
+    filePicker("record", async (reference, current) => {
       const data = await runQuery("analysis.compare", {capsule,run,reference});
       if (!current() || selected !== item || !currentRun(item)) return;
       const other = data.reference_run_id;
@@ -6396,7 +6459,7 @@ const canvasRuns = (() => {
       canvasOperation(current => open(current, item.capsule, item.revision, item));
   }
 
-  return {open, close, reset, review, pending, restore, browse};
+  return {open, close, reset, review, pending, restore, browse, dropCapsule};
 })();
 
 async function openCanvas() {
@@ -7023,13 +7086,29 @@ async function contentDigest(bytes) {
   return Array.from(digest, n => n.toString(16).padStart(2, "0")).join("");
 }
 
+const CAPSULE_MEDIA_TYPE = "application/vnd.operon.capsule";
+const CAPSULE_ARCHIVE_LIMIT = 9 * 1024 * 1024;
+
 async function verifiedContent(file, type) {
   const invalid = () => new Error(L("下载文件核验失败。", "Download verification failed."));
   if (file?.media_type !== type || typeof file.content !== "string") throw invalid();
-  const bytes = new TextEncoder().encode(file.content);
+  let bytes;
+  if (type === CAPSULE_MEDIA_TYPE) {
+    if (file.encoding !== "base64" || !Number.isSafeInteger(file.bytes) ||
+        file.bytes < 1 || file.bytes > CAPSULE_ARCHIVE_LIMIT || file.content.length !== 4 * Math.ceil(file.bytes / 3))
+      throw invalid();
+    let binary;
+    try { binary = atob(file.content); } catch { throw invalid(); }
+    if (binary.length !== file.bytes || btoa(binary) !== file.content) throw invalid();
+    bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  } else {
+    if (file.encoding !== undefined) throw invalid();
+    bytes = new TextEncoder().encode(file.content);
+  }
   if (bytes.length !== file.bytes || !crypto.subtle) throw invalid();
   if (await contentDigest(bytes) !== file.sha256) throw invalid();
-  return file.content;
+  return type === CAPSULE_MEDIA_TYPE ? bytes : file.content;
 }
 
 function newRequestId() {
@@ -9922,6 +10001,7 @@ function bind() {
   });
   $("#canvas").addEventListener("drop", (event) => {
     event.preventDefault();
+    if (event.dataTransfer.files?.length) return canvasRuns.dropCapsule(event);
     const operator = {
       operator_id: event.dataTransfer.getData("text/operator"),
       library_id: event.dataTransfer.getData("text/library"),
@@ -10002,6 +10082,8 @@ function bind() {
   });
   $("#canvas-open").addEventListener("click", () => openCanvas().catch((error) => canvasResult(`${b80ErrorBrief(error)}`)));
   $("#canvas-open-capsule").addEventListener("click", canvasRuns.browse);
+  for (const type of ["dragover", "dragleave", "drop"])
+    $("#canvas-review-dialog").addEventListener(type, canvasRuns.dropCapsule);
   $("#canvas-review-dialog").addEventListener("close", event => {
     if (!event.currentTarget.open) canvasRuns.close();
   });

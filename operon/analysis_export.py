@@ -7,9 +7,50 @@ import stat
 from contextlib import contextmanager
 from pathlib import Path
 
-from .analysis import AnalysisError, _digest
+from .analysis import AnalysisError, Workspace, _MAX_EXCHANGE_RECORD, _RUN, _digest, _exchange_document, _id
 from .analysis_files import _lstat, _move_staged, _open, _pinned_directory, _regular, _stage, _write_staged
 from .bytecode import io_path
+from .capsules import exchange
+
+
+def read_capsule_file(filename):
+    """Read the selected local archive without extracting any paths."""
+    try:
+        path = Path(os.path.abspath(Path(filename).expanduser()))
+        if path.suffix.lower() != '.operon':
+            raise ValueError
+        with _pinned_directory(Path(path.anchor), path.parts[1:-1]) as (_, parent, verify):
+            before = _lstat(path, parent)
+            if not _regular(before) or not 0 < before.st_size <= exchange.MAX_ARCHIVE:
+                raise ValueError
+            with os.fdopen(_open(path, parent, folder=False), 'rb') as stream:
+                opened = os.fstat(stream.fileno())
+                if not _regular(opened) or not os.path.samestat(before, opened):
+                    raise ValueError
+                data = stream.read(exchange.MAX_ARCHIVE + 1)
+                after = os.fstat(stream.fileno())
+                if (not _regular(after) or not os.path.samestat(after, _lstat(path, parent))
+                        or after.st_size != len(data) or after.st_size != opened.st_size
+                        or opened.st_mtime_ns != after.st_mtime_ns or opened.st_ctime_ns != after.st_ctime_ns):
+                    raise ValueError
+                verify()
+                return data
+    except (AnalysisError, OSError, RuntimeError, ValueError):
+        raise AnalysisError('invalid_plan', 'Cannot read a local .operon file of up to 9 MiB') from None
+
+
+def _file(item, media):
+    if media == exchange.MEDIA_TYPE:
+        if item['encoding'] != 'base64':
+            raise ValueError
+        data = exchange.decode(item['content'])
+    else:
+        data = item['content'].encode('utf-8')
+    digest = hashlib.sha256(data).hexdigest()
+    if (item['media_type'] != media or type(item['bytes']) is not int or item['bytes'] != len(data)
+            or item['sha256'] != digest):
+        raise ValueError
+    return data, {'media_type': media, 'bytes': len(data), 'sha256': digest}
 
 
 def _artifacts(bundle, named, output=None):
@@ -25,14 +66,9 @@ def _artifacts(bundle, named, output=None):
         if bundle['status'] != 'succeeded' or bundle['files'].keys() != types.keys():
             raise ValueError
         for name, media in types.items():
-            item = bundle['files'][name]
-            data = item['content'].encode('utf-8')
-            digest = hashlib.sha256(data).hexdigest()
-            if (item['media_type'] != media or type(item['bytes']) is not int or item['bytes'] != len(data)
-                    or item['sha256'] != digest or (named and digest != bundle['result_sha256'])):
+            files[name], summary[name] = _file(bundle['files'][name], media)
+            if named and summary[name]['sha256'] != bundle['result_sha256']:
                 raise ValueError
-            files[name] = data
-            summary[name] = {'media_type': media, 'bytes': len(data), 'sha256': digest}
     except (AttributeError, KeyError, TypeError, ValueError):
         raise AnalysisError('integrity_error', 'Export files do not match the verified result') from None
     return files, summary
@@ -191,6 +227,37 @@ def _save(folder, parent, verify, files, identity):
 def save_export(bundle, directory, *, named, protected, output=None):
     """Save the exact file bytes on the invoking computer. Never write into root storage."""
     files, summary = _artifacts(bundle, named, output)
+    identity = [bundle['capsule_id'], bundle['run_id'], bundle['result_sha256'], summary]
+    return _deliver(bundle, directory, protected, files, summary, identity)
+
+
+def save_capsule_export(bundle, directory, *, protected):
+    """Publish the archive and any reference record as distinct local files."""
+    files, summary = {}, {}
+    try:
+        types = {exchange.NAME: exchange.MEDIA_TYPE}
+        if 'run_id' in bundle:
+            types['record.json'] = 'application/json'
+        if bundle['files'].keys() != types.keys():
+            raise ValueError
+        for name, media in types.items():
+            files[name], summary[name] = _file(bundle['files'][name], media)
+        plan, (graph, _, operators) = Workspace._incoming_plan(files[exchange.NAME])
+        capsule = plan['capsule_id']
+        if bundle['capsule_id'] != capsule or bundle['revision'] != _digest(graph):
+            raise ValueError
+        if 'run_id' in bundle:
+            run = _id(_RUN, bundle['run_id'])
+            obj = _exchange_document(files['record.json'].decode('utf-8'), _MAX_EXCHANGE_RECORD, 'invalid_reference')
+            if Workspace._verify_record(capsule, run, graph, operators, obj)['status'] != 'succeeded':
+                raise ValueError
+    except (AnalysisError, AttributeError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
+        raise AnalysisError('integrity_error', 'Export files do not match the verified capsule') from None
+    identity = [capsule, bundle.get('run_id'), bundle['revision'], summary]
+    return _deliver(bundle, directory, protected, files, summary, identity)
+
+
+def _deliver(bundle, directory, protected, files, summary, identity):
     if not directory.strip() or any(ord(c) < 32 for c in directory):
         raise AnalysisError('invalid_output_dir', 'Specify a local output directory')
     try:
@@ -202,7 +269,7 @@ def save_export(bundle, directory, *, named, protected, output=None):
         if any(dest.is_relative_to(path) for path in reserved):
             raise AnalysisError('invalid_output_dir', 'Choose a directory outside root data and secrets')
         with _pinned_directory(Path(dest.anchor), dest.parts[1:], create=True, protected=reserved) as handles:
-            _save(*handles, files, [bundle['capsule_id'], bundle['run_id'], bundle['result_sha256'], summary])
+            _save(*handles, files, identity)
     except FileExistsError:
         raise _conflict() from None
     except (OSError, RuntimeError, ValueError, AnalysisError) as error:

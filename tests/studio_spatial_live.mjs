@@ -387,7 +387,7 @@ export async function runSpatial(send, inputs) {
     await wait("download links", () => document.querySelectorAll("#canvas-downloads [download]").length === 2);
     if (includePlan) await capture("download-record");
     for (const id of includePlan ? [item.capsule, item.run] : [item.run]) {
-      const path = await saveFile(id + ".json");
+      const path = await saveFile(id + (id === item.capsule ? ".operon" : ".json"));
       if (id === item.run) {
         const {record} = JSON.parse(readFileSync(path, "utf8"));
         for (const {id, outputs} of record.steps) {

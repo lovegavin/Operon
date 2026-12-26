@@ -115,14 +115,16 @@ def compare_cli(app, new, original, reference):
     return report
 
 
-def replay_cli(app, original, plan, reference):
+def replay_cli(app, original, plan, reference, *, capsule_file=None):
     """Inspect, then explicitly import and run on a separate disposable destination."""
     capsule, revision = original["capsule_id"], original["revision"]
     location = ("--capsule", capsule)
     target = app.root / "data/analysis"
     before = analysis_cli(app, "list")
     assert before["graphs"] == [] and all(row["capsule_id"] != capsule for row in before["capsules"])
-    preview = analysis_cli(app, "inspect-capsule", "--plan-stdin", stdin=plan)
+    source = ("--capsule-file", str(capsule_file)) if capsule_file else ("--plan-stdin",)
+    payload = b"" if capsule_file else plan
+    preview = analysis_cli(app, "inspect-capsule", *source, stdin=payload)
     frozen = json.loads(plan)
     assert preview["capsule_id"] == capsule and preview["revision"] == revision
     assert preview["sent"] is False and preview["plan_bytes"] == len(plan)
@@ -132,7 +134,7 @@ def replay_cli(app, original, plan, reference):
     assert preview["operators"] and all(op["metadata"] and op["source_files"] for op in preview["operators"])
     assert analysis_cli(app, "list") == before and not list(target.glob(f"*/capsules/{capsule}"))
 
-    saved = analysis_cli(app, "import-capsule", "--plan-stdin", *location, stdin=plan)
+    saved = analysis_cli(app, "import-capsule", *source, *location, stdin=payload)
     assert saved == dict(capsule_id=capsule, revision=revision)
     expected = [*before["capsules"], dict(saved, runs=[])]
     assert analysis_cli(app, "list") == dict(graphs=[], capsules=sorted(expected, key=lambda row: row["capsule_id"]))

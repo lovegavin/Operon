@@ -11,6 +11,7 @@ import time
 import pytest
 
 from operon import analysis
+from operon.capsules import exchange
 from operon.libraries import install_library
 from scripts import build_official_library as official, build_spatial_library as spatial
 from test_codex_portable_peer_live import Initiator, _browser
@@ -131,7 +132,10 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     assert original["run_id"] != repeated["run_id"]
     assert original["steps"] == repeated["steps"] and original["result"] == repeated["result"]
     assert set(old_path.parent.glob("*.json")) == {old_path, new_path}
-    downloads = {first["capsule"] + ".json": path, old_path.name: old_path, new_path.name: new_path}
+    filename = first["capsule"] + ".operon"
+    archive = tmp_path / "Downloads" / filename
+    assert exchange.unpack(archive.read_bytes()) == path.read_bytes()
+    downloads = {filename: archive, old_path.name: old_path, new_path.name: new_path}
     if writer:
         check_public_rows(raw, original)
         assert set(original["result"]) == {"domains", "comparison", "metrics", "domains_csv"}
@@ -219,7 +223,8 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
                  supplied_wheels=bool(external),
                  wheels=libs, installed=expected_sizes, revision=revision, input_sha256=INPUT_DIGEST,
                  metrics=original["result"]["metrics"],
-                 revision_sha256=digest(revision_file), files={name: digest(p) for name, p in downloads.items()},
+                 revision_sha256=digest(revision_file), plan_sha256=digest(path),
+                 files={name: digest(p) for name, p in downloads.items()},
                  elapsed_seconds=round(time.monotonic() - started, 3), **ui)
     with (frames / "spatial.json").open("x", encoding="utf-8") as output:
         json.dump(proof, output, ensure_ascii=False, indent=2)

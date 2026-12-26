@@ -1,11 +1,14 @@
-"""Two Studio accounts exchange only a plan and reference per docs/protocol/capsule-run.md."""
+"""Single-file Studio exchange per docs/protocol/{capsule,capsule-run}.md."""
 
+from base64 import b64decode
 from hashlib import sha256
 import json
+import time
 
 import pytest
 
 from operon.analysis import Workspace
+from operon.capsules.exchange import unpack
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_canvas_capsule_live import BUILD, CHART, SETUP, _digest
 
@@ -23,10 +26,21 @@ FILES = r"""
     const field = c('transfer-file');
     return field?.type === 'file' && !locked(field) && (visible(field) || [...field.labels].some(visible));
   };
+  const mime = 'application/vnd.operon.capsule', prefix = 'data:' + mime + ';base64,';
+  const fromBase64 = data => Uint8Array.from(atob(data), ch => ch.charCodeAt(0));
+  function drop(target, ...files) {
+    const data = new win.DataTransfer();
+    for (const file of files) data.items.add(file);
+    for (const type of ['dragover', 'drop']) {
+      const event = new win.DragEvent(type, {dataTransfer:data, bubbles:true, cancelable:true});
+      check(!target.dispatchEvent(event), 'prevent default file handling for ' + type);
+    }
+  }
   function selectFile(content, filename) {
     const field = c('transfer-file'), data = new win.DataTransfer();
     check(canPick(), 'enabled file input with visible picker');
-    data.items.add(new win.File([content], filename, {type:'application/json'}));
+    const type = filename.endsWith('.operon') ? 'application/zip' : 'application/json';
+    data.items.add(new win.File([content], filename, {type}));
     field.files = data.files;
     field.dispatchEvent(new win.Event('change', {bubbles:true}));
     check(!c('review-note').textContent && visible(c('read-file')), 'new file is ready; old notice cleared');
@@ -40,16 +54,19 @@ EXCHANGE = SETUP + r"""
   const list = () => Array.from(c('job-list').querySelectorAll('[data-run]'), row => row.dataset.run);
   const ready = () => receipt.dataset.state === 'succeeded' && receipt.dataset.capsule === capsule &&
     c('outputs')?.textContent && visible(c('compare-record')) && visible(c('export'));
-  const digest = async text => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
-    new TextEncoder().encode(text))), byte => byte.toString(16).padStart(2, '0')).join('');
+  const digest = async content => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+    typeof content === 'string' ? new TextEncoder().encode(content) : content)),
+    byte => byte.toString(16).padStart(2, '0')).join('');
   async function download(id) {
-    const link = links().find(a => a.download === id + '.json');
+    const archive = id === capsule;
+    const link = links().find(a => a.download === id + (archive ? '.operon' : '.json'));
     check(visible(link) && link.href.startsWith('blob:'), 'visible download ' + id);
     const response = await win.fetch(link.href);
-    const content = await response.text();
-    check(response.headers.get('content-type') === 'application/json' &&
-      c('downloads').innerText.includes(await digest(content)), 'verified download digest');
-    return content;
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    check(response.headers.get('content-type') === (archive ? mime : 'application/json') &&
+      link.innerText.includes(bytes.length + ' B') && c('downloads').innerText.includes(await digest(bytes)),
+      'verified binary download digest and length');
+    return archive ? btoa(String.fromCharCode(...bytes)) : new TextDecoder().decode(bytes);
   }
   async function revoked(url) {
     try { await win.fetch(url); } catch (error) { return error.name === 'TypeError'; }
@@ -67,7 +84,8 @@ EXCHANGE = SETUP + r"""
   press('export');
   await wait('two separate downloads', () => view('export') && links().length === 2);
   const plan = await download(capsule), reference = await download(first), urls = links().map(a => a.href);
-  check(before === plan && list().join() === first && !plan.includes(first), 'frozen plan excludes results');
+  check(before === plan && list().join() === first && calls('export-capsule').every(call =>
+    call.args.format === 'operon' && call.args.capsule === capsule), 'unchanged capsule after running');
   press('close-review');
   await logout();
   check(!dialog.open && !dialog.textContent && !list().length &&
@@ -98,7 +116,7 @@ EXCHANGE = SETUP + r"""
     selectFile(content, filename);
     press('read-file');
   }
-  const choosePlan = data => pick(data, capsule + '.json');
+  const choosePlan = data => pick(fromBase64(data), capsule + '.operon');
   const chooseReference = data => pick(data, first + '.json');
   const retryFile = () => visible(c('read-file')) && canPick() && c('review-note').innerText;
   async function browseEmpty() {
@@ -109,10 +127,10 @@ EXCHANGE = SETUP + r"""
       'no plans or stale file selection');
   }
   await browseEmpty();
-  choosePlan(new Uint8Array([255]));
+  pick(new Uint8Array([255]), 'plan.json');
   await wait('UTF-8 rejection', () => retryFile() && c('review-note').innerText.includes('UTF-8'));
   check(!calls('inspect-capsule').length, 'invalid UTF-8 stays local');
-  choosePlan(reference);
+  pick(reference, 'plan.json');
   await wait('wrong document rejected', retryFile);
   check(calls('inspect-capsule').length === 1 && !c('import-plan') && !choices().length,
     'reference cannot serve as plan');
@@ -122,8 +140,11 @@ EXCHANGE = SETUP + r"""
     !c('confirm-submit') && !calls('import-capsule').length, 'verified summary only');
   press('close-review');
   keptDraft();
-  await browseEmpty();
-  choosePlan(plan);
+  drop(q('#canvas'), new win.File([fromBase64(plan)], 'selected.OPERON'));
+  check(view('browse') && canPick() && visible(c('read-file')) && !calls('import-capsule').length &&
+    calls('inspect-capsule').length === 2 && c('transfer-file').files[0].name === 'selected.OPERON',
+    'dropping an archive on the canvas selects, but does not send or import it');
+  press('read-file');
   await wait('second inspection', () => view('inspect') && visible(c('import-plan')));
   await observe({lease:'inspected', first, capsule, saved, plan, reference});
   press('import-plan');
@@ -166,7 +187,7 @@ EXCHANGE = SETUP + r"""
       const there = incoming.steps[i]?.outputs_sha256 || await digest(JSON.stringify(incoming.result.chart));
       const summary = row.querySelector('summary');
       if (i < 2) check(summary.innerText.includes(original.steps[i].operator.operator_id) &&
-        summary.innerText.includes('tables@1.0.2'), 'step label');
+        summary.innerText.includes('tables@' + original.steps[i].operator.library_version), 'step label');
       else check(['chart','n2.svg'].every(name => summary.innerText.includes(name)), 'graph output and source');
       summary.click();
       const pre = row.querySelector('pre');
@@ -175,7 +196,8 @@ EXCHANGE = SETUP + r"""
     return {flags, note:c('review-note').innerText, output:rows.at(-1).querySelector('summary').innerText};
   }
   press('compare-record');
-  chooseReference(plan);
+  check(!c('transfer-file').accept.includes('.operon'), 'reference picker only accepts JSON');
+  chooseReference('{}');
   await wait('wrong reference rejected', retryFile);
   check(!c('comparison') && view('compare'), 'plan cannot serve as a reference');
   press('close-review');
@@ -197,7 +219,8 @@ EXCHANGE = SETUP + r"""
   check(c('outputs').textContent === output && receipt.dataset.run === second && list().join() === second &&
     !JSON.stringify(trace).includes('只在浏览器中') && !JSON.stringify(trace).includes(draft),
     'comparison leaves result alone and draft stays private');
-  check(calls('import-capsule').length === 1 && calls('import-capsule')[0].args.plan === plan &&
+  check(calls('import-capsule').length === 1 && calls('import-capsule')[0].args.plan === prefix + plan &&
+    calls('inspect-capsule').slice(-2).every(row => row.args.plan === prefix + plan) &&
     calls('import-capsule')[0].args.capsule === capsule && calls('save').length === 1 &&
     calls('build').length === 1 && calls('submit').length === 2 && !calls('delegate').length &&
     !calls('run').length && calls('compare').length === 4 &&
@@ -215,7 +238,7 @@ EXCHANGE = SETUP + r"""
 BROWSE = SETUP + CHART + BUILD + FILES + r"""
   press('download-plan');
   await wait('download original capsule', () => links().length === 1);
-  const plan = await (await win.fetch(links()[0].href)).text();
+  const plan = await (await win.fetch(links()[0].href)).arrayBuffer();
   press('close-review');
   await observe({lease:'prepared', saved, capsule});
 
@@ -244,7 +267,7 @@ BROWSE = SETUP + CHART + BUILD + FILES + r"""
   };
   const loaded = () => view('browse') && choices().length === 2;
   const other = () => choices().find(row => row.dataset.frozen !== capsule);
-  const select = () => selectFile(plan, capsule + '.json');
+  const select = () => selectFile(plan, capsule + '.operon');
   const locks = [];
   function assertBusy(phase) {
     check(loaded() && visible(c('close-review')), 'busy dialog remains dismissible: ' + phase);
@@ -276,6 +299,8 @@ BROWSE = SETUP + CHART + BUILD + FILES + r"""
   listing.release();
   await wait('late plans', loaded);
   assertBusy('plans arrived during file inspection');
+  drop(c('capsule-drop'), new win.File(['{}'], 'ignored.json'));
+  check(c('transfer-file').files[0].name === capsule + '.operon', 'ignore drops while verifying');
   const warning = c('available-plans').innerText;
   check(/历史记录不完整，有 1 项无法核验|History is incomplete\. 1 entry could not be verified/.test(warning),
     'one invalid plan reported alongside runnable plans');
@@ -351,7 +376,8 @@ def test_canvas_offline_exchange_preserves_draft_and_compares_steps(live_studio,
     assert inspected.get("lease") == "inspected", inspected
     capsule, first = inspected["capsule"], inspected["first"]
     original, imported = alice.capsules / capsule, bob.capsules / capsule
-    plan, reference = inspected["plan"].encode(), inspected["reference"].encode()
+    archive = b64decode(inspected["plan"], validate=True)
+    plan, reference = unpack(archive), inspected["reference"].encode()
     assert plan == (original / "plan.json").read_bytes()
     assert reference == (original / "runs" / (first + ".json")).read_bytes()
     files = json.loads(plan)["files"]
@@ -380,6 +406,92 @@ def test_canvas_offline_exchange_preserves_draft_and_compares_steps(live_studio,
     assert record["result"] == json.loads(done["output"]) and record["result_sha256"] == _digest(record["result"])
     record_property("canvas_exchange", json.dumps(dict(
         capsule=capsule, revision=saved["revision"], source_run=first, new_run=second, commands=done["commands"],
+        archive_sha256=sha256(archive).hexdigest(), archive_bytes=len(archive),
         plan_sha256=sha256(plan).hexdigest(), reference_sha256=sha256(reference).hexdigest(),
         result_sha256=record["result_sha256"], matched=done["matched"], changed=done["changed"],
         restored=done["restored"], draft_preserved=True, import_submitted=False, separate_accounts=True)))
+
+
+VERIFICATION = SETUP + CHART + BUILD + FILES + r"""
+  const api = win.fetch, defects = [
+    file => file.bytes++,
+    file => file.sha256 = '0'.repeat(64),
+    file => file.media_type = 'application/json',
+    file => file.encoding = 'utf-8',
+    file => file.content = '!' + file.content.slice(1),
+    file => file.content = (file.content.startsWith('A') ? 'B' : 'A') + file.content.slice(1),
+  ];
+  let defect;
+  win.fetch = async (url, init) => {
+    const reply = await api(url, init);
+    if (url !== '/api/execute' || JSON.parse(init.body).command !== 'analysis.export-capsule' || !defect)
+      return reply;
+    const body = await reply.json();
+    defect(body.result.files['capsule.operon']);
+    return new win.Response(JSON.stringify(body), {headers:{'Content-Type':'application/json'}});
+  };
+  for (defect of defects) {
+    press('download-plan');
+    await wait('invalid export', () => !c('downloads').hasAttribute('aria-busy') && visible(c('download-plan')));
+    check(!links().length && c('downloads').innerText, 'reject incorrect binary before creating a URL');
+  }
+  defect = null;
+  press('download-plan');
+  await wait('valid archive', () => links().length === 1);
+  const [link] = links();
+  const blob = await (await win.fetch(link.href)).blob();
+  check(link.download === capsule + '.operon' && blob.type === mime, 'verified filename');
+  link.click();
+  press('close-review');
+  press('open-capsule');
+  const area = c('capsule-drop');
+  check(visible(area) && c('transfer-file').accept.includes('.operon') &&
+    c('transfer-file').accept.includes('.json'), 'archive and legacy file support');
+  const file = new win.File([blob], 'first.operon');
+  const local = () => !calls('inspect-capsule').length && !calls('import-capsule').length &&
+    !calls('submit').length && !calls('run').length;
+  drop(area, file);
+  check(canPick() && visible(c('read-file')) && local(), 'one file selected locally');
+  for (const files of [
+      [file,file], [new win.File([], 'empty.operon')], [new win.File(['{}'], 'other.txt')],
+      [new win.File([new Uint8Array(9*1024*1024+1)], 'huge.operon')],
+      [new win.File([new Uint8Array(8*1024*1024+1)], 'huge.json')]]) {
+    drop(area, ...files);
+    check(c('read-file').disabled && c('review-note').innerText && local(), 'reject bad drop locally');
+  }
+  drop(area, new win.File([blob.slice(1)], 'damaged.operon'));
+  press('read-file');
+  await wait('reject truncated archive', () => canPick() && visible(c('read-file')) && c('review-note').innerText);
+  check(view('browse') && !c('import-plan') && !calls('import-capsule').length, 'failed inspection is retryable');
+  drop(area, file);
+  press('read-file');
+  await wait('verified', () => view('inspect') && visible(c('import-plan')));
+  check(dialog.innerText.includes(capsule) && !c('confirm-submit'), 'inspect without import');
+  press('close-review');
+  // The public JSON export remains readable by the same picker.
+  const legacy = (await win.runQuery('analysis.export-capsule', {capsule})).files['plan.json'].content;
+  press('open-capsule');
+  selectFile(legacy, 'plan.json');
+  press('read-file');
+  await wait('legacy', () => view('inspect') && visible(c('import-plan')));
+  check(dialog.innerText.includes(capsule) && !calls('import-capsule').length && !calls('submit').length &&
+    !calls('run').length && calls('inspect-capsule').length === 3, 'legacy review is read only');
+  await observe({capsule, saved, rejected: defects.length, bytes:blob.size, filename:link.download});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [VERIFICATION], indirect=True, ids=["binary-integrity"])
+def test_studio_capsule_download_integrity_drop_limits_and_legacy_review(live_studio, tmp_path, record_property):
+    seen = live_studio[0].get(timeout=45)
+    assert "filename" in seen, seen
+    assert seen["filename"] == seen["capsule"] + ".operon" and seen["rejected"] == 6
+    plan, = (tmp_path / "data/analysis").glob("*/capsules/*/plan.json")
+    assert plan.parent.name == seen["capsule"] and not list((plan.parent / "runs").glob("*.json"))
+    downloaded = tmp_path / "Downloads" / seen["filename"]
+    deadline = time.monotonic() + 10
+    while not downloaded.is_file() and time.monotonic() < deadline:
+        time.sleep(.05)
+    archive = downloaded.read_bytes()
+    assert len(archive) == seen["bytes"] and unpack(archive) == plan.read_bytes()
+    record_property("binary_verification", json.dumps(dict(**seen, acceptance=False,
+                    archive=sha256(archive).hexdigest(), plan=sha256(plan.read_bytes()).hexdigest())))

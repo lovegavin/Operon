@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from operon.capsules.exchange import unpack
 from test_codex_portable_peer_live import Initiator, _browser
 from test_codex_sync_recovery_live import _tables
 from test_iris_table_capsule import DATA, FIELDS, _bars, _check_groups, _expected, _json, _reference
@@ -211,12 +212,12 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
     exports = tmp_path / "canvas-reopen" / "Downloads"
     _check_selection(frames[22], exports / (original["run"] + ".json"))
     plans, references = {}, {}
-    files = {p.parent.name + ".json": p for p in (plan_path, other / "plan.json")}
+    files = {p.parent.name + ".operon": p for p in (plan_path, other / "plan.json")}
     files.update({p.name: p for folder in (records, other / "runs") for p in folder.glob("*.json")})
     assert {p.name for p in exports.iterdir()} == set(files)
     for name, path in files.items():
         payload = (exports / name).read_bytes()
-        assert payload == path.read_bytes()
+        assert (unpack(payload) if name.endswith(".operon") else payload) == path.read_bytes()
         with (shots / name).open("xb") as out:
             out.write(payload)
         (plans if name.startswith("cap_") else references)[name] = _sha(payload)

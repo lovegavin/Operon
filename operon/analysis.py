@@ -23,7 +23,7 @@ from xml.etree import ElementTree
 from .assets import AssetError, blob_store, local_files
 from .assets.plan import _exclusive as _asset_writer
 from .authorization import is_admin
-from .capsules import frozen, interpreter
+from .capsules import exchange, frozen, interpreter
 from .graphs.bindings import _identifier, _identity, normalize, operator_ref
 from .nodes import placement_fields
 
@@ -35,7 +35,7 @@ _RUN = re.compile('run_[0-9a-f]{32}')
 _REQUEST = re.compile('[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
 _MAX_INPUT = 1024 * 1024
 _MAX_GRAPH = 65536
-_MAX_EXCHANGE_PLAN = 8 * 1024 * 1024
+_MAX_EXCHANGE_PLAN = exchange.MAX_PLAN
 _MAX_EXCHANGE_RECORD = 32 * 1024 * 1024
 
 
@@ -1361,6 +1361,10 @@ class Workspace(_RunStorage):
     @staticmethod
     def _incoming_plan(text):
         try:
+            if isinstance(text, str) and text.startswith(exchange.PREFIX):
+                text = exchange.decode(text[len(exchange.PREFIX):])
+            if isinstance(text, bytes):
+                text = exchange.unpack(text).decode('utf-8')
             plan = _exchange_document(text, _MAX_EXCHANGE_PLAN, 'invalid_plan')
             capsule = _id(_CAPSULE, plan.get('capsule_id'))
             # As for remote admission, check source approval before parsing supplied Python.
@@ -1387,11 +1391,15 @@ class Workspace(_RunStorage):
             _publish(path, document)
         return {'capsule_id': capsule, 'revision': _digest(graph)}
 
-    def export_capsule(self, capsule, run=None):
+    def export_capsule(self, capsule, run=None, format=None):
         """Keep the optional reference record outside the immutable plan."""
+        if format not in (None, 'operon'):
+            raise AnalysisError('invalid_argument', 'Use operon for single-file capsule exchange')
         plan, (graph, _, _) = self._plan(capsule)
-        result = {'capsule_id': capsule, 'revision': _digest(graph),
-                  'files': {'plan.json': _exchange_file(plan, _MAX_EXCHANGE_PLAN)}}
+        document = _exchange_file(plan, _MAX_EXCHANGE_PLAN)
+        files = ({exchange.NAME: exchange.attachment(document['content'].encode('utf-8'))}
+                 if format == 'operon' else {exchange.PLAN: document})
+        result = {'capsule_id': capsule, 'revision': _digest(graph), 'files': files}
         if run is not None:
             _, record = self._record(capsule, run)
             result['run_id'] = run

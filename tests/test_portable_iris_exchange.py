@@ -8,6 +8,7 @@ import re
 
 import pytest
 
+from operon.capsules.exchange import unpack
 from test_analysis_exchange_flow import analysis_cli, compare_cli, replay_cli
 from test_codex_portable_peer_live import Initiator, _browser
 from test_iris_table_capsule import _json
@@ -57,12 +58,13 @@ def test_replay_peer_iris_plans_without_library(tmp_path, record_property):
         for original in (first, changed):
             capsule = original["capsule_id"]
             assert re.fullmatch(r"cap_[0-9a-f]{64}", capsule)
-            name = capsule + ".json"
+            name = capsule + ".operon"
             plan = (peer / name).read_bytes()
             digest = hashlib.sha256(plan).hexdigest()
             assert digest == proof["plans"][name]
             record = reference(original)
-            result, report = replay_cli(app, original, plan, record)
+            result, report = replay_cli(app, original, unpack(plan), record, capsule_file=peer / name)
+            report["archive_sha256"] = digest
             _check_bindings(result["steps"])
             assert result["run_id"] not in peer_runs
             _check_outputs(report["comparison"], original)
@@ -103,7 +105,7 @@ def _receive_iris(app, peer, proof, studio_chrome, tmp_path, record_property):
     _check_frames(peer, proof["frames"], 1)
     capsule, run = first["capsule_id"], first["run_id"]
     assert re.fullmatch(r"cap_[0-9a-f]{64}", capsule) and re.fullmatch(r"run_[0-9a-f]{32}", run)
-    plan = peer / f"{capsule}.json"
+    plan = peer / f"{capsule}.operon"
     reference = peer / f"{run}.json"
     assert hashlib.sha256(plan.read_bytes()).hexdigest() == proof["plans"][plan.name]
     assert hashlib.sha256(reference.read_bytes()).hexdigest() == proof["records"][reference.name]

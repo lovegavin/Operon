@@ -34,7 +34,11 @@ def test_replay_spatial_downloads_without_installed_libraries(tmp_path, record_p
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
     app.login("alice", app.analyst)
     try:
-        replay, report = replay_cli(app, original, plan, record)
+        archive = peer / (original["capsule_id"] + ".operon")
+        report_digest = studio["files"][archive.name]
+        assert sha256(archive.read_bytes()).hexdigest() == report_digest
+        replay, report = replay_cli(app, original, plan, record, capsule_file=archive)
+        report["operon_sha256"] = report_digest
         assert check_public_rows(raw, replay) == checked
         assert all(item["match"] for item in report["comparison"]["outputs"])
         if studio["entry"] == "writer":
@@ -49,7 +53,7 @@ def test_replay_spatial_downloads_without_installed_libraries(tmp_path, record_p
         assert app.call("analysis", "discover")["operators"] == []
     finally:
         app.call("logout")
-    assert reference.read_bytes() == record and (peer / (original["capsule_id"] + ".json")).read_bytes() == plan
+    assert reference.read_bytes() == record and sha256(archive.read_bytes()).hexdigest() == report_digest
     record_property("offline_spatial", json.dumps(dict(
         acceptance=False, source=source, destination=app.proof, input_sha256=INPUT_DIGEST,
         entry=studio["entry"], checked=checked, replay=report), ensure_ascii=False))

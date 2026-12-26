@@ -144,7 +144,7 @@ export async function runCanvas(send, inputs) {
     await wait("both files", () => document.querySelectorAll("#canvas-downloads a[download]").length === 2);
     if (snapshot) await shot(snapshot);
     for (const id of withPlan ? [item.capsule, item.run] : [item.run]) {
-      const name = id + ".json";
+      const name = id + (id === item.capsule ? ".operon" : ".json");
       const path = join(downloads, name);
       if (existsSync(path)) throw Error("Download already exists");
       await click('#canvas-downloads a[download="' + name + '"]');

@@ -10,6 +10,7 @@ import pytest
 
 from operon import mcp_server, root_cli
 from operon.accounts import Accounts
+from operon.capsules import exchange as archive
 from test_analysis_http_mcp import connect, gateway
 from test_analysis_json_stdin import BOM, _pipe
 from test_analysis_stdio_live import live_root
@@ -21,7 +22,7 @@ INSPECT = "analysis.inspect-capsule"
 IMPORT = "analysis.import-capsule"
 COMPARE = "analysis.compare"
 RESULT = "analysis.result"
-FIELDS = {EXPORT: {"capsule", "run"}, INSPECT: {"plan"}, IMPORT: {"plan", "capsule"},
+FIELDS = {EXPORT: {"capsule", "run", "format"}, INSPECT: {"plan"}, IMPORT: {"plan", "capsule"},
           COMPARE: {"capsule", "run", "reference"}}
 SCOPE = ",".join((*FIELDS, RESULT))
 MARK = "exchange-private-input-only-7042"
@@ -90,12 +91,21 @@ def test_exchange_across_accounts_cli_https_and_mcp(gateway, tmp_path, record_pr
         assert item["bytes"] == len(content) and item["sha256"] == hashlib.sha256(content).hexdigest()
     plan_only = execute(EXPORT, capsule=capsule)
     assert plan_only["files"] == {"plan.json": files["plan.json"]} and "run_id" not in plan_only
+    packed = execute(EXPORT, capsule=capsule, format="operon", run=original["run_id"])
+    assert packed == cli("analysis", "export-capsule", *location, "--format", "operon", "--run", original["run_id"])
+    attachment = packed["files"][archive.NAME]
+    assert packed["files"]["record.json"] == files["record.json"]
+    binary = archive.decode(attachment["content"])
+    assert archive.unpack(binary) == plan.encode() and attachment["bytes"] == len(binary)
+    assert attachment["sha256"] == hashlib.sha256(binary).hexdigest()
+    uri = archive.PREFIX + attachment["content"]
 
     assert cli("logout")["logged_out"]
     assert cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")["logged_in"]
     login = web.post("/api/auth/login", json={"account": "alice", "password": "Alice-Test-12345"})
     web.headers["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]
     assert cli("analysis", "inspect-capsule", "--plan-stdin", stdin=plan) == execute(INSPECT, plan=plan) == preview
+    assert cli("analysis", "inspect-capsule", "--plan-stdin", stdin=uri) == execute(INSPECT, plan=uri) == preview
 
     async def exchange():
         async with connect(config, verify) as (session, call):
@@ -104,15 +114,18 @@ def test_exchange_across_accounts_cli_https_and_mcp(gateway, tmp_path, record_pr
             denied = await session.call_tool("analysis__export_capsule", {"capsule": capsule})
             assert denied.isError and "not_found" in denied.content[0].text and MARK not in denied.content[0].text
             assert await call("inspect_capsule", plan=plan) == preview
+            assert await call("inspect_capsule", plan=uri) == preview
             wrong = await session.call_tool("analysis__import_capsule", {"plan": plan, "capsule": "cap_" + "0" * 64})
             assert wrong.isError and "capsule_changed" in wrong.content[0].text and MARK not in wrong.content[0].text
             assert cli("analysis", "list") == {"graphs": [], "capsules": []}
-            saved = execute(IMPORT, plan=plan, capsule=capsule)
+            saved = execute(IMPORT, plan=uri, capsule=capsule)
             assert saved == {"capsule_id": capsule, "revision": original["revision"]}
+            assert await call("import_capsule", plan=uri, capsule=capsule) == saved
             assert await call("import_capsule", plan=plan, capsule=capsule) == saved
             assert cli("analysis", "import-capsule", *location, "--plan-stdin", stdin=plan) == saved
             assert cli("analysis", "list") == {"graphs": [], "capsules": [dict(saved, runs=[])]}
             assert await call("export_capsule", capsule=capsule) == plan_only
+            assert (await call("export_capsule", capsule=capsule, format="operon"))["files"] == {archive.NAME: attachment}
 
         run = cli("analysis", "run", *location)["run_id"]
         assert run != original["run_id"]
@@ -195,6 +208,7 @@ def test_http_and_mcp_require_literal_text_and_do_not_log_documents(analysts, tm
     assert plan_only == alice.cli("export-capsule", capsule=capsule)
     assert set(plan_only["files"]) == {"plan.json"}
     assert mcp_server.dispatch_tool(tmp_path, limited, EXPORT, lookup)["error"]["code"] == "scope_denied"
+    assert mcp_server.dispatch_tool(tmp_path, limited, EXPORT, dict(lookup, format="operon"))["error"]["code"] == "scope_denied"
     key = accounts.issue_mcp_key("alice", scope=SCOPE)["key"]
     headers = {"Authorization": "Bearer " + alice.token}
     before = alice.cli("list")
@@ -204,6 +218,13 @@ def test_http_and_mcp_require_literal_text_and_do_not_log_documents(analysts, tm
         return alice.client.post("/api/execute", headers=headers,
                                  json={"command": command, "args": args, "stdin": private})
 
+    for name, args in [(EXPORT, dict(capsule=capsule, output_dir=private)), (INSPECT, dict(capsule_file=private)),
+                       (IMPORT, dict(capsule=capsule, capsule_file=private))]:
+        web = request(name, args)
+        assert web.status_code == 400 and web.json()["error"]["code"] == "invalid_argument"
+        mcp = mcp_server.dispatch_tool(tmp_path, key, name, args)
+        assert mcp["error"]["code"] == "invalid_arguments"
+        assert private not in web.text and private not in str(mcp)
     for name, field, args in [(INSPECT, "plan", {}), (IMPORT, "plan", {"capsule": capsule}),
                               (COMPARE, "reference", lookup)]:
         for bad in ({field: {private: 2}}, {field + "_stdin": True}, {field: None}):

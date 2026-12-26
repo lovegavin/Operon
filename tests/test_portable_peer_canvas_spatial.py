@@ -99,7 +99,7 @@ def test_portable_peer_canvas_spatial(studio_chrome, record_property):
             context = dict(directory=str(frames), peer=pin, capsule=cap, revision=reference["revision"])
             with _browser(web, folder, studio_chrome, loopback_cert=source.root / "data/tls/server.pem") as browser:
                 preview = browser("canvas-peer-spatial", **context, password=source.analyst,
-                                  plan=str(exports / (cap + ".json")))
+                                  plan=str(exports / (cap + ".operon")))
                 assert [r["command"] for r in _commands(preview["trace"], pin, cap)] == ["analysis.review"]
                 actions = [r["command"] for r in preview["trace"]]
                 assert actions.count("analysis.inspect-capsule") == actions.count("analysis.import-capsule") == 1

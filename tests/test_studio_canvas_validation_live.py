@@ -516,6 +516,7 @@ NUMERIC_PREVIEW = DRIVER + r"""
   c('download-plan').click();
   const download = () => c('downloads')?.querySelector('a[download]');
   await wait('download capsule', download);
+  check(download().download === capsule + '.operon', 'single-file capsule');
   const bytes = await (await win.fetch(download().href)).arrayBuffer();
   c('close-review').click();
   node('n2').click();
@@ -525,7 +526,7 @@ NUMERIC_PREVIEW = DRIVER + r"""
   check(revision() === saved && c('submit').disabled, 'undo restores revision, not a pending submission');
   c('open-capsule').click();
   const data = new win.DataTransfer();
-  data.items.add(new win.File([bytes], 'capsule.json', {type:'application/json'}));
+  data.items.add(new win.File([bytes], 'capsule.operon', {type:'application/octet-stream'}));
   c('transfer-file').files = data.files;
   c('transfer-file').dispatchEvent(new win.Event('change', {bubbles:true}));
   c('read-file').click();
