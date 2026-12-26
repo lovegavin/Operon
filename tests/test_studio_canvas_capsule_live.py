@@ -38,6 +38,8 @@ SETUP = '/* canvas */\nconst csv = ' + json.dumps(CSV) + r""";
       if (command.startsWith('analysis.')) trace.push(call);
       if (['analysis.jobs','analysis.status'].includes(command)) {
         const response = await send.call(win, url, init);
+        // Only successful replies carry receipts. Let Studio handle HTTP errors unchanged.
+        if (!response.ok) return response;
         const {result} = await response.clone().json();
         call.receipts = (result.jobs ?? [result]).map(({run_id,capsule_id,state}) => ({run_id,capsule_id,state}));
         return response;
