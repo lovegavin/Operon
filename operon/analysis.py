@@ -291,7 +291,9 @@ _SPATIAL_DESCRIPTIONS = {
     'spatial.agreement': ('按点位标识对齐分区和参考标签，计算调整兰德指数 ARI。',
                           'Compare assignments by spot ID with reference labels using adjusted Rand index (ARI).'),
 }
+_MATRIX_RELEASES = ('2.0.0', '2.0.1', '2.0.2', '2.0.3', '2.1.0')
 _TABLE_READER = ('operon-seed', '2.1.0', 'operon-seed.read_table')
+_CSV_WRITERS = {('operon-seed', version, 'operon-seed.to_csv') for version in _MATRIX_RELEASES}
 _READER_HELP = {
     'format': {
         'zh': '确认首行是否为表头。JSON 支持记录数组或按列存放的对象。',
@@ -337,9 +339,10 @@ def _reader_example():
 
 
 _MATRIX_DESCRIPTIONS = {
-    'read_table': ('CSV 和 TSV 首行必须是表头。数字标识和分组列须用 info_columns 保留原文。支持 JSON。',
-                   'CSV and TSV require a header. Set info_columns for identifiers and groups. Also reads JSON.'),
-    'to_csv': ('将数值 Form 和样本注释导出为 CSV。', 'Write a numeric Form and sample annotations to CSV.'),
+    'read_table': ('表格读取器。CSV 和 TSV 首行必须是表头。数字标识和分组列须用 info_columns 保留原文。支持 JSON。',
+                   'Table reader. CSV and TSV require a header. Set info_columns for identifiers and groups. Also reads JSON.'),
+    'to_csv': ('CSV 写出器。将数值 Form 和样本注释写成 CSV。将 csv 端口设为最终输出即可预览和下载。',
+               'CSV writer. Encode a numeric Form and sample annotations as CSV. Select csv as a final output to preview and download it.'),
     'describe': ('数据概览：描述形状、缺失值和总体统计量。', 'Describe shape, missing values and global statistics.'),
     'missing': ('按缺失率上限筛选样本或特征。', 'Filter samples or features by maximum missing fraction.'),
     'scale_features': ('按总体标准差标准化，可限制绝对值。', 'Standardize by population deviation, with optional clipping.'),
@@ -595,10 +598,10 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
                        else {'en': title, 'zh': title})
         if approved:
             if key == _TABLE_READER:
-                labels = ('读取 CSV、TSV 或 JSON 为数值 Form。请选择表头格式，用 info_columns 保留标识和分组。',
-                          'Read CSV, TSV or JSON into a numeric Form. Select the header layout and use '
+                labels = ('表格读取器。读取 CSV、TSV 或 JSON 为数值 Form。请选择表头格式，用 info_columns 保留标识和分组。',
+                          'Table reader. Read CSV, TSV or JSON into a numeric Form. Select the header layout and use '
                           'info_columns for identifiers and groups.')
-            elif key[0] == 'operon-seed' and key[1] in ('2.0.0', '2.0.1', '2.0.2', '2.0.3', '2.1.0'):
+            elif key[0] == 'operon-seed' and key[1] in _MATRIX_RELEASES:
                 labels = _MATRIX_DESCRIPTIONS.get(key[2].removeprefix('operon-seed.'))
             elif key[0] == 'operon-spatial' and key[1] in ('1.0.0', '1.0.1'):
                 labels = _SPATIAL_DESCRIPTIONS.get(key[2])
@@ -1694,13 +1697,25 @@ class Workspace(_RunStorage):
             raise AnalysisError('integrity_error', 'Run record does not match the verified plan') from exc
         return record
 
-    def export(self, capsule, run, format=None):
+    def export(self, capsule, run, format=None, output=None):
         """Return exact UTF-8 artifacts, never client-selected server paths."""
+        if output is not None and (not isinstance(output, str) or not output or format is not None):
+            raise AnalysisError('invalid_argument', 'Select one final writer output without a format override')
         if format is not None and format != 'json':
             raise AnalysisError('invalid_argument', 'Use json for named outputs or omit format for grouped files')
         graph, record = self._record(capsule, run)
         result = record['result']
-        if format == 'json':
+        if output is not None:
+            # Resolve the final port in the verified plan. A graph name is never a filename.
+            source = graph['outputs'].get(output)
+            if source is None:
+                raise AnalysisError('invalid_argument', 'Select a final graph output by its exact name')
+            owner, port = source.split('.')
+            node = next(node for node in graph['nodes'] if node['id'] == owner)
+            if _identity(node['operator']) not in _CSV_WRITERS or port != 'csv':
+                raise AnalysisError('unsupported_export', 'Select a final CSV output of operon-seed.to_csv')
+            artifacts = [('result.csv', 'text/csv', result[output])]
+        elif format == 'json':
             # Graph output names are JSON keys, never filenames or hints to render active content.
             artifacts = [('outputs.json', 'application/json', _encode(result).decode('utf-8'))]
         else:
@@ -1718,8 +1733,10 @@ class Workspace(_RunStorage):
             data = content.encode('utf-8')
             files[name] = {'media_type': media, 'content': content, 'bytes': len(data),
                            'sha256': hashlib.sha256(data).hexdigest()}
-        return {**{key: record[key] for key in ('revision', 'capsule_id', 'run_id', 'status', 'result_sha256')},
-                'files': files}
+        bundle = {key: record[key] for key in ('revision', 'capsule_id', 'run_id', 'status', 'result_sha256')}
+        if output is not None:
+            bundle['output'] = output
+        return {**bundle, 'files': files}
 
     def history_state(self):
         """A navigation hint only. Identifiers, plan checks and results belong to list and result."""

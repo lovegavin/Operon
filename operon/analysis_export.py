@@ -12,12 +12,16 @@ from .analysis_files import _lstat, _move_staged, _open, _pinned_directory, _reg
 from .bytecode import io_path
 
 
-def _artifacts(bundle, named):
+def _artifacts(bundle, named, output=None):
     # Output keys in a graph and filenames supplied by a peer are never paths.
     types = ({'outputs.json': 'application/json'} if named else
              {'groups.json': 'application/json', 'chart.svg': 'image/svg+xml', 'report.txt': 'text/plain'})
+    if output is not None:
+        types = {'result.csv': 'text/csv'}
     files, summary = {}, {}
     try:
+        if bundle.get('output') != output or (named and output is not None):
+            raise ValueError
         if bundle['status'] != 'succeeded' or bundle['files'].keys() != types.keys():
             raise ValueError
         for name, media in types.items():
@@ -184,9 +188,9 @@ def _save(folder, parent, verify, files, identity):
             raise
 
 
-def save_export(bundle, directory, *, named, protected):
+def save_export(bundle, directory, *, named, protected, output=None):
     """Save the exact file bytes on the invoking computer. Never write into root storage."""
-    files, summary = _artifacts(bundle, named)
+    files, summary = _artifacts(bundle, named, output)
     if not directory.strip() or any(ord(c) < 32 for c in directory):
         raise AnalysisError('invalid_output_dir', 'Specify a local output directory')
     try:

@@ -27,6 +27,53 @@ def _make(alice):
     return _args(alice.cli('group', csv=CSV, group='地区', value='净额'))
 
 
+def test_writer_export_selects_one_verified_final_port(analysts, tmp_path, record_property):
+    from operon.libraries import install_library, uninstall_library
+    from scripts.build_official_library import build
+    from test_official_form_formats import _node
+
+    alice, bob = analysts
+    install_library(tmp_path / 'data', build(tmp_path / 'wheel'))
+    graph = dict(graph_id='writers', inputs={'table': {'type': 'text', 'file': 'source.csv'}},
+                 nodes=[_node('read_table', 'input.table', format='csv_no_header',
+                              column_names='id,value', info_columns='id'),
+                        _node('scale_features', 'read_table.form', dim='sample'),
+                        _node('to_csv', 'scale_features.form'),
+                        {**_node('to_csv', 'read_table.form'), 'id': 'unscaled'}],
+                 outputs={'CON': 'to_csv.csv', 'raw': 'unscaled.csv', 'other': 'scale_features.form'})
+    revision = alice.mcp('save', graph=json.dumps(graph))['revision']
+    inputs = json.dumps({'table': '001,2\n1,6\n"西,侧",\n'})
+    capsule = alice.cli('build', revision=revision, inputs=inputs)['capsule_id']
+    record = alice.http('run', capsule=capsule)
+    ids = _args(record)
+    uninstall_library(tmp_path / 'data', 'operon-seed', '2.1.0')
+    expected = 'value,id\r\n-1.0,001\r\n1.0,1\r\n,"西,侧"\r\n'.encode()
+    before = snapshot(tmp_path / 'data/analysis')
+    bundle = alice.cli('export', **ids, output='CON')
+    assert bundle == {**{k: record[k] for k in ('capsule_id', 'run_id', 'revision', 'result_sha256', 'status')},
+                      'output': 'CON', 'files': {'result.csv': {
+                          'content': expected.decode(), 'bytes': len(expected), 'media_type': 'text/csv',
+                          'sha256': hashlib.sha256(expected).hexdigest()}}}
+    for read in (alice.http, alice.mcp, alice.cli):
+        assert read('export', **ids, output='CON') == bundle
+        raw = read('export', **ids, output='raw')
+        assert raw['files']['result.csv']['content'] == 'value,id\r\n2.0,001\r\n6.0,1\r\n,"西,侧"\r\n'
+        read('export', **ids, output='other', error='unsupported_export')
+        read('export', **ids, output='to_csv.csv', error='invalid_argument')
+        read('export', **ids, output='CON', format='json', error='invalid_argument')
+    bob.http('export', **ids, output='CON', error='not_found')
+    dest = tmp_path / '结果'
+    saved = alice.cli('export', **ids, output='CON', output_dir=str(dest))
+    assert list(dest.iterdir()) == [dest / 'result.csv']
+    hashes = verify_saved(saved, dest, bundle)
+    assert alice.cli('export', **ids, output='CON', output_dir=str(dest)) == saved
+    alice.cli('export', **ids, output='raw', output_dir=str(dest), error='output_conflict')
+    assert (dest / 'result.csv').read_bytes() == expected
+    assert snapshot(tmp_path / 'data/analysis') == before
+    record_property('writer_delivery', json.dumps(dict(**ids, revision=revision, output='CON',
+                                                      files=hashes, acceptance=False)))
+
+
 def verify_saved(summary, folder, bundle):
     expected = {k: v for k, v in bundle.items() if k != 'files'}
     records = {name: {k: v for k, v in item.items() if k != 'content'} for name, item in bundle['files'].items()}

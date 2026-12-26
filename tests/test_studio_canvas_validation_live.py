@@ -297,6 +297,104 @@ def test_canvas_reader_requires_layout_and_keeps_text_ids(official_library, live
     record_property('headerless_canvas', json.dumps(dict(**seen, result=run['result_sha256'])))
 
 
+WRITER_PREVIEW = DRIVER + r"""
+  const choose = key => q('#canvas-sources [data-source="' + key + '"]').click();
+  const card = key => q('#canvas-output-cards [data-output="' + key + '"]');
+  const link = () => q('#canvas-downloads a[download="result.csv"]');
+  edit(raw(), '001,2,甲\n1,,"西,""侧""\n乙"\n1,3,<b>原文</b>\n001,4,=1+2\n');
+  choose('reader');
+  op('operon-seed.read_table').click();
+  edit(port('text'), 'input.csv1', 'change');
+  edit(param('format'), 'csv_no_header');
+  edit(param('column_names'), 'id,value,note');
+  edit(param('info_columns'), 'id,note');
+  edit(output('form'), 'original');
+  choose('writer');
+  op('operon-seed.to_csv').click();
+  edit(port('form'), 'n1.form', 'change');
+  edit(output('csv'), 'result_table');
+  const saved = await saveGraph();
+  await perform('build');
+  const capsule = c('result').textContent.trim();
+  await wait('ready', () => enabled(c('confirm-submit')));
+  c('confirm-submit').click();
+  await wait('successful completion', () => enabled(card('result_table')));
+  const run = c('receipt').dataset.run, expected = JSON.parse(c('outputs').textContent).result_table;
+  const read = win.fetch, calls = [];
+  let damage, release;
+  win.fetch = async (url, init) => {
+    const reply = await read.call(win, url, init);
+    if (url !== '/api/execute') return reply;
+    const {command,args} = JSON.parse(init.body);
+    calls.push({command,args});
+    if (command !== 'analysis.export' || !damage) return reply;
+    const doc = await reply.json();
+    await damage(doc.result, doc.result.files['result.csv']);
+    return win.Response.json(doc);
+  };
+  card('original').click();
+  check(!c('downloads') && !q('.csv-preview'), 'no writer controls on an ordinary Form');
+  c('close-review').click();
+  damage = () => new Promise(done => { release = done; });
+  card('result_table').click();
+  await wait('export held', () => release);
+  c('close-review').click();
+  card('original').click();
+  release();
+  await new Promise(done => setTimeout(done, 60));
+  check(!link() && !c('downloads') && c('review-title').textContent === 'original', 'no late link in new dialog');
+  c('close-review').click();
+  const invalid = [(doc, file) => file.sha256 = '0'.repeat(64), doc => doc.output = 'other',
+    doc => doc.run_id = 'run_' + '0'.repeat(32), doc => doc.result_sha256 = '0'.repeat(64),
+    doc => doc.files.extra = doc.files['result.csv'], async (doc,file) => {
+      file.content = 'different\r\n12\r\n';
+      const bytes = new TextEncoder().encode(file.content);
+      file.bytes = bytes.length;
+      file.sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+        x => x.toString(16).padStart(2,'0')).join('');
+    }];
+  for (const corrupt of invalid) {
+    damage = corrupt;
+    if (!c('review-dialog').open) card('result_table').click();
+    else c('prepare-output').click();
+    await wait('refused export', () => enabled(c('prepare-output')));
+    check(!link() && c('downloads').innerText.includes('核验失败'), 'no mismatched CSV download');
+  }
+  damage = null;
+  c('prepare-output').click();
+  await wait('retry verified download', link);
+  const table = q('#canvas-output-view .csv-preview table');
+  check(enabled(table) && !table.querySelector('b, img, a, input'), 'inert, visible table');
+  const cells = [...table.rows].map(row => [...row.cells].map(cell => cell.innerText));
+  check(!q('#canvas-output-view details').open, 'source folded by default');
+  q('#canvas-output-view summary').click();
+  const source = q('#canvas-output-view pre');
+  const url = link().href;
+  const response = await win.fetch(url);
+  check(enabled(source) && source.textContent === expected && await response.text() === expected &&
+    response.headers.get('content-type') === 'text/csv', 'original CRLF and UTF-8 preserved');
+  c('close-review').click();
+  check(await win.fetch(url).then(() => false, () => true), 'URL revoked');
+  check(calls.length === invalid.length + 2 && calls.every(({command,args}) => command === 'analysis.export' &&
+    args.run === run && args.capsule === capsule && args.output === 'result_table'), 'only read exact writer output');
+  await observe({saved,capsule,run,cells,expected,rejected:invalid.length});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [WRITER_PREVIEW], indirect=True, ids=['writer-preview'])
+def test_verified_csv_preview_and_download_without_resubmission(official_library, live_studio, tmp_path, record_property):
+    seen = live_studio[0].get(timeout=45)
+    assert 'cells' in seen, seen
+    assert seen['cells'] == [['value', 'id', 'note'], ['2.0', '001', '甲'], ['', '1', '西,"侧"\n乙'],
+                             ['3.0', '1', '<b>原文</b>'], ['4.0', '001', '=1+2']]
+    path, = (tmp_path / 'data/analysis').glob('*/capsules/*/runs/*.json')
+    record = json.loads(path.read_bytes())['record']
+    assert record['run_id'] == seen['run'] and record['capsule_id'] == seen['capsule']
+    assert record['result']['result_table'] == seen['expected']
+    assert record['revision'] == seen['saved'] and seen['rejected'] == 6
+    record_property('writer_preview', json.dumps(dict(**seen, acceptance=False)))
+
+
 NUMERIC_PREVIEW = DRIVER + r"""
   op('operon-seed.read_table').click();
   edit(param('format'), 'csv_header');

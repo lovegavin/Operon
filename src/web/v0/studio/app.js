@@ -821,6 +821,24 @@ function tableOperator(op, id) {
   return sameBinding(op, {library_id:"tables", library_version:TABLE_RELEASE, operator_id:id});
 }
 
+// A display filter for the reviewed implementations in docs/protocol/operator.md.
+// It never enters an operator declaration or determines whether the root can run it.
+function catalogRole(op) {
+  if (op.library_id === "operon-seed" && ["2.0.0","2.0.1","2.0.2","2.0.3","2.1.0"].includes(op.library_version)) {
+    if (op.operator_id === "operon-seed.read_table") return "reader";
+    if (op.operator_id === "operon-seed.to_csv") return "writer";
+  }
+  return "compute";
+}
+
+function installedGroup(catalog, op) {
+  return operatorUnsupported(catalog, op) ? "build" : catalogRole(op);
+}
+
+function inCatalogGroup(catalog, view, op) {
+  return view.source === "installed" || view.source === installedGroup(catalog, op);
+}
+
 function validOperator(op) {
   return validBinding(op) && op.inputs && op.outputs &&
     op.parameters && Object.values(op.parameters).every(p => typeof p?.type === "string" && typeof p.required === "boolean") &&
@@ -915,13 +933,17 @@ function catalogSource(prefix, catalog, view, redraw) {
   const box = $("#" + prefix + "-sources"), category = $("#" + prefix + "-category");
   const search = $("#" + prefix + "-search");
   const index = officialCatalog(catalog);
-  const installed = catalog?.operators || [];
-  if (!index) Object.assign(view, {source:"installed", category:""});
-  const browsing = view.source !== "installed";
+  const installed = (catalog?.operators || []).filter(op => !view.version || libraryLabel(op) === view.version);
+  const counts = {reader:0, compute:0, writer:0, build:0};
+  for (const op of installed) counts[installedGroup(catalog, op)]++;
+  if (!catalog || (!index && ["operators","readers"].includes(view.source)) ||
+      (view.source === "build" && !counts.build)) Object.assign(view, catalogDefaults());
+  const browsing = view.source === "operators" || view.source === "readers";
   const reader = view.source === "readers";
   box.hidden = !catalog;
   category.hidden = !browsing;
-  const name = reader ? L("搜索读取器","Search readers") : L("搜索算子","Search operators");
+  const name = reader || view.source === "reader" ? L("搜索读取器","Search readers") :
+    view.source === "writer" ? L("搜索写出器","Search writers") : L("搜索算子","Search operators");
   if (prefix === "operator") $("#operator-search-label").textContent = name;
   search.setAttribute("aria-label", name);
   search.placeholder = prefix === "canvas" ? name : browsing ?
@@ -933,20 +955,27 @@ function catalogSource(prefix, catalog, view, redraw) {
     category.replaceChildren();
     return null;
   }
-  const choices = [["installed", L("可编排","Available"), installed.length]];
-  if (index) choices.push(["operators", L("官方原库","Originals"), index.operators.length],
-                          ["readers", L("读取器","Readers"), index.readers.length]);
-  const packOnly = installed.filter(op => operatorUnsupported(catalog, op)).length;
-  const runCount = installed.length - packOnly;
-  const note = browsing ? libraryLabel(index) + " · " + L("只读浏览","Read only")
-    : L(`可运行 ${runCount} · 仅打包 ${packOnly}`, `${runCount} runnable · ${packOnly} build only`);
+  const choices = browsing
+    ? [["operators", L("原库算子","Operators"), index.operators.length],
+       ["readers", L("原库读取器","Readers"), index.readers.length]]
+    : [["reader", L("读取器","Readers"), counts.reader],
+       ["compute", L("算子","Operators"), counts.compute],
+       ["writer", L("写出器","Writers"), counts.writer]];
+  const action = (key, label) => `<button type="button" class="ghost" data-source="${key}"
+    aria-pressed="${view.source === key}">${label}</button>`;
+  const tools = [action("installed", browsing ? L("返回已安装","Back to installed") : L("全部已安装","All installed"))];
+  if (browsing) tools.push(`<small>${esc(libraryLabel(index))} · ${L("只读","Read only")}</small>`);
+  else if (index) tools.push(action("operators", L("原库索引 · 只读","Index · Read only")));
   box.innerHTML = `<div class="catalog-choices">${choices.map(([id, label, count]) =>
     `<button type="button" class="ghost" data-source="${id}" aria-pressed="${view.source === id}">
       ${label} <strong>${count}</strong></button>`).join("")}</div>
-    <small>${esc(note)}</small>`;
+    <div class="catalog-actions">${tools.join("")}</div>${!browsing && counts.build ?
+      `<div class="catalog-actions">${action("build", L(`仅打包 ${counts.build} · 当前根不可运行`,
+        `Build only · ${counts.build} cannot run here`))}</div>` : ""}`;
   box.onclick = event => {
     const btn = event.target.closest("button[data-source]");
     if (!btn || btn.dataset.source === view.source) return;
+    if (browsing !== ["operators","readers"].includes(btn.dataset.source)) search.value = "";
     Object.assign(view, {source:btn.dataset.source, category:"", page:0});
     redraw();
     box.querySelector('[aria-pressed="true"]')?.focus();
@@ -996,7 +1025,8 @@ function renderOperatorList() {
   picker.value = version;
   picker.disabled = !!index || !all.length;
   const matches = catalogSearch($("#operator-search").value);
-  const matched = index ? [] : all.filter(op => (!version || libraryLabel(op) === version) &&
+  const matched = index ? [] : all.filter(op => inCatalogGroup(catalog, operatorView, op) &&
+    (!version || libraryLabel(op) === version) &&
     matches(operatorSearchText(op, operatorDescription(catalog, op))));
   const {page, pages, visible} = index || catalogPage(operatorView, matched, OPERATOR_PAGE_SIZE);
   if (selected && (index || !visible.includes(selected.row))) operatorView.selected = null;
@@ -4014,7 +4044,8 @@ function renderCanvasPalette() {
   const {palette, catalog} = canvasState;
   const index = catalogSource("canvas", catalog, palette, renderCanvasPalette);
   const matches = catalogSearch($("#canvas-search").value);
-  const rows = index ? [] : canvasState.operators.filter(op => matches(operatorSearchText(op, op.description)));
+  const rows = index ? [] : canvasState.operators.filter(op => inCatalogGroup(catalog, palette, op) &&
+    matches(operatorSearchText(op, op.description)));
   const {page, pages, visible} = index || catalogPage(palette, rows, 16);
   const pager = $("#canvas-pages");
   pager.hidden = pages < 2;
@@ -5530,7 +5561,7 @@ const canvasRuns = (() => {
   function exportRun(item) {
     if (item !== selected || !currentRun(item)) return;
     close();
-    canvasReviewShell("export", L("下载文件","Download files"), `
+    canvasReviewShell("export", L("下载胶囊和运行记录","Download capsule and run record"), `
       <p>${L("两份文件请分开保存。胶囊包含原始输入和算子源码，运行记录包含各步输出和最终结果。请确认接收方有权查看这些内容。",
         "Save both files separately. The capsule includes raw inputs and operator source. The record includes step outputs and the final result. Share only with authorized recipients.")}</p>
       <div id="canvas-downloads" role="status"></div>`,
@@ -5560,17 +5591,94 @@ const canvasRuns = (() => {
       if (!current()) return;
       box.replaceChildren();
       for (const {file, content, id, label} of verified) {
-        const link = document.createElement("a");
-        link.href = URL.createObjectURL(new Blob([content],{type:file.media_type}));
-        downloads.add(link.href);
-        link.textContent = label + " · " + file.bytes + " B";
-        link.download = id + ".json";
-        const info = document.createElement("code");
-        info.textContent = link.download + " · SHA-256: " + file.sha256;
-        box.append(link,info);
+        appendDownload(box, file, content, id + ".json", label);
       }
       control.hidden = true;
     }, $("#canvas-downloads"));
+  }
+
+  function appendDownload(box, file, content, filename, label) {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([content], {type:file.media_type}));
+    downloads.add(link.href);
+    link.textContent = label + " · " + file.bytes + " B";
+    link.download = filename;
+    const info = document.createElement("code");
+    info.textContent = filename + " · SHA-256: " + file.sha256;
+    box.append(link, info);
+  }
+
+  function renderCsvPreview(host, text) {
+    // Only for the known writer's header and CRLF dialect. Keep cells as literal strings.
+    const maxRows = 50, maxColumns = 12, limit = Math.min(text.length, 262144);
+    const rows = [];
+    let start = 0, row = [], columns = 0, width = 0, quoted = false, closed = false;
+    for (let i = 0; i < limit && rows.length <= maxRows; i++) {
+      const c = text[i];
+      if (quoted) {
+        if (c === '"' && text[i+1] === '"') i++;
+        else if (c === '"') { quoted = false; closed = true; }
+        continue;
+      }
+      if (c === '"' && i === start) { quoted = true; continue; }
+      if (c !== "," && c !== "\r") {
+        if (closed || c === '"' || c === "\n") return;
+        continue;
+      }
+      if (++columns <= maxColumns)
+        row.push(closed ? text.slice(start+1, i-1).replaceAll('""', '"') : text.slice(start, i));
+      if (c === "\r") {
+        if (text[++i] !== "\n" || (width && columns !== width)) return;
+        width = columns;
+        rows.push(row);
+        row = [];
+        columns = 0;
+      }
+      closed = false;
+      start = i+1;
+    }
+    if (rows.length < 2) return;
+    const table = document.createElement("table");
+    const n = rows.length - 1, m = rows[0].length;
+    const rowLabel = start < text.length ? L(`前 ${n} 行`, `First ${n} rows`) : L(`${n} 行`, `${n} rows`);
+    const colLabel = width > m ? L(`前 ${m} 列，共 ${width} 列`, `First ${m} of ${width} columns`) :
+      L(`${m} 列`, `${m} columns`);
+    table.createCaption().textContent = [L("CSV 预览","CSV preview"), rowLabel, colLabel].join(" · ");
+    const head = table.createTHead(), body = table.createTBody();
+    for (const [index, values] of rows.entries()) {
+      const tr = (index ? body : head).insertRow();
+      for (const value of values) {
+        const cell = document.createElement(index ? "td" : "th");
+        if (!index) cell.scope = "col";
+        cell.textContent = value;
+        tr.append(cell);
+      }
+    }
+    const panel = document.createElement("div");
+    panel.className = "csv-preview";
+    panel.tabIndex = 0;
+    panel.append(table);
+    host.append(panel);
+  }
+
+  function prepareWriterOutput(item, output) {
+    const button = $("#canvas-prepare-output");
+    const capsule = item.capsule, run = item.job.run_id;
+    button.onclick = () => transfer(button, async (current, box) => {
+      const doc = await runQuery("analysis.export", {capsule, run, output});
+      if (!current()) return;
+      const file = doc.files?.["result.csv"];
+      const content = await verifiedContent(file, "text/csv");
+      if (!current() || !currentRun(item) || selected !== item) return;
+      if (doc.status !== "succeeded" || doc.capsule_id !== capsule || doc.run_id !== run ||
+          doc.revision !== item.revision || doc.result_sha256 !== item.record.result_sha256 ||
+          doc.output !== output || Object.keys(doc.files).length !== 1 || content !== item.record.result[output])
+        throw new Error(L("下载文件核验失败。", "Download verification failed."));
+      box.replaceChildren();
+      appendDownload(box, file, content, "result.csv", L("下载 CSV", "Download CSV"));
+      button.hidden = true;
+    }, $("#canvas-downloads"));
+    button.click();
   }
 
   function compareRun(item) {
@@ -5966,12 +6074,18 @@ const canvasRuns = (() => {
     if (selected !== item || !currentRun(item)) return;
     const value = item.record.result[name];
     const origin = [source, bindingLabel(step.operator)].join(" · ");
+    const csv = kind === "csv";
     canvasReviewShell("output", spatial ? spatial.title + " · " + name : name,
       `<p><b>${L("来源","Source")}</b> · ${esc(origin)}</p>
+       ${csv ? '<div id="canvas-downloads" role="status"></div>' : ""}
        <div id="canvas-output-view" data-no-i18n></div>
-       <p><code>${esc(item.job.run_id)}</code></p>`);
+       <p><code>${esc(item.job.run_id)}</code></p>`,
+      csv ? `<button type="button" id="canvas-prepare-output">${L("重新准备","Prepare again")}</button>` : "");
+    if (csv) prepareWriterOutput(item, name);
     const host = $("#canvas-output-view");
-    if (spatial) {
+    if (csv) {
+      renderCsvPreview(host, value);
+    } else if (spatial) {
       renderSpatial(host, spatial, false);
     } else if (kind === "groups") {
       const headers = [L("分组","Group"),L("数量","Count"),L("合计","Sum"),L("均值","Mean")];
@@ -6010,7 +6124,8 @@ const canvasRuns = (() => {
     else {
       const more = document.createElement("details");
       const summary = document.createElement("summary");
-      summary.textContent = kind === "chart" ? L("查看 SVG","View SVG") : L("查看 JSON","View JSON");
+      summary.textContent = csv ? L("查看 CSV 原文","View CSV source") :
+        kind === "chart" ? L("查看 SVG","View SVG") : L("查看 JSON","View JSON");
       more.append(summary,sourceText);
       host.append(more);
     }
@@ -6030,7 +6145,8 @@ const canvasRuns = (() => {
       const groups = tableOperator(step.operator, "table.group") && source === step.id + ".groups" &&
         Array.isArray(data) && data.length && data.every(row => typeof row?.group === "string" &&
           Number.isInteger(row.count) && Number.isFinite(row.sum) && Number.isFinite(row.mean));
-      const kind = chart ? "chart" : groups ? "groups" : "value";
+      const csv = catalogRole(step.operator) === "writer" && source === step.id + ".csv" && typeof data === "string";
+      const kind = chart ? "chart" : groups ? "groups" : csv ? "csv" : "value";
       const caption = groupCaption(item, step, kind);
       const card = document.createElement("button");
       card.type = "button";
@@ -6048,7 +6164,11 @@ const canvasRuns = (() => {
         card.title += " · " + caption;
         if (chart) chart.image.alt = caption + " · " + chart.image.alt;
       }
-      if (spatial) {
+      if (csv) {
+        card.insertAdjacentHTML("beforeend", `<span class="canvas-output-file">result.csv</span>
+          <span class="canvas-metric">${L("预览并下载 CSV", "Preview and download CSV")}</span>`);
+        card.title = L("预览并下载 CSV","Preview and download CSV") + " · " + name;
+      } else if (spatial) {
         hasImage = true;
         renderSpatial(card, spatial, true);
       } else if (chart) {
@@ -6135,7 +6255,7 @@ const canvasRuns = (() => {
         L("从头复算","Run from start") : L("复算","Recompute")}</button>` :
         job || item.error ? `<button class="ghost" id="canvas-refresh" type="button" ${item.busy ? "disabled":""}>
         ${item.paused ? L("继续查收","Collect") : job ? L("刷新回执","Refresh") : L("按原请求号重试","Retry with same ID")}</button>` : ""}
-      ${success ? `<button type="button" id="canvas-export">${L("下载文件","Download files")}</button>
+      ${success ? `<button type="button" id="canvas-export">${L("下载胶囊和记录","Download capsule and record")}</button>
         <button type="button" id="canvas-compare-record">${L("核对原记录","Compare record")}</button>` : ""}
       ${item.canRetryRemote ? `<button type="button" id="canvas-retry-remote">${L("核对原号重试","Review retry")}</button>` : ""}
       <button type="button" id="canvas-close-job" aria-label="${L("关闭详情","Close details")}">×</button></div>

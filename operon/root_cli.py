@@ -536,7 +536,7 @@ COMMAND_TREE = """Operon root commands:
   analysis status --run ID
   analysis cancel --run ID
   analysis result --capsule ID --run ID [--include-failed]
-  analysis export --capsule ID --run ID [--format json] [--output-dir DIR]
+  analysis export --capsule ID --run ID [--format json | --output NAME] [--output-dir DIR]
   analysis list [--group COLUMN --value COLUMN]
   workspace ACTION --target NAME --expected-root-id ID --expected-account ACCOUNT
     files [--path FOLDER] | inspect --path CSV
@@ -748,6 +748,9 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
                                     help="return a record envelope, including completed steps on verified failure")
             elif field == "format":
                 action.add_argument("--format", help="use json for all named outputs in outputs.json")
+            elif field == "output":
+                action.add_argument("--output", metavar="NAME",
+                                    help="save one final operon-seed.to_csv output as result.csv")
             elif field == "resume_from":
                 action.add_argument("--resume-from", metavar="RUN_ID",
                                     help="reuse a verified checkpoint from this capsule on the same execution account")
@@ -1268,7 +1271,7 @@ _ANALYSIS_ARGS = {
     "status": ("run",),
     "cancel": ("run",),
     "result": ("capsule", "run", "include_failed"),
-    "export": ("capsule", "run", "format"),
+    "export": ("capsule", "run", "format", "output"),
     "list": ("group", "value"),
 }
 
@@ -3554,6 +3557,7 @@ class RootApp:
                 raise CLIError("not_logged_in", "Local session changed. Sign in again.", EXIT_AUTH)
             try:
                 payload = save_export(payload, directory, named=getattr(args, "format", None) == "json",
+                                      output=getattr(args, "output", None),
                                       protected=(self.data, self.secrets))
             except AnalysisError as error:
                 raise CLIError(error.code, str(error)) from error

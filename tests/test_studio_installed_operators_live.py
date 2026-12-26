@@ -89,6 +89,14 @@ CHOICE = HEAD + r"""
   check(operator('3.0.0','orders')?.innerText.includes('按订单计数'), 'same operator ID in another library');
   check(operator('2.0.0').innerText.includes('按商品计数') && operator('3.0.0').innerText.includes(title), 'titles');
   check(operator('3.0.0').innerText.includes('未获准运行'), 'capability');
+  const group = name => q('#operator-sources [data-source="' + name + '"]');
+  check(group('build').innerText.includes('仅打包 6') && group('reader').innerText.includes('0') &&
+    group('writer').innerText.includes('0'), 'separate execution limits');
+  group('compute').click();
+  check(!operator('3.0.0') && !operator('2.0.0'), 'build-only declarations excluded from running counts');
+  group('build').click();
+  check(operator('3.0.0') && operator('2.0.0') && operator('3.0.0','orders'), 'select all build-only releases');
+  group('installed').click();
   change('#operator-search', '地区计数');
   check(!operator('2.0.0') && operator('3.0.0') && !operator('3.0.0','orders'), 'filter by exact title');
   operator('3.0.0').click();

@@ -10,7 +10,7 @@ from test_studio_operator_catalog_live import official_library, tables
 
 GEOMETRY = r"""/* canvas */
   const frame = document.querySelector('iframe'), win = doc.defaultView;
-  const buttons = () => [...doc.querySelectorAll('#canvas-sources [data-source]')];
+  const buttons = () => [...doc.querySelectorAll('#canvas-sources .catalog-choices [data-source]')];
   const lang = doc.querySelector('#lang'), samples = [];
   await wait('official catalog', () => buttons().length === 3);
 
@@ -42,8 +42,8 @@ GEOMETRY = r"""/* canvas */
       frame.width = width;
       frame.height = height;
       doc.documentElement.style.zoom = zoom;
-      for (const source of ['installed', 'operators', 'readers']) {
-        buttons().find(button => button.dataset.source === source).click();
+      for (const source of ['reader', 'compute', 'writer', 'operators', 'readers', 'installed']) {
+        doc.querySelector('#canvas-sources [data-source="' + source + '"]').click();
         await doc.fonts.ready;
         await new Promise(resolve => win.requestAnimationFrame(resolve));
         const active = doc.querySelector('#canvas-sources [aria-pressed="true"]');
@@ -60,17 +60,21 @@ GEOMETRY = r"""/* canvas */
 def test_canvas_catalog_titles_and_counts_fit(official_library, live_studio, record_property):
     listing, _ = official_library
     index = listing['official_catalog']
-    expected = [len(listing['operators']), len(index['operators']), len(index['readers'])]
-    labels = {'zh': ['可编排', '官方原库', '读取器'], 'en': ['Available', 'Originals', 'Readers']}
+    totals = [1, len(listing['operators']) - 2, 1]
+    reference = [len(index['operators']), len(index['readers'])]
+    labels = {'zh': ['读取器', '算子', '写出器'], 'en': ['Readers', 'Operators', 'Writers']}
+    original = {'zh': ['原库算子', '原库读取器'], 'en': ['Operators', 'Readers']}
     seen = live_studio[0].get(timeout=45)
     assert 'samples' in seen, seen
     record_property('canvas_catalog_geometry', json.dumps(seen, ensure_ascii=False))
-    assert len(seen['samples']) == 2 * 8 * 3
+    assert len(seen['samples']) == 2 * 8 * 6
     for sample in seen['samples']:
         tabs = sample['tabs']
-        assert [tab['source'] for tab in tabs] == ['installed', 'operators', 'readers']
-        assert [tab['label'] for tab in tabs] == labels[sample['locale']]
-        assert [tab['count'] for tab in tabs] == expected
+        browsing = sample['source'] in ('operators', 'readers')
+        expected = ['operators', 'readers'] if browsing else ['reader', 'compute', 'writer']
+        assert [tab['source'] for tab in tabs] == expected
+        assert [tab['label'] for tab in tabs] == (original if browsing else labels)[sample['locale']]
+        assert [tab['count'] for tab in tabs] == (reference if browsing else totals)
         bottoms = [tab['baseline'] for tab in tabs]
         assert max(bottoms) - min(bottoms) <= 1, sample
         for tab in tabs:

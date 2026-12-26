@@ -571,16 +571,39 @@ OFFICIAL_INDEX = r"""/* canvas */
     const list = element(prefix === 'canvas' ? 'palette' : 'list');
     const ids = () => [...list.querySelectorAll('[data-reference]')].map(el => el.dataset.reference);
     const query = value => change(element('search'), value);
-    await wait('official library on ' + prefix, () => tab('operators') && tab('readers'));
+    await wait('official library on ' + prefix, () => tab('operators') && tab('writer'));
+    const counts = {};
+    const measure = source => counts[source] = Number(tab(source).querySelector('strong').innerText);
+    check(!tab('readers') && !sources.innerText.includes('可编排') && sources.innerText.includes('只读'),
+      'originals are clearly separate from installed roles');
+    for (const [source,id] of [['reader','operon-seed.read_table'], ['writer','operon-seed.to_csv'],
+                               ['compute','operon-seed.scale_features']]) {
+      measure(source);
+      tab(source).click();
+      const label = {reader:'搜索读取器',writer:'搜索写出器',compute:'搜索算子'}[source];
+      check(element('search').getAttribute('aria-label') === label &&
+        (prefix === 'canvas' ? element('search').placeholder : element('search-label').innerText) === label,
+        'search scope follows ' + source);
+      const rows = [...list.querySelectorAll('[data-operator]')];
+      check(tab(source).getAttribute('aria-pressed') === 'true' &&
+        rows.some(row => row.dataset.operator === id && row.dataset.version === '2.1.0') &&
+        rows.length === counts[source] && !ids().length, 'installed ' + source);
+      if (source === 'writer') {
+        check(rows[0].dataset.library === 'operon-seed' &&
+          (prefix === 'canvas' ? rows[0].draggable && rows[0].title.includes('写出器') :
+            rows[0].innerText.includes('写出器')), 'writer visible with exact identity');
+      }
+    }
+    tab('installed').click();
     for (const [terms, id] of [['operon-seed@2.1.0 无表头 CSV_NO_HEADER','operon-seed.read_table'],
+                              ['读取器','operon-seed.read_table'], ['writer','operon-seed.to_csv'],
+                              ['写出器','operon-seed.to_csv'],
                               ['tables@1.0.2 m49-regions.csv C6DDCD90','table.m49_region']]) {
       query(terms);
       const results = list.querySelectorAll('[data-operator]');
       check(results.length === 1 && results[0].dataset.operator === id, 'only matching operator for ' + terms);
     }
     query('');
-    const counts = Object.fromEntries(['installed','operators','readers'].map(source =>
-      [source, Number(tab(source).querySelector('strong').innerText)]));
     const allowed = list.querySelector('[data-operator="operon-seed.describe"]');
     check(tab('installed').getAttribute('aria-pressed') === 'true' && !ids().length && allowed &&
       allowed.title.includes('operon-seed.describe') && allowed.title.includes('operon-seed@2.1.0'),
@@ -593,6 +616,8 @@ OFFICIAL_INDEX = r"""/* canvas */
     }
     const heading = sources.innerText;
     tab('operators').click();
+    measure('operators');
+    measure('readers');
     const page1 = ids();
     check(page1.length && page1.length <= 40 && page1.length < counts.operators &&
       !list.querySelector('[data-operator], [draggable=true], [data-add-input]') &&
@@ -646,11 +671,11 @@ def test_official_catalog_keeps_original_index_read_only(official_library, live_
     original = listing['official_catalog']
     seen = live_studio[0].get(timeout=45)
     assert seen.keys() == {'canvas', 'operator'}, seen
-    counts = dict(installed=len(listing['operators']), operators=len(original['operators']),
+    counts = dict(reader=1, compute=len(listing['operators']) - 2, writer=1, operators=len(original['operators']),
                   readers=len(original['readers']))
     for view in seen.values():
         assert view['counts'] == counts and 'ZarrReader' in view['reader']
-        assert '可运行 ' + str(counts['installed']) in view['heading'] and '仅打包 0' in view['heading']
+        assert '全部已安装' in view['heading'] and '仅打包' not in view['heading']
     record_property('official_catalog', json.dumps(dict(
         wheel=wheel['sha256'], index=wheel['index_sha256'], views=seen,
         discovery_bytes=len(json.dumps(listing, ensure_ascii=False).encode()), acceptance=False)))

@@ -2168,6 +2168,14 @@ nav#nav a[hidden] { display: none !important; }
 .catalog-choices button.ghost { flex: 1; min-width: 0; padding: 6px; height: auto; font-size: 12px; color: #51647f; border: none; }
 .catalog-choices button[aria-pressed=true] { background: #fff; color: #4055bb; box-shadow: 0 1px 4px rgb(48 65 112 / 12%); }
 .catalog-sources small { color: #5c6f89; font-size: 11px; padding: 0 2px; overflow-wrap: anywhere; }
+.catalog-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 3px; }
+.catalog-actions button.ghost, #page-canvas .catalog-actions button.ghost {
+  background: transparent; color: #526681; font-size: 11px; height: auto; border: 0;
+  padding: 3px 4px; line-height: 1.45; border-radius: 5px; white-space: normal;
+}
+.catalog-sources .catalog-actions button.ghost:is(:hover, [aria-pressed=true]),
+#page-canvas .catalog-actions button.ghost:is(:hover, [aria-pressed=true]) { color: #344da9; background: #edf1ff; }
+.catalog-actions small { flex: 1; text-align: right; }
 #operator-sources { max-width: 490px; margin: 0 0 12px; }
 #canvas-sources .catalog-choices button {
   display: grid; grid-template-rows: 1fr auto; justify-items: center; gap: 2px;
@@ -2458,6 +2466,15 @@ input[type="file"]:hover::file-selector-button { background: #e8eeff; border-col
 #canvas-output-view :is(th,td) { color: inherit; text-align: right; border: 0; border-bottom: 1px solid #e3e9f3; padding: 8px; font-variant-numeric: tabular-nums; }
 #canvas-output-view th { background: #f4f7fb; }
 #canvas-output-view :is(th,td):first-child { text-align: left; }
+.canvas-output-file { font: 600 14px/1.5 Consolas, monospace; margin-top: 6px; }
+#canvas-output-view .csv-preview { max-height: min(38dvh, 370px); overflow: auto; border: 1px solid #e2e8f2; border-radius: 8px; }
+#canvas-output-view .csv-preview caption { text-align: left; padding: 9px; color: #425477; font-weight: 600; }
+#canvas-output-view .csv-preview th { position: sticky; top: 0; text-transform: none; }
+#canvas-output-view .csv-preview :is(th,td) { white-space: pre-wrap; text-align: left; min-width: 80px; max-width: 320px; }
+#canvas-output-view .csv-preview tbody tr:nth-child(even) { background: #f9fbfe; }
+.canvas-review-dialog:has(.csv-preview) .canvas-review-content > p { margin: 4px 0 8px; }
+.canvas-review-dialog:has(.csv-preview) #canvas-downloads { margin-bottom: 16px; }
+.canvas-review-dialog:has(.csv-preview) footer:has(button[hidden]) { display: none; }
 #page-canvas .canvas-receipt:not(:empty) { max-height: min(32dvh, 295px); font-size: 12px; color: #243650; }
 @media (max-width: 670px) {
   #canvas-queue.has-detail { grid-template-columns: minmax(0, 1fr); }

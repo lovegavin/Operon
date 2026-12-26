@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 
@@ -133,6 +134,70 @@ def _revoke(app, admin, key, config, call):
     with pytest.raises(RuntimeError, match="401|Unauthorized"):
         call("list")
     assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
+
+
+@native_client
+def test_codex_exports_writer_output_after_uninstall(tmp_path, record_property):
+    from scripts import build_official_library as official
+
+    app = _application(tmp_path, record_property)
+    cli = app.call
+    wheel = official.build(tmp_path / "dist")
+    if folder := os.getenv("OPERON_SPATIAL_WHEELS"):
+        candidate = Path(folder) / wheel.name
+        assert candidate.read_bytes() == wheel.read_bytes()
+        wheel = candidate
+    installed = _change(app, "install", "--file", str(wheel))
+    assert installed["digest"] == hashlib.sha256(wheel.read_bytes()).hexdigest()
+    with app.serve() as admin, httpx.Client(base_url=admin.base_url, trust_env=False, timeout=30) as alice:
+        _login(admin, "owner", app.owner)
+        _login(alice, "alice", app.analyst)
+        config, key = _select(cli, admin, "analysis.discover,analysis.save,analysis.build,analysis.run")
+        with _codex(config, tmp_path / "独立写出") as (_, call):
+            example = _payload(call("discover", query="读取器"))["example"]
+            writer, = _payload(call("discover", query="写出器"))["operators"]
+            assert writer["operator_id"] == "operon-seed.to_csv" and writer["outputs"] == {"csv": "text"}
+            graph = example["graph"]
+            identity = {name: writer[name] for name in ("library_id", "library_version", "operator_id")}
+            graph["nodes"].append(dict(id="writer", operator=identity, inputs={"form": "reader.form"}, params={}))
+            graph["outputs"]["csv_file"] = "writer.csv"
+            revision = _payload(call("save", graph=json.dumps(graph)))["revision"]
+            args = dict(revision=revision, inputs=json.dumps({"source": "001,2\n1,8\n001,4\n"}))
+            cap = _payload(call("build", **args))["capsule_id"]
+            _change(app, "uninstall", identity["library_id"], identity["library_version"])
+            assert not _payload(call("discover"))["operators"]
+            _rejected(call("build", **args), "build_failed")
+            record = _payload(call("run", capsule=cap))
+            assert record["result"]["measurements"]["info"]["batch"] == ["001", "1", "001"]
+            assert record["steps"][-1]["operator"] == identity
+            cli("mcp-token", "revoke", key)
+        config, key = _select(cli, admin, "@results")
+        with _codex(config, tmp_path / "只读下载") as (tools, call):
+            schema = tools["analysis__export"]["inputSchema"]
+            assert "output" in schema["properties"] and set(schema["required"]) == {"capsule", "run"}
+            ids = dict(capsule=cap, run=record["run_id"])
+            _rejected(call("export", **ids, output="measurements"), "unsupported_export")
+            _rejected(call("export", **ids, output="csv_file", format="json"), "invalid_argument")
+            bundle = _payload(call("export", **ids, output="csv_file"))
+            assert bundle == _execute(alice, "analysis.export", **ids, output="csv_file")
+            expected = b"value,batch\r\n2.0,001\r\n8.0,1\r\n4.0,001\r\n"
+            assert bundle["files"] == {"result.csv": dict(content=expected.decode(), media_type="text/csv",
+                                                          bytes=len(expected), sha256=hashlib.sha256(expected).hexdigest())}
+            assert _payload(call("result", **ids)) == record
+            assert _payload(call("list"))["capsules"][0]["runs"] == [ids["run"]]
+            _revoke(app, admin, key, config, call)
+    cli("logout")
+    app.login("alice", app.analyst)
+    dest = tmp_path / "CSV"
+    try:
+        saved = cli("analysis", "export", "--capsule", cap, "--run", ids["run"], "--output", "csv_file",
+                    "--output-dir", str(dest))
+        assert (dest / "result.csv").read_bytes() == expected
+        assert saved["files"]["result.csv"]["sha256"] == bundle["files"]["result.csv"]["sha256"]
+    finally:
+        cli("logout")
+    record_property("codex_writer", json.dumps(dict(**ids, revision=revision, package=app.proof,
+                    seed=installed["digest"], files=saved["files"], installed_during_execution=False, acceptance=False)))
 
 
 @native_client

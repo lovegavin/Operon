@@ -112,8 +112,15 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
     criteria = dict(library_id="operon-seed", library_version="2.1.0", operator_id="operon-seed.read_table")
     listing = alice.mcp("discover", **criteria)
     assert listing == alice.http("discover", **criteria) == alice.cli("discover", **criteria)
+    writer = alice.cli("discover", operator_id="operon-seed.to_csv")
+    assert writer["operators"][0]["inputs"] == {"form": "form"}
+    assert writer["operators"][0]["outputs"] == {"csv": "text"}
     for read in (alice.cli, alice.http, alice.mcp):
         assert read("discover", query="operon-seed@2.1.0 无表头 CSV_NO_HEADER") == listing
+        for word in ("读取器", "reader"):
+            assert read("discover", query=word) == listing
+        for word in ("写出器", "CSV writer"):
+            assert read("discover", query=word) == writer
     description, = listing["operator_descriptions"]
     fields = description["parameter_help"]
     assert fields.keys() == listing["operators"][0]["parameters"].keys()
