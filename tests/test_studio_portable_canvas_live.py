@@ -179,7 +179,11 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
     assert {out["name"]: out["source"] for out in (table, plot, report)} == OUTPUTS
     assert table["rows"] == [[str(row[k]) for k in ("group", "count", "sum", "mean")]
                              for row in expected["groups"]]
-    assert plot["alt"] == " · ".join(["plot", *(bar["title"] for bar in expected["svg"])])
+    high = max(Decimal(row["mean"]) for row in expected["groups"])
+    captions = (f"petal_length 均值 · 按 species 分组 · 独立刻度 0 至 {high}",
+                f"Mean of petal_length by species · Independent scale 0 to {high}")
+    assert plot["alt"] in {" · ".join([caption, "plot", *(bar["title"] for bar in expected["svg"])])
+                           for caption in captions}
     assert plot["legend"] == [bar["title"] for bar in expected["svg"]]
     assert report["text"] == expected["report"]
     assert frames[13]["run"] == replay["run"] and frames[18]["run"] == changed["run"]

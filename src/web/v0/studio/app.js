@@ -5957,7 +5957,8 @@ const canvasRuns = (() => {
       low = Math.min(low, mean);
       high = Math.max(high, mean);
     }
-    const range = low === high ? L("全部为 0", "All zero") : L(`${low} 至 ${high}`, `${low} to ${high}`);
+    const range = low === high ? L("全部为 0", "All zero")
+      : L(`${displayMean(low)} 至 ${displayMean(high)}`, `${displayMean(low)} to ${displayMean(high)}`);
     return metric + " · " + L(`独立刻度 ${range}`, `Independent scale ${range}`);
   }
 
