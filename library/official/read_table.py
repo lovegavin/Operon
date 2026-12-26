@@ -7,6 +7,7 @@ from itertools import chain
 import json
 import math
 import re
+from sys import float_info
 
 
 PARAMETERS = {
@@ -27,6 +28,14 @@ def _unique(pairs):
 
 def _nonfinite(token):
     raise ValueError(f"Non-finite JSON number: {token}")
+
+
+def _selection(value):
+    rows = csv.reader(io.StringIO(value.strip(), newline=""), skipinitialspace=True, strict=True)
+    fields = next(rows, [])
+    if not fields or next(rows, None) is not None:
+        raise ValueError("Expected one CSV record of column names")
+    return [field.strip() for field in fields]
 
 
 def _records(text, kind, column_names):
@@ -50,20 +59,20 @@ def _records(text, kind, column_names):
                       strict=True)
     first = next(rows, [])
     if kind.endswith("_no_header"):
-        header = ([name.strip() for name in column_names.split(",")] if column_names is not None
+        header = (_selection(column_names) if column_names is not None
                   else [f"column_{i + 1}" for i in range(len(first))])
         return header, chain((first,), rows)
     return first, rows
 
 
 def _fields(value, available):
-    result = [item.strip() for item in value.split(",")]
+    result = _selection(value)
     if len(set(result)) != len(result) or not set(result) <= available:
         raise ValueError("Select distinct columns present in the table")
     return result
 
 
-def _number(cell):
+def _number(cell, *, explicit):
     if cell is None or cell == "":
         return None
     if not isinstance(cell, str):
@@ -79,11 +88,16 @@ def _number(cell):
             exact = Decimal(cell)
         except InvalidOperation as exc:
             raise ValueError("Number outside the supported range") from exc
-        # Large binary64 measurements can themselves be printed in scientific
-        # notation. Accept their decimal round trip, but never round an integer ID.
-        if exact != Decimal.from_float(value) and not (
-                "e" in cell.lower() and exact == Decimal(str(value))):
-            raise ValueError("Precision loss in numeric column; use info_columns for identifiers")
+        if exact != Decimal.from_float(value):
+            # Explicit measurements can contain exact integers from Form writers.
+            # Keep the existing float representation for -0 and exact binary64 values.
+            if explicit and re.fullmatch(r"[+-]?[0-9]+", cell.strip()):
+                if exact.copy_abs() > Decimal.from_float(float_info.max):
+                    raise ValueError("Expected finite numeric data")
+                return int(exact)
+            # Preserve binary64 round trips written in scientific notation.
+            if "e" not in cell.lower() or exact != Decimal(str(value)):
+                raise ValueError("Precision loss in numeric column; use info_columns for identifiers")
     return value
 
 
@@ -116,10 +130,11 @@ def run(inputs, params):
             values = []
             for name in names:
                 cell = row[index[name]]
-                value = _number(cell)
+                value = _number(cell, explicit=spellings is None)
                 if spellings is not None and value is not None:
                     previous = spellings.setdefault((name, value), cell)
-                    if previous != cell or re.match(r"^[+-]?0[0-9]", cell.strip()):
+                    if (previous != cell or "_" in cell or not cell.strip().isascii()
+                            or re.match(r"^[+-]?0[0-9]", cell.strip())):
                         raise ValueError(f"Ambiguous column {name!r}. For identifiers or groups use "
                                          "info_columns. For measurements explicitly select columns.")
                 values.append(value)

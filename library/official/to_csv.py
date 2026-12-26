@@ -29,7 +29,12 @@ def run(inputs, params):
         raise ValueError("Invalid sample annotations")
     stream = io.StringIO(newline="")
     writer = csv.writer(stream, lineterminator="\r\n")
-    writer.writerow([*sorted(columns, key=columns.get), *fields])
+    header = [*sorted(columns, key=columns.get), *fields]
+    # A literal U+FEFF in the first label must not become a file signature.
+    if header[0].startswith("\ufeff"):
+        csv.writer(stream, lineterminator="\r\n", quoting=csv.QUOTE_ALL).writerow(header)
+    else:
+        writer.writerow(header)
     for index, row in enumerate(data):
         if (not isinstance(row, list) or len(row) != len(columns)
                 or any(x is not None and (type(x) not in (int, float) or not math.isfinite(x)) for x in row)):

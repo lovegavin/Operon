@@ -11,6 +11,8 @@ import pytest
 
 READER = Path(__file__).resolve().parents[1] / "library" / "official" / "read_table.py"
 run = runpy.run_path(str(READER))["run"]
+write_csv = runpy.run_path(str(READER.with_name("to_csv.py")))["run"]
+impute = runpy.run_path(str(READER.with_name("impute.py")))["run"]
 
 
 def _tables(number, label="0"):
@@ -121,3 +123,118 @@ def test_ambiguous_labels_require_an_explicit_role_in_every_layout(a, b):
         assert form["info"]["batch"] == [a, b] and form["data"] == [[10], [40]]
         numeric = run({"text": text}, {"format": kind, "columns": "batch,value"})["form"]
         assert numeric["data"] == [[float(a), 10], [float(b), 40]]
+
+
+@pytest.mark.parametrize("integer", [
+    2**53 + 1, -(2**53 + 1), 10**18 + 100, 2**100 + 1, int(sys.float_info.max) - 1,
+])
+def test_exact_integer_requires_explicit_measurement_and_round_trips(integer):
+    token = str(integer)
+    for kind, text in _tables(token, token):
+        with pytest.raises(ValueError, match="Precision loss"):
+            _read(kind, text)
+        params = {"format": kind, "columns": "x", "info_columns": "label"}
+        result = run({"text": text}, params)
+        form = result["form"]
+        value = form["data"][0][0]
+        assert type(value) is int and value == integer and form["info"]["label"] == [token]
+        csv = write_csv(result, {})["csv"]
+        assert csv == f"x,label\r\n{token},{token}\r\n"
+        assert run({"text": csv}, {**params, "format": "csv_header"}) == result
+
+
+@pytest.mark.parametrize("token", [
+    "9007199254740993.0", "9.007199254740993e15", "1.00000000000000001",
+    "1e-500", "-1e-500", "1e500", "-1e500", "NaN", "Infinity", "-Infinity",
+    str(int(sys.float_info.max) + 1), str(-int(sys.float_info.max) - 1),
+])
+def test_explicit_measurements_still_reject_range_errors_and_inexact_non_integer_tokens(token):
+    for kind, text in _tables(token):
+        with pytest.raises(ValueError):
+            run({"text": text}, {"format": kind, "columns": "x", "info_columns": "label"})
+
+
+@pytest.mark.parametrize("token", ["-0", "-0.0", "0", "9007199254740992", "1e100"])
+def test_explicit_measurements_preserve_float_and_signed_zero(token):
+    for kind, text in _tables(token):
+        form = run({"text": text}, {"format": kind, "columns": "x"})["form"]
+        value = form["data"][0][0]
+        assert type(value) is float and value.hex() == float(token).hex()
+
+
+@pytest.mark.parametrize("kind,sep", [("csv_no_header", ","), ("tsv_no_header", "\t")])
+def test_headerless_imputed_integer_is_readable_as_a_measurement(kind, sep):
+    text = "001,9007199254740992\n002,\n003,9007199254740994\n".replace(",", sep)
+    table = run({"text": text}, {"format": kind, "column_names": "id, x", "info_columns": "id"})
+    assert table["form"]["data"] == [[2**53], [None], [2**53 + 2]]
+    filled = impute(table, {"dim": "feature", "method": "mean"})["form"]
+    csv = write_csv({"form": filled}, {})["csv"]
+    assert csv == "x,id\r\n9007199254740992.0,001\r\n9007199254740993,002\r\n9007199254740994.0,003\r\n"
+    again = run({"text": csv}, {"format": "csv_header", "columns": "x", "info_columns": "id"})["form"]
+    assert again["data"] == filled["data"] and type(again["data"][1][0]) is int
+    assert again["info"]["id"] == ["001", "002", "003"]
+
+
+@pytest.mark.parametrize("token", ["００１", "٠٠١", "1_0", "-０２", "1.０", "1e２"])
+def test_implicit_non_ascii_digits_and_separators_require_an_explicit_role(token):
+    for kind, text, extra in [
+        ("csv_no_header", token + ",1\n", {"column_names": "id,x"}),
+        ("tsv_no_header", token + "\t1\n", {"column_names": "id,x"}),
+        ("csv_header", f"id,x\n{token},1\n", {}),
+        ("tsv_header", f"id\tx\n{token}\t1\n", {}),
+        ("json", json.dumps([{"id": token, "x": 1}]), {}),
+        ("json", json.dumps({"id": [token], "x": [1]}), {}),
+    ]:
+        params = {"format": kind, **extra}
+        with pytest.raises(ValueError, match="id.*info_columns"):
+            run({"text": text}, params)
+        form = run({"text": text}, {**params, "info_columns": "id"})["form"]
+        assert form["info"]["id"] == [token] and form["data"] == [[1]]
+        numeric = run({"text": text}, {**params, "columns": "id,x"})["form"]
+        assert numeric["data"] == [[float(token), 1]]
+
+
+@pytest.mark.parametrize("kind,text,extra", [
+    ("csv_header", '"patient,id","amount,""kg""",x\n001,1,2\n', {}),
+    ("tsv_header", '"patient,id"\t"amount,""kg"""\tx\n001\t1\t2\n', {}),
+    ("csv_no_header", "001,1,2\n", {"column_names": '"patient,id", "amount,""kg""", x'}),
+    ("tsv_no_header", "001\t1\t2\n", {"column_names": '"patient,id", "amount,""kg""", x'}),
+    ("json", json.dumps([{"patient,id": "001", 'amount,"kg"': 1, "x": 2}]), {}),
+])
+def test_quoted_selectors_preserve_commas_double_quotes_and_requested_order(kind, text, extra):
+    params = {"columns": 'x, "amount,""kg"""', "info_columns": '"patient,id"'}
+    table = run({"text": text}, {"format": kind, **extra, **params})
+    assert table["form"]["labels"]["feature"] == {"x": 0, 'amount,"kg"': 1}
+    assert table["form"]["info"]["patient,id"] == ["001"]
+    csv = write_csv(table, {})["csv"]
+    assert csv == 'x,"amount,""kg""","patient,id"\r\n2.0,1.0,001\r\n'
+    assert run({"text": csv}, {"format": "csv_header", **params}) == table
+
+
+@pytest.mark.parametrize("key", ["column_names", "columns", "info_columns"])
+@pytest.mark.parametrize("value", ['"x', "x\ny", 'x,"x"', "x,", ""])
+def test_selectors_must_be_one_valid_record_of_distinct_nonempty_names(key, value):
+    params = {"format": "csv_no_header", "column_names": "x,y", key: value}
+    with pytest.raises(ValueError):
+        run({"text": "1,2\n"}, params)
+
+
+@pytest.mark.parametrize("feature", ["\ufeffx", '\ufeffa,"b"', "x"])
+def test_bom_in_first_feature_name_is_not_stripped_from_writer_output(feature):
+    text = json.dumps({feature: [1, 2], "id": ["A", "B"]})
+    table = run({"text": text}, {"format": "json", "info_columns": "id"})
+    csv = write_csv(table, {})["csv"]
+    assert not csv.startswith("\ufeff")
+    if feature == "x":
+        assert csv == "x,id\r\n1.0,A\r\n2.0,B\r\n"
+    for prefix in ("", "\ufeff"):
+        assert run({"text": prefix + csv}, {"format": "csv_header", "info_columns": "id"}) == table
+
+
+@pytest.mark.parametrize("kind", ["csv_header", "tsv_header", "csv_no_header", "tsv_no_header"])
+def test_empty_record_is_distinct_from_one_missing_field(kind):
+    prefix = "" if kind.endswith("_no_header") else "x\n"
+    with pytest.raises(ValueError, match="number of columns"):
+        run({"text": prefix + "1\n\n3\n"}, {"format": kind})
+    form = run({"text": prefix + '1\n""\n3\n'}, {"format": kind})["form"]
+    assert form["data"] == [[1], [None], [3]]

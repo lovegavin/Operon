@@ -16,6 +16,7 @@ import httpx
 import pytest
 
 from operon.analysis import _digest
+from operon.capsules import frozen, interpreter
 from test_codex_https_portable_transfer_live import _execute
 from test_codex_portable_peer_live import Initiator, _login
 
@@ -26,10 +27,12 @@ PLAN_BY_SEED = {
     "2.0.3": "a0d3b45a01f4d6e463ab46a6e2c7f387bf9b4e6db9264ff22121ed1e2b4bc58e",
     "2.1.0": "21bcecebc80850dc6c77c85d4ba2c2ddc87c1bdb8f7ccb56a89b27a6a7be2ed7",
     "2.2.0": "19fd7a74cdfcdce6bcd5bb70e3d9c8e654e3b710166f756017abbd8defaea657",
+    "2.3.0": "72db3e2435815a3b0edcc8cec34398c6bef7377faaca9eacba58a7d31be39583",
 }
 WRITER_PLAN_BY_SEED = {
     "2.1.0": "e1cdcce5b47c698116464304290dec21b71d2006846537f8158ac5b21137aa6d",
     "2.2.0": "73b054dd1b0a886c054cb75d33f0b8a16dc7a0198bd445da1204857498d74ebe",
+    "2.3.0": "0d60c5bb5fa541810c8f0f86eb82092d75f79a809b0956bf250670c640f6c8d0",
 }
 RESULT_SHA256 = "d370ea163f6aec1cb6a7399bbb749f7c643eb1f787967b82868f5b4a01eb72f1"
 WRITER_RESULT_SHA256 = "45f8a0e76f666127e63ecebaee3b471905cda591cd908c78d94b4bbc3ef95db9"
@@ -40,16 +43,16 @@ def _reference(folder):
     studio = json.loads((folder / "spatial.json").read_bytes())
     cap = studio["first"]["capsule"]
     plan = (folder / (cap + ".json")).read_bytes()
-    frozen = json.loads(plan)
-    graph = json.loads(frozen["files"]["graph.json"])
+    document = json.loads(plan)
+    graph, _, operators = frozen.verify(document, check_operators=interpreter.check_trusted)
     seed, = {n["operator"]["library_version"] for n in graph["nodes"]
              if n["operator"]["library_id"] == "operon-seed"}
     writer = studio["entry"] == "writer"
     expected_plan = (WRITER_PLAN_BY_SEED if writer else PLAN_BY_SEED)[seed]
     expected_result = WRITER_RESULT_SHA256 if writer else RESULT_SHA256
     assert sha256(plan).hexdigest() == expected_plan == studio["files"][cap + ".json"]
-    assert frozen["capsule_id"] == cap and frozen["manifest"]["graph.json"] == studio["revision"]
-    assert {k: sha256(v.encode()).hexdigest() for k, v in frozen["files"].items()} == frozen["manifest"]
+    assert document["capsule_id"] == cap and document["manifest"]["graph.json"] == studio["revision"]
+    assert {k: sha256(v.encode()).hexdigest() for k, v in document["files"].items()} == document["manifest"]
     records = []
     for item in ("first", "replay"):
         run = studio[item]["run"]
@@ -60,6 +63,7 @@ def _reference(folder):
         assert _digest(row) == envelope["sha256"] and row["run_id"] == run
         assert row["capsule_id"] == cap and row["revision"] == studio["revision"]
         assert row["status"] == "succeeded" and row["result_sha256"] == _digest(row["result"]) == expected_result
+        interpreter.verify_record(row, graph, operators)
         records.append(row)
     first, second = records
     assert first["run_id"] != second["run_id"] and first == dict(second, run_id=first["run_id"])
