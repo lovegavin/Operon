@@ -129,6 +129,53 @@ export async function runSpatial(send, inputs) {
       bytes:png.length, sha256:createHash("sha256").update(png).digest("hex")});
   }
 
+  async function compare(reference, original, replay, count) {
+    await click("#canvas-compare-record");
+    await file("#canvas-transfer-file", original);
+    await wait("ready to compare", () => document.querySelector("#canvas-read-file")?.matches(":enabled"));
+    await capture("select-record");
+    await click("#canvas-read-file");
+    const comparison = await wait("verified outputs", (run, reference, count) => {
+      const pane = document.querySelector('#canvas-comparison[data-match="true"]');
+      if (!pane || ![run, reference].every(id => pane.parentElement.innerText.includes(id))) return;
+      const rows = [...pane.querySelectorAll('details[data-match="true"]')];
+      if (rows.length !== count) throw Error("Incomplete comparison");
+      return rows.map(row => ({label:row.querySelector("summary").innerText,
+        hashes:row.querySelector("pre").textContent.match(/[0-9a-f]{64}/g)}));
+    }, replay.run, reference, replay.steps.length + count);
+    await capture("comparison-records");
+    await click("#canvas-close-review");
+    return comparison;
+  }
+
+  const downloads = join(inputs.profile, "..", inputs.exchange === "run" ? "exports" : "Downloads");
+  await send("Browser.setDownloadBehavior", {behavior:"allow", downloadPath:downloads});
+  if (inputs.exchange === "import") {
+    await click("#canvas-import-plan");
+    await wait("local preview", id => document.querySelector("#canvas-target")?.value === "local" &&
+      document.querySelector("#canvas-confirm-submit")?.matches(":enabled") &&
+      document.querySelector("#canvas-review-dialog").innerText.includes(id), inputs.capsule);
+    await click("#canvas-download-plan");
+    await wait("plan only", () => document.querySelectorAll("#canvas-downloads [download]").length === 1);
+    await capture("before-run");
+    await saveFile(inputs.capsule + ".operon");
+    return {frames};
+  }
+  if (inputs.exchange === "run") {
+    await click("#canvas-confirm-submit");
+    const received = await wait("independent run", complete, "", 4);
+    await capture("results");
+    await click('#canvas-output-cards [data-output="domains_csv"]');
+    await wait("CSV preview", () => document.querySelector('#canvas-downloads [download="result.csv"]')?.href &&
+      document.querySelectorAll("#canvas-downloads [download]").length === 1);
+    await saveFile("result.csv");
+    await capture("csv");
+    await click("#canvas-close-review");
+    await download(received, true);
+    const comparison = await compare(inputs.original, inputs.reference, received, 4);
+    return {received, comparison, frames};
+  }
+
   await wait("Studio", () => document.readyState === "complete" && document.querySelector("#login-account")?.checkVisibility());
   await page(password => {
     for (const [key,value] of [["lang","zh"],["account","alice"],["password",password]]) {
@@ -138,6 +185,20 @@ export async function runSpatial(send, inputs) {
     }
   }, inputs.password);
   await click("#login-form button");
+  if (inputs.exchange === "inspect") {
+    await wait("empty workspace", () => document.querySelector("#canvas-open-capsule")?.checkVisibility() &&
+      !document.querySelector("#canvas-job-list [data-run]") && !document.querySelector(".workflow-node"));
+    await click("#canvas-open-capsule");
+    await file("#canvas-transfer-file", inputs.plan);
+    await wait("capsule selected", () => document.querySelector("#canvas-read-file")?.matches(":enabled"));
+    await capture("selection");
+    await click("#canvas-read-file");
+    await wait("inspected", (id, revision) => document.querySelector("#canvas-import-plan")?.matches(":enabled") &&
+      [id, revision].every(text => document.querySelector("#canvas-review-dialog").innerText.includes(text)),
+      inputs.capsule, inputs.revision);
+    await capture("inspection");
+    return {frames};
+  }
   await wait("blank workspace", () => document.querySelector("#canvas-open")?.checkVisibility() &&
     document.querySelector("#canvas-palette [data-operator]") && !document.querySelector(".workflow-node"));
   const roles = await page(() => Object.fromEntries(
@@ -344,8 +405,6 @@ export async function runSpatial(send, inputs) {
   await page(s => document.querySelector(s + " pre").scrollIntoView({block:"nearest"}), step);
   await capture("step");
   await click(step + " summary");
-  const downloads = join(inputs.profile, "..", "Downloads");
-  await send("Browser.setDownloadBehavior", {behavior:"allow", downloadPath:downloads});
   async function saveFile(filename) {
     const path = join(downloads, filename);
     if (existsSync(path)) throw Error("Existing download");
@@ -354,6 +413,17 @@ export async function runSpatial(send, inputs) {
     while (!existsSync(path)) {
       if (Date.now() > deadline) throw Error("Missing download " + filename);
       await delay(50);
+    }
+    if (inputs.exchange) {
+      const expected = await page(name => {
+        const link = document.querySelector('#canvas-downloads [download="' + name + '"]');
+        if (!link.href.startsWith("blob:")) throw Error("Expected a local download");
+        return link.nextElementSibling.textContent.match(/[a-f0-9]{64}$/)?.[0];
+      }, filename);
+      while (createHash("sha256").update(readFileSync(path)).digest("hex") !== expected) {
+        if (Date.now() > deadline) throw Error("Unexpected download digest for " + filename);
+        await delay(50);
+      }
     }
     return path;
   }
@@ -407,21 +477,7 @@ export async function runSpatial(send, inputs) {
   const replay = await wait("replay", complete, first.run, outputCount);
   await capture("recomputed");
   await download(replay, false);
-  await click("#canvas-compare-record");
-  await file("#canvas-transfer-file", original);
-  await wait("ready to compare", () => document.querySelector("#canvas-read-file")?.matches(":enabled"));
-  await capture("select-record");
-  await click("#canvas-read-file");
-  const comparison = await wait("verified outputs", (run, reference, count) => {
-    const pane = document.querySelector('#canvas-comparison[data-match="true"]');
-    if (!pane || ![run, reference].every(id => pane.parentElement.innerText.includes(id))) return;
-    const rows = [...pane.querySelectorAll('details[data-match="true"]')];
-    if (rows.length !== count) throw Error("Incomplete comparison");
-    return rows.map(row => ({label:row.querySelector("summary").innerText,
-      hashes:row.querySelector("pre").textContent.match(/[0-9a-f]{64}/g)}));
-  }, replay.run, first.run, first.steps.length + outputCount);
-  await capture("comparison-records");
-  await click("#canvas-close-review");
+  const comparison = await compare(first.run, original, replay, outputCount);
   await click("#canvas-close-job");
   await wait("two completed entries", () => document.querySelectorAll(
     '#canvas-job-list [data-state="succeeded"][aria-pressed="false"]').length === 2);
