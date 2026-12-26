@@ -31,7 +31,7 @@ class Pipe(io.BytesIO):
 
 
 def _archive(data=PLAN, *, names=("plan.json",), compression=zipfile.ZIP_STORED, mode=stat.S_IFREG,
-             streaming=False, comment=b""):
+             streaming=False, comment=b"", zip64=False, extra=b""):
     buf = Pipe() if streaming else io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.comment = comment
@@ -39,7 +39,10 @@ def _archive(data=PLAN, *, names=("plan.json",), compression=zipfile.ZIP_STORED,
             info = zipfile.ZipInfo(name)
             info.create_system = 3
             info.external_attr = (mode | 0o600) << 16
-            z.writestr(info, data, compress_type=compression)
+            info.compress_type = compression
+            info.extra = extra
+            with z.open(info, "w", force_zip64=zip64) as member:
+                member.write(data)
     return buf.getvalue()
 
 
@@ -60,6 +63,44 @@ def test_repacking_preserves_bytes(method, streaming):
     assert item["sha256"] == sha256(data).hexdigest() and item["bytes"] == len(data)
 
 
+@pytest.mark.parametrize("method", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
+@pytest.mark.parametrize("streaming", [True, False])
+@pytest.mark.parametrize("full_directory", [True, False])
+def test_zip64_members_retain_the_same_bounded_plan(monkeypatch, method, streaming, full_directory):
+    # A writer need not know the plan size when it opens the member.
+    with monkeypatch.context() as context:
+        if full_directory:
+            context.setattr(zipfile, "ZIP64_LIMIT", 1)
+        data = _archive(compression=method, streaming=streaming, zip64=True,
+                        extra=struct.pack("<HH3s", 0xCAFE, 3, b"tag"))
+    assert (b"PK\x06\x06" in data) == full_directory
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        assert z.namelist() == ["plan.json"] and z.read("plan.json") == PLAN
+    assert exchange.unpack(data) == PLAN
+    assert exchange.pack(exchange.unpack(data)) == exchange.pack(PLAN)
+
+
+@pytest.mark.parametrize("streaming", [True, False])
+def test_zip64_inconsistent_lengths_and_directory_are_rejected(monkeypatch, streaming):
+    with monkeypatch.context() as context:
+        context.setattr(zipfile, "ZIP64_LIMIT", 1)
+        data = _archive(streaming=streaming, zip64=True)
+    extra = 30 + len(b"plan.json")
+    end = data.index(b"PK\x06\x06")
+    locator = data.index(b"PK\x06\x07")
+    positions = [18, 22, extra, extra + 2, extra + 4, extra + 12,
+                 end + 4, end + 16, end + 20, end + 24, end + 32, end + 40, end + 48,
+                 locator + 4, locator + 8, locator + 16]
+    if streaming:
+        descriptor = data.index(b"PK\x07\x08")
+        positions.extend([descriptor + 4, descriptor + 8, descriptor + 16])
+    for position in positions:
+        altered = bytearray(data)
+        altered[position] ^= 0x80
+        with pytest.raises(ValueError):
+            exchange.unpack(bytes(altered))
+
+
 def _reformatted(canonical):
     plan = dict(reversed(json.loads(canonical).items()))
     text = json.dumps(plan, indent=2, ensure_ascii=True).replace("\n", "\r\n")
@@ -67,7 +108,8 @@ def _reformatted(canonical):
 
 
 @pytest.mark.parametrize("method", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
-def test_reexport_imported_bytes_after_run(analysts, tmp_path, method, record_property):
+@pytest.mark.parametrize("zip64", [False, True])
+def test_reexport_imported_bytes_after_run(analysts, tmp_path, method, zip64, record_property):
     alice, bob = analysts
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
     key = accounts.issue_mcp_key("bob", scope="analysis.import-capsule,analysis.export-capsule")["key"]
@@ -77,7 +119,7 @@ def test_reexport_imported_bytes_after_run(analysts, tmp_path, method, record_pr
     plan = alice.cli("export-capsule", capsule=capsule)
     canonical = plan["files"]["plan.json"]["content"].encode()
     raw = _reformatted(canonical)
-    body = _archive(raw, compression=method, streaming=True, comment=b"discarded")
+    body = _archive(raw, compression=method, streaming=True, comment=b"discarded", zip64=zip64)
     path = tmp_path / "原始.operon"
     path.write_bytes(body)
     uri = exchange.PREFIX + base64.b64encode(body).decode()
@@ -108,7 +150,7 @@ def test_reexport_imported_bytes_after_run(analysts, tmp_path, method, record_pr
     assert alice.cli("export-capsule", capsule=capsule, format="operon")["files"] == {
         exchange.NAME: exchange.attachment(canonical)}
     record_property("plan_round_trip", json.dumps(dict(
-        acceptance=False, capsule=capsule, compression=method, original=sha256(raw).hexdigest(),
+        acceptance=False, capsule=capsule, compression=method, zip64=zip64, original=sha256(raw).hexdigest(),
         reexported=sha256(exchange.unpack(data)).hexdigest(), local=sha256(canonical).hexdigest(),
         runs=[first["run_id"], run["run_id"]], result=run["result_sha256"])))
 

@@ -46,6 +46,27 @@ def pack(plan: bytes) -> bytes:
     return buffer.getvalue()
 
 
+def _local_sizes(extra, size, length):
+    # A streaming writer may reserve ZIP64 fields even for a small plan.
+    sizes = None
+    pos = 0
+    while pos < len(extra):
+        tag, width = struct.unpack_from("<HH", extra, pos)
+        pos += 4
+        if pos + width > len(extra):
+            raise ValueError("Truncated ZIP member extra field")
+        if tag == 1:
+            if sizes is not None or width != 16 or size != 0xffffffff or length != 0xffffffff:
+                raise ValueError("Invalid local ZIP64 lengths")
+            sizes = struct.unpack_from("<QQ", extra, pos)
+        pos += width
+    if sizes is None:
+        if 0xffffffff in (size, length):
+            raise ValueError("Missing local ZIP64 lengths")
+        return size, length, False
+    return sizes[1], sizes[0], True
+
+
 def _payload(data, entry, directory):
     # Check the local record against the central directory. A ZipExtFile alone
     # can silently truncate the stream to a falsely declared uncompressed size.
@@ -61,11 +82,12 @@ def _payload(data, entry, directory):
     end = start + entry.compress_size
     if end > directory:
         raise ValueError("Overlapping ZIP members")
+    size, length, wide = _local_sizes(data[30 + name_len:start], size, length)
     expected = (entry.CRC, entry.compress_size, entry.file_size)
     if flags & 8:
         if any(value not in (0, actual) for value, actual in zip((crc, size, length), expected)):
             raise ValueError("Inconsistent local ZIP header")
-        descriptor = struct.pack("<III", *expected)
+        descriptor = struct.pack("<IQQ" if wide else "<III", *expected)
         if data[end:directory] not in (descriptor, b"PK\x07\x08" + descriptor):
             raise ValueError("Invalid ZIP data descriptor")
     elif end != directory or (crc, size, length) != expected:
@@ -83,6 +105,32 @@ def _payload(data, entry, directory):
     return body
 
 
+def _directory(data, end):
+    _, disk, start_disk, local, total, size, offset, comment = struct.unpack_from("<4s4H2IH", data, end)
+    if disk or start_disk or end + 22 + comment != len(data):
+        raise ValueError("Invalid capsule directory")
+    if offset + size != end:
+        # Single-disk ZIP64 has a 56-byte end record and a 20-byte locator.
+        if end < 76:
+            raise ValueError("Missing ZIP64 directory")
+        tag, volume, position, disks = struct.unpack_from("<4sIQI", data, end - 20)
+        if tag != b"PK\x06\x07" or volume or position != end - 76 or disks != 1:
+            raise ValueError("Invalid ZIP64 locator")
+        tag, length, _, _, volume, first, count, entries, span, start = struct.unpack_from(
+            "<4sQ2H2I4Q", data, position)
+        if (tag != b"PK\x06\x06" or length != 44 or volume or first or count != 1 or entries != 1
+                or local not in (1, 0xffff) or total not in (1, 0xffff)
+                or size not in (span, 0xffffffff) or offset not in (start, 0xffffffff)
+                or start + span != position):
+            raise ValueError("Invalid ZIP64 directory")
+        offset, size = start, span
+    elif local != 1 or total != 1:
+        raise ValueError("Expected one plan.json")
+    if size < 46 or data[offset:offset + 4] != b"PK\x01\x02":
+        raise ValueError("Invalid capsule directory")
+    return offset, size
+
+
 def unpack(data: bytes) -> bytes:
     """Read one bounded plan in memory. The receiving root must verify the plan separately."""
     if not 22 <= len(data) <= MAX_ARCHIVE:
@@ -92,10 +140,7 @@ def unpack(data: bytes) -> bytes:
         end = data.rfind(b"PK\x05\x06", max(0, len(data) - 22 - 65535))
         if end < 0:
             raise ValueError("Missing capsule directory")
-        _, disk, start_disk, local, total, size, offset, comment = struct.unpack_from("<4s4H2IH", data, end)
-        if (disk or start_disk or local != 1 or total != 1 or offset + size != end
-                or end + 22 + comment != len(data) or size < 46 or data[offset:offset + 4] != b"PK\x01\x02"):
-            raise ValueError("Invalid capsule directory")
+        offset, size = _directory(data, end)
         name_len, extra_len, comment_len, volume = struct.unpack_from("<4H", data, offset + 28)
         if (volume or name_len != len(PLAN) or size != 46 + name_len + extra_len + comment_len
                 or data[offset + 46:offset + 46 + name_len] != PLAN.encode()):
