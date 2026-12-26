@@ -30,7 +30,8 @@ def _three_operators(tmp_path):
     shutil.copytree(ROOT / 'library/tables', stage,
                     ignore=shutil.ignore_patterns(REGION, '__pycache__', '*.egg-info', 'build'))
     subprocess.run([sys.executable, '-B', '-m', 'build', '--wheel', '--no-isolation'], cwd=stage,
-                   env={**os.environ, 'PIP_NO_INDEX': '1'}, stdout=subprocess.DEVNULL, timeout=90, check=True)
+                   env={**os.environ, 'PIP_NO_INDEX': '1', 'OPERON_TABLE_BUILD_ROOT': str(ROOT)},
+                   stdout=subprocess.DEVNULL, timeout=90, check=True)
     wheel, = (stage / 'dist').glob('operon_table_library-*.whl')
     return wheel
 
@@ -92,7 +93,8 @@ def _sha(data):
 
 def _verify_snapshot(plan, graph, csv, files, record):
     contents = plan['files']
-    assert len(contents) == 12
+    assert len(contents) == 15
+    assert not any(path.endswith('/asset-plan.json') for path in contents)
     assert json.loads(contents['asset-plan.json'])['entries'][0]['id'] == 'm49_regions'
     assert plan['manifest'] == {path: _sha(text.encode()) for path, text in contents.items()}
     assert json.loads(contents['graph.json']) == graph
@@ -106,11 +108,18 @@ def _verify_snapshot(plan, graph, csv, files, record):
             assert metadata == json.loads((files / name / 'operator.json').read_bytes())
             source = contents[path.removesuffix('json') + 'py'].encode()
             assert source == (files / name / 'operator.py').read_bytes()
+            folder = path.removesuffix('operator.json')
+            assert contents[folder + 'operator.md'].encode() == (files / name / 'operator.md').read_bytes()
+            raw = contents[folder + 'validation.json'].encode()
+            assert raw == (files / name / 'validation.json').read_bytes()
+            evidence = json.loads(raw)
+            assert evidence['source_sha256'] == _sha(source)
+            assert evidence['metadata_sha256'] == _sha(text.encode())
             declarations[name] = (_sha(text.encode()), _sha(source))
     assert set(declarations) == (BASE - {'table.group'}) | {REGION}
     assert [step['operator'] for step in record['steps']] == [node['operator'] for node in graph['nodes']]
     for step in record['steps']:
-        assert step['operator']['library_id'] == 'tables' and step['operator']['library_version'] == '1.2.0'
+        assert step['operator']['library_id'] == 'tables' and step['operator']['library_version'] == '1.3.0'
         assert (step['metadata_sha256'], step['source_sha256']) == declarations[step['operator']['operator_id']]
 
 

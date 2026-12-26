@@ -155,7 +155,8 @@ def test_current_analysis_result_belongs_to_submitting_agent(tmp_path):
     run = call(alice, "group", csv=raw, group="city", value="amount")
     assert run["ok"], run
     result = run["result"]
-    assert result["result"]["groups"] == [{"group": "Oslo", "sum": 12, "mean": 6, "count": 2}]
+    assert result["steps"][0]["outputs"]["groups"] == [{"group": "Oslo", "sum": 12, "mean": 6, "count": 2}]
+    assert result["result"].keys() == {"chart", "report"}
     args = {"capsule": result["capsule_id"], "run": result["run_id"]}
     assert call(alice, "result", **args)["result"] == result
     assert call(bob, "list")["result"] == {"capsules": [], "graphs": []}

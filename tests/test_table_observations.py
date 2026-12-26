@@ -118,6 +118,19 @@ def execute(tmp_path_factory):
             _install_regions(workspace, capsule)
         plan = workspace.capsules / capsule / "plan.json"
         before = _sha(plan.read_bytes())
+        inspection = workspace.inspect_capsule(plan.read_text(encoding="utf-8"))
+        validations = {}
+        for operator in inspection["operators"]:
+            name = operator["operator_id"]
+            proof = operator["validation"]
+            raw = (ROOT / "library/tables" / name / "validation.json").read_bytes()
+            assert proof["json"].encode() == raw and proof["sha256"] == _sha(raw)
+            validation = json.loads(raw)
+            assert operator["source_sha256"] == validation["source_sha256"]
+            assert operator["metadata_file"]["sha256"] == validation["metadata_sha256"]
+            assert "| `missing_code` |" in operator["documentation"]["markdown"]
+            validations[name] = proof["sha256"]
+        assert set(validations) == {node["operator"]["operator_id"] for node in graph["nodes"]}
         try:
             record = workspace.run(capsule, retain_forms=True)
         except analysis.AnalysisError as error:
@@ -128,6 +141,7 @@ def execute(tmp_path_factory):
         evidence = dict(source=source, field=field, raw_sha256=SOURCES[source]["sha256"], graph=graph,
                         reference_sha256=_sha(REFERENCE), input_sha256=_sha(text.encode()), capsule=capsule,
                         plan_sha256=before, after_sha256=_sha(plan.read_bytes()), record=record,
+                        validation_sha256=validations,
                         cache_empty=not any((workspace.base / "cache").iterdir()))
         return workspace, evidence
 
@@ -198,7 +212,7 @@ def test_step(execute, source, field, node, request):
         expected=[[k, n, str(t), str(m)] for k, n, t, m in expected])).decode()))
     step, = [s for s in record["steps"] if s["id"] == node]
     assert step["status"] == "succeeded"
-    assert step["operator"] == {"library_id": "tables", "library_version": "1.2.0", "operator_id": OPERATORS[node]}
+    assert step["operator"] == {"library_id": "tables", "library_version": "1.3.0", "operator_id": OPERATORS[node]}
     folder = ROOT / "library/tables" / OPERATORS[node]
     assert step["source_sha256"] == _sha((folder / "operator.py").read_bytes())
     assert step["metadata_sha256"] == _sha(_encode(json.loads((folder / "operator.json").read_bytes())))

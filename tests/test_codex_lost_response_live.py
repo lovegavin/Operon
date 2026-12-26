@@ -144,7 +144,8 @@ def test_codex_recovers_persisted_run_after_lost_reply(gateway, phase, tmp_path,
         bundle = _payload(call("export", **ids))
         record_property("recover_seconds", round(time.monotonic() - started, 2))
         assert bundle["result_sha256"] == record["result_sha256"]
-        assert set(bundle["files"]) == {"groups.json", "chart.svg", "report.txt"}
+        assert set(bundle["files"]) == {"chart.svg", "report.txt"}
+        assert "groups.json" not in bundle["files"]
         for item in bundle["files"].values():
             content = item["content"].encode()
             assert len(content) == item["bytes"] and hashlib.sha256(content).hexdigest() == item["sha256"]

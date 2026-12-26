@@ -24,7 +24,7 @@ from test_supplied_library_live import _execute
 
 
 MEDIA = "application/vnd.operon.capsule"
-FILE = "capsule.operon"
+FILE = "capsule.opcapsule"
 
 
 def _digest(data):
@@ -167,7 +167,7 @@ def test_export_operon_after_uninstall(tmp_path, record_property):
 
 
 @native_client
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_OPERON_PEER"), reason="Requires a .operon file from the other OS")
+@pytest.mark.skipif(not os.getenv("OPERON_TEST_OPERON_PEER"), reason="Requires a .opcapsule file from the other OS")
 def test_import_operon_on_other_os_without_library(tmp_path, record_property):
     folder = Path(os.environ["OPERON_TEST_OPERON_PEER"])
     manifest = (folder / "proof.json").read_bytes()
@@ -180,7 +180,7 @@ def test_import_operon_on_other_os_without_library(tmp_path, record_property):
     assert _digest(plan) == source["plan_sha256"] and source["input_sha256"] == _digest(RAW.encode())
     cap, revision = source["capsule"], source["revision"]
     saved = dict(capsule_id=cap, revision=revision)
-    local = tmp_path / "孤立 文件" / "精确标识 001.operon"
+    local = tmp_path / "孤立 文件" / "精确标识 001.opcapsule"
     local.parent.mkdir()
     local.write_bytes(raw)
     file_args = ("--capsule-file", str(local))

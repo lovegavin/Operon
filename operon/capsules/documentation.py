@@ -152,7 +152,7 @@ def _markdown(key, metadata, help_text, actions, context, catalog):
     return "\n".join([*lines, ""])
 
 
-def build(graph, operators):
+def build(graph, operators, *, originals=None):
     # Only the builder consults the reviewed descriptions and the official table.
     from .. import _form_info, form_info_help, operator_help
     from .interpreter import check_trusted
@@ -173,8 +173,27 @@ def build(graph, operators):
             catalog.update(_form_info.retired())
     actions = {key: form_info_help.usage(key) if help_text[1] else None for key, help_text in reviewed.items()}
     context = _context(graph, operators, actions, catalog)
-    return {key: _markdown(key, metadata, reviewed[key], actions[key], context.get(key, set()), catalog)
-            for key, (metadata, _) in operators.items()}
+    documents = {}
+    for key, (metadata, _) in operators.items():
+        text = (originals or {}).get(key)
+        if text is None:
+            text = _markdown(key, metadata, reviewed[key], actions[key], context.get(key, set()), catalog)
+        elif actions[key]:
+            # Keep the delivered explanation and add only the definitions needed in this graph.
+            check(key, metadata, text, {})
+            heading = "\n\n" + _HEADER + "\n" + _DIVIDER + "\n"
+            body, _, rows = text.partition(heading)
+            names = {line.split("`")[1] for line in rows.splitlines()}
+            extra = context.get(key, set()) - names
+            if extra:
+                body += "\n- 图中传递 / Graph context — " + ", ".join(f"`info.{k}`" for k in sorted(extra))
+            if not names | extra <= catalog.keys():
+                raise ValueError("Missing operator keyword definition")
+            text = body + heading + "".join(
+                f"| `{name}` | {catalog[name]['axis'] or '-'} | {catalog[name]['en']} | {catalog[name]['zh']} |\n"
+                for name in sorted(names | extra))
+        documents[key] = text
+    return documents
 
 
 def check(key, metadata, text, definitions):

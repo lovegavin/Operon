@@ -27,8 +27,9 @@ from .assets.plan import _exclusive as _asset_writer
 from .authorization import is_admin
 from . import _form_info, operator_help
 from .operator_help import (_CSV_WRITERS, _DESCRIPTIONS, _MATRIX_RELEASES, _READER_DESCRIPTIONS,
-                            _REGION, _TABLE_READERS, _TABLE_RELEASES, _TABLE_VERSION)
-from .capsules import exchange, frozen, interpreter
+                            _FORM_TABLE_RELEASES, _REGION, _TABLE_READERS, _TABLE_RELEASES, _TABLE_VERSION)
+from .capsules import documentation, exchange, frozen, interpreter, validation
+from .graphs import exchange as graph_exchange
 from .graphs.bindings import _identifier, _identity, form_counts, normalize, operator_ref, writer_outputs
 from .nodes import placement_fields
 
@@ -39,7 +40,7 @@ _CAPSULE = re.compile('cap_[0-9a-f]{64}')
 _RUN = re.compile('run_[0-9a-f]{32}')
 _REQUEST = re.compile('[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
 _MAX_INPUT = 1024 * 1024
-_MAX_GRAPH = 65536
+_MAX_GRAPH = graph_exchange.MAX_GRAPH
 _MAX_EXCHANGE_PLAN = exchange.MAX_PLAN
 _MAX_EXCHANGE_RECORD = 32 * 1024 * 1024
 
@@ -86,17 +87,29 @@ def _unique(pairs):
     return obj
 
 
-def _parse(text, limit, code):
+def _parse(text, limit, code, *, parse_float=float):
     try:
         if len(text.encode('utf-8')) > limit:
             raise ValueError(f'JSON exceeds {limit} bytes')
-        obj = json.loads(text, object_pairs_hook=_unique)
+        obj = json.loads(text, object_pairs_hook=_unique, parse_float=parse_float)
         if not isinstance(obj, dict):
             raise ValueError('expected a JSON object')
         _encode(obj)
         return obj
     except (ValueError, RecursionError) as exc:
         raise AnalysisError(code, str(exc)) from exc
+
+
+def _parse_graph(text):
+    return _parse(text, _MAX_GRAPH, 'invalid_graph', parse_float=graph_exchange.graph_number)
+
+
+def _check_graph_limits(graph):
+    if isinstance(graph.get('nodes'), list) and len(graph['nodes']) > 16:
+        raise ValueError('At most 16 nodes per local analysis')
+    # The stored representation can grow when decimal tokens are normalized.
+    if len(_encode(graph)) > _MAX_GRAPH:
+        raise ValueError('Graph exceeds the size limit')
 
 
 def _publish(path, obj):
@@ -441,13 +454,14 @@ def _portable():
     return None
 
 
-class _Catalog(dict):
+class _Catalog(frozen.Operators):
     """A single observation of the installed tables for docs/protocol/operator-library.md."""
 
     def __init__(self, tables: Path | None = None):
         super().__init__()
         tables = TABLES if tables is None else tables
         self.local = tables == TABLES
+        source_tree = (self.local and (tables / 'pyproject.toml').is_file() and (tables / 'setup.py').is_file())
         self.missing = []
         self.invalid = []
         try:
@@ -467,18 +481,28 @@ class _Catalog(dict):
                 # The standalone three-operator library has no M49 directory.
                 if not _library_entry(directory, directory=True, optional=name == _REGION):
                     continue
-                metadata = parse_table_metadata(_library_file(directory / 'operator.json'))
+                declaration = _library_file(directory / 'operator.json')
+                metadata = parse_table_metadata(declaration)
                 source = _library_file(directory / 'operator.py').decode('utf-8')
                 key = _table_key(name)
                 if _identity(metadata) != key:
                     raise ValueError('Mismatched table operator')
-                interpreter.check_trusted({key: (metadata, source)})
+                pair = metadata, source
+                interpreter.check_trusted({key: pair})
+                companions = {'operator.json': declaration}
+                for filename in ('asset-plan.json', 'validation.json', 'operator.md'):
+                    if source_tree and filename == 'operator.md':
+                        companions[filename] = documentation.build({'nodes': []}, {key: pair})[key].encode()
+                    else:
+                        companions[filename] = _library_file(directory / filename)
+                validation.check_files(key, pair, companions)
             except FileNotFoundError:
                 self.missing.append(name)
             except (OSError, TypeError, KeyError, ValueError, RecursionError):
                 self.invalid.append(name)
             else:
-                self[key] = (metadata, source)
+                self[key] = pair
+                self.companions[key] = companions
         self.state = 'invalid' if self.invalid else 'incomplete' if self.missing else 'ready'
 
     def check(self, key, available):
@@ -531,10 +555,8 @@ def _region_graph(group, value):
 
 
 def _available(data, standalone, **selection):
-    if data is None or not os.path.lexists(Path(data) / 'libraries'):
-        return dict(standalone), {}, set()
     from .analysis_catalog import select
-    return select(Path(data), standalone, **selection)
+    return select(Path(data) if data is not None else None, standalone, **selection)
 
 
 def _supported(key, pair):
@@ -583,8 +605,10 @@ def _table_assets(data, names=None, version=None):
         if key in conflicts:
             raise _ambiguous(key)
         tables.check(key, available)
-    return {key: pair for key, pair in available.items()
-            if key in requested and _supported(key, pair)}
+    selected = frozen.Operators({key: pair for key, pair in available.items()
+                                 if key in requested and _supported(key, pair)})
+    selected.companions = {key: available.companions[key] for key in selected}
+    return selected
 
 
 def discover(query=None, operator_id=None, library_version=None, *, library_id=None, data=None):
@@ -605,11 +629,12 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
         raise _ambiguous(filters)
     if operator_id and matches(_table_key(operator_id)):
         tables.check(_table_key(operator_id), catalog)
-    operators, descriptions, unsupported = [], [], []
+    operators, descriptions, unsupported, missing_validation = [], [], [], []
     supported = set()
     for key, pair in catalog.items():
         approved = _supported(key, pair)
-        if approved:
+        evidence = catalog.companions.get(key, {}).get("validation.json")
+        if approved and evidence:
             supported.add(key)
         elif key == _table_key(key[2]) and key[2] in tables.invalid:
             continue
@@ -641,6 +666,8 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
             if hints:
                 entry['parameter_help'] = deepcopy(hints)
             descriptions.append(entry)
+            if not evidence:
+                missing_validation.append(operator_ref(key))
             if not approved:
                 unsupported.append(operator_ref(key))
 
@@ -665,6 +692,14 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
               'max_inputs_json_bytes': _MAX_INPUT, 'example': example, 'table_library': tables.public()}
     if unsupported:
         result['unsupported_operators'] = unsupported
+    if missing_validation:
+        result['missing_validation'] = missing_validation
+    elif len(operators) == 1:
+        key = _identity(operators[0])
+        proof = catalog.companions[key]["validation.json"]
+        result['operator_validation'] = {
+            'json': proof.decode('utf-8'), 'bytes': len(proof), 'sha256': hashlib.sha256(proof).hexdigest(),
+        }
     if original:
         result['official_catalog'] = original
     ambiguous = [operator_ref(key) for key in sorted(conflicts)
@@ -761,7 +796,7 @@ def _group_sources(graph):
     labels = dict(graph['outputs'])
     for node in nodes.values():
         lib, version, op = _identity(node['operator'])
-        if lib == 'tables' and version == _TABLE_VERSION and op in ('chart.bar', 'report.summary'):
+        if lib == 'tables' and version in _FORM_TABLE_RELEASES and op in ('chart.bar', 'report.summary'):
             ref = node['id'] + ('.svg' if op == 'chart.bar' else '.report')
             if ref not in labels.values():
                 labels[ref] = ref
@@ -776,7 +811,7 @@ def _group_sources(graph):
             role = 'chart'
         elif (name, port) == ('report.summary', 'report'):
             role = 'report'
-        elif (name, port) == ('table.group', 'groups') and version != _TABLE_VERSION:
+        elif (name, port) == ('table.group', 'groups') and version not in _FORM_TABLE_RELEASES:
             role = 'groups'
         else:
             return None
@@ -835,7 +870,7 @@ def _graph_marker(path):
 def _table_group_node(node):
     library, release, name = _identity(node['operator'])
     return library == 'tables' and release in _TABLE_RELEASES and (
-        name == 'table.group' or (name == _REGION and release == _TABLE_VERSION))
+        name == 'table.group' or (name == _REGION and release in _FORM_TABLE_RELEASES))
 
 
 def _matching_groups(graph, group, value, files):
@@ -862,7 +897,7 @@ def _check_table_columns(graph, catalog):
                 or not _supported(key, catalog[key])):
             continue
         params = node['params']
-        if key[2] == _REGION and key[1] != _TABLE_VERSION:
+        if key[2] == _REGION and key[1] not in _FORM_TABLE_RELEASES:
             if not params['column'].strip():
                 raise ValueError(f"{node['id']}.params.column: expected an M49 region column")
         else:
@@ -1246,6 +1281,37 @@ class Workspace(_RunStorage):
             raise AnalysisError('integrity_error', 'Current revision belongs to another graph')
         return revision
 
+    def _validate_graph(self, obj, *, require_approved=False):
+        """Apply the same graph protocol to local revisions and exchanged drafts."""
+        catalog = _graph_catalog(obj, data=self.data, require_approved=require_approved)
+        try:
+            declarations = {k: meta for k, (meta, _) in catalog.items()}
+            obj = normalize(obj, declarations)
+            _check_graph_limits(obj)
+            _check_table_columns(obj, catalog)
+        except ValueError as exc:
+            raise AnalysisError('invalid_graph', str(exc)) from exc
+        return obj, declarations
+
+    def export_graph(self, graph):
+        """Create a portable graph document without local input bindings."""
+        obj, _ = self._validate_graph(_parse_graph(graph))
+        try:
+            raw = graph_exchange.export_document(obj)
+            name = graph_exchange.filename(obj['graph_id'])
+        except ValueError as error:
+            raise AnalysisError('invalid_graph', str(error)) from error
+        return {'filename': name, 'document': raw.decode('utf-8')}
+
+    def import_graph(self, document):
+        """Validate and open a draft without saving it or resolving local files."""
+        try:
+            graph = graph_exchange.import_document(document)
+        except (ValueError, RecursionError) as error:
+            raise AnalysisError('invalid_graph', str(error)) from error
+        graph, _ = self._validate_graph(graph)
+        return {'graph': graph, 'inputs': {}}
+
     def draft(self, graph):
         """Publish a first revision for human review, never edit an existing graph."""
         return self.save(graph, create_only=True)
@@ -1255,17 +1321,9 @@ class Workspace(_RunStorage):
             raise AnalysisError('invalid_argument', 'create_only must be a boolean')
         if create_only and base_revision is not None:
             raise AnalysisError('invalid_argument', 'Choose either create_only or base_revision')
-        obj = _parse(graph, _MAX_GRAPH, 'invalid_graph')
-        catalog = _graph_catalog(obj, data=self.data, require_approved=_require_approved)
-        try:
-            if isinstance(obj.get('nodes'), list) and len(obj['nodes']) > 16:
-                raise ValueError('At most 16 nodes per local analysis')
-            declarations = {k: meta for k, (meta, _) in catalog.items()}
-            obj = normalize(obj, declarations)
-            unnamed = sorted(writer_outputs(obj, declarations).keys() - obj["outputs"].keys())
-            _check_table_columns(obj, catalog)
-        except ValueError as exc:
-            raise AnalysisError('invalid_graph', str(exc)) from exc
+        obj = _parse_graph(graph)
+        obj, declarations = self._validate_graph(obj, require_approved=_require_approved)
+        unnamed = sorted(writer_outputs(obj, declarations).keys() - obj["outputs"].keys())
         revision = _digest(obj)
         graph_id = obj['graph_id']
         _local_paths(self.base.parent, self.base, self.graphs, self.graphs / 'edit.lock',
@@ -1304,8 +1362,7 @@ class Workspace(_RunStorage):
         """Recheck a selected revision against the current library per docs/protocol/capsule.md."""
         graph = self.show(revision)['graph']
         try:
-            if len(_encode(graph)) > _MAX_GRAPH or (isinstance(graph.get('nodes'), list) and len(graph['nodes']) > 16):
-                raise ValueError('Analysis exceeds graph limits')
+            _check_graph_limits(graph)
             sources = {}
             catalog = _graph_catalog(graph, data=self.data, building=True, sources=sources)
             requirements = frozen.check_requirements(graph, catalog, sources=sources)
@@ -1319,6 +1376,7 @@ class Workspace(_RunStorage):
         graph = self.show(revision)['graph']
         raw = _parse(inputs, _MAX_INPUT, 'invalid_inputs')
         try:
+            _check_graph_limits(graph)
             sources = {}
             catalog = _graph_catalog(graph, data=self.data, building=True, sources=sources,
                                      require_approved=_require_approved)
@@ -1368,7 +1426,8 @@ class Workspace(_RunStorage):
         operators = _table_assets(self.data, names, version)
         if len(operators) != len(names) or {key[2] for key in operators} != set(names):
             raise AnalysisError('operator_not_found', 'Selected operator or implementation is unavailable')
-        return local_files.selection(operators, creator)
+        from .assets import library_files
+        return library_files.standalone_selection(operators, creator)
 
     def _requirements(self, capsule):
         if capsule is None:
@@ -1418,9 +1477,9 @@ class Workspace(_RunStorage):
             inspect = frozen.inspect_history if history else frozen.verify
             check = (lambda ops: interpreter.check_trusted(ops, history=True)) if history else interpreter.check_trusted
             graph, raw, operators = inspect(plan, check_operators=None if review else check)
-            if (len(graph['nodes']) > 16 or len(_encode(graph)) > _MAX_GRAPH
-                    or len(_encode(raw)) > _MAX_INPUT):
-                raise ValueError('Analysis exceeds input or graph limits')
+            _check_graph_limits(graph)
+            if len(_encode(raw)) > _MAX_INPUT:
+                raise ValueError('Analysis exceeds input limits')
             return graph, raw, operators
         except (ValueError, RecursionError) as exc:
             raise AnalysisError('invalid_plan', str(exc)) from exc
@@ -1476,6 +1535,8 @@ class Workspace(_RunStorage):
                 result['accepts_legacy_records'] = True
         if any(path.endswith('/operator.md') for path in plan['manifest']):
             result['includes'].append('operator_documentation')
+        if any(path.endswith('/validation.json') for path in plan['manifest']):
+            result['includes'].append('operator_validation')
         unsupported = [operator_ref(key) for key, pair in operators.items()
                        if not _supported(key, pair)]
         if unsupported:

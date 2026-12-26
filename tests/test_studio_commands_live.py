@@ -8,6 +8,7 @@ import pytest
 from operon import analysis, analysis_files
 from test_stage_table_file import RAW
 from test_studio_analysis_live import live_studio, studio_chrome
+from test_studio_canvas_validation_live import numeric_library
 from test_table_asset_downloads import published
 
 
@@ -208,6 +209,62 @@ def test_studio_commands_drop_stale_reads(live_studio, record_property):
         actor, = accounts.list(only=user)
         assert not analysis_files.directory(analysis.Workspace(accounts.data_root, actor)).exists()
     record_property('commands_stale_imports', event['imports'])
+
+
+LOSSLESS_GRAPH_COMMAND = FORM + r"""
+  choose('discover');
+  const graph = (await ok()).example.graph;
+  const reader = graph.nodes[0];
+  graph.nodes = [reader, {
+    id: 'count', inputs: {form: reader.id + '.form'},
+    operator: {library_id:'prices', library_version:'2.0.0', operator_id:'prices.count'},
+    params: 'NUMBERS'
+  }];
+  graph.outputs = {count: 'count.rows'};
+  const numbers = '{"limit":9007199254740993,"threshold":5.0,"zero":-0.0,"__proto__":' + '9'.repeat(320) + '}';
+  const source = JSON.stringify(graph, null, 2).replace('"NUMBERS"', numbers);
+  choose('export-graph');
+  check(arg('graph').tagName === 'TEXTAREA', 'multiline export');
+  arg('graph').value = source;
+  const portable = (await ok()).document;
+  check(JSON.parse(calls('export-graph')[0]).args.graph === source, 'exact export request');
+  choose('import-graph');
+  check(arg('document').tagName === 'TEXTAREA', 'multiline import');
+  arg('document').value = portable;
+  const imported = await submit();
+  check(JSON.parse(calls('import-graph')[0]).args.document === portable, 'exact import request');
+  choose('save');
+  arg('graph').value = source;
+  arg('create_only').checked = true;
+  const saved = await submit();
+  choose('show');
+  arg('revision').value = JSON.parse(saved).result.revision;
+  const shown = await submit();
+  await observe({source, portable, imported, saved, shown});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [LOSSLESS_GRAPH_COMMAND], indirect=True,
+                         ids=['lossless-graph-command-json'])
+def test_studio_command_page_preserves_graph_number_tokens(numeric_library, live_studio, record_property):
+    observations, _, accounts, _ = live_studio
+    event = observations.get(timeout=45)
+    assert 'shown' in event, event
+    source = json.loads(event['source'])
+    workspace = analysis.Workspace(accounts.data_root, accounts.list(only='alice')[0])
+    assert workspace.export_graph(event['source'])['document'] == event['portable']
+    revision = json.loads(event['saved'])['result']['revision']
+    original = json.dumps(source['nodes'][1]['params'], sort_keys=True)
+    for name in ('imported', 'saved', 'shown'):
+        reply = json.loads(event[name])
+        assert reply['ok'], reply
+        assert json.dumps(reply['result']['graph']['nodes'][1]['params'], sort_keys=True) == original, name
+    assert json.dumps(workspace.show(revision)['graph']['nodes'][1]['params'], sort_keys=True) == original
+    record_property('studio_command_graph_numbers', json.dumps({
+        'revision': revision, 'document_sha256': sha256(event['portable'].encode()).hexdigest(),
+        'parameter_sha256': sha256(original.encode()).hexdigest(),
+        'views': ['export-graph', 'import-graph', 'save', 'show'],
+    }))
 
 
 STAGE = FORM + r"""

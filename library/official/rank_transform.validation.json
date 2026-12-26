@@ -1,0 +1,133 @@
+{
+  "source_sha256": "eecc5a4b1a86be428b537b6087409bede6cab98476504457a8bdcd922d0ebf3f",
+  "cases": [
+    {
+      "reference": {
+        "implementation": "scipy.stats.rankdata",
+        "version": "1.18.1"
+      },
+      "input": {
+        "source": "Synthetic four-row count matrix",
+        "inputs": {
+          "form": {
+            "dims": [
+              "sample",
+              "feature"
+            ],
+            "data": [
+              [
+                1,
+                7,
+                2
+              ],
+              [
+                3,
+                1,
+                4
+              ],
+              [
+                4,
+                5,
+                4
+              ],
+              [
+                8,
+                9,
+                6
+              ]
+            ],
+            "labels": {
+              "sample": {
+                "s0": 0,
+                "s1": 1,
+                "s2": 2,
+                "s3": 3
+              },
+              "feature": {
+                "x": 0,
+                "y": 1,
+                "z": 2
+              }
+            },
+            "info": {
+              "missing_code": null,
+              "representation": "counts",
+              "id": [
+                "001",
+                "1",
+                "００１",
+                "q,2"
+              ],
+              "channel": [
+                "blue",
+                "red",
+                "green"
+              ]
+            },
+            "axis_info": {
+              "sample": [
+                "id"
+              ],
+              "feature": [
+                "channel"
+              ]
+            }
+          }
+        }
+      },
+      "parameters": {
+        "method": "average",
+        "normal_score": false
+      },
+      "expected": [
+        [
+          1.0,
+          3.0,
+          1.0
+        ],
+        [
+          2.0,
+          1.0,
+          2.5
+        ],
+        [
+          3.0,
+          2.0,
+          2.5
+        ],
+        [
+          4.0,
+          4.0,
+          4.0
+        ]
+      ],
+      "observed": [
+        [
+          1.0,
+          3.0,
+          1.0
+        ],
+        [
+          2.0,
+          1.0,
+          2.5
+        ],
+        [
+          3.0,
+          2.0,
+          2.5
+        ],
+        [
+          4.0,
+          4.0,
+          4.0
+        ]
+      ],
+      "metric": "max_abs",
+      "tolerance": 0,
+      "deviation": 0.0,
+      "scope": "Column ranks including average ranks for tied measurements. Separate fixture checks cover axis order, IDs, channels and the replacement of counts metadata.",
+      "limitations": "No normal scores, other tie rules or missing values."
+    }
+  ]
+}

@@ -13,7 +13,7 @@ import pytest
 from operon import root_cli
 from operon.accounts import Accounts
 from operon.libraries.installer import install_library, library_path
-from operon.libraries.package import build_library_wheel
+from library_fixtures import legacy_wheel
 from operon.root_remote import RemoteAdapter, RemoteError
 
 SLOT = "audit-slot"
@@ -79,7 +79,7 @@ def _install_fixtures(server, tmp_path):
     from test_libraries_v0 import _make_source
 
     source = _make_source(tmp_path / "library-source", LIBRARY, VERSION)
-    install_library(server / "data", build_library_wheel(source))
+    install_library(server / "data", legacy_wheel(source))
 
 
 def _adapter(client, server, server_password):

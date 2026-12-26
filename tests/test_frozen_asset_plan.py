@@ -49,7 +49,7 @@ def _build(ws, graph):
 
 
 def _sales(root, ws, url="https://example.invalid", *, separate=True, union=False):
-    _install(root, url, separate=separate, union=union)
+    _install(root, url, separate=separate, union=union, measured=True)
     node = {"operator": {"library_id": NAME, "library_version": VERSION, "operator_id": "count"}, "params": {},
             "inputs": {"csv": "input.csv"}}
     graph = {"graph_id": "count", "inputs": {"csv": {"file": "private.csv", "type": "text"}},

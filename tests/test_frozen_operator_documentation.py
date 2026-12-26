@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 import pytest
+from historical_capsule import historical_plan
 
 from operon import _form_info, analysis, operator_help
 from operon.capsules import documentation, exchange, frozen, interpreter
@@ -91,7 +92,15 @@ def test_changed_dictionary_affects_new_build_only(workspace, monkeypatch, recor
     changed = {k for k, v in updated["manifest"].items() if v != plan["manifest"][k]}
     notes = _snapshots(plan)
     assert changed == {notes[name]["path"] for name in ("rank_transform", "to_csv")}
-    old = repack({k: v for k, v in plan["files"].items() if not k.endswith("/operator.md")})
+    # Generate the earlier identity with its exact approved source, declaration and file set.
+    graph, raw, operators = frozen.verify(plan)
+    prior = {(name, "2.5.0", op): (dict(meta, library_version="2.5.0"), code)
+             for (name, _, op), (meta, code) in operators.items()}
+    interpreter.check_trusted(prior)
+    for node in graph["nodes"]:
+        node["operator"]["library_version"] = "2.5.0"
+    previous = historical_plan(graph, raw, prior)
+    old = repack({k: v for k, v in previous["files"].items() if not k.endswith("/operator.md")})
     uninstall_library(workspace.data, LIBRARY["name"], LIBRARY["version"])
 
     def forbidden(*args, **kwargs):
@@ -123,7 +132,8 @@ def test_changed_dictionary_affects_new_build_only(workspace, monkeypatch, recor
                            plan_sha256=sha256(data).hexdigest(), result_sha256=run["result_sha256"],
                            descriptions=sum("documentation" in op for op in inspected["operators"])))
     assert len({row["capsule"] for row in proofs}) == len({row["run"] for row in proofs}) == 3
-    assert len({row["revision"] for row in proofs}) == len({row["result_sha256"] for row in proofs}) == 1
+    assert len({row["revision"] for row in proofs}) == 2
+    assert len({row["result_sha256"] for row in proofs}) == 1
     record_property("keyword_change", json.dumps(proofs))
 
 
@@ -219,10 +229,12 @@ def test_changed_source_cannot_claim_reviewed_operator_help(workspace):
     key = next(k for k in operators if k[2].endswith(".rank_transform"))
     metadata, source = operators[key]
     operators[key] = (metadata, source + "\n# different implementation\n")
-    changed = frozen.freeze(graph, inputs, operators)
-    path = _snapshots(plan)["rank_transform"]["path"]
-    assert "Keyword usage has not been reviewed" in changed["files"][path]
-    assert "info.transform=rank" not in changed["files"][path]
+    with pytest.raises(ValueError, match="validation evidence"):
+        frozen.freeze(graph, inputs, operators)
+    note = documentation.build(graph, operators)[key]
+    assert "Keyword usage has not been reviewed" in note
+    assert "info.transform=rank" not in note
+    changed = repack({**plan["files"], frozen._operator_dir(key) + "/operator.py": operators[key][1]})
     with pytest.raises(ValueError, match="unapproved operator source"):
         frozen.verify(changed, check_operators=interpreter.check_trusted)
 

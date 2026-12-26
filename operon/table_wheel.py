@@ -11,18 +11,21 @@ import zlib
 
 from . import analysis_files as files
 from .analysis import parse_table_metadata
+from .capsules import documentation
 from .capsules.interpreter import check_trusted
+from .capsules.validation import COMPANIONS, check_files
 from .graphs.bindings import _identity
 
 
 BASE = {"table.group", "chart.bar", "report.summary"}
 ALL = BASE | {"table.m49_region"}
+OPERATOR_FILES = frozenset({"operator.py", *COMPANIONS})
 
 
 def layout(names: set[str]) -> set[str]:
     if not BASE <= names <= ALL:
         raise ValueError("unexpected table operators")
-    return {f"{name}/operator.{ext}" for name in names for ext in ("json", "py")}
+    return {f"{name}/{member}" for name in names for member in OPERATOR_FILES}
 
 
 def verified(wheel: Path) -> dict[str, bytes]:
@@ -99,6 +102,17 @@ def _contents(archive: zipfile.ZipFile) -> dict[str, bytes]:
     if payload != {prefix + name for name in files}:
         raise ValueError("expected the separate table library wheel")
     content = {name: archive.read(prefix + name) for name in files}
+    for name, reviewed in reviewed_descriptions(content, version).items():
+        if content[f"{name}/operator.md"] != reviewed.encode():
+            raise ValueError("Table operator description differs from its reviewed text")
+    return content
+
+
+def reviewed_descriptions(content: dict[str, bytes], version: str) -> dict[str, str]:
+    """Build and check the same independent files before packaging and before installation."""
+    names = {path.split("/", 1)[0] for path in content}
+    if set(content) | {f"{name}/operator.md" for name in names} != layout(names):
+        raise ValueError("Incomplete table operator files")
     operators = {}
     for name in names:
         metadata = parse_table_metadata(content[name + "/operator.json"])
@@ -108,7 +122,12 @@ def _contents(archive: zipfile.ZipFile) -> dict[str, bytes]:
             raise ValueError("operator identity does not match the table wheel")
         operators[key] = (metadata, source)
     check_trusted(operators)
-    return content
+    descriptions = documentation.build({"nodes": []}, operators)
+    definitions = {}
+    for key, pair in operators.items():
+        members = {part: content[f"{key[2]}/{part}"] for part in OPERATOR_FILES - {"operator.md"}}
+        check_files(key, pair, {**members, "operator.md": descriptions[key].encode()}, definitions=definitions)
+    return {key[2]: text for key, text in descriptions.items()}
 
 
 def present(path: Path, *, directory=False) -> bool:

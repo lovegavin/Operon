@@ -13,6 +13,7 @@ from operon.libraries import (
     LibraryError, build_library_wheel, install_library, list_libraries,
     list_operators, read_library_wheel, show_operator, uninstall_library,
 )
+from library_fixtures import legacy_wheel
 from operon.libraries.manifest import validate_manifest
 
 
@@ -52,7 +53,7 @@ def make_package(base, library="prices", version="2.0.0"):
 
 def test_packaged_operators_bind_to_the_library_release_without_an_interpreter(tmp_path, record_property):
     source, document = make_package(tmp_path)
-    wheel = build_library_wheel(source)
+    wheel = legacy_wheel(source)
     manifest = read_library_wheel(wheel)["manifest"]
     assert set(manifest) == {"library", "operators"}
     assert all(not {"slot", "runtime", "protocol", "interpreter", "name", "version",
@@ -133,7 +134,7 @@ def test_installation_and_catalog_never_import_sources(tmp_path):
     path = source / "operators/count.py"
     path.write_text('raise AssertionError("unexpected import")\n' + path.read_text(encoding="utf-8"), encoding="utf-8")
     store = tmp_path / "data"
-    install_library(store, build_library_wheel(source))
+    install_library(store, legacy_wheel(source))
     assert [item["operator_id"] for item in list_operators(store)] == ["prices.count", "prices.length"]
 
 
@@ -154,7 +155,7 @@ def test_local_ids_are_exact_across_libraries_and_releases(tmp_path):
         for item, identifier in zip(document["operators"], ("count", "other.count"), strict=True):
             item["id"] = identifier
         (folder / "library.json").write_bytes(json.dumps(document).encode())
-        install_library(store, build_library_wheel(folder))
+        install_library(store, legacy_wheel(folder))
     assert [(op["library_id"], op["library_version"], op["operator_id"])
             for op in list_operators(store)] == [
         (*release, identifier) for release in releases for identifier in ("count", "other.count")

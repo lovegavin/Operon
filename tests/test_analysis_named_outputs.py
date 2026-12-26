@@ -38,7 +38,7 @@ def _json(value):
 
 
 def _node(name, operator, inputs, **params):
-    ref = {'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': operator}
+    ref = {'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': operator}
     return {'id': name, 'operator': ref, 'inputs': inputs, 'params': params}
 
 
@@ -298,7 +298,7 @@ def test_codex_named_outputs_from_two_inputs_and_read_only_reconnect(gateway, tm
         path, = (tmp_path / 'data/analysis').glob('*/capsules/' + capsule + '/plan.json')
         original = path.read_bytes()
         files = json.loads(original)['files']
-        assert len(files) == 16 and all(text in files.values() for text in INPUTS.values())
+        assert len(files) == 20 and sum(p.endswith("/validation.json") for p in files) == 4 and all(text in files.values() for text in INPUTS.values())
         assert sum(path.endswith('/operator.md') for path in files) == 4
         assert json.loads(files['asset-plan.json'])['entries'][0]['id'] == 'm49_regions'
         missing = call('run', capsule=capsule)
@@ -799,7 +799,7 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
     record_property('native_group_precision', _json(dict(
         synthetic=True, model_judgement=False, acceptance=False, sessions=sessions, analysis_input_csv=raw,
         failures=failures, grouped=grouped, export=bundle, observations=observations, history_unchanged=True)))
-    assert grouped['operator'] == {'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'table.group'}
+    assert grouped['operator'] == {'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': 'table.group'}
     assert set(observations) == set('ABCFG')
     assert not any(any(row['differs'].values()) for row in observations.values())
     assert observations['F']['width'] == '230.000' and observations['F']['recorded']['mean'] == '0.5'
@@ -808,4 +808,4 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
     description = sessions['@results']['analysis__result']
     assert '精确' in description and '输入原文' in description and '零宽' in description
     hint = sessions['@analysis']['analysis__group']
-    assert all(term in hint for term in ('tables', '1.2.0', '浮点', '十进制', '下溢'))
+    assert all(term in hint for term in ('tables', '1.3.0', '浮点', '十进制', '下溢'))

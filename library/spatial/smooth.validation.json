@@ -1,0 +1,235 @@
+{
+  "cases": [
+    {
+      "deviation": 0.0,
+      "expected": [
+        [
+          1.6015625,
+          3.21875
+        ],
+        [
+          1.828125,
+          2.9375
+        ],
+        [
+          1.515625,
+          3.25
+        ],
+        [
+          1.453125,
+          3.375
+        ],
+        [
+          9.0,
+          -3.0
+        ]
+      ],
+      "input": {
+        "form": {
+          "axis_info": {
+            "sample": [
+              "spot",
+              "row",
+              "col"
+            ]
+          },
+          "data": [
+            [
+              2,
+              8
+            ],
+            [
+              5,
+              -4
+            ],
+            [
+              0,
+              1
+            ],
+            [
+              -1,
+              3
+            ],
+            [
+              9,
+              -3
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "col": [
+              4,
+              6,
+              3,
+              3,
+              10
+            ],
+            "missing_code": null,
+            "representation": "scaled",
+            "row": [
+              2,
+              2,
+              1,
+              3,
+              10
+            ],
+            "spot": [
+              "a",
+              "b",
+              "c",
+              "d",
+              "e"
+            ]
+          },
+          "labels": {
+            "feature": {
+              "a": 0,
+              "b": 1
+            },
+            "sample": {
+              "0": 0,
+              "1": 1,
+              "2": 2,
+              "3": 3,
+              "4": 4
+            }
+          }
+        },
+        "graph": {
+          "axis_info": {
+            "sample": [
+              "spot",
+              "row",
+              "col"
+            ]
+          },
+          "data": [
+            [
+              1,
+              2,
+              3,
+              null,
+              null,
+              null
+            ],
+            [
+              0,
+              null,
+              null,
+              null,
+              null,
+              null
+            ],
+            [
+              0,
+              null,
+              null,
+              null,
+              null,
+              null
+            ],
+            [
+              0,
+              null,
+              null,
+              null,
+              null,
+              null
+            ],
+            [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "col": [
+              4,
+              6,
+              3,
+              3,
+              10
+            ],
+            "missing_code": null,
+            "row": [
+              2,
+              2,
+              1,
+              3,
+              10
+            ],
+            "spot": [
+              "a",
+              "b",
+              "c",
+              "d",
+              "e"
+            ]
+          },
+          "labels": {
+            "feature": {
+              "neighbor_1": 0,
+              "neighbor_2": 1,
+              "neighbor_3": 2,
+              "neighbor_4": 3,
+              "neighbor_5": 4,
+              "neighbor_6": 5
+            },
+            "sample": {
+              "0": 0,
+              "1": 1,
+              "2": 2,
+              "3": 3,
+              "4": 4
+            }
+          }
+        },
+        "source": "Fixed synthetic fixture in test_spatial_validation_evidence.py"
+      },
+      "limitations": "Dyadic weights with exact intermediate decimals. Does not test cumulative rounding error.",
+      "metric": "max_abs",
+      "observed": [
+        [
+          1.6015625,
+          3.21875
+        ],
+        [
+          1.828125,
+          2.9375
+        ],
+        [
+          1.515625,
+          3.25
+        ],
+        [
+          1.453125,
+          3.375
+        ],
+        [
+          9.0,
+          -3.0
+        ]
+      ],
+      "parameters": {
+        "rounds": 4
+      },
+      "reference": {
+        "implementation": "numpy.linalg.matrix_power",
+        "version": "2.5.4"
+      },
+      "scope": "Four synchronous rounds on a three-leaf star and an isolate, including each central value.",
+      "tolerance": 0
+    }
+  ],
+  "source_sha256": "50cdf9ce2bb45cfa6a8b0766d5e93e88e2022054dc671c7caec502f456621688"
+}

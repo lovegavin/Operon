@@ -27,7 +27,7 @@ def material(site, who="alice"):
     actor, auth = register(who)
     data = accounts.data_root
     access = saved.PlanAccess(accounts, actor, saved.local_identity(data.parent, data))
-    doc = analysis.Workspace(data, actor).asset_plan(access.creator(), names=["table.m49_region"], version="1.2.0")
+    doc = analysis.Workspace(data, actor).asset_plan(access.creator(), names=["table.m49_region"], version="1.3.0")
     response = client.post("/api/plans", headers=auth, json={"document": doc})
     path = Path(response.raise_for_status().json()["path"])
     entry, = doc["entries"]

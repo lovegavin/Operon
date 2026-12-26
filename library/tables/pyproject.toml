@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "operon-table-library"
-version = "1.2.0"
+version = "1.3.0"
 description = "Independent grouped CSV and UN M49 Form readers, SVG chart and text report writers for Operon"
 requires-python = ">=3.11"
 
@@ -14,4 +14,4 @@ package-dir = {"library.tables" = "."}
 include-package-data = false
 
 [tool.setuptools.package-data]
-"library.tables" = ["*/operator.json", "*/operator.py"]
+"library.tables" = ["*/operator.json", "*/operator.py", "*/asset-plan.json", "*/validation.json"]

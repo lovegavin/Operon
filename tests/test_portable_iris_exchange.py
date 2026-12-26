@@ -11,15 +11,16 @@ import pytest
 from operon.capsules.exchange import unpack
 from test_analysis_exchange_flow import analysis_cli, compare_cli, replay_cli
 from test_codex_portable_peer_live import Initiator, _browser
-from test_iris_table_capsule import _json
+from test_iris_table_capsule import _check_groups, _json
 from test_studio_analysis_live import studio_chrome
 from test_studio_portable_canvas_live import (
-    OUTPUTS, _check_bindings, _check_cards, _check_comparison, _check_frames, _check_selection,
+    OUTPUTS, _check_bindings, _check_cards, _check_comparison, _check_files, _check_frames, _check_selection,
 )
 
 
 def _check_outputs(comparison, record):
     _check_bindings(record["steps"])
+    _check_files(record)
     _check_bindings(comparison["steps"])
     expected = []
     for name, source in OUTPUTS.items():
@@ -58,7 +59,7 @@ def test_replay_peer_iris_plans_without_library(tmp_path, record_property):
         for original in (first, changed):
             capsule = original["capsule_id"]
             assert re.fullmatch(r"cap_[0-9a-f]{64}", capsule)
-            name = capsule + ".operon"
+            name = capsule + ".opcapsule"
             plan = (peer / name).read_bytes()
             digest = hashlib.sha256(plan).hexdigest()
             assert digest == proof["plans"][name]
@@ -106,12 +107,17 @@ def _receive_iris(app, peer, proof, studio_chrome, tmp_path, record_property, *,
     assert original["capsule_id"] != replacement["capsule_id"]
     assert original["result_sha256"] != replacement["result_sha256"]
     first, rows = (replacement, 75) if changed else (original, 150)
-    assert sum(group["count"] for group in first["result"]["groups"]) == rows
+    _check_files(first)
+    grouped, = (step for step in first["steps"] if step["id"] == "n1")
+    assert grouped["outputs"].keys() == {"groups"}
+    expected_groups = proof["changed_input"]["reference"] if changed else proof["reference"]["groups"]
+    _check_groups(grouped["outputs"]["groups"], expected_groups)
+    assert sum(group["count"] for group in grouped["outputs"]["groups"]) == rows
     assert len(proof["frames"]) == 24
     _check_frames(peer, proof["frames"], 1)
     capsule, run = first["capsule_id"], first["run_id"]
     assert re.fullmatch(r"cap_[0-9a-f]{64}", capsule) and re.fullmatch(r"run_[0-9a-f]{32}", run)
-    plan = peer / f"{capsule}.operon"
+    plan = peer / f"{capsule}.opcapsule"
     reference = peer / f"{run}.json"
     assert hashlib.sha256(plan.read_bytes()).hexdigest() == proof["plans"][plan.name]
     assert hashlib.sha256(reference.read_bytes()).hexdigest() == proof["records"][reference.name]

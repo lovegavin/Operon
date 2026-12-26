@@ -48,6 +48,8 @@ PRIOR_DOCUMENTED_PLAN = {
     ("2.3.3", "1.0.2", True): "63f05fbe2ee2ac8c8d93100cfc677716d04b754e1f9cc94ee06e8d29d4cbd03c",
 }
 DOCUMENTED_PLAN_BY_RELEASE = {
+    ("2.6.0", "1.3.0", False): "2e4fd9f0106303ac23bdbb89577a193a662d44a5653d1461f665043102b35483",
+    ("2.6.0", "1.3.0", True): "9d5e85618ce799a9aae2a7d4aadc3efaf77dc5ee39193a8888c880b87cb4d8e8",
     ("2.3.3", "1.0.2", False): "e362a18da68bcc9af229595713b6357c0257e9135f484e7a10468a526032f403",
     ("2.3.3", "1.0.2", True): "fd0bc9bd476375e799fd86c6e3e459caf04026cb645edf04a66fceb00c3ecbe4",
     ("2.4.0", "1.1.0", False): "634e96afd5727073eec33530f09f9c319efed771a892e68ecb364786b99370ef",
@@ -79,16 +81,18 @@ def _description_digests(document, operators):
 def _reference(folder, *, prior_documented=False):
     studio = json.loads((folder / "spatial.json").read_bytes())
     cap = studio["first"]["capsule"]
-    if cap + ".operon" in studio["files"]:
-        archive = (folder / (cap + ".operon")).read_bytes()
-        assert sha256(archive).hexdigest() == studio["files"][cap + ".operon"]
-        assert cap + ".json" not in studio["files"]
-        plan = exchange.unpack(archive)
-        plan_digest = studio["plan_sha256"]
+    # Historical Studio downloads retain their recorded names under docs/protocol/capsule.md.
+    names = {cap + suffix for suffix in (".opcapsule", ".operon", ".json")} & studio["files"].keys()
+    assert len(names) == 1
+    name, = names
+    payload = (folder / name).read_bytes()
+    assert sha256(payload).hexdigest() == studio["files"][name]
+    if name.endswith(".json"):
+        plan = payload
+        plan_digest = studio["files"][name]
     else:
-        # Earlier Studio evidence contains the frozen document directly.
-        plan = (folder / (cap + ".json")).read_bytes()
-        plan_digest = studio["files"][cap + ".json"]
+        plan = exchange.unpack(payload)
+        plan_digest = studio["plan_sha256"]
     document = json.loads(plan)
     graph, _, operators = frozen.inspect_history(
         document, check_operators=lambda ops: interpreter.check_trusted(ops, history=True))
@@ -102,11 +106,11 @@ def _reference(folder, *, prior_documented=False):
         expected_plan = (WRITER_PLAN_BY_RELEASE if writer else PLAN_BY_RELEASE)[seed, spatial]
     archived = frozen.historical(document, graph, operators)
     if archived:
-        assert (seed, spatial) != ("2.5.0", "1.2.0")
+        assert (seed, spatial) not in {("2.5.0", "1.2.0"), ("2.6.0", "1.3.0")}
         expected_result = WRITER_RESULT_SHA256 if writer else RESULT_SHA256
     else:
         frozen.verify(document, check_operators=interpreter.check_trusted)
-        assert (seed, spatial) == ("2.5.0", "1.2.0")
+        assert (seed, spatial) in {("2.5.0", "1.2.0"), ("2.6.0", "1.3.0")}
         expected_result = FILE_RESULT_SHA256 if writer else _digest({})
     assert sha256(plan).hexdigest() == expected_plan == plan_digest
     assert document["capsule_id"] == cap and document["manifest"]["graph.json"] == studio["revision"]
@@ -388,7 +392,7 @@ def _https_spatial(path, record_property, *, portable):
         with _pair(Path(scratch), studio["build"], record_property, steps=steps, portable=portable) as pair:
             source, peer, web, roots, limits = pair
             assert source.call("analysis", "list") == {"graphs": [], "capsules": []}
-            file = path / (cap + ".operon")
+            file = path / (cap + ".opcapsule")
             assert sha256(file.read_bytes()).hexdigest() == studio["files"][file.name]
             inspected = analysis_cli(source, "inspect-capsule", "--capsule-file", str(file))
             assert inspected["capsule_id"] == cap and _execute(web, "analysis.jobs", expanded=True) == {"jobs": []}

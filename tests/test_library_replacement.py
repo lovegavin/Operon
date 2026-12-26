@@ -12,9 +12,10 @@ import pytest
 
 from operon import analysis
 from operon.libraries import (
-    LibraryError, build_library_wheel, install_library, installer, library_path,
+    LibraryError, install_library, installer, library_path,
     list_libraries, list_operators, read_library_wheel, resolve_library, show_operator, uninstall_library,
 )
+from library_fixtures import legacy_wheel
 from test_fixed_library_package import make_package
 
 
@@ -24,7 +25,7 @@ def _wheel(folder, label, version="2.0.0", *, changed=False):
     if changed:
         entry = source / "operators/count.py"
         entry.write_bytes(b"# changed implementation\n" + entry.read_bytes())
-    wheel = Path(build_library_wheel(source))
+    wheel = Path(legacy_wheel(source))
     # Distinct distribution bytes, the same declared and digested payload.
     with zipfile.ZipFile(wheel, "a") as archive:
         archive.comment = label.encode()
@@ -430,6 +431,7 @@ def test_uninstall_still_requires_an_explicit_override_for_a_live_reference(tmp_
 
 
 def test_frozen_operator_keeps_its_original_metadata_and_source_after_removal(tmp_path, wheels):
+    from historical_capsule import historical_plan
     from operon.capsules.frozen import freeze, verify
 
     root = tmp_path / "data"
@@ -447,7 +449,9 @@ def test_frozen_operator_keeps_its_original_metadata_and_source_after_removal(tm
     }
     inputs = {"csv": "value\n1\n2\n"}
     operators = {key: (declaration, source)}
-    plan = freeze(graph, inputs, operators)
+    with pytest.raises(ValueError, match="validation evidence"):
+        freeze(graph, inputs, operators)
+    plan = historical_plan(graph, inputs, operators)
     saved = root / "capsules" / plan["capsule_id"] / "plan.json"
     saved.parent.mkdir(parents=True)
     saved.write_bytes(json.dumps(plan).encode())

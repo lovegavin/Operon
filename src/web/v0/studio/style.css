@@ -1600,8 +1600,25 @@ button.asset-file-name.ghost:hover { background: var(--accent-soft) !important; 
 .capsule-detail h4 { margin: 16px 0 8px; }
 .frozen-operator { margin: 8px 0; min-width: 0; overflow-wrap: anywhere; }
 .frozen-note { margin: 4px 0; border: 0; padding: 0; font-size: 13px; }
-.frozen-note-missing { display: block; font-size: 12px; }
-.frozen-markdown {
+.frozen-note-missing, .frozen-validation-missing { display: block; font-size: 12px; }
+.frozen-validation { margin: 8px 0; font-size: 13px; line-height: 1.5; }
+.frozen-validation ol { margin: 4px 0 8px; padding-left: 1.5em; }
+.frozen-comparison { margin-top: 6px; }
+.frozen-comparison dl {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px;
+  margin: 4px 0; font-variant-numeric: tabular-nums;
+}
+.frozen-comparison dd { margin: 0; white-space: pre-wrap; }
+.frozen-comparison dt { color: var(--muted); }
+.frozen-comparison [data-conclusion="pass"] { color: var(--ok); }
+.frozen-comparison [data-conclusion="fail"] { color: var(--bad); }
+.canvas-review-dialog .frozen-validation { --muted: #536583; --ok: #146048; --bad: #983506; }
+.frozen-validation details { border: 0; padding: 0; margin: 4px 0; }
+@media (max-width: 520px) {
+  .frozen-comparison dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .frozen-comparison dd { margin-bottom: 6px; }
+}
+.frozen-markdown, .frozen-json {
   max-height: min(45vh, 30rem); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
   margin-top: 6px; padding: 10px; border: 1px solid var(--line-soft); border-radius: 6px;
   font: 12px/1.6 ui-monospace, Consolas, monospace;

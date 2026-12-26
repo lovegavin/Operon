@@ -1,0 +1,239 @@
+{
+  "cases": [
+    {
+      "deviation": 0,
+      "expected": [
+        [
+          1,
+          2,
+          3,
+          5,
+          6,
+          7
+        ],
+        [
+          0,
+          5,
+          7,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          3,
+          6,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          2,
+          5,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          1,
+          3,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          2,
+          7,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          1,
+          6,
+          null,
+          null,
+          null
+        ]
+      ],
+      "input": {
+        "form": {
+          "axis_info": {
+            "sample": [
+              "spot",
+              "row",
+              "col"
+            ]
+          },
+          "data": [
+            [
+              0
+            ],
+            [
+              1
+            ],
+            [
+              2
+            ],
+            [
+              3
+            ],
+            [
+              4
+            ],
+            [
+              5
+            ],
+            [
+              6
+            ],
+            [
+              7
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "col": [
+              4,
+              5,
+              3,
+              2,
+              12,
+              3,
+              5,
+              6
+            ],
+            "missing_code": null,
+            "row": [
+              2,
+              1,
+              3,
+              2,
+              12,
+              1,
+              3,
+              2
+            ],
+            "spot": [
+              "001",
+              "1",
+              "００１",
+              "d",
+              "e",
+              "f",
+              "g",
+              "h"
+            ]
+          },
+          "labels": {
+            "feature": {
+              "a": 0
+            },
+            "sample": {
+              "0": 0,
+              "1": 1,
+              "2": 2,
+              "3": 3,
+              "4": 4,
+              "5": 5,
+              "6": 6,
+              "7": 7
+            }
+          }
+        },
+        "source": "Fixed synthetic fixture in test_spatial_validation_evidence.py"
+      },
+      "limitations": "One valid doubled-column lattice. No large coordinate or irregular geometry case.",
+      "metric": "exact",
+      "observed": [
+        [
+          1,
+          2,
+          3,
+          5,
+          6,
+          7
+        ],
+        [
+          0,
+          5,
+          7,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          3,
+          6,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          2,
+          5,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          1,
+          3,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          2,
+          7,
+          null,
+          null,
+          null
+        ],
+        [
+          0,
+          1,
+          6,
+          null,
+          null,
+          null
+        ]
+      ],
+      "parameters": {},
+      "reference": {
+        "implementation": "scipy.spatial.cKDTree.query_ball_point",
+        "version": "1.18.1"
+      },
+      "scope": "Sorted sample indices and null padding for six neighbors, boundary points and one isolate. Euclidean radius 2.5 on (sqrt(3) * row, col), excluding the center.",
+      "tolerance": 0
+    }
+  ],
+  "source_sha256": "b9a1361866f71032fc86467aa8bee60e1efa3d393b101e420a6907018da11b88"
+}

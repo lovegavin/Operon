@@ -7,6 +7,7 @@ import pytest
 from operon import analysis
 from operon.capsules import frozen
 from operon.libraries import LibraryError, build_library_wheel, install_library, uninstall_library
+from library_fixtures import counter_entry, counting_wheel
 from test_fixed_library_package import make_package
 from test_library_graph_binding import ws
 from test_studio_analysis_live import live_studio, studio_chrome
@@ -21,11 +22,11 @@ def releases(ws):
         if library == "prices" and release == "3.0.0":
             files = folder / "operators"
             (files / "count.py").write_bytes(
-                b'from .helper import count\r\ndef run(inputs, params):\r\n    return {"rows": count(inputs["csv"])}\r\n')
+                counter_entry("from .helper import count", 'count(inputs["csv"])', newline="\r\n"))
             (files / "helper.py").write_bytes(b"def count(text): return len(text.splitlines())\n")
             (files / "unused.py").write_bytes(b"# not required by this revision\n")
         (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
-        install_library(ws.data, build_library_wheel(folder))
+        install_library(ws.data, counting_wheel(folder))
     return ws
 
 
@@ -235,19 +236,20 @@ def test_exact_implementation_can_be_saved_and_frozen_without_authorizing_execut
 
 @pytest.fixture
 def conflict(ws, monkeypatch):
-    folder, manifest = make_package(ws.data.parent, library="tables", version="1.2.0")
+    folder, manifest = make_package(ws.data.parent, library="tables", version="1.3.0")
     manifest["operators"][0]["id"] = "table.group"
     (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(LibraryError) as refused:
         install_library(ws.data, build_library_wheel(folder))
-    assert refused.value.code == "library_identity_conflict"
+    assert refused.value.code == "library_manifest_invalid" and refused.value.field == "operators"
+    assert not list(ws.data.parent.glob("*.whl"))
 
     # A conflicting installation predating that guard must still be excluded in Studio.
     available = analysis._available
 
     def prior_conflict(*args, **kwargs):
         catalog, titles, conflicts = available(*args, **kwargs)
-        key = ("tables", "1.2.0", "table.group")
+        key = ("tables", "1.3.0", "table.group")
         catalog.pop(key, None)
         return catalog, titles, conflicts | {key}
 
@@ -262,7 +264,7 @@ CONFLICT = HEAD + r"""
   check(!q('#operator-list [data-operator="table.group"]') && status.innerText.includes('冲突') &&
     status.innerText.includes('table.group'), 'conflict');
   lang('en');
-  check(status.innerText.includes('conflict') && status.innerText.includes('tables@1.2.0'), 'version');
+  check(status.innerText.includes('conflict') && status.innerText.includes('tables@1.3.0'), 'version');
   await go('canvas');
   await wait('palette', () => q('#canvas-palette [data-operator="chart.bar"]'));
   const list = q('#canvas-palette');

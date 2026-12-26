@@ -257,8 +257,9 @@ def _bundle_finding(path: Path) -> dict:
     except (OSError, ImportError, SyntaxError, TypeError, KeyError, ValueError, RuntimeError,
             zipfile.BadZipFile) as error:
         return _finding("library.bundle", "broken", path=path, actual=str(error), repairable=True)
+    identities = {member.split("/", 1)[0] for member in files}
     return _finding("library.bundle", "ok", path=path,
-                    detail=f"Candidate table wheel contains {len(files) // 2} verified operators")
+                    detail=f"Candidate table wheel contains {len(identities)} verified operators")
 
 
 def _version_check(root: Path) -> list[dict[str, Any]]:

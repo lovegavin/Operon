@@ -2,13 +2,13 @@
 
 import json
 import os
-from pathlib import Path
-import shutil
 import sys
 
 import pytest
 
 from operon import analysis
+from scripts import portable_tables
+from scripts.build_windows_setup import build_table_wheel
 from test_analysis_surfaces import analysts
 
 
@@ -17,16 +17,31 @@ REGION = 'table.m49_region'
 ALL = [*BASE, REGION]
 
 
+@pytest.fixture(scope='module')
+def wheel(tmp_path_factory):
+    return build_table_wheel(tmp_path_factory.mktemp('table-release'))
+
+
 @pytest.fixture
-def tables(tmp_path, monkeypatch):
+def tables(tmp_path, monkeypatch, wheel):
     directory = tmp_path / '表格 安装' / 'library' / 'tables'
-    shutil.copytree(analysis.TABLES, directory)
+    portable_tables.install(wheel, directory)
     monkeypatch.setattr(analysis, 'TABLES', directory)
     return directory
 
 
+def test_installed_and_source_catalogs_supply_the_same_material(tmp_path, wheel):
+    directory = tmp_path / 'library/tables'
+    portable_tables.install(wheel, directory)
+    source = analysis._catalog()
+    installed = analysis._Catalog(directory)
+    assert source.public() == installed.public() == status()
+    assert source == installed and source.companions == installed.companions
+    assert not (directory / 'setup.py').exists() and not (directory / 'pyproject.toml').exists()
+
+
 def status(state='ready', *, operators=ALL, missing=(), invalid=(), portable=None):
-    return {'state': state, 'library_id': 'tables', 'library_version': '1.2.0',
+    return {'state': state, 'library_id': 'tables', 'library_version': '1.3.0',
             'operators': list(operators), 'missing': list(missing),
             'invalid': list(invalid), 'portable': portable}
 
@@ -68,7 +83,7 @@ def test_detect_portable_only_with_bundled_launchers(tables, tmp_path, monkeypat
     assert analysis.table_library() == status()
 
 
-@pytest.mark.parametrize('filename', ['operator.py', 'operator.json'])
+@pytest.mark.parametrize('filename', ['operator.py', 'operator.json', 'operator.md', 'asset-plan.json', 'validation.json'])
 @pytest.mark.parametrize('name', ALL)
 def test_missing_required_member_is_distinct_from_missing_optional_directory(tables, name, filename):
     path = tables / name / filename
@@ -84,7 +99,8 @@ def test_missing_required_member_is_distinct_from_missing_optional_directory(tab
     assert analysis.table_library() == status()
 
 
-@pytest.mark.parametrize('damage', ['source', 'version', 'duplicate', 'oversize', 'directory'])
+@pytest.mark.parametrize('damage', ['source', 'version', 'duplicate', 'oversize', 'directory',
+                                    'operator.md', 'asset-plan.json', 'validation.json'])
 def test_unrelated_bad_m49_does_not_block_grouping_and_cannot_be_frozen(tables, tmp_path, damage):
     example = analysis.discover(operator_id=REGION)['example']
     ws = analysis.Workspace(tmp_path / 'data', {'username': 'alice', 'created_at': 'test'})
@@ -94,6 +110,8 @@ def test_unrelated_bad_m49_does_not_block_grouping_and_cannot_be_frozen(tables, 
     if damage in ('source', 'oversize'):
         source = tables / REGION / 'operator.py'
         source.write_bytes(source.read_bytes() + (b'\n' if damage == 'source' else b' ' * (1024 * 1024)))
+    elif damage in ('operator.md', 'asset-plan.json', 'validation.json'):
+        (tables / REGION / damage).write_bytes((tables / 'table.group' / damage).read_bytes())
     else:
         path = tables / REGION / 'operator.json'
         if damage == 'version':
@@ -110,7 +128,8 @@ def test_unrelated_bad_m49_does_not_block_grouping_and_cannot_be_frozen(tables, 
     assert analysis.table_library() == expected
     assert analysis.discover(operator_id='table.group')['table_library'] == expected
     assert analysis.discover()['example']['graph']['graph_id'] == 'grouped_csv'
-    assert analysis.discover(query='M49')['operators'] == []
+    assert REGION not in {op['operator_id'] for op in analysis.discover(query='M49')['operators']}
+    assert analysis.discover(query='m49-regions.csv')['operators'] == []
     for method, args in ((analysis.discover, (None, REGION)), (ws.save, (graph,)),
                          (ws.build, (saved['revision'], inputs)), (ws.assets, ())):
         with pytest.raises(analysis.AnalysisError) as error:
@@ -127,10 +146,11 @@ def test_unrelated_bad_m49_does_not_block_grouping_and_cannot_be_frozen(tables, 
     assert record['steps'][0]['outputs']['groups'][0]['sum'] == 10
 
 
-@pytest.mark.parametrize('level', ['library', 'tables', 'operator', 'source', 'metadata'])
+@pytest.mark.parametrize('level', ['library', 'tables', 'operator', 'operator.py', 'operator.json',
+                                   'operator.md', 'asset-plan.json', 'validation.json'])
 def test_links_never_substitute_for_installed_members(tables, level, tmp_path):
-    path = {'library': tables.parent, 'tables': tables, 'operator': tables / REGION,
-            'source': tables / REGION / 'operator.py', 'metadata': tables / REGION / 'operator.json'}[level]
+    directories = {'library': tables.parent, 'tables': tables, 'operator': tables / REGION}
+    path = directories.get(level, tables / REGION / level)
     actual = tmp_path / 'outside'
     path.rename(actual)
     if os.name == 'nt' and actual.is_dir():

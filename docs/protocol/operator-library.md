@@ -17,7 +17,16 @@ new library version, not an operator version. A single identity must not resolve
 conflicting contents. Environment and asset requirements belong to each operator,
 not to the library as a whole.
 
-During capsule construction, the complete source and metadata of every operator
-referenced by the frozen graph are copied into the capsule. After construction,
+Each new release delivers the five [operator files](operator.md) for each
+identity independently. The library index must agree with each declaration.
+Check the files for completeness, the asset plan against the declared
+requirements, and the validation evidence against the exact implementation,
+declaration and reported comparisons. A library-wide plan or test report
+cannot replace an operator's own files. Keep previously delivered originals
+intact and identify absent evidence when inspecting them.
+
+During capsule construction, copy the referenced operators' complete source,
+declarations, descriptions and scientific validation evidence and combine
+their asset plans under the [capsule protocol](capsule.md). After construction,
 executing the capsule does not consult the operator library. Upgrading or
 uninstalling a library must not alter an existing graph or capsule.

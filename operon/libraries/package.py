@@ -20,7 +20,8 @@ import os
 import re
 import tempfile
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -228,6 +229,24 @@ def build_library_wheel(source_dir: str | Path, out: str | Path | None = None) -
     current working directory.
     """
 
+    return _build_library_wheel(source_dir, out, check=partial(_check_operators, creating=True))
+
+
+def _check_operators(manifest: dict, files: dict[str, bytes], *, creating: bool = False) -> None:
+    from ..capsules.validation import check_release
+
+    try:
+        check_release(manifest, files, creating=creating)
+    except ValueError as exc:
+        raise invalid(str(exc), "operators") from exc
+
+
+def _build_library_wheel(
+    source_dir: str | Path,
+    out: str | Path | None,
+    *,
+    check: Callable[[dict, dict[str, bytes]], None],
+) -> str:
     source = Path(source_dir)
     if not source.is_dir():
         raise invalid(f"library source is not a directory: {source}", "source")
@@ -243,6 +262,7 @@ def build_library_wheel(source_dir: str | Path, out: str | Path | None = None) -
             f"payload directory {payload_root.name!r} does not match library name {name!r}",
             "library.name",
         )
+    check(manifest, files)
     package_sha256 = payload_digest(manifest, files)
     manifest_bytes = canonical_json_bytes(
         canonical_library(manifest, package_sha256=package_sha256)
@@ -344,6 +364,7 @@ def read_library_wheel(wheel: str | Path) -> dict:
             "package_sha256",
             {"recorded": recorded, "computed": computed},
         )
+    _check_operators(manifest, files)
     return {
         "name": manifest["library"]["name"],
         "version": manifest["library"]["version"],

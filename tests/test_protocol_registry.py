@@ -27,8 +27,8 @@ def test_no_version_negotiation_controls_in_command_catalog():
 
 
 def test_read_only_checker_is_independent_of_the_invoking_directory(tmp_path):
-    assert len(check_protocol_status.PROTOCOL_FILES) == 7
+    assert len(check_protocol_status.PROTOCOL_FILES) == 8
     result = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/check_protocol_status.py")],
                             cwd=tmp_path, capture_output=True, text=True, timeout=15)
-    assert result.returncode == 0 and "7 fixed protocols" in result.stdout
+    assert result.returncode == 0 and "8 fixed protocols" in result.stdout
     assert list(tmp_path.iterdir()) == []

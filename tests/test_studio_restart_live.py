@@ -24,7 +24,7 @@ from test_install_wheels import check_portable_resources, wheels
 from test_studio_analysis_live import studio_chrome, wait_for_downloads
 
 
-TABLE_BINDINGS = [dict(library_id="tables", library_version="1.2.0", operator_id=op)
+TABLE_BINDINGS = [dict(library_id="tables", library_version="1.3.0", operator_id=op)
                   for op in ("table.group", "chart.bar", "report.summary")]
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = Path(__file__).with_name("studio_restart_live.mjs")

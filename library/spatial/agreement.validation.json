@@ -1,0 +1,657 @@
+{
+  "cases": [
+    {
+      "deviation": 0.0,
+      "expected": 0.35714285714285715,
+      "input": {
+        "assignments": {
+          "axis_info": {
+            "sample": [
+              "spot",
+              "x",
+              "y"
+            ]
+          },
+          "data": [
+            [
+              0
+            ],
+            [
+              1
+            ],
+            [
+              1
+            ],
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ],
+            [
+              2
+            ],
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "missing_code": null,
+            "spot": [
+              "001",
+              "1",
+              "００１",
+              "d",
+              "e",
+              "f",
+              "g",
+              "h",
+              "i",
+              "j"
+            ],
+            "x": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9
+            ],
+            "y": [
+              7,
+              7,
+              7,
+              7,
+              7,
+              7,
+              7,
+              7,
+              7,
+              7
+            ]
+          },
+          "labels": {
+            "feature": {
+              "cluster": 0
+            },
+            "sample": {
+              "0": 0,
+              "1": 1,
+              "2": 2,
+              "3": 3,
+              "4": 4,
+              "5": 5,
+              "6": 6,
+              "7": 7,
+              "8": 8,
+              "9": 9
+            }
+          }
+        },
+        "reference": {
+          "axis_info": {
+            "sample": [
+              "spot"
+            ]
+          },
+          "data": [
+            [
+              null
+            ],
+            [
+              1
+            ],
+            [
+              1
+            ],
+            [
+              0
+            ],
+            [
+              2
+            ],
+            [
+              1
+            ],
+            [
+              0
+            ],
+            [
+              0
+            ],
+            [
+              2
+            ],
+            [
+              1
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "encoders": {
+              "feature": {
+                "label": {
+                  "a": 0,
+                  "b": 1,
+                  "c": 2
+                }
+              }
+            },
+            "missing_code": null,
+            "spot": [
+              "j",
+              "i",
+              "h",
+              "g",
+              "f",
+              "e",
+              "d",
+              "００１",
+              "1",
+              "001"
+            ]
+          },
+          "labels": {
+            "feature": {
+              "label": 0
+            },
+            "sample": {
+              "0": 0,
+              "1": 1,
+              "2": 2,
+              "3": 3,
+              "4": 4,
+              "5": 5,
+              "6": 6,
+              "7": 7,
+              "8": 8,
+              "9": 9
+            }
+          }
+        },
+        "source": "Fixed synthetic fixture in test_spatial_validation_evidence.py"
+      },
+      "limitations": "Three classes with imperfect agreement. No single-class or empty comparison.",
+      "metric": "max_abs",
+      "observed": 0.35714285714285715,
+      "parameters": {},
+      "reference": {
+        "implementation": "sklearn.metrics.adjusted_rand_score",
+        "version": "1.9.1"
+      },
+      "scope": "Chance-corrected agreement on nine matched IDs in assignment order, excluding one missing label.",
+      "tolerance": 1e-14
+    },
+    {
+      "deviation": 0,
+      "expected": [
+        [
+          0,
+          3,
+          0
+        ],
+        [
+          1,
+          0,
+          2
+        ],
+        [
+          2,
+          1,
+          0
+        ]
+      ],
+      "input": {
+        "assignments": {
+          "axis_info": {
+            "sample": [
+              "spot",
+              "x",
+              "y"
+            ]
+          },
+          "data": [
+            [
+              0
+            ],
+            [
+              1
+            ],
+            [
+              1
+            ],
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ],
+            [
+              2
+            ],
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "missing_code": null,
+            "spot": [
+              "001",
+              "1",
+              "００１",
+              "d",
+              "e",
+              "f",
+              "g",
+              "h",
+              "i",
+              "j"
+            ],
+            "x": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9
+            ],
+            "y": [
+              7,
+              7,
+              7,
+              7,
+              7,
+              7,
+              7,
+              7,
+              7,
+              7
+            ]
+          },
+          "labels": {
+            "feature": {
+              "cluster": 0
+            },
+            "sample": {
+              "0": 0,
+              "1": 1,
+              "2": 2,
+              "3": 3,
+              "4": 4,
+              "5": 5,
+              "6": 6,
+              "7": 7,
+              "8": 8,
+              "9": 9
+            }
+          }
+        },
+        "reference": {
+          "axis_info": {
+            "sample": [
+              "spot"
+            ]
+          },
+          "data": [
+            [
+              null
+            ],
+            [
+              1
+            ],
+            [
+              1
+            ],
+            [
+              0
+            ],
+            [
+              2
+            ],
+            [
+              1
+            ],
+            [
+              0
+            ],
+            [
+              0
+            ],
+            [
+              2
+            ],
+            [
+              1
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "encoders": {
+              "feature": {
+                "label": {
+                  "a": 0,
+                  "b": 1,
+                  "c": 2
+                }
+              }
+            },
+            "missing_code": null,
+            "spot": [
+              "j",
+              "i",
+              "h",
+              "g",
+              "f",
+              "e",
+              "d",
+              "００１",
+              "1",
+              "001"
+            ]
+          },
+          "labels": {
+            "feature": {
+              "label": 0
+            },
+            "sample": {
+              "0": 0,
+              "1": 1,
+              "2": 2,
+              "3": 3,
+              "4": 4,
+              "5": 5,
+              "6": 6,
+              "7": 7,
+              "8": 8,
+              "9": 9
+            }
+          }
+        },
+        "source": "Fixed synthetic fixture in test_spatial_validation_evidence.py"
+      },
+      "limitations": "Each class occurs among evaluated rows. No entirely unlabelled cluster.",
+      "metric": "exact",
+      "observed": [
+        [
+          0,
+          3,
+          0
+        ],
+        [
+          1,
+          0,
+          2
+        ],
+        [
+          2,
+          1,
+          0
+        ]
+      ],
+      "parameters": {},
+      "reference": {
+        "implementation": "sklearn.metrics.cluster.contingency_matrix",
+        "version": "1.9.1"
+      },
+      "scope": "Cluster rows and reference columns aligned by literal ID.",
+      "tolerance": 0
+    },
+    {
+      "deviation": 0,
+      "expected": {
+        "mapping": [
+          1,
+          2,
+          0
+        ],
+        "matched": 7
+      },
+      "input": {
+        "assignments": {
+          "axis_info": {
+            "sample": [
+              "spot",
+              "x",
+              "y"
+            ]
+          },
+          "data": [
+            [
+              0
+            ],
+            [
+              1
+            ],
+            [
+              1
+            ],
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ],
+            [
+              2
+            ],
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "missing_code": null,
+            "spot": [
+              "001",
+              "1",
+              "００１",
+              "d",
+              "e",
+              "f",
+              "g",
+              "h",
+              "i",
+              "j"
+            ],
+            "x": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9
+            ],
+            "y": [
+              7,
+              7,
+              7,
+              7,
+              7,
+              7,
+              7,
+              7,
+              7,
+              7
+            ]
+          },
+          "labels": {
+            "feature": {
+              "cluster": 0
+            },
+            "sample": {
+              "0": 0,
+              "1": 1,
+              "2": 2,
+              "3": 3,
+              "4": 4,
+              "5": 5,
+              "6": 6,
+              "7": 7,
+              "8": 8,
+              "9": 9
+            }
+          }
+        },
+        "reference": {
+          "axis_info": {
+            "sample": [
+              "spot"
+            ]
+          },
+          "data": [
+            [
+              null
+            ],
+            [
+              1
+            ],
+            [
+              1
+            ],
+            [
+              0
+            ],
+            [
+              2
+            ],
+            [
+              1
+            ],
+            [
+              0
+            ],
+            [
+              0
+            ],
+            [
+              2
+            ],
+            [
+              1
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "encoders": {
+              "feature": {
+                "label": {
+                  "a": 0,
+                  "b": 1,
+                  "c": 2
+                }
+              }
+            },
+            "missing_code": null,
+            "spot": [
+              "j",
+              "i",
+              "h",
+              "g",
+              "f",
+              "e",
+              "d",
+              "００１",
+              "1",
+              "001"
+            ]
+          },
+          "labels": {
+            "feature": {
+              "label": 0
+            },
+            "sample": {
+              "0": 0,
+              "1": 1,
+              "2": 2,
+              "3": 3,
+              "4": 4,
+              "5": 5,
+              "6": 6,
+              "7": 7,
+              "8": 8,
+              "9": 9
+            }
+          }
+        },
+        "source": "Fixed synthetic fixture in test_spatial_validation_evidence.py"
+      },
+      "limitations": "Unique optimum in a square matrix. No rectangular or tied assignment.",
+      "metric": "exact",
+      "observed": {
+        "mapping": [
+          1,
+          2,
+          0
+        ],
+        "matched": 7
+      },
+      "parameters": {},
+      "reference": {
+        "implementation": "scipy.optimize.linear_sum_assignment",
+        "version": "1.18.1"
+      },
+      "scope": "Maximize matched samples over the ordered contingency matrix with a nonidentity assignment.",
+      "tolerance": 0
+    }
+  ],
+  "source_sha256": "13b0311435b5d2cb97a28a9fa4429384095d6fce4e71bec1937363eab00309c5"
+}

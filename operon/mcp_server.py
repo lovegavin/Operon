@@ -101,7 +101,7 @@ INSTRUCTIONS = (
     "verified steps and say the output's source is unverified. "
     "For table.group, report the step's count, sum and mean. Chart labels and reports round values. "
     "A zero-width bar may represent a nonzero mean. Check the exact library_id, library_version and "
-    "operator_id in the record. In tables 1.2.0 and 1.1.0, table.group preserves group names and calculates "
+    "operator_id in the record. In tables 1.3.0, 1.2.0 and 1.1.0, table.group preserves group names and calculates "
     "sum and mean from the decimal total. Large whole results remain integers. Fractional results "
     "can round. In tables 1.0.2, the sum was converted to a float before division. "
     "For exact claims, independently check the original input to that step "

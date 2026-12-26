@@ -152,7 +152,12 @@ def test_codex_current_graph_with_same_id_can_be_saved_and_run_independently(
         assert _payload(call("result", **ids)) == record
         bundle = _payload(call("export", **ids))
         assert bundle["result_sha256"] == record["result_sha256"]
-        assert json.loads(bundle["files"]["groups.json"]["content"]) == record["result"]["groups"]
+        assert record["steps"][0]["outputs"]["groups"] == [
+            {"group": "杭州", "count": 2, "sum": 44, "mean": 22},
+            {"group": "苏州", "count": 1, "sum": 33, "mean": 33},
+        ]
+        assert set(bundle["files"]) == {"chart.svg", "report.txt"}
+        assert "groups.json" not in bundle["files"]
         assert bundle["files"]["chart.svg"]["content"] == record["result"]["chart"]
         assert bundle["files"]["report.txt"]["content"] == record["result"]["report"]
         cli("mcp-token", "revoke", read_key)

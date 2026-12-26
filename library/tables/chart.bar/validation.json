@@ -1,0 +1,117 @@
+{
+  "cases": [
+    {
+      "conclusion": "pass",
+      "deviation": 0.00042857100001469917,
+      "expected": [
+        [
+          0.0,
+          131.428571429
+        ],
+        [
+          131.428571429,
+          0.0
+        ],
+        [
+          131.428571429,
+          328.571428571
+        ]
+      ],
+      "input": {
+        "groups": {
+          "axis_info": {
+            "feature": [
+              "unit"
+            ],
+            "sample": [
+              "note"
+            ]
+          },
+          "data": [
+            [
+              5
+            ],
+            [
+              -2
+            ],
+            [
+              0
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "missing_code": null,
+            "note": [
+              "note-0",
+              "note-1",
+              "note-2"
+            ],
+            "unit": [
+              "cm"
+            ]
+          },
+          "labels": {
+            "feature": {
+              "mean": 0
+            },
+            "sample": {
+              "A": 1,
+              "B": 2,
+              "C": 0
+            }
+          }
+        },
+        "labels": [
+          "A",
+          "B",
+          "C"
+        ],
+        "means": [
+          -2,
+          0,
+          5
+        ],
+        "plot_left": 208,
+        "plot_width": 460,
+        "source": "Synthetic means with negative, zero and positive bars",
+        "xlim": [
+          -2,
+          5
+        ]
+      },
+      "limitations": "No comparison of fonts, colors, label shortening, rendering or full SVG bytes.",
+      "metric": "max_abs",
+      "observed": [
+        [
+          0.0,
+          131.429
+        ],
+        [
+          131.429,
+          0.0
+        ],
+        [
+          131.429,
+          328.571
+        ]
+      ],
+      "parameters": {},
+      "reference": {
+        "implementation": "matplotlib.axes.Axes.barh",
+        "version": "3.11.2"
+      },
+      "scope": "Read SVG back by label and value. Compare the left edge and width on 460 plot units within half a 0.001 SVG unit plus 1e-9. The SVG omits units and notes from the Form.",
+      "tolerance": 0.000500001
+    }
+  ],
+  "metadata_sha256": "98c00c1fd60e097a2c09546098f493b526ae7014c218f54688d2c6ecfb374306",
+  "operator": {
+    "library_id": "tables",
+    "library_version": "1.3.0",
+    "operator_id": "chart.bar"
+  },
+  "source_sha256": "de4469e7370c7c1d5cb53202da9a17ebbd1f76146c1f525ea1725f43fd08ce51"
+}

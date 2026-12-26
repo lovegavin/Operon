@@ -145,7 +145,7 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     assert original["run_id"] != repeated["run_id"]
     assert original["steps"] == repeated["steps"] and original["result"] == repeated["result"]
     assert set(old_path.parent.glob("*.json")) == {old_path, new_path}
-    filename = first["capsule"] + ".operon"
+    filename = first["capsule"] + ".opcapsule"
     archive = tmp_path / "Downloads" / filename
     assert exchange.unpack(archive.read_bytes()) == path.read_bytes()
     downloads = {filename: archive, old_path.name: old_path, new_path.name: new_path}

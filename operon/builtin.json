@@ -6,7 +6,7 @@
     {
       "name": "analysis.discover",
       "kind": "query",
-      "description": "Search installed operators or inspect an exact implementation, ports, parameters and requirements. Bind library_id, library_version and operator_id together. Use operator_descriptions for localized labels. Do not select ambiguous_operators. unsupported_operators may be saved and packaged but cannot run on this root. table_library reports the standalone CSV library even when filtering. Ask the host administrator to repair missing or conflicting definitions. Existing capsules do not need the installed operator library. Never substitute sample data for user data.",
+      "description": "Search installed operators or inspect an exact implementation, ports, parameters and requirements. Bind library_id, library_version and operator_id together. Use operator_descriptions for localized labels. Do not select ambiguous_operators or missing_validation for new capsules. missing_validation identifies older releases without evidence. One match with evidence includes operator_validation. unsupported_operators cannot run on this root. table_library reports the standalone CSV library even when filtering. Ask the host administrator to repair missing or conflicting definitions. Existing capsules do not need the installed operator library. Never substitute sample data for user data.",
       "args": [
         {
           "name": "query",
@@ -163,7 +163,7 @@
     {
       "name": "analysis.group",
       "kind": "invoke",
-      "description": "Run a local grouped CSV analysis in one call only when both columns are unambiguous. If the requested measure fits multiple columns, first ask which one to use. 多列符合用户描述时，必须先询问并等待选择，不得自行选列或试算。 Saves a standard graph, freezes the supplied CSV and appends a run. The grouped step logs counts, sums and means in outputs.groups. Only the SVG and report are result files. Returns revision/capsule/run IDs. Skips blank values. tables 库 1.2.0 的 table.group 按原样区分分组名，按十进制原文求和。合计和均值分别计算，保留大整数，非整数以浮点数表示，非零值下溢至零会报错。 If a reply is lost without a request_id, check analysis.list before retrying. Not for preview, remote execution or reading history.",
+      "description": "Run a local grouped CSV analysis in one call only when both columns are unambiguous. If the requested measure fits multiple columns, first ask which one to use. 多列符合用户描述时，必须先询问并等待选择，不得自行选列或试算。 Saves a standard graph, freezes the supplied CSV and appends a run. The grouped step logs counts, sums and means in outputs.groups. Only the SVG and report are result files. Returns revision/capsule/run IDs. Skips blank values. tables 库 1.3.0 的 table.group 按原样区分分组名，按十进制原文求和。合计和均值分别计算，保留大整数，非整数以浮点数表示，非零值下溢至零会报错。 If a reply is lost without a request_id, check analysis.list before retrying. Not for preview, remote execution or reading history.",
       "args": [
         {
           "name": "csv",
@@ -335,6 +335,28 @@
       "ticket": "none"
     },
     {
+      "name": "analysis.export-graph",
+      "kind": "query",
+      "description": "Export a validated graph as portable .opgraph JSON. The document contains logical input names and no local input file names or paths.",
+      "args": [{"name": "graph", "flag": "--graph", "type": "string", "required": true,
+                "description": "JSON object for one graph revision, as returned by analysis.show."}],
+      "roles": ["owner", "admin", "agent"],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.import-graph",
+      "kind": "query",
+      "description": "Validate and open a portable .opgraph JSON document. Every input is left unbound for explicit local file selection.",
+      "args": [{"name": "document", "flag": "--document", "type": "string", "required": true,
+                "description": "The exact UTF-8 JSON text of the .opgraph file, up to 65536 bytes."}],
+      "roles": ["owner", "admin", "agent"],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
       "name": "analysis.save",
       "kind": "invoke",
       "description": "Validate and save all nodes and connections together, without raw data. Returns a revision and normalized graph. Use create_only=true for a new graph or base_revision for an edit. On revision_conflict, inspect the current revision and keep the user's draft.",
@@ -475,7 +497,7 @@
     {
       "name": "analysis.export-capsule",
       "kind": "query",
-      "description": "Export a frozen capsule, including private raw inputs and operator source. Only with explicit permission to disclose them. Use format=operon for a .operon file or omit format for the plan.json document. A successful reference run travels separately as record.json. Returns content, byte size and SHA-256 per file. No transfer or rerun.",
+      "description": "Export a frozen capsule, including private raw inputs and operator source. Only with explicit permission to disclose them. Use format=operon for a .opcapsule file or omit format for the plan.json document. A successful reference run travels separately as record.json. Returns content, byte size and SHA-256 per file. No transfer or rerun.",
       "args": [
         {
           "name": "capsule",
@@ -496,7 +518,7 @@
           "flag": "--format",
           "type": "string",
           "required": false,
-          "description": "Use operon for capsule.operon with base64-encoded content. The separate record.json remains UTF-8."
+          "description": "Use operon for capsule.opcapsule with base64-encoded content. The separate record.json remains UTF-8."
         }
       ],
       "roles": [
@@ -518,7 +540,7 @@
           "flag": "--plan",
           "type": "string",
           "required": true,
-          "description": "Supply data:application/vnd.operon.capsule;base64, followed by the base64 content of one .operon file (up to 9 MiB decoded), or complete plan.json text (up to 8 MiB UTF-8)."
+          "description": "Supply data:application/vnd.operon.capsule;base64, followed by the base64 content of one .opcapsule file (up to 9 MiB decoded), or complete plan.json text (up to 8 MiB UTF-8)."
         }
       ],
       "roles": [
@@ -540,7 +562,7 @@
           "flag": "--plan",
           "type": "string",
           "required": true,
-          "description": "Use the same inspected .operon data URI or plan.json text, together with the confirmed capsule_id."
+          "description": "Use the same inspected .opcapsule data URI or plan.json text, together with the confirmed capsule_id."
         },
         {
           "name": "capsule",
@@ -1299,7 +1321,7 @@
           "flag": "--graph",
           "type": "string",
           "required": true,
-          "description": "Graph JSON string. Use an exact library_id, library_version and operator_id from discovery for each node. Replace the graph ID and exact column names in this example. {\"graph_id\":\"grouped_csv\",\"name\":\"Grouped CSV\",\"inputs\":{\"csv\":{\"file\":\"data.csv\",\"type\":\"text\"}},\"nodes\":[{\"id\":\"grouped\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.2.0\",\"operator_id\":\"table.group\"},\"params\":{\"group\":\"category\",\"value\":\"amount\"},\"inputs\":{\"csv\":\"input.csv\"}},{\"id\":\"chart\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.2.0\",\"operator_id\":\"chart.bar\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.form\"}},{\"id\":\"summary\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.2.0\",\"operator_id\":\"report.summary\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.form\"}}],\"outputs\":{\"chart\":\"chart.svg\",\"report\":\"summary.report\"}}"
+          "description": "Graph JSON string. Use an exact library_id, library_version and operator_id from discovery for each node. Replace the graph ID and exact column names in this example. {\"graph_id\":\"grouped_csv\",\"name\":\"Grouped CSV\",\"inputs\":{\"csv\":{\"file\":\"data.csv\",\"type\":\"text\"}},\"nodes\":[{\"id\":\"grouped\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.3.0\",\"operator_id\":\"table.group\"},\"params\":{\"group\":\"category\",\"value\":\"amount\"},\"inputs\":{\"csv\":\"input.csv\"}},{\"id\":\"chart\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.3.0\",\"operator_id\":\"chart.bar\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.form\"}},{\"id\":\"summary\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.3.0\",\"operator_id\":\"report.summary\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.form\"}}],\"outputs\":{\"chart\":\"chart.svg\",\"report\":\"summary.report\"}}"
         },
         {
           "name": "base_revision",
@@ -2891,7 +2913,7 @@
     {
       "name": "operator.show",
       "kind": "query",
-      "description": "Show one declaration by library ID, library version and operator ID.",
+      "description": "Show one declaration, description, asset plan and scientific validation by library ID, library version and operator ID. Older releases may have no validation.",
       "args": [
         {
           "name": "library",

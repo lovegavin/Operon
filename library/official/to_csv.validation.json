@@ -1,0 +1,156 @@
+{
+  "source_sha256": "509de3c5c42d9fe35c11eb16772086f5a314439425a9b6d6e6004796f4987e82",
+  "cases": [
+    {
+      "reference": {
+        "implementation": "pandas.DataFrame.to_csv, pandas.read_csv",
+        "version": "2.3.3"
+      },
+      "input": {
+        "source": "Synthetic four-row count matrix",
+        "inputs": {
+          "form": {
+            "dims": [
+              "sample",
+              "feature"
+            ],
+            "data": [
+              [
+                1,
+                null,
+                2
+              ],
+              [
+                3,
+                1,
+                4
+              ],
+              [
+                null,
+                5,
+                null
+              ],
+              [
+                8,
+                9,
+                6
+              ]
+            ],
+            "labels": {
+              "sample": {
+                "s0": 0,
+                "s1": 1,
+                "s2": 2,
+                "s3": 3
+              },
+              "feature": {
+                "x": 0,
+                "y": 1,
+                "z": 2
+              }
+            },
+            "info": {
+              "missing_code": null,
+              "representation": "counts",
+              "id": [
+                "001",
+                "1",
+                "００１",
+                "q,2"
+              ],
+              "channel": [
+                "blue",
+                "red",
+                "green"
+              ]
+            },
+            "axis_info": {
+              "sample": [
+                "id"
+              ],
+              "feature": [
+                "channel"
+              ]
+            }
+          }
+        }
+      },
+      "parameters": {},
+      "expected": {
+        "csv": "x,y,z,id\r\n1,,2,001\r\n3,1,4,1\r\n,5,,００１\r\n8,9,6,\"q,2\"\r\n",
+        "columns": [
+          "x",
+          "y",
+          "z",
+          "id"
+        ],
+        "rows": [
+          [
+            1,
+            null,
+            2,
+            "001"
+          ],
+          [
+            3,
+            1,
+            4,
+            "1"
+          ],
+          [
+            null,
+            5,
+            null,
+            "００１"
+          ],
+          [
+            8,
+            9,
+            6,
+            "q,2"
+          ]
+        ]
+      },
+      "observed": {
+        "csv": "x,y,z,id\r\n1,,2,001\r\n3,1,4,1\r\n,5,,００１\r\n8,9,6,\"q,2\"\r\n",
+        "columns": [
+          "x",
+          "y",
+          "z",
+          "id"
+        ],
+        "rows": [
+          [
+            1,
+            null,
+            2,
+            "001"
+          ],
+          [
+            3,
+            1,
+            4,
+            "1"
+          ],
+          [
+            null,
+            5,
+            null,
+            "００１"
+          ],
+          [
+            8,
+            9,
+            6,
+            "q,2"
+          ]
+        ]
+      },
+      "metric": "exact",
+      "tolerance": 0,
+      "deviation": 0,
+      "scope": "CSV header, CRLF and quoting. Read back integer measurements, missing cells and text IDs.",
+      "limitations": "Sample labels, feature annotations and the counts property are absent from CSV. No embedded newline."
+    }
+  ]
+}

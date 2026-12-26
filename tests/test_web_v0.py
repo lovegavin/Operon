@@ -402,11 +402,11 @@ def test_user_role_cannot_execute_mutation(env):
 
 def _install_valid_library(root, tmp_path):
     from operon.libraries.installer import install_library
-    from operon.libraries.package import build_library_wheel
+    from library_fixtures import legacy_wheel
     from test_libraries_v0 import _make_source
 
     source = _make_source(tmp_path / "valid-library-source", name="counts-fixture")
-    install_library(root / "data", build_library_wheel(source))
+    install_library(root / "data", legacy_wheel(source))
 
 
 def test_status_counts_only_valid_installed_libraries(env, tmp_path):

@@ -1,0 +1,132 @@
+{
+  "source_sha256": "5ae45c28378b288a3b7ea055d78764b207bf7a8009ff0f49b7064b3cd350734f",
+  "cases": [
+    {
+      "reference": {
+        "implementation": "scipy.stats.zscore",
+        "version": "1.18.1"
+      },
+      "input": {
+        "source": "Synthetic four-row count matrix",
+        "inputs": {
+          "form": {
+            "dims": [
+              "sample",
+              "feature"
+            ],
+            "data": [
+              [
+                1,
+                7,
+                2
+              ],
+              [
+                3,
+                1,
+                4
+              ],
+              [
+                4,
+                5,
+                4
+              ],
+              [
+                8,
+                9,
+                6
+              ]
+            ],
+            "labels": {
+              "sample": {
+                "s0": 0,
+                "s1": 1,
+                "s2": 2,
+                "s3": 3
+              },
+              "feature": {
+                "x": 0,
+                "y": 1,
+                "z": 2
+              }
+            },
+            "info": {
+              "missing_code": null,
+              "representation": "counts",
+              "id": [
+                "001",
+                "1",
+                "００１",
+                "q,2"
+              ],
+              "channel": [
+                "blue",
+                "red",
+                "green"
+              ]
+            },
+            "axis_info": {
+              "sample": [
+                "id"
+              ],
+              "feature": [
+                "channel"
+              ]
+            }
+          }
+        }
+      },
+      "parameters": {
+        "dim": "sample"
+      },
+      "expected": [
+        [
+          -1.1766968108291043,
+          0.50709255283711,
+          -1.414213562373095
+        ],
+        [
+          -0.3922322702763681,
+          -1.52127765851133,
+          0.0
+        ],
+        [
+          0.0,
+          -0.1690308509457033,
+          0.0
+        ],
+        [
+          1.5689290811054724,
+          1.1832159566199232,
+          1.414213562373095
+        ]
+      ],
+      "observed": [
+        [
+          -1.17669677734375,
+          0.5070925354957581,
+          -1.4142135381698608
+        ],
+        [
+          -0.3922322690486908,
+          -1.521277666091919,
+          0.0
+        ],
+        [
+          0.0,
+          -0.16903084516525269,
+          0.0
+        ],
+        [
+          1.5689290761947632,
+          1.1832159757614136,
+          1.4142135381698608
+        ]
+      ],
+      "metric": "max_abs",
+      "tolerance": 5.960464477539063e-08,
+      "deviation": 3.348535426717092e-08,
+      "scope": "Column standardization with population standard deviation (ddof=0). Separate fixture checks cover axis order, IDs, channels and the replacement of counts metadata.",
+      "limitations": "No clipping, missing value or constant column."
+    }
+  ]
+}

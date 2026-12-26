@@ -144,7 +144,7 @@ def test_codex_peer_freezes_wheels_and_runs_without_catalog(tmp_path, record_pro
         return cli("account", "create", name, "--role", role, ticket=grant["token"])
 
     supplier, analyst = create("supplier", "admin"), create("analyst", "agent")
-    catalog = dict(analysis._catalog())
+    catalog = analysis._catalog()
     references = _references()
     with peer.gateway() as (web, root), _signed_in(web, "owner", owner):
         with httpx.Client(base_url=web.base_url, timeout=30, trust_env=False) as admin, \
@@ -168,7 +168,7 @@ def test_codex_peer_freezes_wheels_and_runs_without_catalog(tmp_path, record_pro
                 assert revision != later["revision"]
                 build = {"revision": revision, "inputs": json.dumps(raw)}
                 built = _payload(call("build", **build))
-                expected = frozen.freeze(saved["graph"], raw, _region_catalog(catalog))
+                expected = frozen.freeze(saved["graph"], raw, catalog)
                 capsule = expected["capsule_id"]
                 assert built == {"revision": revision, "capsule_id": capsule}
                 for name, item in packages.items():

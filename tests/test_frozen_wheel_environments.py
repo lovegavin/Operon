@@ -93,6 +93,56 @@ _PINS = {
 }
 
 
+def _rate_capsule(ws, graph, catalog, files, monkeypatch, *, invalid):
+    from historical_capsule import historical_plan
+    from operon.assets import plan
+    from operon.capsules import documentation, validation
+    from types import ModuleType
+    import sys
+
+    raw = {"value": "2"}
+    if invalid:
+        # Invalid runtimes and dependencies are deliberate historical fixtures.
+        original = historical_plan(graph, raw, catalog)
+        cap = original["capsule_id"]
+        analysis._publish(ws.capsules / cap / "plan.json", original)
+        return cap
+
+    operators = analysis._catalog()
+    operators.update(catalog)
+    args = {"raw": "2"}
+    for key, pair in catalog.items():
+        meta, source = pair
+        with ZipFile(BytesIO(files[meta["environment"][0]][1])) as wheel:
+            implementation = ModuleType("rate_math")
+            exec(wheel.read("rate_math.py"), vars(implementation))
+        with monkeypatch.context() as ctx:
+            ctx.setitem(sys.modules, "rate_math", implementation)
+            module = {}
+            exec(source, module)
+            observed = module["run"](args, {})["form"]
+        value = int(args["raw"]) if "raw" in args else args["form"]["data"][0][0]
+        expected = implementation.apply(value)
+        assert observed["data"] == [[expected]]
+        case = dict(reference=dict(implementation="rate_math.apply", version=implementation.__version__),
+                    input=dict(source="Integer fixture, direct wheel function and wrapper", inputs=args),
+                    parameters={}, expected=[[expected]], observed=observed["data"], metric="exact",
+                    tolerance=0, deviation=0, scope="Integer conversion and arithmetic on one value.",
+                    limitations="Host Python only. Runtime and environment checks are separate.")
+        entries = [local_files._entry(item, item["mount"]) for item in meta["assets"]]
+        raw_case = validation.canonical(dict(source_sha256=validation.source_digest(source), cases=[case]))
+        operators.companions[key] = {
+            "operator.md": documentation.build({"nodes": []}, {key: pair})[key].encode(),
+            "validation.json": validation.bind(meta, source, raw_case),
+            "operator.json": validation.canonical(meta),
+            "asset-plan.json": validation.canonical(plan.build_operator_plan(key[2], entries))}
+        args = {"form": observed}
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis, "_catalog", lambda: operators)
+        revision = ws.save(json.dumps(graph))["revision"]
+        return ws.build(revision, json.dumps(raw))["capsule_id"]
+
+
 def _build(tmp_path, monkeypatch, case):
     catalog, files = _declarations(case)
     for key in catalog:
@@ -105,12 +155,7 @@ def _build(tmp_path, monkeypatch, case):
                         dict(id="adjust", operator=second, params={}, inputs={"form": "read.form"})],
                  outputs={})
     ws = analysis.Workspace(tmp_path / "本地", _ACCOUNT)
-    tables = analysis._catalog()
-    tables.update(catalog)
-    with monkeypatch.context() as patch:
-        patch.setattr(analysis, "_catalog", lambda: tables)
-        revision = ws.save(json.dumps(graph))["revision"]
-        cap = ws.build(revision, json.dumps({"value": "2"}))["capsule_id"]
+    cap = _rate_capsule(ws, graph, catalog, files, monkeypatch, invalid=case != "adjust")
     monkeypatch.setattr(analysis, "_catalog", lambda: pytest.fail("unexpected operator library lookup"))
     assert ws._verified(cap) == (graph, {"value": "2"}, catalog)
     plan = ws.asset_plan({"username": "alice"}, capsule=cap)

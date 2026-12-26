@@ -301,7 +301,7 @@ def _scan_libraries(root: str | Path, name: str | None = None, *, releases=None)
     return entries
 
 
-def _installed_manifest(entry: Mapping[str, Any]) -> dict:
+def _installed_manifest(entry: Mapping[str, Any], *, companions=None) -> dict:
     """Re-read the manifest of an already validated install tree."""
 
     path = Path(entry["path"]) / WHEEL_DIST / entry["name"] / LIBRARY_MANIFEST_FILE
@@ -312,6 +312,12 @@ def _installed_manifest(entry: Mapping[str, Any]) -> dict:
             or document.get("package_sha256") != entry["package_sha256"]
             or payload_digest(manifest, files) != entry["package_sha256"]):
         raise LibraryError("library_digest_mismatch", "installed library changed", "package_sha256")
+    if companions is not None:
+        from ..capsules import validation
+        from .package import _check_operators
+        _check_operators(manifest, files)
+        for meta, module, _ in operator_entries(manifest, files):
+            companions[meta["operator_id"]] = validation.companions(files, module)
     return manifest
 
 
@@ -693,15 +699,16 @@ def _operator_entries(root, library, library_version):
     return [resolve_library(root, library, version=library_version)]
 
 
-def _operator_rows(entry):
+def _operator_rows(entry, *, details=False):
+    companions = {} if details else None
     try:
-        operators = _installed_manifest(entry)["operators"]
+        operators = _installed_manifest(entry, companions=companions)["operators"]
     except (LibraryError, OSError, ValueError):
         raise LibraryError(
             "library_digest_mismatch", "installed library changed during catalog lookup", "library"
         ) from None
     for operator in operators:
-        yield {
+        row = {
             "library_id": entry["name"],
             "library_version": entry["version"],
             "operator_id": operator["id"],
@@ -709,7 +716,11 @@ def _operator_rows(entry):
             "title": operator["title"],
             "entry": operator["entry"],
             "parameters": operator["parameters"],
-        }, operator
+        }
+        if details:
+            from ..capsules import validation
+            row.update(validation.details(companions[operator["id"]]))
+        yield row, operator
 
 
 def list_operators(
@@ -742,7 +753,7 @@ def show_operator(
     candidates = [
         (row, operator, entry)
         for entry in entries if operator_id in entry["operators"]
-        for row, operator in _operator_rows(entry) if row["operator_id"] == operator_id
+        for row, operator in _operator_rows(entry, details=True) if row["operator_id"] == operator_id
     ]
     if not candidates:
         raise LibraryError(

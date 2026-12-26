@@ -4,6 +4,7 @@ import hashlib
 import json
 
 import pytest
+from historical_capsule import historical_plan
 
 from operon import analysis, mcp_server
 from operon.accounts import Accounts
@@ -74,6 +75,11 @@ def test_preview_uses_only_verified_frozen_files(workspace, monkeypatch):
         assert operator["metadata"] == json.loads(plan["files"][operator["metadata_file"]["path"]])
         source, = operator["source_files"]
         assert source == {"name": "operator.py", **files[source["path"]]}
+        proof = operator["validation"]
+        assert proof == dict(files[proof["path"]], json=plan["files"][proof["path"]])
+        evidence = json.loads(proof["json"])
+        assert evidence["source_sha256"] == source["sha256"] == operator["source_sha256"]
+        assert evidence["metadata_sha256"] == operator["metadata_file"]["sha256"]
         doc = operator["documentation"]
         assert doc["path"] == operator["metadata_file"]["path"].removesuffix(".json") + ".md"
         assert doc == dict(files[doc["path"]], markdown=plan["files"][doc["path"]])
@@ -96,7 +102,7 @@ def test_preview_uses_only_verified_frozen_files(workspace, monkeypatch):
 def test_check_rejects_missing_module_and_preview_lists_real_sources(workspace, monkeypatch):
     graph = analysis._group_graph("team", "amount")
     revision = workspace.save(json.dumps(graph))["revision"]
-    key = ("tables", "1.2.0", "table.group")
+    key = ("tables", "1.3.0", "table.group")
     catalog = analysis._catalog()
     source = SourceTree("count.py", {"count.py": "import helper\ndef run(inputs, params): return {}\n"})
     catalog[key] = catalog[key][0], source
@@ -105,15 +111,27 @@ def test_check_rejects_missing_module_and_preview_lists_real_sources(workspace, 
         workspace.check(revision)
     assert incomplete.value.code == "build_failed" and not workspace.capsules.exists()
     source.files["helper.py"] = "raise RuntimeError('never execute this helper')\n"
-    checked = workspace.check(revision)
-    assert checked["asset_count"] == 0 and checked["node_count"] == 3
-    capsule = workspace.build(revision, '{"csv":"private rows"}')["capsule_id"]
-    details = workspace.preview(capsule, expanded=True)
+    with pytest.raises(analysis.AnalysisError, match="validation evidence"):
+        workspace.check(revision)
+    with pytest.raises(analysis.AnalysisError, match="validation evidence"):
+        workspace.build(revision, '{"csv":"private rows"}')
+    assert not workspace.capsules.exists()
+    # Inspect the multi-file implementation as an unapproved, pre-evidence release.
+    previous = {(lib, "0.1.0", op): (dict(meta, library_version="0.1.0"), code)
+                for (lib, _, op), (meta, code) in catalog.items()}
+    for node in graph["nodes"]:
+        node["operator"]["library_version"] = "0.1.0"
+    plan = historical_plan(graph, {"csv": "private rows"}, previous)
+    with pytest.raises(analysis.AnalysisError) as rejected:
+        workspace.inspect_capsule(analysis._encode(plan).decode())
+    assert rejected.value.code == "invalid_plan"
+    analysis._publish(workspace.capsules / plan["capsule_id"] / "plan.json", plan)
+    details = workspace.preview(plan["capsule_id"], expanded=True)
     entry, helper = next(op["source_files"] for op in details["operators"] if op["operator_id"] == key[2])
     assert entry["name"] == "count.py" and entry["path"].endswith("/operator.py")
     assert helper["name"] == "helper.py" and helper["path"].endswith("/modules/helper.py")
     assert helper["sha256"] == hashlib.sha256(source.files["helper.py"].encode()).hexdigest()
-    assert details["unsupported_operators"] == [graph["nodes"][0]["operator"]]
+    assert graph["nodes"][0]["operator"] in details["unsupported_operators"]
     assert "never execute" not in json.dumps(details)
 
 
@@ -128,7 +146,7 @@ def test_check_and_expanded_preview_are_scoped_queries(analysts, tmp_path):
     preview = alice.http("preview", capsule=capsule, expanded=True)
     assert preview == alice.mcp("preview", capsule=capsule, expanded=True)
     assert preview == alice.cli("preview", capsule=capsule, expanded=True)
-    assert all("documentation" in op for op in preview["operators"])
+    assert all("documentation" in op and "validation" in op for op in preview["operators"])
     assert preview["graph"] == saved["graph"]
     bob.http("preview", capsule=capsule, expanded=True, error="not_found")
     for command, args in (("check", {"revision": revision, "inputs": "{}"}),
@@ -142,6 +160,6 @@ def test_check_and_expanded_preview_are_scoped_queries(analysts, tmp_path):
     assert "expanded" not in tool.input_schema["properties"]
     limited = mcp_server.dispatch_tool(tmp_path, key, "analysis.preview", {"capsule": capsule})
     assert limited == alice.cli("preview", capsule=capsule)
-    assert not any("documentation" in op for op in limited["operators"])
+    assert not any("documentation" in op or "validation" in op for op in limited["operators"])
     denied = mcp_server.dispatch_tool(tmp_path, key, "analysis.preview", {"capsule": capsule, "expanded": True})
     assert denied["error"]["code"] == "scope_denied"

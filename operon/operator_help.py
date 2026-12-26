@@ -3,8 +3,9 @@
 from . import form_info_help
 
 
-_TABLE_VERSION = '1.2.0'
-_TABLE_RELEASES = ('1.0.2', '1.1.0', _TABLE_VERSION)
+_TABLE_VERSION = '1.3.0'
+_FORM_TABLE_RELEASES = ('1.2.0', _TABLE_VERSION)
+_TABLE_RELEASES = ('1.0.2', '1.1.0', *_FORM_TABLE_RELEASES)
 _REGION = 'table.m49_region'
 _SPATIAL_DESCRIPTIONS = {
     'spatial.read_reference': ('读取空间点位与参考标签，未标注值保留为空。', 'Read spot IDs and reference labels, preserving missing labels.'),
@@ -15,7 +16,7 @@ _SPATIAL_DESCRIPTIONS = {
     'spatial.agreement': ('按点位标识对齐分区和参考标签，计算调整兰德指数 ARI。',
                           'Compare assignments by spot ID with reference labels using adjusted Rand index (ARI).'),
 }
-_LAYOUT_RELEASES = ('2.1.0', '2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0', '2.4.1', '2.5.0')
+_LAYOUT_RELEASES = ('2.1.0', '2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0', '2.4.1', '2.5.0', '2.6.0')
 _MATRIX_RELEASES = ('2.0.0', '2.0.1', '2.0.2', '2.0.3', *_LAYOUT_RELEASES)
 _TABLE_READERS = tuple(('operon-seed', v, 'operon-seed.read_table') for v in _LAYOUT_RELEASES)
 _CSV_WRITERS = {('operon-seed', version, 'operon-seed.to_csv') for version in _MATRIX_RELEASES}
@@ -95,7 +96,7 @@ _PARAMETER_HELP = {
     **{('operon-seed', version, 'operon-seed.read_table'): _EXACT_READER_HELP
        for version in ('2.3.0', '2.3.1', '2.3.2', '2.3.3')},
     **{('operon-seed', version, 'operon-seed.' + name): hints
-       for version in ('2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0', '2.4.1', '2.5.0')
+       for version in ('2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0', '2.4.1', '2.5.0', '2.6.0')
        for name, hints in (('impute', _IMPUTE_HELP), ('min_max_scale', _TRANSFORM_HELP),
                            ('softmax', _TRANSFORM_HELP))},
     **{('operon-seed', version, 'operon-seed.read_table'): {
@@ -106,7 +107,7 @@ _PARAMETER_HELP = {
                   'Integer values and a total column alone cannot establish this.',
             'choices': [{'value': 'counts', 'zh': '确认是原始计数', 'en': 'Confirmed source counts'}],
         },
-    } for version in ('2.4.0', '2.4.1', '2.5.0')},
+    } for version in ('2.4.0', '2.4.1', '2.5.0', '2.6.0')},
 }
 
 
@@ -172,12 +173,12 @@ def reviewed(key):
             labels = _READER_DESCRIPTIONS[key]
         elif library == 'operon-seed' and version in _MATRIX_RELEASES:
             labels = _MATRIX_DESCRIPTIONS.get(name.removeprefix('operon-seed.'))
-        elif library == 'operon-spatial' and version in ('1.0.0', '1.0.1', '1.0.2', '1.1.0', '1.2.0'):
+        elif library == 'operon-spatial' and version in ('1.0.0', '1.0.1', '1.0.2', '1.1.0', '1.2.0', '1.3.0'):
             labels = _SPATIAL_DESCRIPTIONS.get(name)
-            if version == '1.2.0' and name == 'spatial.neighbors':
+            if version in ('1.2.0', '1.3.0') and name == 'spatial.neighbors':
                 labels = ('按六角网格生成六列邻居行号 Form，缺位留空。',
                           'Build a six-column Form of neighbor row indices on a hexagonal grid, leaving missing slots empty.')
-            if version == '1.2.0' and name == 'spatial.smooth':
+            if version in ('1.2.0', '1.3.0') and name == 'spatial.smooth':
                 labels = ('用六列邻居行号 Form 平滑特征，均值包含中心点。',
                           'Smooth features with a six-column neighbor index Form, including each spot in its own mean.')
         description = {'zh': labels[0], 'en': labels[1]} if labels else None

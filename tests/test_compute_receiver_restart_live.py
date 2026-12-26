@@ -230,7 +230,7 @@ def test_resume_after_https_receiver_restart(restart_case, tmp_path, record_prop
         assert control.poll(30) and control.recv() == pause
         busy = alice.cli("collect", run=old, **dest)
         assert busy["state"] == "started" and not busy["collected"]
-        current = (dict(library_id="tables", library_version="1.2.0", operator_id=expected[count])
+        current = (dict(library_id="tables", library_version="1.3.0", operator_id=expected[count])
                    if remaining else None)
         assert busy["progress"] == dict(completed=count, total=3, current=count + 1 if remaining else None,
                                          operator=current, reused=0)

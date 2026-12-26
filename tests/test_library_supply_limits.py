@@ -8,7 +8,8 @@ import pytest
 from operon.accounts import Accounts
 from operon.assets import AssetError, blob_store, fetch, library_files, local_files, plan
 from operon.assets.sources import supply_files
-from operon.libraries import build_library_wheel, fetch_library_assets, install_library
+from operon.libraries import fetch_library_assets, install_library
+from library_fixtures import legacy_wheel
 from test_asset_install_cli import local_mirror
 from test_library_acquisition import _entry, _save, _sha
 from test_library_transfers import _serve
@@ -92,7 +93,7 @@ def test_packaged_size_is_bound_when_the_requirement_only_pins_digest(tmp_path, 
     with pytest.raises(AssetError):
         plan.finalize_plan_edit(relaxed, doc)
     data = tmp_path / "data"
-    install_library(data, build_library_wheel(folder))
+    install_library(data, legacy_wheel(folder))
     destination = tmp_path / "fetch"
     reply = fetch_library_assets(data, library=NAME, dest=destination, only=["prices"])
     assert not reply["verified"] and not (destination / "prices/prices.csv").exists()
@@ -116,7 +117,7 @@ def test_shared_digest_with_different_length_limits_checks_each_member(tmp_path,
     folder, _ = _selection(tmp_path, base, {invalid: (raw, {"max_bytes": 2}, None, None),
                                              valid: (raw, {"min_bytes": 2}, None, None)})
     data = tmp_path / "data"
-    install_library(data, build_library_wheel(folder))
+    install_library(data, legacy_wheel(folder))
     dest = tmp_path / "fetch"
     options = {"library": NAME, "version": VERSION, "dest": dest}
     result = fetch_library_assets(data, **options)
@@ -162,7 +163,7 @@ def test_compatible_ranges_share_mirrors_and_reuse_verified_bytes(tmp_path, loca
         "totals": (raw, {"min_bytes": 1, "max_bytes": 3}, None, None),
     })
     data = tmp_path / "data"
-    install_library(data, build_library_wheel(folder))
+    install_library(data, legacy_wheel(folder))
     dest = tmp_path / "fetch"
     options = {"library": NAME, "dest": dest}
     result = fetch_library_assets(data, **options)
@@ -187,7 +188,7 @@ def test_packages_recheck_zero_on_every_supply_path(tmp_path, local_mirror, mode
     accounts.create("owner", "owner")
     admin = accounts.create("admin", "admin")["account"]
     workspace = Accounts.workspace_directory(data, "admin")
-    install_library(data, build_library_wheel(folder))
+    install_library(data, legacy_wheel(folder))
     doc = library_files.installed_selection(data, NAME, VERSION, ["count"], None)
     target = workspace / "现有/regions.csv"
     target.parent.mkdir(exist_ok=True, parents=True)
@@ -249,7 +250,7 @@ def test_approved_library_retries_a_broken_response_only_on_its_declared_mirror(
     local = Accounts.workspace_directory(data, "admin") / "现有/regions.csv"
     local.parent.mkdir(exist_ok=True, parents=True)
     local.write_bytes(FILES["regions"])
-    install_library(data, build_library_wheel(folder))
+    install_library(data, legacy_wheel(folder))
     doc = library_files.installed_selection(data, NAME, VERSION, ["count"], None)
     options = {"dry_run": False, "max_bytes": None, "budget_bytes": None, "approved": True}
     if alternative == "valid":

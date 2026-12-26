@@ -120,7 +120,7 @@ def test_reexport_imported_bytes_after_run(analysts, tmp_path, method, zip64, re
     canonical = plan["files"]["plan.json"]["content"].encode()
     raw = _reformatted(canonical)
     body = _archive(raw, compression=method, streaming=True, comment=b"discarded", zip64=zip64)
-    path = tmp_path / "原始.operon"
+    path = tmp_path / "原始.opcapsule"
     path.write_bytes(body)
     uri = exchange.PREFIX + base64.b64encode(body).decode()
     assert bob.cli("inspect-capsule", capsule_file=str(path)) == bob.http("inspect-capsule", plan=uri)
@@ -372,12 +372,19 @@ def test_only_verified_archives_and_separate_runs_can_be_delivered(analysts, tmp
     alice.cli("export-capsule", **ids, output_dir=str(tmp_path / "data"), error="invalid_output_dir")
     file = folder / exchange.NAME
     assert file.read_bytes() == raw
+    upper_case_file = folder / "capsule.OPCAPSULE"
+    upper_case_file.write_bytes(raw)
+    assert bob.cli("inspect-capsule", capsule_file=str(upper_case_file)) == bob.cli(
+        "inspect-capsule", capsule_file=str(file))
+    legacy_suffix_file = folder / "旧胶囊.operon"
+    legacy_suffix_file.write_bytes(raw)
+    bob.cli("inspect-capsule", capsule_file=str(legacy_suffix_file), error="invalid_plan")
     reference = (folder / "record.json").read_bytes()
     assert json.loads(reference)["record"] == record
     assert not bob.cli("list")["capsules"]
     preview = bob.cli("inspect-capsule", capsule_file=str(file))
     assert preview["capsule_id"] == capsule and not bob.cli("list")["capsules"]
-    bad = folder / "损坏.operon"
+    bad = folder / "损坏.opcapsule"
     altered = json.loads(plan)
     altered["files"]["graph.json"] += " "
     for data in [reference, plan, exchange.pack(reference), exchange.pack(b"\xff"),
@@ -388,7 +395,7 @@ def test_only_verified_archives_and_separate_runs_can_be_delivered(analysts, tmp
         uri = exchange.PREFIX + base64.b64encode(data).decode()
         bob.http("inspect-capsule", plan=uri, error="invalid_plan")
     if os.name == "posix":
-        link = folder / "link.operon"
+        link = folder / "link.opcapsule"
         link.symlink_to(file)
         bob.cli("inspect-capsule", capsule_file=str(link), error="invalid_plan")
     assert not bob.cli("list")["capsules"]
@@ -453,5 +460,5 @@ def test_binary_stdin_uses_same_verifier(live_root, tmp_path):
     for raw in (data, (exchange.PREFIX + source["files"][exchange.NAME]["content"]).encode()):
         result = _pipe(base, "inspect-capsule", "--plan-stdin", data=raw)
         assert result.returncode == 0 and json.loads(result.stdout) == api("preview", capsule=capsule, expanded=True)
-    refused = _pipe(base, "inspect-capsule", "--plan-stdin", "--capsule-file", str(tmp_path / "a.operon"), data=data)
+    refused = _pipe(base, "inspect-capsule", "--plan-stdin", "--capsule-file", str(tmp_path / "a.opcapsule"), data=data)
     assert refused.returncode != 0 and b"usage:" in refused.stderr

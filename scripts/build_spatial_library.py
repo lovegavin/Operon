@@ -11,10 +11,10 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
 from operon.libraries.package import build_library_wheel, canonical_json_bytes
-from scripts.build_official_library import inspect_wheel, stage_operator
+from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 
 
-LIBRARY = {"name": "operon-spatial", "version": "1.2.0"}
+LIBRARY = {"name": "operon-spatial", "version": "1.3.0"}
 SOURCES = ROOT / "library/spatial"
 TITLES = {"normalize": "Log-normalize by sample totals", "neighbors": "Hexagonal neighbors",
           "smooth": "Smooth neighboring observations", "partition": "Seeded k-means partition",
@@ -31,9 +31,10 @@ def build(out):
         for name in sorted(TITLES):
             source = SOURCES / (name + ".py")
             fields = stage_operator(source, dest, {"PARAMETERS", "INPUTS", "OUTPUTS"})
-            operators.append(dict(id="spatial." + name, title=TITLES[name], entry=name + ".run",
+            operators.append(dict(id="spatial." + name, title=TITLES[name], entry=name + ".operator.run",
                                   inputs=fields["INPUTS"], outputs=fields["OUTPUTS"],
                                   parameters=fields["PARAMETERS"], environment=[], assets=[]))
+            stage_files(source, dest, operators[-1], LIBRARY)
         (dest / "library.json").write_bytes(canonical_json_bytes(dict(library=LIBRARY, operators=operators)))
         return Path(build_library_wheel(dest, out))
 

@@ -1,0 +1,133 @@
+{
+  "source_sha256": "2aa32e8d2c0003e9cfa02d5f0ccadd3582e255481590dc70a5fb9cd1e4745921",
+  "cases": [
+    {
+      "reference": {
+        "implementation": "numpy.log2",
+        "version": "2.5.4"
+      },
+      "input": {
+        "source": "Synthetic four-row count matrix",
+        "inputs": {
+          "form": {
+            "dims": [
+              "sample",
+              "feature"
+            ],
+            "data": [
+              [
+                1,
+                7,
+                2
+              ],
+              [
+                3,
+                1,
+                4
+              ],
+              [
+                4,
+                5,
+                4
+              ],
+              [
+                8,
+                9,
+                6
+              ]
+            ],
+            "labels": {
+              "sample": {
+                "s0": 0,
+                "s1": 1,
+                "s2": 2,
+                "s3": 3
+              },
+              "feature": {
+                "x": 0,
+                "y": 1,
+                "z": 2
+              }
+            },
+            "info": {
+              "missing_code": null,
+              "representation": "counts",
+              "id": [
+                "001",
+                "1",
+                "００１",
+                "q,2"
+              ],
+              "channel": [
+                "blue",
+                "red",
+                "green"
+              ]
+            },
+            "axis_info": {
+              "sample": [
+                "id"
+              ],
+              "feature": [
+                "channel"
+              ]
+            }
+          }
+        }
+      },
+      "parameters": {
+        "base": "2",
+        "pseudocount": 1
+      },
+      "expected": [
+        [
+          1.0,
+          3.0,
+          1.584962500721156
+        ],
+        [
+          2.0,
+          1.0,
+          2.321928094887362
+        ],
+        [
+          2.321928094887362,
+          2.584962500721156,
+          2.321928094887362
+        ],
+        [
+          3.169925001442312,
+          3.321928094887362,
+          2.807354922057604
+        ]
+      ],
+      "observed": [
+        [
+          1.0,
+          3.0,
+          1.5849624872207642
+        ],
+        [
+          2.0,
+          1.0,
+          2.321928024291992
+        ],
+        [
+          2.321928024291992,
+          2.5849626064300537,
+          2.321928024291992
+        ],
+        [
+          3.1699249744415283,
+          3.321928024291992,
+          2.8073549270629883
+        ]
+      ],
+      "metric": "max_abs",
+      "tolerance": 1.1920928955078125e-07,
+      "deviation": 1.0570889763528157e-07,
+      "scope": "Elementwise log2(x + 1) on positive measurements. Separate fixture checks cover axis order, IDs, channels and the replacement of counts metadata.",
+      "limitations": "No alternate base, missing value or nonpositive argument."
+    }
+  ]
+}

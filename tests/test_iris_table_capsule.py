@@ -15,7 +15,8 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests/fixtures/observations"
 FIELDS = ("sepal_length", "sepal_width", "petal_length", "petal_width")
-TABLE_RELEASE = "1.2.0"
+TABLE_RELEASE = "1.3.0"
+MVP_RELEASE = "1.0.2"
 PORTS = {"groups": "table.group", "svg": "chart.bar", "report": "report.summary"}
 SVG = "{http://www.w3.org/2000/svg}"
 
@@ -29,6 +30,8 @@ def _digest(text):
 
 
 def _graph(release=TABLE_RELEASE):
+    if release not in (MVP_RELEASE, TABLE_RELEASE):
+        raise ValueError("Unknown Iris test library")
     nodes, outputs = [], {}
     for field in FIELDS:
         for port, name in PORTS.items():
@@ -119,7 +122,9 @@ def _verify(directory, evidence, *, release=TABLE_RELEASE):
     plan = ws.capsules / capsule / "plan.json"
     evidence.update(input=binding, graph=saved["graph"], capsule_id=capsule,
                     plan_sha256=sha256(plan.read_bytes()).hexdigest())
-    record = ws.run(capsule, retain_forms=True)
+    # The published MVP predates Form retention and per-port digests.
+    mvp = release == MVP_RELEASE
+    record = ws.run(capsule) if mvp else ws.run(capsule, retain_forms=True)
     evidence.update(record=record, after_sha256=sha256(plan.read_bytes()).hexdigest(),
                     cache_empty=not any((ws.base / "cache").iterdir()))
     assert evidence["plan_sha256"] == evidence["after_sha256"] and evidence["cache_empty"]
@@ -131,7 +136,8 @@ def _verify(directory, evidence, *, release=TABLE_RELEASE):
     evidence["export_sha256"] = artifact["sha256"]
     steps = {s["id"]: s for s in record["steps"]}
     assert len(steps) == len(record["steps"]) == 12
-    assert record["result"].keys() == graph["outputs"].keys() and len(record["result"]) == 8
+    assert record["result"].keys() == graph["outputs"].keys()
+    assert len(record["result"]) == (12 if mvp else 8)
     for field in FIELDS:
         for port, expected in _expected(reference[field]).items():
             key = field + "_" + port
@@ -143,7 +149,7 @@ def _verify(directory, evidence, *, release=TABLE_RELEASE):
             assert step["source_sha256"] == sha256((folder / "operator.py").read_bytes()).hexdigest()
             assert step["metadata_sha256"] == _digest(_json(json.loads((folder / "operator.json").read_bytes())))
             output = step["outputs"][port]
-            if port == "groups":
+            if port == "groups" and not mvp:
                 assert key not in record["result"] and set(step["outputs"]) == {"form", "groups"}
                 form = step["outputs"]["form"]
                 assert form["labels"]["sample"] == {row["group"]: i for i, row in enumerate(output)}
@@ -151,7 +157,10 @@ def _verify(directory, evidence, *, release=TABLE_RELEASE):
             else:
                 assert step["outputs"] == {port: record["result"][key]}
             assert step["outputs_sha256"] == _digest(_json(step["outputs"]))
-            assert step["port_sha256"] == {k: _digest(_json(v)) for k, v in step["outputs"].items()}
+            if mvp:
+                assert "port_sha256" not in step
+            else:
+                assert step["port_sha256"] == {k: _digest(_json(v)) for k, v in step["outputs"].items()}
             actual = _bars(output) if port == "svg" else output
             check = dict(operator=step["operator"], expected=expected, actual=actual, passed=False)
             evidence["checks"][key] = check

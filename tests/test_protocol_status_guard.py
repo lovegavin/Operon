@@ -22,7 +22,7 @@ def test_signed_set_is_readable_without_writing_to_the_directory():
     result = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/check_protocol_status.py")],
                             cwd=ROOT, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "7 fixed protocols" in result.stdout
+    assert "8 fixed protocols" in result.stdout
     assert snapshot() == before
 
 
@@ -34,10 +34,11 @@ def test_missing_directory_is_reported(monkeypatch, tmp_path):
 def test_missing_and_unexpected_files_are_reported(monkeypatch):
     entries = list(guard.PROTOCOL_DIR.iterdir())
     monkeypatch.setattr(Path, "iterdir", lambda path: iter(
-        [item for item in entries if item.name != "capsule.md"] + [path / "slot.md"]
+        [item for item in entries if item.name not in {"capsule.md", "form-info.md"}] + [path / "slot.md"]
     ))
     problems = guard.check()
     assert "missing protocol file: capsule.md" in problems
+    assert "missing protocol file: form-info.md" in problems
     assert "unexpected protocol file: slot.md" in problems
 
 

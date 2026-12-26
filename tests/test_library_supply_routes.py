@@ -16,8 +16,10 @@ from operon.accounts import Accounts
 from operon.assets import blob_store, plan
 from operon.assets.install import load_readiness
 from operon.assets.store import AssetStore
-from operon.libraries import (LibraryError, build_library_wheel, deploy_assets, fetch_library_assets,
+from operon.libraries import (LibraryError, deploy_assets, fetch_library_assets,
                               fetch_status, install_library, verify_library_assets)
+from library_fixtures import legacy_wheel
+from sales_library import measured_sales_wheel
 from src.web.v0 import create_app
 from test_asset_install_cli import local_mirror
 from test_selected_library_assets import FILES, NAME, VERSION, _approved, _source, _write
@@ -44,7 +46,7 @@ def _package(tmp_path, url, layout):
                 path = path.parent / path.name.split(".")[0] / "asset-plan.json"
                 path.parent.mkdir()
             _write(path, doc["source"], doc["entries"], **({"operators": doc["operators"]} if "operators" in doc else {}))
-    return build_library_wheel(source)
+    return measured_sales_wheel(source) if layout == "nested" else legacy_wheel(source)
 
 
 def _invoke(root, *args, stdin="", ticket=None):
@@ -295,7 +297,7 @@ def _installed(tmp_path, url, *, layout="mixed", change=None):
         document = plan.load_plan(path)
         change(document)
         _write(path, document["source"], document["entries"], operators=document["operators"])
-        wheel = build_library_wheel(folder)
+        wheel = legacy_wheel(folder)
     install_library(data, wheel)
     workspace = Accounts.workspace_directory(data, "supplier")
     local = workspace / "现有/regions.csv"
@@ -468,7 +470,7 @@ def test_library_prefetch_and_verification_honor_size_ranges(tmp_path, local_mir
             entry.pop("size")
     _write(path, document["source"], document["entries"], operators=document["operators"])
     data = tmp_path / "data"
-    install_library(data, build_library_wheel(source))
+    install_library(data, legacy_wheel(source))
     destination = tmp_path / "downloads"
     target = destination / "prices/prices.csv"
     kwargs = {"library": NAME, "dest": destination}

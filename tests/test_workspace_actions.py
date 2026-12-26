@@ -12,7 +12,8 @@ import pytest
 from operon import analysis, analysis_files, analysis_queue
 from operon.accounts import Accounts
 from operon.analysis import AnalysisError, Workspace
-from operon.libraries import LibraryError, build_library_wheel, install_library
+from operon.libraries import LibraryError, install_library
+from library_fixtures import legacy_wheel
 from operon.workspace_actions import perform, validate, validate_result
 
 
@@ -358,7 +359,7 @@ def test_save_requires_exact_table_bindings_on_both_sides(local):
     graph = _graph()
     node = next(row for row in graph['nodes'] if row['id'] == 'grouped')
     ref = node['operator']
-    assert ref == {'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'table.group'}
+    assert ref == {'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': 'table.group'}
     for invalid in [
         {'name': ref['operator_id'], 'version': ref['library_version']},
         *({k: v for k, v in ref.items() if k != missing} for missing in ref),
@@ -416,7 +417,7 @@ def _install_previous_tables(ws, root):
             entries.append(dict(metadata, id=name, title=name, entry=f'operators.{module}:run'))
     manifest = dict(library=dict(name='tables', version='1.0.2'), operators=entries)
     (root / 'library.json').write_bytes(json.dumps(manifest).encode())
-    install_library(ws.data, build_library_wheel(root))
+    install_library(ws.data, legacy_wheel(root))
 
 
 def _checked_export(local, graph, record_property):

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ import pytest
 
 from scripts import build_platform_packages, install_server
 from scripts import build_windows_setup as setup, package_release, package_studio, portable_tables
+from test_install_wheels import check_table_members
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,8 +41,7 @@ def test_only_the_verified_table_wheel_is_distributed_separately(inputs, tmp_pat
     assert list((inputs / "packages").iterdir()) == [inputs / WHEEL]
     files = portable_tables._verified(inputs / WHEEL)
     assert set(files) == portable_tables.layout(portable_tables.ALL)
-    for member, content in files.items():
-        assert content == (ROOT / "library/tables" / member).read_bytes()
+    check_table_members(files, ROOT / "library/tables")
     with zipfile.ZipFile(inputs / APP) as archive:
         assert "operon/capsules/interpreter.py" in archive.namelist()
         assert not any(name.startswith("library/") or name.lower().endswith((".whl", ".opslot"))
@@ -49,6 +50,27 @@ def test_only_the_verified_table_wheel_is_distributed_separately(inputs, tmp_pat
     assert (tmp_path / "tables/table.m49_region/operator.py").is_file()
     portable_tables.remove(tmp_path / "tables")
     assert not (tmp_path / "tables").exists()
+
+
+def test_source_distribution_rebuilds_the_same_wheel_offline(inputs, tmp_path):
+    stage = shutil.copytree(ROOT / "library/tables", tmp_path / "tables",
+                            ignore=shutil.ignore_patterns("*.egg-info", "build", "dist", "__pycache__"))
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHONPATH", "OPERON_"))}
+    env.update(SOURCE_DATE_EPOCH="0", PIP_NO_INDEX="1", PIP_DISABLE_PIP_VERSION_CHECK="1")
+    build = [sys.executable, "-B", "-m", "build", "--no-isolation"]
+    subprocess.run([*build, "--sdist"], env={**env, "OPERON_TABLE_BUILD_ROOT": str(ROOT)},
+                   cwd=stage, check=True, timeout=120, stdout=subprocess.DEVNULL)
+    source, = (stage / "dist").glob("*.tar.gz")
+    with tarfile.open(source) as archive:
+        archive.extractall(tmp_path / "rebuild", filter="data")
+    standalone, = (tmp_path / "rebuild").iterdir()
+    subprocess.run([*build, "--wheel", "--outdir", tmp_path], env=env,
+                   cwd=standalone, check=True, timeout=120, stdout=subprocess.DEVNULL)
+    assert (tmp_path / WHEEL.name).read_bytes() == (inputs / WHEEL).read_bytes()
+    assert not list(stage.rglob("*.md")) and not list(standalone.rglob("*.md"))
+    (standalone / "chart.bar/validation.json").unlink()
+    rejected = subprocess.run([*build, "--wheel"], env=env, cwd=standalone, timeout=120, capture_output=True)
+    assert rejected.returncode and not list((standalone / "dist").glob("*.whl"))
 
 
 def test_platforms_carry_original_attributions_once_in_the_root_zip(inputs, tmp_path):
@@ -222,7 +244,8 @@ def test_release_coordinator_reports_missing_inputs_before_writing_archives(tmp_
                             text=True, timeout=15)
     assert result.returncode == 1
     for name in ("build/python-runtime-linux/bin/python3", "build/python-runtime/python.exe",
-                 "build/desktop/Operon Studio.exe", "library/tables/pyproject.toml", "assets/tables/m49-regions.csv"):
+                 "build/desktop/Operon Studio.exe", "library/tables/pyproject.toml", "library/tables/setup.py",
+                 "assets/tables/m49-regions.csv"):
         assert name in result.stderr
     assert not list((tmp_path / "out").iterdir())
     checksums = script.read_text(encoding="utf-8").split("=== SHA256SUMS ===", 1)[1].split("> SHA256SUMS", 1)[0]

@@ -88,15 +88,18 @@ def test_local_table_maintenance_and_frozen_replay(installed, wheels, tmp_path):
     frozen = plan.read_bytes()
     state = _snapshot(data)
     group = tables / "table.group/operator.py"
-    trusted = group.read_bytes()
+    trusted = portable_tables._verified(wheel)
     group.write_bytes(b"damaged")
     (tables / "chart.bar/operator.json").unlink()
+    (tables / "report.summary/operator.md").unlink()
+    (tables / "table.m49_region/asset-plan.json").write_bytes(b"{}")
+    (tables / "table.group/validation.json").unlink()
     damaged = _snapshot(tables)
     _tables(root, "repair", app, success=False)
     _tables(root, "remove", success=False)
     assert _snapshot(tables) == damaged
     assert "Repaired" in _tables(root, "repair", wheel.name)
-    assert group.read_bytes() == trusted and (tables / "chart.bar/operator.json").is_file()
+    assert {p.relative_to(tables).as_posix(): p.read_bytes() for p in tables.glob("*/*")} == trusted
     assert "Removed" in _tables(root, "remove")
     assert _snapshot(data) == state and _snapshot(other) == before and not tables.exists()
     assert _cli(root, "analysis", "discover")["operators"] == []
@@ -109,18 +112,81 @@ def test_local_table_maintenance_and_frozen_replay(installed, wheels, tmp_path):
     assert not tables.exists() and _snapshot(other) == before
 
 
+def test_installed_graph_and_capsule_exchange(installed, archives, wheels, tmp_path, record_property):
+    """Exercise docs/protocol/{graph,capsule,capsule-run}.md via two installed launchers."""
+    sender, data = installed
+    peer = tmp_path / "接收 端"
+    install_server.install(archives[0], peer)
+    _tables(peer, "install", wheels[1])
+    password = "Transfer-Test-5098"
+    for root, user in ((sender, "alice"), (peer, "bob")):
+        install_server.create_admin(root, user, password)
+        assert _cli(root, "login", "--user", user, "--password-stdin", stdin=password + "\n")["logged_in"]
+    _tables(sender, "install", wheels[1])
+    original = _cli(sender, "analysis", "group", "--csv-stdin", "--group", "店号", "--value", "收入",
+                    stdin="店号,收入\n001,3\n1,7\n9007199254740993,11\n")
+    assert {row["group"] for row in original["steps"][0]["outputs"]["groups"]} == {"001", "1", "9007199254740993"}
+    capsule, revision = original["capsule_id"], original["revision"]
+    location = ("--capsule", capsule)
+    graph = _cli(sender, "analysis", "show", "--revision", revision)["graph"]
+    graph_dir = tmp_path / "图 交换"
+    _cli(sender, "analysis", "export-graph", "--graph-stdin", "--output-dir", graph_dir, stdin=json.dumps(graph))
+    graph_file, = graph_dir.iterdir()
+    assert graph_file.suffix == ".opgraph"
+    assert json.loads(graph_file.read_bytes()) == {**graph, "inputs": {"csv": {"type": "text"}}}
+    draft = _cli(peer, "analysis", "import-graph", "--graph-file", graph_file)
+    assert draft["inputs"] == {} and draft["graph"]["inputs"]["csv"]["file"] != graph["inputs"]["csv"]["file"]
+
+    _tables(peer, "remove")
+    exchange = tmp_path / "胶囊 交换"
+    _cli(sender, "analysis", "export-capsule", *location, "--run", original["run_id"], "--output-dir", exchange)
+    package, reference = exchange / "capsule.opcapsule", exchange / "record.json"
+    assert set(exchange.iterdir()) == {package, reference}
+    raw, log = package.read_bytes(), reference.read_bytes()
+    plan, = (data / "analysis").glob(f"*/capsules/{capsule}/plan.json")
+    frozen = plan.read_bytes()
+    with zipfile.ZipFile(package) as archive:
+        assert archive.namelist() == ["plan.json"] and archive.read("plan.json") == frozen
+    assert json.loads(log)["record"]["run_id"] == original["run_id"]
+    assert not _cli(peer, "analysis", "discover")["operators"]
+    source = ("--capsule-file", package)
+    preview = _cli(peer, "analysis", "inspect-capsule", *source)
+    assert preview["capsule_id"] == capsule and preview["revision"] == revision
+    assert _cli(peer, "analysis", "list") == {"graphs": [], "capsules": []}
+    saved = _cli(peer, "analysis", "import-capsule", *source, "--capsule", preview["capsule_id"])
+    assert saved == {"capsule_id": capsule, "revision": revision}
+    assert _cli(peer, "analysis", "list") == {"graphs": [], "capsules": [{**saved, "runs": []}]}
+    replay = _cli(peer, "analysis", "run", *location)
+    assert replay["run_id"] != original["run_id"] and replay["result"] == original["result"]
+    report = _cli(peer, "analysis", "compare", *location, "--run", replay["run_id"],
+                  "--reference-stdin", stdin=log.decode("utf-8"))
+    assert report["match"] and not report["port_differences"]
+    assert report["reused_steps"] == report["reference_reused_steps"] == 0
+    returned = tmp_path / "再次 导出"
+    _cli(peer, "analysis", "export-capsule", *location, "--output-dir", returned)
+    copy, = returned.iterdir()
+    assert copy.name == package.name and copy.read_bytes() == package.read_bytes() == raw
+    assert plan.read_bytes() == frozen and reference.read_bytes() == log
+    record_property("installed_exchange", json.dumps({
+        "acceptance": False, "comparison": report, "plan_sha256": hashlib.sha256(frozen).hexdigest(),
+        "files": {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in (graph_file, package, reference)},
+        "result_files": replay["file_sha256"], "receiver_operators": 0,
+    }))
+
+
 def test_legacy_wheel_is_rejected_and_matching_release_preserves_frozen_group(installed, wheels, tmp_path, record_property):
     root, data = installed
     _, current, stage = wheels
     source = shutil.copytree(stage / "library/tables", tmp_path / "old",
-                             ignore=shutil.ignore_patterns("table.group", "*.egg-info", "build", "dist", "__pycache__"))
+                             ignore=shutil.ignore_patterns("table.group", "setup.py", "asset-plan.json", "validation.json",
+                                                           "*.egg-info", "build", "dist", "__pycache__"))
     shutil.copytree(Path(__file__).parent / "fixtures/table_group_1_0_0", source / "table.group")
     project = source / "pyproject.toml"
-    project.write_bytes(project.read_bytes().replace(b'version = "1.2.0"', b'version = "1.0.0"'))
+    project.write_bytes(project.read_bytes().replace(b'version = "1.3.0"', b'version = "1.0.0"'))
     subprocess.run([sys.executable, "-B", "-m", "build", "--no-isolation", "--wheel"], cwd=source,
                    env={**os.environ, "PIP_NO_INDEX": "1"}, stdout=subprocess.DEVNULL, timeout=90, check=True)
     previous = source / "dist/operon_table_library-1.0.0-py3-none-any.whl"
-    assert previous.is_file() and current.name == "operon_table_library-1.2.0-py3-none-any.whl"
+    assert previous.is_file() and current.name == "operon_table_library-1.3.0-py3-none-any.whl"
     password = "Replay-Test-4198"
     install_server.create_admin(root, "alice", password)
     assert _cli(root, "login", "--user", "alice", "--password-stdin", stdin=password + "\n")["logged_in"]
@@ -145,7 +211,7 @@ def test_legacy_wheel_is_rejected_and_matching_release_preserves_frozen_group(in
     assert group("original") == first
     for run in (first, fresh):
         assert [s["operator"] for s in run["steps"]] == [
-            {"library_id": "tables", "library_version": "1.2.0", "operator_id": name}
+            {"library_id": "tables", "library_version": "1.3.0", "operator_id": name}
             for name in ("table.group", "chart.bar", "report.summary")]
         assert run["result"].keys() == {"chart", "report"}
         assert run["steps"][0]["outputs"] == {"groups": [dict(group="F", count=2, sum=1.0, mean=0.5)]}

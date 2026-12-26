@@ -1,0 +1,132 @@
+{
+  "source_sha256": "4a40ac28c728bc1c370320c2921e2b01be1b7b149ec64e32b94efc4898b59c73",
+  "cases": [
+    {
+      "reference": {
+        "implementation": "scipy.special.softmax",
+        "version": "1.18.1"
+      },
+      "input": {
+        "source": "Synthetic four-row count matrix",
+        "inputs": {
+          "form": {
+            "dims": [
+              "sample",
+              "feature"
+            ],
+            "data": [
+              [
+                1,
+                7,
+                2
+              ],
+              [
+                3,
+                1,
+                4
+              ],
+              [
+                4,
+                5,
+                4
+              ],
+              [
+                8,
+                9,
+                6
+              ]
+            ],
+            "labels": {
+              "sample": {
+                "s0": 0,
+                "s1": 1,
+                "s2": 2,
+                "s3": 3
+              },
+              "feature": {
+                "x": 0,
+                "y": 1,
+                "z": 2
+              }
+            },
+            "info": {
+              "missing_code": null,
+              "representation": "counts",
+              "id": [
+                "001",
+                "1",
+                "００１",
+                "q,2"
+              ],
+              "channel": [
+                "blue",
+                "red",
+                "green"
+              ]
+            },
+            "axis_info": {
+              "sample": [
+                "id"
+              ],
+              "feature": [
+                "channel"
+              ]
+            }
+          }
+        }
+      },
+      "parameters": {
+        "dim": "feature"
+      },
+      "expected": [
+        [
+          0.002456114904450954,
+          0.9908674725821728,
+          0.006676412513376452
+        ],
+        [
+          0.2594964603424191,
+          0.03511902695933972,
+          0.7053845126982411
+        ],
+        [
+          0.21194155761708544,
+          0.5761168847658291,
+          0.21194155761708544
+        ],
+        [
+          0.25949646034241913,
+          0.7053845126982412,
+          0.03511902695933973
+        ]
+      ],
+      "observed": [
+        [
+          0.002456114860251546,
+          0.9908674955368042,
+          0.006676412653177977
+        ],
+        [
+          0.25949645042419434,
+          0.03511902689933777,
+          0.7053844928741455
+        ],
+        [
+          0.21194155514240265,
+          0.5761168599128723,
+          0.21194155514240265
+        ],
+        [
+          0.25949645042419434,
+          0.7053844928741455,
+          0.03511902689933777
+        ]
+      ],
+      "metric": "max_abs",
+      "tolerance": 2.9802322387695312e-08,
+      "deviation": 2.4852956803655957e-08,
+      "scope": "Per-row probabilities over three features including ties. Separate fixture checks cover axis order, IDs, channels and the replacement of counts metadata.",
+      "limitations": "No missing value or extreme logits."
+    }
+  ]
+}

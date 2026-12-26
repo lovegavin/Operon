@@ -1,0 +1,139 @@
+{
+  "cases": [
+    {
+      "deviation": 0,
+      "expected": {
+        "axis_info": {
+          "sample": [
+            "spot"
+          ]
+        },
+        "data": [
+          [
+            1
+          ],
+          [
+            null
+          ],
+          [
+            0
+          ],
+          [
+            2
+          ],
+          [
+            1
+          ]
+        ],
+        "dims": [
+          "sample",
+          "feature"
+        ],
+        "info": {
+          "encoders": {
+            "feature": {
+              "label": {
+                "A,1": 0,
+                "B": 1,
+                "NA": 2
+              }
+            }
+          },
+          "missing_code": null,
+          "spot": [
+            "001",
+            "1",
+            "００１",
+            "q,2",
+            "z"
+          ]
+        },
+        "labels": {
+          "feature": {
+            "label": 0
+          },
+          "sample": {
+            "0": 0,
+            "1": 1,
+            "2": 2,
+            "3": 3,
+            "4": 4
+          }
+        }
+      },
+      "input": {
+        "source": "Fixed synthetic fixture in test_spatial_validation_evidence.py",
+        "text": "﻿spot,label\r\n001,B\r\n1,\r\n００１,\"A,1\"\r\n\"q,2\",NA\r\nz,B\r\n"
+      },
+      "limitations": "Valid UTF-8 text with BOM and CRLF only. No alternate dialect or encoding.",
+      "metric": "exact",
+      "observed": {
+        "axis_info": {
+          "sample": [
+            "spot"
+          ]
+        },
+        "data": [
+          [
+            1
+          ],
+          [
+            null
+          ],
+          [
+            0
+          ],
+          [
+            2
+          ],
+          [
+            1
+          ]
+        ],
+        "dims": [
+          "sample",
+          "feature"
+        ],
+        "info": {
+          "encoders": {
+            "feature": {
+              "label": {
+                "A,1": 0,
+                "B": 1,
+                "NA": 2
+              }
+            }
+          },
+          "missing_code": null,
+          "spot": [
+            "001",
+            "1",
+            "００１",
+            "q,2",
+            "z"
+          ]
+        },
+        "labels": {
+          "feature": {
+            "label": 0
+          },
+          "sample": {
+            "0": 0,
+            "1": 1,
+            "2": 2,
+            "3": 3,
+            "4": 4
+          }
+        }
+      },
+      "parameters": {},
+      "reference": {
+        "implementation": "pandas.read_csv",
+        "version": "3.1.1"
+      },
+      "scope": "CSV rows, literal IDs, missing labels and sorted pandas.factorize codes in the full Form.",
+      "tolerance": 0
+    }
+  ],
+  "source_sha256": "0800ec83586424d4464cbe769999477e3011f18b5054eae571490c5383f09ba7"
+}

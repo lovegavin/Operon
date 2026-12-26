@@ -1,0 +1,133 @@
+{
+  "cases": [
+    {
+      "conclusion": "pass",
+      "deviation": 0,
+      "expected": {
+        "group_count": 3,
+        "groups": [
+          {
+            "count": 2,
+            "group": "A",
+            "mean": 2.0,
+            "sum": 4.0
+          },
+          {
+            "count": 2,
+            "group": "B,2",
+            "mean": 2.25,
+            "sum": 4.5
+          },
+          {
+            "count": 1,
+            "group": "Q\"1",
+            "mean": 0.0,
+            "sum": 0.0
+          }
+        ],
+        "valid_count": 5
+      },
+      "input": {
+        "csv": "team,amount\n\"B,2\",1.5\nA,-2\n\"B,2\",\nA,6\n\"B,2\",3\n\"Q\"\"1\",0\n",
+        "groups": {
+          "axis_info": {
+            "feature": [
+              "unit"
+            ],
+            "sample": [
+              "note"
+            ]
+          },
+          "data": [
+            [
+              2.25,
+              2,
+              4.5
+            ],
+            [
+              0,
+              1,
+              0
+            ],
+            [
+              2,
+              2,
+              4
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "missing_code": null,
+            "note": [
+              "note-0",
+              "note-1",
+              "note-2"
+            ],
+            "unit": [
+              "cm",
+              "observations",
+              "cm"
+            ]
+          },
+          "labels": {
+            "feature": {
+              "count": 1,
+              "mean": 0,
+              "sum": 2
+            },
+            "sample": {
+              "A": 2,
+              "B,2": 0,
+              "Q\"1": 1
+            }
+          }
+        },
+        "source": "Synthetic CSV and its independently specified, reordered writer Form",
+        "sql": "SELECT label, COUNT(value), SUM(value), AVG(value) FROM observations WHERE value IS NOT NULL GROUP BY label ORDER BY label"
+      },
+      "limitations": "No reference for Chinese wording, layout or general numeric formatting.",
+      "metric": "exact",
+      "observed": {
+        "group_count": 3,
+        "groups": [
+          {
+            "count": 2,
+            "group": "A",
+            "mean": 2.0,
+            "sum": 4.0
+          },
+          {
+            "count": 2,
+            "group": "B,2",
+            "mean": 2.25,
+            "sum": 4.5
+          },
+          {
+            "count": 1,
+            "group": "Q\"1",
+            "mean": 0.0,
+            "sum": 0.0
+          }
+        ],
+        "valid_count": 5
+      },
+      "parameters": {},
+      "reference": {
+        "implementation": "sqlite3.Connection.execute",
+        "version": "3.45.1"
+      },
+      "scope": "Read UTF-8 text back. Compare counts, sums, means and quoted labels to SQL aggregates. The Form retains its units and notes, which the report omits.",
+      "tolerance": 0
+    }
+  ],
+  "metadata_sha256": "4dbca9e4e016a174413ea9e3d69360149fdc9b6fbd83fcfaec166015f4cdf229",
+  "operator": {
+    "library_id": "tables",
+    "library_version": "1.3.0",
+    "operator_id": "report.summary"
+  },
+  "source_sha256": "dda8a466e2f58643e508835e3a17fba067bb9ea1a9fc63a48275c9b265896128"
+}

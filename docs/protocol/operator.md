@@ -21,6 +21,47 @@ two fields. A graph, capsule, or run record identifying an operator must use
 the complete triple. Neither a display name nor a content digest substitutes
 for any of the three fields.
 
+## Operator files
+
+Each operator in a new library release supplies five kinds of files under its
+complete identity. They are the implementation source (including its entry
+module and any required modules), its own `operator.json` declaration, its
+`operator.md` description including relevant Form info definitions, its
+`asset-plan.json` and its `validation.json` with scientific validation evidence.
+An operator with no assets supplies an empty [asset plan](asset-plan.md).
+The plan describes acquisition only. Parameters and environment requirements
+belong to the declaration.
+
+## Scientific validation evidence
+
+Validate a reader against the original files, the format specification and a
+recognized implementation of that format. Check values, dimensions, labels,
+missingness and the properties attached to each object and axis.
+
+For a computation operator, run the method author's reference implementation
+or a recognized implementation in the field directly under matching inputs,
+parameters and computational conditions. Compare outputs item by item,
+quantify numerical differences and check object correspondence and changes to
+metadata. For a wrapper, call the wrapped implementation outside Operon to
+check the effects of conversion, parameter passing and execution in Operon.
+
+For a writer, read its files back with appropriate independent software.
+Compare their contents, identifiers, units and annotations against the input
+Forms and target format. Identify information the format or writer loses.
+For each role test applicable exceptional cases, including missing values,
+duplicate identifiers, inconsistent dimensions and missing or conflicting
+properties. Verify that the operator rejects inputs that violate its
+preconditions.
+
+Bind the UTF-8 `validation.json` to the complete operator identity and digests
+of its complete source and declaration. For each comparison record the
+reference implementation and version, input data and provenance, parameters
+and relevant conditions, reference and observed outputs, comparison metric,
+predetermined tolerance, measured deviation, conclusion, scope and untested
+conditions. Include enough information to repeat and check the comparison.
+Report the limits of each claim. Matching repeated runs alone cannot establish
+scientific correctness or the suitability of a method for another study.
+
 ## Roles in a graph
 
 Readers, computation operators, and writers share the same identity rules,

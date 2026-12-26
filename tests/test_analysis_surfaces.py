@@ -89,7 +89,7 @@ def analysts(tmp_path):
 
 def test_search_and_describe_file_operator_across_surfaces(analysts):
     alice, _ = analysts
-    criteria = dict(query="地区代码", library_id="tables", operator_id="table.m49_region", library_version="1.2.0")
+    criteria = dict(query="地区代码", library_id="tables", operator_id="table.m49_region", library_version="1.3.0")
     expected = alice.cli("discover", **criteria)
     op, = expected["operators"]
     assert op["operator_id"] == criteria["operator_id"] and op["environment"] == ["m49_regions"]
@@ -101,7 +101,7 @@ def test_search_and_describe_file_operator_across_surfaces(analysts):
         assert read("discover", query="--group")["operators"] == []
         assert read("discover", library_version="2.0")["example"] is None
     for read in (alice.cli, alice.http, alice.mcp):
-        assert read("discover", query="tables@1.2.0 m49-regions.csv C6DDCD90") == expected
+        assert read("discover", query="tables@1.3.0 m49-regions.csv C6DDCD90") == expected
     assert alice.cli("list") == {"graphs": [], "capsules": []}
 
 
@@ -161,7 +161,7 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
              inputs={"form": "reader.form"}, params={}))
     graph["outputs"]["table"] = "write.csv"
     connected = dict(graph, nodes=[*graph["nodes"], dict(
-        id="summarize", operator=dict(library_id="tables", library_version="1.2.0", operator_id="table.group"),
+        id="summarize", operator=dict(library_id="tables", library_version="1.3.0", operator_id="table.group"),
         inputs={"csv": "write.csv"}, params={"group": "batch", "value": "value"})])
     for read in (alice.cli, alice.http, alice.mcp):
         read("save", graph=json.dumps(connected), error="invalid_graph")
@@ -193,7 +193,7 @@ def test_long_ids_and_exact_count_exports_across_surfaces(analysts, tmp_path, re
 
     alice, _ = analysts
     installed = install_library(tmp_path / "data", build(tmp_path / "dist"))
-    assert installed["version"] == "2.5.0"
+    assert installed["version"] == "2.6.0"
     long_id = "0" * 131072 + '甲,"乙'
     quoted = '"' + long_id.replace('"', '""') + '"'
     ids = ["001", "1", long_id]

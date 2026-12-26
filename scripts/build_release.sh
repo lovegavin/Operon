@@ -38,7 +38,8 @@ fi
 # Check the inputs before producing any archives or checksum files.
 missing=0
 for required in build/python-runtime-linux/bin/python3 build/python-runtime/python.exe \
-                "build/desktop/Operon Studio.exe" library/tables/pyproject.toml assets/tables/m49-regions.csv; do
+                "build/desktop/Operon Studio.exe" library/tables/pyproject.toml library/tables/setup.py \
+                assets/tables/m49-regions.csv; do
   if [[ ! -f "$required" || ! -s "$required" ]]; then
     echo "error: missing or empty build input: $required" >&2
     missing=1
@@ -139,8 +140,8 @@ echo "=== SHA256SUMS ==="
     "operon-1.0.0-$BUILD-windows-x64-setup.exe" \
     "operon-1.0.0-$BUILD-windows-x86_64.zip" \
     "operon-1.0.0-$BUILD.zip" \
-    packages/operon_table_library-1.2.0-py3-none-any.whl \
-    operon_table_library-1.2.0-py3-none-any.whl \
+    packages/operon_table_library-1.3.0-py3-none-any.whl \
+    operon_table_library-1.3.0-py3-none-any.whl \
     m49-regions.csv \
     "studio-1.0.0-$BUILD.zip" > SHA256SUMS
   sha256sum -c SHA256SUMS

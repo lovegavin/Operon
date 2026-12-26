@@ -326,6 +326,7 @@ def _archived_iris(folder, expected, raw):
         assert frozen.historical(document, graph, operators)
         assert {key[:2] for key in operators} == {('tables', '1.1.0')}
         assert graph['outputs'] == {'groups': 'n1.groups', 'plot': 'n2.svg', 'report': 'n3.report'}
+        # The two pinned 1.1.0 exports predate the .opcapsule extension.
         assert name == document['capsule_id'] + '.operon'
         if inputs == {'csv1': raw}:
             plans[document['capsule_id']] = plan

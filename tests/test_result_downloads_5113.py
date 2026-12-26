@@ -69,7 +69,8 @@ def test_std_io_export_matches_cli_history_and_http_bytes(live_root):
 
     try:
         bundle = asyncio.run(asyncio.wait_for(fetch(), 45))
-        assert set(bundle["files"]) == {"groups.json", "chart.svg", "report.txt"}
+        assert set(bundle["files"]) == {"chart.svg", "report.txt"}
+        assert "groups.json" not in bundle["files"]
         assert bundle == cli("export", **target) == api("export", **target)
     finally:
         accounts.revoke_mcp_key(key["key_id"])

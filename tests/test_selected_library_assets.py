@@ -10,7 +10,8 @@ import pytest
 from operon import analysis, analysis_catalog, root_modules
 from operon.accounts import Accounts
 from operon.assets import AssetError, blob_store, library_files, plan, saved
-from operon.libraries import LibraryError, build_library_wheel, deploy_assets, install_library
+from operon.libraries import LibraryError, deploy_assets, install_library
+from library_fixtures import legacy_wheel
 from sales_library import FILES, NAME, VERSION, _install, _requirement, _source, _write
 from test_asset_install_cli import local_mirror
 
@@ -175,7 +176,7 @@ def test_capsule_mirror_priority_across_selected_versions_and_shared_files(tmp_p
                                     "sources": [{"kind": "local", "path": "linux-only.csv"}]})
         document.pop("bytes_total")
         path.write_text(json.dumps(plan.finalize_plan(document)), encoding="utf-8")
-        install_library(data, build_library_wheel(folder))
+        install_library(data, legacy_wheel(folder))
     monkeypatch.setattr(plan, "_host_platform", lambda: pytest.fail("selected by build platform"))
     for keys, hosts in [([newer], ["a", "common"]), ([_COUNT], ["z", "common"]),
                         ([_TOTAL, newer, _COUNT], ["z", "common", "a"])]:
@@ -235,7 +236,7 @@ def test_capsule_rejects_invalid_selected_sources_even_with_a_second_installatio
     elif defect == "digest":
         first["sha256"] = "b" * 64
     path.write_bytes(b"{" if defect == "malformed" else json.dumps(plan.finalize_plan(doc)).encode())
-    install_library(data, build_library_wheel(folder))
+    install_library(data, legacy_wheel(folder))
     _install(tmp_path, "https://example.invalid", version="2.0.0")
     sources = {}
     with pytest.raises(analysis.AnalysisError) as failed:
@@ -256,7 +257,7 @@ def test_conflicting_shared_links_fail_before_returning_partial_sources(tmp_path
         prices["sources"] = [{"kind": "local", "path": f"{name}.csv"}]
         path.write_text(json.dumps(plan.finalize_plan(doc)), encoding="utf-8")
     data = tmp_path / "data"
-    install_library(data, build_library_wheel(folder))
+    install_library(data, legacy_wheel(folder))
     sources = {}
     with pytest.raises(analysis.AnalysisError) as failure:
         _snapshot(data, [_TOTAL, _COUNT], sources)
@@ -511,7 +512,7 @@ def test_selected_host_only_and_real_mirror_fallback(tmp_path, accounts, local_m
     doc.pop("bytes_total")
     path.write_text(json.dumps(plan.finalize_plan(doc)), encoding="utf-8")
     data = tmp_path / "data"
-    install_library(data, build_library_wheel(folder))
+    install_library(data, legacy_wheel(folder))
     result = _resolve(tmp_path, operators="count")
     selected, material = result["plan"], result["plan_path"]
     assert "unrelated.csv" not in str(selected) and "/prices.csv" not in str(selected)
@@ -537,12 +538,12 @@ def test_table_selection_requires_the_same_implementations_when_saving(tmp_path,
     token = accounts.login("selector", user["password"], "test", "cli")["token"]
     data = tmp_path / "data"
     ws = analysis.Workspace(data, user["account"])
-    example = analysis.discover(library_id="tables", library_version="1.2.0", operator_id="table.m49_region")["example"]
+    example = analysis.discover(library_id="tables", library_version="1.3.0", operator_id="table.m49_region")["example"]
     saved_graph = ws.save(json.dumps(example["graph"]))
     capsule = ws.build(saved_graph["revision"], json.dumps(example["inputs"]))["capsule_id"]
     _install(tmp_path, "https://example.invalid")
     selection = ("--library", "tables", "--operators", "table.m49_region,table.group")
-    references = {f"tables@1.2.0:{op}": {"library_id": "tables", "library_version": "1.2.0", "operator_id": op}
+    references = {f"tables@1.3.0:{op}": {"library_id": "tables", "library_version": "1.3.0", "operator_id": op}
                   for op in ("table.group", "table.m49_region")}
     rejected = {}
 
@@ -567,17 +568,17 @@ def test_table_selection_requires_the_same_implementations_when_saving(tmp_path,
 
     ctx = {"root": tmp_path, "data": data, "account": "selector", "role": "agent"}
     legacy = {"module": "asset", "kind": "resolve", "library": "tables", "operators": "table.group",
-              "version": "1.2.0", "expected_implementations": {"table.group": "1.0.1"}, "save": True}
+              "version": "1.3.0", "expected_implementations": {"table.group": "1.0.1"}, "save": True}
     assert root_modules.handle(legacy, ctx)["code"] == "invalid_plan"
     resolve(*selection, case="missing-version", error="invalid_plan")
     resolve(*selection, "--version", "1.0.0", case="wrong-version", error="library_not_installed")
     resolve("--library", NAME, "--version", VERSION, "--operators", "table.group",
             case="other", error="operator_not_found")
-    resolve("--capsule", capsule, "--version", "1.2.0", case="capsule", error="invalid_plan")
-    resolve("--library", "tables", "--version", "1.2.0", "--operators", "table.group,table.group",
+    resolve("--capsule", capsule, "--version", "1.3.0", case="capsule", error="invalid_plan")
+    resolve("--library", "tables", "--version", "1.3.0", "--operators", "table.group,table.group",
             case="duplicate", error="invalid_argument")
     assert not snapshot()
-    current = resolve(*selection, "--version", "1.2.0")
+    current = resolve(*selection, "--version", "1.3.0")
     assert current["source"]["implementations"] == references
     changed = tmp_path / "changed-tables"
     shutil.copytree(analysis.TABLES, changed)
@@ -585,11 +586,11 @@ def test_table_selection_requires_the_same_implementations_when_saving(tmp_path,
     metadata.write_text(json.dumps({**json.loads(metadata.read_bytes()), "library_version": "1.0.1"}),
                         encoding="utf-8")
     monkeypatch.setattr(analysis, "TABLES", changed)
-    resolve(*selection, "--version", "1.2.0", case="changed", error="library_invalid")
+    resolve(*selection, "--version", "1.3.0", case="changed", error="library_invalid")
     frozen = resolve("--capsule", capsule)
     assert {item["operator_id"] for item in frozen["source"]["implementations"].values()} == {
         "table.m49_region", "chart.bar", "report.summary"}
-    assert frozen["source"]["implementations"]["tables@1.2.0:table.m49_region"] == references["tables@1.2.0:table.m49_region"]
+    assert frozen["source"]["implementations"]["tables@1.3.0:table.m49_region"] == references["tables@1.3.0:table.m49_region"]
     assert frozen["entries"] == current["entries"] and frozen["plan_id"] != current["plan_id"]
     assert len(snapshot()) == 2
     record_property("pinned_table_selection", json.dumps(dict(current=current, frozen=frozen, rejected=rejected,

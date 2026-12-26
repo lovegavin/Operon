@@ -89,7 +89,7 @@ def test_review_missing_asset_then_six_steps_and_exact_receipts(analysts, servic
     plan, = (tmp_path / "data/analysis").glob(f"*/capsules/{capsule}/plan.json")
     original = plan.read_bytes()
     files = json.loads(original)["files"]
-    assert len(files) == 16 and all(value in files.values() for value in INPUTS.values())
+    assert len(files) == 20 and sum(p.endswith("/validation.json") for p in files) == 4 and all(value in files.values() for value in INPUTS.values())
     assert sum(path.endswith("/operator.md") for path in files) == 4
     assert json.loads(files["asset-plan.json"])["entries"][0]["id"] == required["id"]
     other = tmp_path / "data/workspaces/alice/keep-local.csv"

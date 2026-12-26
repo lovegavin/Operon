@@ -11,8 +11,8 @@ from xml.etree import ElementTree
 
 from . import analysis_files
 from .accounts import Accounts, AccountsError, _peer_generation
-from .analysis import (AnalysisError, Workspace, _CAPSULE, _MAX_GRAPH, _MAX_INPUT, _REQUEST,
-                       _REVISION, _RUN, _TABLE_RELEASES, _digest, _encode, _group_sources, _TABLE_VERSION, _id, _parse,
+from .analysis import (AnalysisError, Workspace, _CAPSULE, _MAX_INPUT, _REQUEST,
+                       _REVISION, _RUN, _TABLE_RELEASES, _digest, _encode, _group_sources, _FORM_TABLE_RELEASES, _id, _parse_graph,
                        _retention, _static_chart, _unique, _valid_groups)
 from .analysis_queue import LocalQueue
 from .graphs.bindings import _fields, _filename, _identifier, _mapping, _source, reference_key
@@ -70,7 +70,7 @@ _PORTS = {
     for release in _TABLE_RELEASES
     for name, ports in {
         'table.group': ({'group', 'value'}, 'csv'),
-        'table.m49_region': ({'column', 'value'} if release == _TABLE_VERSION else {'column'}, 'csv'),
+        'table.m49_region': ({'column', 'value'} if release in _FORM_TABLE_RELEASES else {'column'}, 'csv'),
         'chart.bar': (set(), 'groups'),
         'report.summary': (set(), 'groups'),
     }.items()
@@ -81,7 +81,7 @@ def _check_graph(text):
     # Transport fields only. Binding, type checking and catalog lookup belong to
     # Workspace.save on the destination, even if the sender has no table library.
     try:
-        graph = _parse(text, _MAX_GRAPH, 'invalid_graph')
+        graph = _parse_graph(text)
         _fields(graph, 'graph', {'graph_id', 'inputs', 'nodes', 'outputs'}, {'name'})
         _identifier(graph['graph_id'], 'graph_id')
         if 'name' in graph and not _label(graph['name']):
@@ -186,7 +186,7 @@ def _check_directory(args, result):
 def _saved_revision(text):
     # Reproduce the dependency-level ordering of graphs.bindings.normalize,
     # using only the requested graph. Never bind against the sender's catalog.
-    graph = _parse(text, _MAX_GRAPH, 'invalid_graph')
+    graph = _parse_graph(text)
     nodes = {node['id']: node for node in graph['nodes']}
     _require(len(nodes) == len(graph['nodes']))
     order = TopologicalSorter()
@@ -389,7 +389,7 @@ def _check_export(args, result, graph):
         _require(entry['sha256'] == _digest(groups))
         roles, aliases = _writer_labels(result, source)
     _require(_valid_groups(groups))
-    versions = _TABLE_RELEASES[:-1] if legacy else (_TABLE_VERSION,)
+    versions = tuple(v for v in _TABLE_RELEASES if v not in _FORM_TABLE_RELEASES) if legacy else _FORM_TABLE_RELEASES
     releases = {'chart': versions, 'report': versions}
     if graph is not None:
         provenance = _group_sources(graph)

@@ -7,7 +7,7 @@ import pytest
 
 from operon.assets.plan import finalize_plan
 from operon.libraries import fetch_library_assets, install_library, verify_library_assets
-from operon.libraries.package import build_library_wheel
+from library_fixtures import legacy_wheel
 from test_asset_install_cli import local_mirror
 from test_libraries_v0 import _make_source, _manifest
 from test_library_acquisition import _entry
@@ -49,7 +49,7 @@ def downloads(tmp_path, local_mirror, live_studio):
                               operator["id"]: [item["id"] + "@any@1" for item in entries]}})
     source = _make_source(tmp_path / "source", name, operators=[operator])
     (source / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
-    install_library(root, Path(build_library_wheel(source)))
+    install_library(root, Path(legacy_wheel(source)))
     fetched = fetch_library_assets(root, library=name, account=actor)
     dest = Path(fetched["dest"])
     assert fetched["verified"] and sorted(calls) == sorted(data)
@@ -378,7 +378,7 @@ def versions(tmp_path, downloads, live_studio):
             plan = finalize_plan({"schema": "asset-plan", "source": {"type": "library", "library_id": name},
                                   "entries": [entry], "operators": {operator["id"]: [identifier + "@any@1"]}})
             (source / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
-        install_library(root, Path(build_library_wheel(source)))
+        install_library(root, Path(legacy_wheel(source)))
         if index in (2, 3):
             preview = fetch_library_assets(root, library=name, version=version, account=actor, dry_run=True)
             destination = Path(preview["dest"]) / identifier / f"prices-{index}.csv"

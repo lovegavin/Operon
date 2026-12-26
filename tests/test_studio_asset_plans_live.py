@@ -14,7 +14,7 @@ from test_table_asset_downloads import published
 def saved_library(tmp_path):
     plan = finalize_plan({
         "schema": "asset-plan",
-        "source": {"type": "library", "library_id": "demo", "library_version": "1.2.0"},
+        "source": {"type": "library", "library_id": "demo", "library_version": "1.3.0"},
         "created_by": {"username": "alice"},
         "operators": {"group": ["regions@any@1.0"], "report": []},
         "entries": [{"id": "regions", "version": "1.0", "kind": "resource",
@@ -41,7 +41,7 @@ INSPECT = r"""
   check(!el('dep-editor-requirements') && !el('dep-editor-apply'), 'no environment controls');
   rows()[0].click();
   const panel = el('dep-editor'), title = el('dep-editor-title'), keys = el('dep-editor-selector');
-  check(!panel.hidden && title.innerText.includes('group') && title.innerText.includes('demo@1.2.0'),
+  check(!panel.hidden && title.innerText.includes('group') && title.innerText.includes('demo@1.3.0'),
     'inspect operator from library');
   check(keys.innerText.includes('regions@any@1.0') && !panel.querySelector('input,textarea,select'),
     'read-only references');
@@ -556,7 +556,7 @@ def test_extract_from_library_and_capsule_approve_deployment_then_recover(publis
     assert len(command_tasks.list_tasks(data)) == 1
     plans = {doc["plan_id"]: doc for doc in list_plans(data)}
     assert set(plans) == {first["plan"], first["library"]}
-    assert list(plans[first["library"]]["operators"]) == ["tables@1.2.0:table.m49_region"]
+    assert list(plans[first["library"]]["operators"]) == ["tables@1.3.0:table.m49_region"]
     saved = plans[first["plan"]]
     assert saved["created_by"]["username"] == "alice" and saved["capsule_id"] == first["capsule"]
     assert saved["entries"][0]["sources"][0]["path"] == "基础数据/大区.csv"

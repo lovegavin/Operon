@@ -1,4 +1,4 @@
-"""Shipped workflows are real reusable graphs, with persistent library controls."""
+"""Regression coverage of the seed source routes and historical Studio registry."""
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -8,6 +8,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from operon import library_location
+from operon.packages import bundled_state
+from operon.registry import ROUTE_INDEX, build_routes
 from src.core import Form
 from src.reader import read_source
 from src.task import STEPS, Context, run
@@ -15,21 +18,49 @@ from src.task.operator_catalog import build_catalog
 from src.web.api import create_app
 from src.web.graph import compile_graph
 from src.web.models import Graph, RouteDefinition, GraphNode, GraphEdge, Position
+from src.web.operator_catalog import catalog_from_descriptors
 from src.web.routes import RouteLibrary
 from src.web.service import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
-BUNDLE = json.loads((ROOT / "library/seed/src/web/builtin_routes.json").read_text(encoding="utf-8"))["routes"]
 
 
-def test_builtin_install_library_controls_and_persisted_removal(tmp_path):
+@pytest.fixture(scope="module")
+def route_bundle():
+    seed = library_location.source_root(ROOT)
+    catalog = catalog_from_descriptors(bundled_state(seed, manifest_only=True)["descriptors"])
+    bundle, errors = build_routes(seed, catalog, {})
+    assert not errors, errors
+    assert bundle["routes"]
+    return bundle
+
+
+def test_builtin_install_library_controls_and_persisted_removal(tmp_path, monkeypatch, route_bundle):
+    # Resolve only the generated index from the build output, leaving the seed untouched.
+    index = tmp_path / ROUTE_INDEX
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps(route_bundle, ensure_ascii=False), encoding="utf-8")
+    asset_path = library_location.asset_path
+    monkeypatch.setattr(library_location, "asset_path",
+                        lambda relative: index if Path(relative) == ROUTE_INDEX else asset_path(relative))
+    bundle = route_bundle["routes"]
     settings = Settings(tmp_path, tmp_path / ".studio", ROOT / "frontend/dist", testing=True, code_root=ROOT, builtin_routes=True)
     app = create_app(settings)
     with TestClient(app) as client:
         client.headers["X-Studio-Token"] = client.get("/api/bootstrap").json()["token"]
         routes = client.get("/api/routes").json()
-        assert {r["name"] for r in routes} == {r["name"] for r in BUNDLE}
+        assert {r["name"] for r in routes} == {r["name"] for r in bundle}
         key = routes[0]["id"]
+        # The historical loader resolves absent library fields on read. Check
+        # the resolved identities against the catalog and every other field verbatim.
+        expected = deepcopy(routes[0]["graph"])
+        catalog = {item["id"]: item for item in app.state.service.catalog["operators"]}
+        for node in expected["nodes"]:
+            if node["kind"] == "operator":
+                for field in ("library", "library_version"):
+                    if node[field] is None:
+                        node[field] = catalog[node["operator"]][field]
+                    assert node[field]
         for operator in (key, "pca"):
             result = client.post("/api/library/manage", json={"key": operator, "action": "disable"})
             assert result.status_code == 200 and operator in result.json()["state"]["disabled"]
@@ -39,11 +70,11 @@ def test_builtin_install_library_controls_and_persisted_removal(tmp_path):
         for operator in (key, "pca"):
             assert client.post("/api/library/manage", json={"key": operator, "action": "delete"}).status_code == 200
         restarted.install_builtins()
-        assert len(restarted.routes()) == len(BUNDLE) - 1  # Startup must not resurrect deleted templates.
-        assert restarted.get(key)["graph"] == routes[0]["graph"]
+        assert len(restarted.routes()) == len(bundle) - 1  # Startup must not resurrect deleted templates.
+        assert restarted.get(key)["graph"] == expected
         assert restarted.library_state() == {"disabled": [], "hidden": ["pca"]}
         assert client.post("/api/library/manage", json={"key": "pca", "action": "restore"}).json()["state"]["hidden"] == []
-        assert len(client.post("/api/routes/register", json={"workflow_ids": [key]}).json()) == len(BUNDLE)
+        assert len(client.post("/api/routes/register", json={"workflow_ids": [key]}).json()) == len(bundle)
         assert client.post("/api/library/manage", json={"key": "unknown", "action": "delete"}).status_code == 404
         assert client.post("/api/library/manage", json={"key": "pca", "action": "invalid"}).status_code == 422
 
@@ -96,13 +127,11 @@ def synthetic_sources(graph, directory):
 # These fixtures model the original numeric routes. New public-data workflows
 # have their own real-input coverage in test_route_combinations.py.
 NUMERIC_FIXTURE_ROUTES = {"GWAS", "RNA-seq DE", "Proteomics DE", "生存分析", "16S Microbiome"}
-NUMERIC_BUNDLE = [r for r in BUNDLE if r['name'] in NUMERIC_FIXTURE_ROUTES]
 
 
-@pytest.mark.parametrize("definition", NUMERIC_BUNDLE, ids=[r["name"] for r in NUMERIC_BUNDLE])
-def test_each_shipped_route_expands_and_executes_all_branches(tmp_path, definition):
-    if definition['name'].startswith('Hi-C from '):
-        pytest.skip('File-backed routes use real Linux fixtures in test_hic_real.py, not the numeric CSV fixture')
+@pytest.mark.parametrize("name", sorted(NUMERIC_FIXTURE_ROUTES))
+def test_each_shipped_route_expands_and_executes_all_branches(tmp_path, name, route_bundle):
+    definition, = (r for r in route_bundle["routes"] if r["name"] == name)
     if definition["name"] == "RNA-seq DE":
         pytest.importorskip("pydeseq2")
     if definition["name"] == "生存分析":

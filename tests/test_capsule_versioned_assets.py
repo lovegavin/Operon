@@ -10,8 +10,8 @@ from operon import analysis, root_modules
 from operon.accounts import Accounts
 from operon.assets import AssetError, blob_store, inspection, local_files, plan, saved
 from operon.capsules import frozen, interpreter
-from operon.libraries import LibraryError, build_library_wheel, deploy_assets, install_library, uninstall_library
-from sales_library import FILES, NAME, _requirement, _source
+from operon.libraries import LibraryError, deploy_assets, install_library, uninstall_library
+from sales_library import FILES, NAME, _requirement, _source, measured_sales_wheel
 
 
 OLD, NEW = NAME + "@2.0.0:count", NAME + "@3.0.0:count"
@@ -30,7 +30,7 @@ def _frozen_versions(root, actor, *, assets=True):
         names = ["prices", second] if assets else []
         manifest["operators"][0].update(environment=names, assets=[_requirement(name) for name in names])
         (source / "library.json").write_bytes(json.dumps(manifest).encode())
-        install_library(ws.data, build_library_wheel(source))
+        install_library(ws.data, measured_sales_wheel(source))
 
     def node(key, operator, version):
         return {"id": key, "operator": _operator(version, operator),

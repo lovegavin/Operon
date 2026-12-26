@@ -22,7 +22,7 @@ def _sha(data):
 
 OUTPUTS = {"plot": "n2.svg", "report": "n3.report"}
 IRIS_BINDINGS = {
-    node: dict(library_id="tables", library_version="1.2.0", operator_id=op)
+    node: dict(library_id="tables", library_version="1.3.0", operator_id=op)
     for node, op in (("n1", "table.group"), ("n2", "chart.bar"), ("n3", "report.summary"))
 }
 
@@ -64,7 +64,7 @@ def _check_comparison(ui, record):
     steps = record["steps"]
     assert len(steps) == 3 and record["result"].keys() == OUTPUTS.keys()
     _check_bindings(steps)
-    labels = [step["id"] + "·" + step["operator"]["operator_id"] + "·tables@1.2.0" for step in steps]
+    labels = [step["id"] + "·" + step["operator"]["operator_id"] + "·tables@1.3.0" for step in steps]
     labels.extend(name + "←" + source for name, source in OUTPUTS.items())
     assert ["".join(row.split()) for row in ui["match"]] == [label + "一致" for label in labels]
     digests = [s["outputs_sha256"] for s in steps]
@@ -228,12 +228,12 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
     exports = tmp_path / "canvas-reopen" / "Downloads"
     _check_selection(frames[22], exports / (original["run"] + ".json"))
     plans, references = {}, {}
-    files = {p.parent.name + ".operon": p for p in (plan_path, other / "plan.json")}
+    files = {p.parent.name + ".opcapsule": p for p in (plan_path, other / "plan.json")}
     files.update({p.name: p for folder in (records, other / "runs") for p in folder.glob("*.json")})
     assert {p.name for p in exports.iterdir()} == set(files)
     for name, path in files.items():
         payload = (exports / name).read_bytes()
-        assert (unpack(payload) if name.endswith(".operon") else payload) == path.read_bytes()
+        assert (unpack(payload) if name.endswith(".opcapsule") else payload) == path.read_bytes()
         with (shots / name).open("xb") as out:
             out.write(payload)
         (plans if name.startswith("cap_") else references)[name] = _sha(payload)

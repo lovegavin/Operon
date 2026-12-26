@@ -12,6 +12,7 @@ from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_operator_catalog_live import official_library, tables
 from test_fixed_library_package import make_package
 from operon.libraries import build_library_wheel, install_library
+from library_fixtures import _measured
 
 
 @contextmanager
@@ -132,7 +133,16 @@ def test_duplicate_json_parameters_cannot_overwrite_a_saved_revision(live_studio
 
 @pytest.fixture
 def numeric_library(tmp_path):
+    from contextlib import closing
+    import runpy
+    import sqlite3
+
+    from operon.assets.plan import build_operator_plan
+    from operon.libraries.manifest import operator_declaration
+
     folder, manifest = make_package(tmp_path)
+    manifest['operators'].pop()  # Only the three-output writer is used by these editor tests.
+    (folder / 'operators/length.py').unlink()
     manifest['operators'][0].update(inputs={'form': 'form'},
                                     outputs={'rows': 'text', '__proto__': 'text', 'constructor': 'text'})
     (folder / 'operators/count.py').write_text(
@@ -142,6 +152,27 @@ def numeric_library(tmp_path):
     fields.update({name: dict(type='number', required=False) for name in ('threshold', 'zero', 'power')})
     fields['__proto__'] = dict(type='integer', required=False)
     (folder / 'library.json').write_text(json.dumps(manifest), encoding='utf-8')
+    form = dict(dims=['sample', 'feature'], data=[[2], [3], [5]],
+                labels={'sample': {'001': 0, '1': 1, '002': 2}, 'feature': {'value': 0}},
+                info={'missing_code': None}, axis_info={})
+    with closing(sqlite3.connect(':memory:')) as db:
+        db.execute('CREATE TABLE points (value INTEGER)')
+        db.executemany('INSERT INTO points VALUES (?)', form['data'])
+        count, = db.execute('SELECT CAST(COUNT(*) AS TEXT) FROM points').fetchone()
+    expected = {'rows': count, '__proto__': 'extra', 'constructor': 'other'}
+    parameters = dict(limit=9007199254740993, threshold=5.0, zero=-0.0, power=1e20)
+    entry = 'operators/count.py'
+    observed = runpy.run_path(str(folder / entry))['run']({'form': form}, parameters)
+    assert observed == expected
+    case = dict(reference=dict(implementation='SQLite COUNT(*)', version=sqlite3.sqlite_version),
+                input=dict(source='Three labelled synthetic integer measurements', form=form),
+                parameters=parameters, expected=expected, observed=observed, metric='exact',
+                tolerance=0, deviation=0, scope='Decimal row count and two fixed text outputs.',
+                limitations='The editor accepts numeric parameters this fixture does not use for the count.')
+    metadata = operator_declaration(manifest['operators'][0], manifest['library'])
+    target = _measured(folder, entry, metadata, case)
+    plan = build_operator_plan(metadata['operator_id'], [])
+    (target / 'asset-plan.json').write_bytes(json.dumps(plan).encode())
     install_library(tmp_path / 'data', build_library_wheel(folder))
 
 
@@ -526,7 +557,7 @@ NUMERIC_PREVIEW = DRIVER + r"""
   c('download-plan').click();
   const download = () => c('downloads')?.querySelector('a[download]');
   await wait('download capsule', download);
-  check(download().download === capsule + '.operon', 'single-file capsule');
+  check(download().download === capsule + '.opcapsule', 'single-file capsule');
   const bytes = await (await win.fetch(download().href)).arrayBuffer();
   c('close-review').click();
   node('n2').click();
@@ -536,7 +567,7 @@ NUMERIC_PREVIEW = DRIVER + r"""
   check(revision() === saved && c('submit').disabled, 'undo restores revision, not a pending submission');
   c('open-capsule').click();
   const data = new win.DataTransfer();
-  data.items.add(new win.File([bytes], 'capsule.operon', {type:'application/octet-stream'}));
+  data.items.add(new win.File([bytes], 'capsule.opcapsule', {type:'application/octet-stream'}));
   c('transfer-file').files = data.files;
   c('transfer-file').dispatchEvent(new win.Event('change', {bubbles:true}));
   c('read-file').click();

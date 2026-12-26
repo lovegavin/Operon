@@ -1,0 +1,272 @@
+"""Scientific evidence carried by each operator under docs/protocol/operator.md."""
+
+from __future__ import annotations
+
+from fractions import Fraction
+from hashlib import sha256
+import json
+import math
+
+from ..graphs.bindings import _check_params, _identity, operator_ref
+from ..libraries.manifest import _unique_fields
+from . import documentation
+from .sources import SourceTree
+
+
+# Bind the reviewed evidence as well as the implementation. A recalculated
+# manifest alone cannot distinguish a rewritten comparison from an original.
+_REVIEWED = {
+    ("operon-seed", "2.6.0", "operon-seed.describe"):
+        "9dc5bdfd68885d2fb5cbb7c7584c3a72ba96b44aab31d80f1ecbb7bd850f413b",
+    ("operon-seed", "2.6.0", "operon-seed.impute"):
+        "2f49a60a355653e71f647273ef7ab251fa1d07c5f4410e42448395286e18bab0",
+    ("operon-seed", "2.6.0", "operon-seed.log_transform"):
+        "a76e1202fc3a1519f3313bbf6ef7603c4e351a68af511322ebcf96aba2fa6397",
+    ("operon-seed", "2.6.0", "operon-seed.min_max_scale"):
+        "109836102386d9a8cc4cc89d83feced37511f2a4015b6ae2074b8220a6ed8b7f",
+    ("operon-seed", "2.6.0", "operon-seed.missing"):
+        "548f5b6b41b2211e84246fb67eaa3fe6d7fd2126400ecb3fe2c2fa33b6e1f6bb",
+    ("operon-seed", "2.6.0", "operon-seed.rank_transform"):
+        "b9409066dfc50b84a3552b1c312ca2b6194bd4e28947059543f5627eee389883",
+    ("operon-seed", "2.6.0", "operon-seed.read_table"):
+        "9cab15fd872100c7ff8a38b03d7eedac79cddf88afcff926999a7e911f791259",
+    ("operon-seed", "2.6.0", "operon-seed.robust_scale"):
+        "896f6002c46fcf94569ae74d2490ce07fbcf75b81f06c45ea135283e84e07b67",
+    ("operon-seed", "2.6.0", "operon-seed.scale_features"):
+        "e8ce3aaed849256b36d530fdafb8953259cc64ddfa487a1eaeebd510ecb2b23e",
+    ("operon-seed", "2.6.0", "operon-seed.softmax"):
+        "acc33e59c57fb56e9a2b9cca68a22d457b3a71779cb3323a1275f6b347558587",
+    ("operon-seed", "2.6.0", "operon-seed.to_csv"):
+        "45ef3916c41278db0adeeb97365f30c6381748538149e12a6ec625ed0b07d98f",
+    ("operon-seed", "2.6.0", "operon-seed.transpose"):
+        "e26903b595e689bcc46f3e8735d4a17aaae66902fabb097d4e8bff3fb5d99c07",
+    ("operon-seed", "2.6.0", "operon-seed.winsorize"):
+        "376e423b22ea56175ec1d6d7b2eb63bd6cd88284239aea9a59ae69a236f6236e",
+    ("operon-seed", "2.6.0", "operon-seed.zscore"):
+        "b437ce24367ec916e9fdc9b3ccb65a4fafd9dd9beb5845b834fa6bcf031e8ac9",
+    ("operon-spatial", "1.3.0", "spatial.agreement"):
+        "92bc7315954a2730a2bcbb308d8313334eb1e672faeee1b00d7c1b4d2061a551",
+    ("operon-spatial", "1.3.0", "spatial.neighbors"):
+        "c474649f3143dacb42d08da28f80a8a9ce3b07237ad327ec0a111b94968a0f46",
+    ("operon-spatial", "1.3.0", "spatial.normalize"):
+        "f3d474783c6c046affc1d8a9302675c27e889c4941336e5eb1316e183216d7fe",
+    ("operon-spatial", "1.3.0", "spatial.partition"):
+        "0cb1beeee31e9eb5ca7e6e8153387c5da7bc7ca603b109341aad91bdd84b103d",
+    ("operon-spatial", "1.3.0", "spatial.read_reference"):
+        "d07189a023c4b7028a784f532c018684a61294e584f69dbc89e1599cb4c72655",
+    ("operon-spatial", "1.3.0", "spatial.smooth"):
+        "420ed4b5bb62f93cb1a02e3a5c2da1e2f80959724fabf2d6b4b1992e22ad86e0",
+    ("tables", "1.3.0", "chart.bar"):
+        "f6f112ad3896bcdc2b02330bc22dd7e83c462924e450d3eda64d72800f135a12",
+    ("tables", "1.3.0", "report.summary"):
+        "20f2fa2ee69b04d240a7afa328e507e706fc59f1f576c5761fd6d26590c89d84",
+    ("tables", "1.3.0", "table.group"):
+        "06cc5a708fc30df65c82628311559b366aa3f1804c689030f3b8fb2b478cc901",
+    ("tables", "1.3.0", "table.m49_region"):
+        "043146869282f1924d1f00a7b4e6dfd93b15579a7fc8ab207513565861f52bde",
+}
+RELEASES = {identity[:2] for identity in _REVIEWED}
+COMPANIONS = ("operator.json", "operator.md", "asset-plan.json", "validation.json")
+
+
+def canonical(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _object(raw):
+    try:
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
+        if type(value) is not dict:
+            raise ValueError("Expected an operator file object")
+        canonical(value)  # Reject non-finite numbers and invalid Unicode throughout the file.
+    except (RecursionError, OverflowError) as exc:
+        raise ValueError("Invalid operator file contents") from exc
+    return value
+
+
+def source_digest(source):
+    raw = (canonical({"entry": source.entry, "files": source.files})
+           if isinstance(source, SourceTree) else source.encode())
+    return sha256(raw).hexdigest()
+
+
+def _text(value):
+    return type(value) is str and value.strip() and "\0" not in value
+
+
+def _number(value):
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
+def _difference(left, right):
+    if _number(left) and _number(right):
+        if type(left) is type(right):
+            difference = abs(left - right)
+        else:
+            try:
+                difference = float(abs(Fraction(left) - Fraction(right)))
+            except OverflowError as error:
+                raise ValueError("Validation difference is out of range") from error
+        if not _number(difference):
+            raise ValueError("Validation difference is out of range")
+        return difference
+    if type(left) is list and type(right) is list and left and len(left) == len(right):
+        return max(_difference(x, y) for x, y in zip(left, right, strict=True))
+    raise ValueError("Expected equally shaped numerical comparisons")
+
+
+def _case(case, metadata):
+    fields = {"reference", "input", "parameters", "expected", "observed", "metric",
+              "tolerance", "deviation", "conclusion", "scope", "limitations"}
+    if type(case) is not dict or case.keys() != fields:
+        raise ValueError("Missing or unexpected validation case fields")
+    ref, dataset = case["reference"], case["input"]
+    if (type(ref) is not dict or ref.keys() != {"implementation", "version"}
+            or not all(_text(v) for v in ref.values())
+            or type(dataset) is not dict or not _text(dataset.get("source")) or len(dataset) < 2
+            or not _text(case["scope"]) or not _text(case["limitations"])):
+        raise ValueError("Incomplete validation reference, input or scope")
+    inputs = {k: v for k, v in dataset.items() if k != "source"}
+    ports = metadata["inputs"]
+    if inputs.keys() == {"inputs"} and isinstance(inputs["inputs"], dict) and (
+            ports.keys() != {"inputs"} or "inputs" in inputs["inputs"]):
+        inputs = inputs["inputs"]
+    if not ports.keys() <= inputs.keys():
+        raise ValueError("Missing validation input ports")
+    from .interpreter import _validate_form
+
+    for port, kind in metadata["inputs"].items():
+        if kind == "form":
+            _validate_form(inputs[port])
+        elif kind == "text" and type(inputs[port]) is not str:
+            raise ValueError("Expected a validation file input")
+    _check_params(case["parameters"], metadata["parameters"], metadata["operator_id"])
+    limit, actual = case["tolerance"], case["deviation"]
+    if any(not _number(x) or x < 0 for x in (limit, actual)):
+        raise ValueError("Invalid validation tolerance or measured deviation")
+    left, right = case["expected"], case["observed"]
+    if case["metric"] == "exact" and limit == 0:
+        if any(x is None or x == "" or x == [] or x == {} for x in (left, right)):
+            raise ValueError("Missing reference or observed output")
+        measured = int(canonical(left) != canonical(right))
+    elif case["metric"] == "max_abs":
+        measured = _difference(left, right)
+    else:
+        raise ValueError("Invalid validation metric or tolerance")
+    if measured != actual or case["conclusion"] != ("pass" if measured <= limit else "fail"):
+        raise ValueError("Validation result differs from the recorded comparison")
+
+
+def check(key, pair, raw):
+    metadata, source = pair
+    evidence = _object(raw)
+    if (evidence.keys() != {"operator", "source_sha256", "metadata_sha256", "cases"}
+            or evidence["operator"] != operator_ref(key) or key != _identity(metadata)
+            or evidence["source_sha256"] != source_digest(source)
+            or evidence["metadata_sha256"] != sha256(canonical(metadata)).hexdigest()
+            or type(evidence["cases"]) is not list or not evidence["cases"]):
+        raise ValueError("Missing or mismatched operator validation evidence")
+    try:
+        for case in evidence["cases"]:
+            _case(case, metadata)
+    except (RecursionError, OverflowError) as exc:
+        raise ValueError("Invalid operator comparison") from exc
+    from .interpreter import PUBLISHED_IDENTITIES
+
+    if key in PUBLISHED_IDENTITIES and sha256(raw).hexdigest() != _REVIEWED.get(key):
+        raise ValueError("Validation evidence differs from the reviewed operator release")
+
+
+def bind(metadata, source, measurements):
+    """Attach the release identity only after checking the recorded source digest."""
+    key = _identity(metadata)
+    document = _object(measurements)
+    if document.keys() != {"source_sha256", "cases"} or type(document["cases"]) is not list:
+        raise ValueError("Expected original operator measurements")
+    for case in document["cases"]:
+        if "conclusion" not in case:
+            case["conclusion"] = "pass" if case["deviation"] <= case["tolerance"] else "fail"
+    raw = canonical(dict(document, operator=operator_ref(key), metadata_sha256=sha256(canonical(metadata)).hexdigest()))
+    check(key, (metadata, source), raw)
+    return raw
+
+
+def check_files(key, pair, files, *, definitions=None):
+    """Check the delivered files without importing an operator or its reference."""
+    from ..assets import AssetError, library_files, plan
+
+    metadata, source = pair
+    try:
+        if canonical(_object(files["operator.json"])) != canonical(metadata):
+            raise ValueError("Operator declaration disagrees with library index")
+        documentation.check(key, metadata, files["operator.md"].decode("utf-8"),
+                            {} if definitions is None else definitions)
+        check(key, pair, files["validation.json"])
+        acquisition = plan.validate_plan(_object(files["asset-plan.json"]))
+        if acquisition["source"] != {"type": "operator", "operator": key[2]}:
+            raise ValueError("Asset plan belongs to another operator")
+        if (acquisition.keys() - {"schema", "source", "entries", "plan_id", "created_at",
+                                  "platform", "manifest", "bytes_total"}
+                or acquisition.get("platform", "any") != "any"
+                or any(item["platform"] != "any" for item in acquisition["entries"])):
+            raise ValueError("Expected portable operator acquisition instructions")
+        library_files._project(metadata, acquisition["entries"], frozen=True)
+    except (AssetError, KeyError, TypeError, OverflowError, RecursionError) as exc:
+        raise ValueError("Invalid or missing operator files") from exc
+
+
+def directory(entry):
+    stem = entry.removesuffix(".py")
+    folder, _, name = stem.rpartition("/")
+    return folder if name in ("operator", "__init__") and folder else stem
+
+
+def companions(payload, entry):
+    folder = directory(entry)
+    return {name: payload[f"{folder}/{name}"] for name in COMPANIONS if f"{folder}/{name}" in payload}
+
+
+def check_release(manifest, payload, *, creating=False):
+    """Check the same snapshot being packaged, installed or made available."""
+    from ..libraries.manifest import operator_entries
+    from .sources import collect
+
+    library = manifest["library"]
+    release = library["name"], library["version"]
+    supplied = {path for path in payload if path.rsplit("/", 1)[-1] in COMPANIONS}
+    # Earlier distributions could include standalone acquisition plans.
+    if not creating and release not in RELEASES and supplied <= {"asset-plan.json"}:
+        return
+    entries = list(operator_entries(manifest, payload))
+    modules = {entry for _, entry, _ in entries}
+    required = {f"{directory(entry)}/{name}" for entry in modules for name in COMPANIONS}
+    if (len(required) != len(entries) * len(COMPANIONS) or supplied != required
+            or any(p.endswith("asset-plan.json") and p not in required for p in payload)):
+        raise ValueError("Missing, shared or unexpected operator files")
+    definitions = {}
+    for metadata, entry, _ in entries:
+        key = _identity(metadata)
+        source = collect(entry, payload, assets=metadata["assets"], other_entries=modules)
+        files = companions(payload, entry)
+        check_files(key, (metadata, source), files, definitions=definitions)
+
+
+def asset_sources(metadata, files):
+    from ..assets.library_files import _project, _merge
+
+    entries = _object(files["asset-plan.json"])["entries"]
+    result = {}
+    for name, (size, alternatives) in _project(metadata, entries, frozen=True).items():
+        _merge(result, name, size, alternatives)
+    return result
+
+
+def details(files):
+    """Expose delivered originals on inspection, without looking up a newer release."""
+    if "validation.json" not in files:
+        return {"validation": None}
+    return {
+        "documentation": files["operator.md"].decode("utf-8"),
+        "asset_plan": _object(files["asset-plan.json"]),
+        "validation": _object(files["validation.json"]),
+    }

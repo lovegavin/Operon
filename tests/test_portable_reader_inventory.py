@@ -24,6 +24,7 @@ from test_supplied_library_live import _execute
 LIBRARY = "operon-seed"
 READER = "operon-seed.read_table"
 WHEELS = {
+    "2.6.0": "0b459457d9068519997a3f55ff67ef53b6a7781beef3957ea8c05e908c3e582a",
     "2.5.0": "5cb061b18a3cb95a1cee9eaeaed124262fe86f5eaa03d5bb2ebaa28e273e93e2",
     "2.0.3": "b761f3ecbfca2d977f09dcd6f586c5fbd60d5a3105d530eeb5864a409abbfbbf",
     "2.1.0": "923873eee08787d4c4094212512aeaf4793c87092c2a2858fbd56ca519380978",
@@ -64,11 +65,12 @@ def _inventory(app, web, operator, analysis, versions, pins):
     descriptions = {_identity(item): item["en"] for item in result["operator_descriptions"]}
     for row in rows:
         assert row["library"] == LIBRARY and row["id"] == READER and row["kind"] == "reader"
-        assert row["entry_point"] == "read_table.run" and row["description"] == descriptions[_identity(row)]
+        assert row["entry_point"] == ("read_table.operator.run" if row["library_version"] == "2.6.0" else "read_table.run")
+        assert row["description"] == descriptions[_identity(row)]
     for meta in result["operators"]:
         assert "kind" not in meta and "category" not in meta
         assert meta["inputs"] == {"text": "text"} and meta["outputs"] == {"form": "form"}
-        if meta["library_version"] in ("2.4.0", "2.4.1", "2.5.0"):
+        if meta["library_version"] in ("2.4.0", "2.4.1", "2.5.0", "2.6.0"):
             assert meta["parameters"]["representation"] == {"type": "string", "required": False}
         else:
             assert "representation" not in meta["parameters"]
@@ -87,16 +89,17 @@ def _inventory(app, web, operator, analysis, versions, pins):
 def test_current_reader_and_read_only_historical_identities(tmp_path, record_property):
     archive = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"])
     wheels = {"2.0.3": Path(os.environ["OPERON_PREVIOUS_SEED"]), "2.1.0": Path(os.environ["OPERON_SEED_210"])}
-    current = "2.5.0"
+    current = "2.6.0"
     for version in WHEELS:
         if version not in wheels:
             path = archive.parent / f"operon_library-operon-seed-{version}-py3-none-any.whl"
             wheels[version] = path if path.is_file() else Path(os.environ["OPERON_SEED_" + version.replace(".", "")])
     digests = {version: sha256(path.read_bytes()).hexdigest() for version, path in wheels.items()}
     assert digests == WHEELS
-    operators = {current: inspect_wheel(wheels[current])["operators"]}
+    operators = {}
     for version, path in wheels.items():
-        if version == current:
+        if version in ("2.5.0", current):
+            operators[version] = inspect_wheel(path)["operators"]
             continue
         with pytest.raises(LibraryError) as denied:
             read_library_wheel(path)
@@ -153,6 +156,9 @@ def test_current_reader_and_read_only_historical_identities(tmp_path, record_pro
                 observe("initial", [])
                 install(current)
                 observe("current", [current])
+                install("2.5.0")
+                observe("coexist", ["2.5.0", current])
+                _change(app, "uninstall", LIBRARY, "2.5.0")
                 _change(app, "uninstall", LIBRARY, current)
                 observe("removed", [])
                 assert observations["initial"] == observations["removed"]

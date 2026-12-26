@@ -11,6 +11,7 @@ import pytest
 from operon import analysis
 from operon.analysis import AnalysisError, Workspace
 from operon.assets import blob_store, local_files
+from operon.capsules import frozen
 
 
 _REGIONS = Path(__file__).resolve().parents[1] / "assets" / "tables" / "m49-regions.csv"
@@ -33,13 +34,13 @@ def test_catalog_search_description_and_complete_examples():
     assert _names(analysis.discover("地区代码")) == {_NAME}
     assert _names(analysis.discover("bar SVG")) == {"chart.bar"}
     assert _names(analysis.discover("报告")) == {"report.summary"}
-    assert _names(analysis.discover(library_version="1.2.0")) == _BASE | {_NAME}
+    assert _names(analysis.discover(library_version="1.3.0")) == _BASE | {_NAME}
     assert _names(analysis.discover(library_version="1.0.1")) == set()
-    exact = analysis.discover("m49 column", operator_id=_NAME, library_version="1.2.0", library_id="tables")
+    exact = analysis.discover("m49 column", operator_id=_NAME, library_version="1.3.0", library_id="tables")
     assert _names(exact) == {_NAME}
     description = exact["operator_descriptions"][0]
     assert all("m49-regions.csv" in description[lang] for lang in ("en", "zh"))
-    assert exact["operators"] == [analysis._catalog()["tables", "1.2.0", _NAME][0]]
+    assert exact["operators"] == [analysis._catalog()["tables", "1.3.0", _NAME][0]]
     assert exact["example"]["graph"] == analysis._region_graph("region", "value")
     assert "source" not in exact["operators"][0]
     description.clear()
@@ -116,12 +117,19 @@ def test_real_lookup_missing_asset_install_uninstall_replay_and_export(workspace
     capsule = _build(workspace, example["graph"], example["inputs"]["csv"])
     file = workspace.capsules / capsule / "plan.json"
     before = file.read_bytes()
-    assert _REGIONS.read_bytes() not in before and b"Africa" not in before
+    files = json.loads(before)["files"]
+    evidence = frozen._operator_dir(analysis._table_key(_NAME)) + "/validation.json"
+    assert files[evidence].encode("utf-8") == (analysis.TABLES / _NAME / "validation.json").read_bytes()
+    # The reference comparisons name the regions, but the lookup table stays in the asset library.
+    mapping = _REGIONS.read_text(encoding="utf-8").splitlines()[1:]
+    assert all(row not in content for row in mapping for content in files.values())
+    assert {path for path, content in files.items() if "Africa" in content} == {evidence}
     requirements = local_files.requirements(workspace._verified(capsule)[2])
     assert requirements == local_files.requirements(analysis._catalog())
     asset, = requirements["requirements"]
     digest = hashlib.sha256(_REGIONS.read_bytes()).hexdigest()
     assert digest == asset["selector"]["sha256"]
+    assert {case["input"]["mapping_sha256"] for case in json.loads(files[evidence])["cases"]} == {digest}
     assert not (workspace.data / "assets").exists()
     failed = _failed(workspace, capsule, "environment_failed")
     assert failed["steps"] == [] and digest in failed["error"]["message"]

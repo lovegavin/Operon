@@ -11,11 +11,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PROTOCOL = {
     "README.md": "603ce222804c89933079e7a01036305348741108e4158ab79451526555c1046a",
-    "operator.md": "39e94d4a69c78ba3651b2d47b449c3e09051e05d3b67077e826cd76649921fd7",
+    "operator.md": "79aa67e0ec14e6d50bda04583b17e64ac14e475832688c45beb6fff96ce672dd",
     "form-info.md": "3f9a356d47e2e1fa7029a7a9cdc06df3fc03783d9d2f820c52fa82be836652d3",
-    "operator-library.md": "58ccdc1501fef387f9b0e214ed16c2c44fb9c530ce1c1843bb08e0364b950d04",
-    "graph.md": "84f774d8ab83d90c1c768c0f61b30afcd179a4635dedea57dd67511d3d6dfc10",
-    "capsule.md": "cd9733d367f3671eaa8f5fd9b3b179c2dc4fc5d214c5c95533c4b111ac4d2f0d",
+    "operator-library.md": "88f2041a8a629b7f02d7bfbd4251069e0474451fea86df2ad49d8e26fa6cb6ac",
+    "graph.md": "933f5a93adbcfec888f844516e3f7cd533e2f6f710b952dfba0cbd6e8d5d04c0",
+    "capsule.md": "811c6d71f8c054bcea4efb75e9d386bd56d7bfb92e3e4b2b6b4df6a2e24d9c9b",
     "asset-library.md": "29677eb3cae2ce5aeaf0cd56edb94583018a04340eb78a3d22d21cf0234d9cf1",
     "asset-plan.md": "f0a0f6d094294ec8b609043fbd89306e2820c7bbe303bdbd14dd8564379962c5",
     "capsule-run.md": "1ff89747a4b6203c352968813e972fe232cc90adb3bfa57a7404469c357c9c36",

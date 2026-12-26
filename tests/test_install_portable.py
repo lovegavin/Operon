@@ -59,7 +59,9 @@ def test_untrusted_or_incomplete_tables_never_replace_a_library(wheels, tmp_path
         portable_tables.install(app, target)
     with zipfile.ZipFile(library) as wheel:
         for change in ("extra", "missing", "modified", "duplicate", "legacy", "library_id", "operator_id",
-                       "library_version", "distribution_version"):
+                       "library_version", "distribution_version", "missing_description", "missing_plan",
+                       "missing_evidence", "altered_description", "swapped_plan", "swapped_evidence",
+                       "incorrect_deviation", "mismatched_source", "mismatched_declaration"):
             bad = tmp_path / (change + ".whl")
             with zipfile.ZipFile(bad, "w") as item:
                 for name in wheel.namelist():
@@ -69,6 +71,29 @@ def test_untrusted_or_incomplete_tables_never_replace_a_library(wheels, tmp_path
                             continue
                         if change == "modified":
                             payload += b"\n# changed"
+                    if name == "library/tables/table.group/operator.md":
+                        if change == "missing_description":
+                            continue
+                        if change == "altered_description":
+                            payload = payload.replace(b"count, sum and mean", b"variance and standard deviation")
+                    if name == "library/tables/table.group/asset-plan.json":
+                        if change == "missing_plan":
+                            continue
+                        if change == "swapped_plan":
+                            payload = wheel.read("library/tables/report.summary/asset-plan.json")
+                    if name == "library/tables/table.group/validation.json":
+                        if change == "missing_evidence":
+                            continue
+                        if change == "swapped_evidence":
+                            payload = wheel.read("library/tables/report.summary/validation.json")
+                        if change in ("incorrect_deviation", "mismatched_source", "mismatched_declaration"):
+                            evidence = json.loads(payload)
+                            if change == "incorrect_deviation":
+                                evidence["cases"][0]["deviation"] = 1
+                            else:
+                                field = "source_sha256" if change == "mismatched_source" else "metadata_sha256"
+                                evidence[field] = "0" * 64
+                            payload = json.dumps(evidence).encode()
                     if name == "library/tables/table.group/operator.json":
                         if change == "duplicate":
                             payload = payload.replace(b"{", b'{"operator_id":"duplicate",', 1)
@@ -82,9 +107,9 @@ def test_untrusted_or_incomplete_tables_never_replace_a_library(wheels, tmp_path
                             value = {"library_id": "other", "operator_id": "chart.bar", "library_version": "1.0.1"}
                             payload = json.dumps({**json.loads(payload), change: value[change]}).encode()
                     if change == "distribution_version":
-                        name = name.replace("-1.2.0.dist-info/", "-1.0.3.dist-info/")
+                        name = name.replace("-1.3.0.dist-info/", "-1.0.3.dist-info/")
                         if name.endswith("/METADATA"):
-                            payload = payload.replace(b"Version: 1.2.0", b"Version: 1.0.3")
+                            payload = payload.replace(b"Version: 1.3.0", b"Version: 1.0.3")
                     item.writestr(name, payload)
                 if change == "extra":
                     item.writestr("library/tables/data.csv", "x,y\n")
@@ -96,8 +121,10 @@ def test_untrusted_or_incomplete_tables_never_replace_a_library(wheels, tmp_path
         with pytest.raises(ValueError):
             portable_tables.repair(bad, target)
     with zipfile.ZipFile(library) as wheel:
-        for file in target.glob("*/operator.*"):
-            assert file.read_bytes() == wheel.read("library/tables/" + file.relative_to(target).as_posix())
+        installed = {path.relative_to(target).as_posix(): path.read_bytes() for path in target.glob("*/*")}
+        assert set(installed) == portable_tables.layout(portable_tables.ALL)
+        for name, raw in installed.items():
+            assert raw == wheel.read("library/tables/" + name)
     with pytest.raises(ValueError, match="already exists"):
         portable_tables.install(library, target)
     extra = target / "notes.txt"
@@ -123,6 +150,9 @@ def test_repair_restores_missing_files_and_directories_without_rewriting_good_fi
     unchanged = kept.stat()
     (target / "table.group/operator.py").unlink()
     (target / "chart.bar/operator.json").write_bytes(b"broken")
+    (target / "report.summary/operator.md").write_bytes(b"incomplete")
+    (target / "table.group/asset-plan.json").unlink()
+    (target / "chart.bar/validation.json").write_bytes(b"{}")
     shutil.rmtree(target / "table.m49_region")
     damaged = _snapshot(target)
     with pytest.raises(ValueError):

@@ -53,9 +53,9 @@ def test_graph_digest_is_recomputed_and_tamper_is_rejected_before_build(workspac
 @pytest.mark.parametrize("binding", [
     {"name": "table.group"},
     {"name": "table.group", "version": "1.0.1"},
-    {"operator_id": "table.group", "library_version": "1.2.0"},
+    {"operator_id": "table.group", "library_version": "1.3.0"},
     {"operator_id": "table.group", "library_id": "tables"},
-    {"operator_id": "table.group", "library_id": "tables", "library_version": "1.2.0", "version": "1.2.0"},
+    {"operator_id": "table.group", "library_id": "tables", "library_version": "1.3.0", "version": "1.3.0"},
     {"name": "table.group", "version": "latest"},
     {"name": "table.group", "version": "1.0.0", "library": "tables"},
     {"name": "table.group", "version": "1.0.1", "library": "tables"},
@@ -130,7 +130,7 @@ def test_existing_unusable_selection_remains_editable_and_keeps_the_actual_failu
     document = analysis._group_graph("门店", "")
     revision = analysis._digest(document)
     raw = {"csv": "门店,金额\n东,6\n"}
-    plan = frozen.freeze(document, raw, dict(analysis._catalog()))
+    plan = frozen.freeze(document, raw, analysis._catalog())
     capsule = plan["capsule_id"]
     analysis._publish(workspace.graphs / (revision + ".json"), document)
     analysis._publish(workspace.graphs / "current" / analysis._digest(document["graph_id"]),
@@ -167,15 +167,14 @@ def test_group_column_missing_only_in_the_input_is_still_a_step_failure(workspac
 
 
 def test_unapproved_source_with_same_identity_does_not_inherit_column_rules(workspace, monkeypatch):
-    catalog = dict(analysis._catalog())
-    key = "tables", "1.2.0", "table.group"
+    catalog = analysis._catalog()
+    key = "tables", "1.3.0", "table.group"
     meta, _ = catalog[key]
     catalog[key] = (meta, "def run(inputs, params):\n    return {'groups': []}\n")
     monkeypatch.setattr(analysis, "_graph_catalog", lambda *args, **kwargs: catalog)
     saved = save(workspace, analysis._group_graph("", ""))
-    selected = workspace.build(saved["revision"], json.dumps({"csv": "item,price\nA,2\n"}))
-    assert workspace.preview(selected["capsule_id"])["unsupported_operators"] == [
-        {"library_id": key[0], "library_version": key[1], "operator_id": key[2]}]
-    with pytest.raises(analysis.AnalysisError) as error:
-        workspace.run(selected["capsule_id"])
-    assert error.value.code == "invalid_plan"
+    assert saved["graph"]["nodes"][0]["params"] == {"group": "", "value": ""}
+    with pytest.raises(analysis.AnalysisError, match="validation evidence") as error:
+        workspace.build(saved["revision"], json.dumps({"csv": "item,price\nA,2\n"}))
+    assert error.value.code == "build_failed"
+    assert not workspace.capsules.exists()

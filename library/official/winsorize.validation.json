@@ -1,0 +1,133 @@
+{
+  "source_sha256": "d47556644cf32e77cc1ff789b2007f90dca1ef01a4f190184da8bf93f6d61bce",
+  "cases": [
+    {
+      "reference": {
+        "implementation": "numpy.percentile, numpy.clip",
+        "version": "2.5.4"
+      },
+      "input": {
+        "source": "Synthetic four-row count matrix",
+        "inputs": {
+          "form": {
+            "dims": [
+              "sample",
+              "feature"
+            ],
+            "data": [
+              [
+                1,
+                7,
+                2
+              ],
+              [
+                3,
+                1,
+                4
+              ],
+              [
+                4,
+                5,
+                4
+              ],
+              [
+                8,
+                9,
+                6
+              ]
+            ],
+            "labels": {
+              "sample": {
+                "s0": 0,
+                "s1": 1,
+                "s2": 2,
+                "s3": 3
+              },
+              "feature": {
+                "x": 0,
+                "y": 1,
+                "z": 2
+              }
+            },
+            "info": {
+              "missing_code": null,
+              "representation": "counts",
+              "id": [
+                "001",
+                "1",
+                "００１",
+                "q,2"
+              ],
+              "channel": [
+                "blue",
+                "red",
+                "green"
+              ]
+            },
+            "axis_info": {
+              "sample": [
+                "id"
+              ],
+              "feature": [
+                "channel"
+              ]
+            }
+          }
+        }
+      },
+      "parameters": {
+        "lower": 25,
+        "upper": 75
+      },
+      "expected": [
+        [
+          2.5,
+          7.0,
+          3.5
+        ],
+        [
+          3.0,
+          4.0,
+          4.0
+        ],
+        [
+          4.0,
+          5.0,
+          4.0
+        ],
+        [
+          5.0,
+          7.5,
+          4.5
+        ]
+      ],
+      "observed": [
+        [
+          2.5,
+          7.0,
+          3.5
+        ],
+        [
+          3.0,
+          4.0,
+          4.0
+        ],
+        [
+          4.0,
+          5.0,
+          4.0
+        ],
+        [
+          5.0,
+          7.5,
+          4.5
+        ]
+      ],
+      "metric": "max_abs",
+      "tolerance": 0,
+      "deviation": 0.0,
+      "scope": "Column clipping at linearly interpolated 25th and 75th percentiles. Separate fixture checks cover axis order, IDs, channels and the replacement of counts metadata.",
+      "limitations": "Complete input with exactly representable bounds. No missing values."
+    }
+  ]
+}

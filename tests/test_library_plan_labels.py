@@ -212,7 +212,7 @@ def test_manual_metadata_and_older_sources_do_not_claim_a_match(tmp_path, accoun
     older.write_text(json.dumps({**earlier, "source": expected["source"], "operators": expected["operators"]}),
                      encoding="utf-8")
     table = root_modules.handle({"module": "asset", "kind": "resolve", "save": True, "library": "tables",
-                                 "operators": "table.group", "version": "1.2.0"},
+                                 "operators": "table.group", "version": "1.3.0"},
                                 {"root": tmp_path, "data": data, "account": "alice", "role": "agent"})["plan"]
     result = _list(tmp_path)
     assert result["library_plans"] == [_label(expected)] and not result.get("plans_incomplete")
@@ -242,6 +242,7 @@ def test_account_reuse_and_overlapping_visible_choices(tmp_path, accounts):
 
 def test_operator_versions_are_rejected_and_labels_use_the_library_release(tmp_path, accounts):
     from operon.libraries import LibraryError, build_library_wheel, install_library
+    from library_fixtures import legacy_wheel
 
     folder = tmp_path / "distribution"
     manifest = _source(folder, URL)
@@ -252,7 +253,7 @@ def test_operator_versions_are_rejected_and_labels_use_the_library_release(tmp_p
     assert error.value.code == "library_manifest_invalid"
     del manifest["operators"][1]["version"]
     (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
-    install_library(accounts.data_root, build_library_wheel(folder))
+    install_library(accounts.data_root, legacy_wheel(folder))
     doc = _resolve(tmp_path, operators="total,count")["plan"]
     assert _list(tmp_path)["library_plans"] == [{
         "plan_id": doc["plan_id"], "library": NAME, "library_version": VERSION,

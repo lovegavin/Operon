@@ -23,6 +23,20 @@ A graph may be saved in multiple revisions and edited again. A revision is saved
 graph content, not a protocol version. Building a capsule freezes exactly one
 selected revision.
 
+## Graph exchange
+
+The portable graph file is UTF-8 JSON with the `.opgraph` extension. It contains
+the graph ID, optional name, input IDs and types, operator nodes, connections and
+writer output names. Input IDs are logical names. An exchanged graph contains no
+input file name, directory, path or file contents. Exporting a graph does not
+export its input data.
+
+On import, the receiving workspace validates the graph and leaves each input
+unbound. The researcher selects a local file for each input before building a
+capsule. The receiver never resolves a path from an exchanged graph. A saved
+workspace revision may keep its local input file name, which is not a path and is
+not included in `.opgraph` exchange.
+
 The binding must resolve exactly when building. If the required library version
 or operator is unavailable, construction fails. It never substitutes an operator
 from another library or a different version. Changing a binding is an explicit edit.

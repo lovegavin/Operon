@@ -25,7 +25,8 @@ def test_current_analysis_and_workspace_execution_do_not_import_retired_routing(
     monkeypatch.setattr(sys, "meta_path", [Blocked(), *sys.meta_path])
     alice, _ = analysts
     result = alice.mcp("group", csv="city,cost\nEast,4\nEast,8\n", group="city", value="cost")
-    assert result["result"]["groups"] == [{"group": "East", "count": 2, "sum": 12, "mean": 6}]
+    assert result["steps"][0]["outputs"]["groups"] == [{"group": "East", "count": 2, "sum": 12, "mean": 6}]
+    assert result["result"].keys() == {"chart", "report"}
     keys = {"capsule": result["capsule_id"], "run": result["run_id"]}
     assert alice.http("result", **keys) == result
     assert alice.cli("export", **keys)["result_sha256"] == result["result_sha256"]
@@ -48,8 +49,10 @@ def test_current_analysis_and_workspace_execution_do_not_import_retired_routing(
     run = perform("submit", capsule=capsule, request_id="execute")["run_id"]
     assert analysis_queue.work_once(accounts)
     output = perform("export", capsule=capsule, run=run)
-    assert json.loads(output["files"]["groups.json"]["content"]) == [
+    record = workspace.result(capsule, run)
+    assert record["steps"][0]["outputs"]["groups"] == [
         {"group": "West", "count": 1, "sum": 12, "mean": 12}]
+    assert set(output["files"]) == {"chart.svg", "report.txt"}
 
 
 def test_no_current_catalog_exposes_historical_commands(analysts, tmp_path):

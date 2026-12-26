@@ -3,6 +3,7 @@
 import hashlib
 import json
 import unittest
+from historical_capsule import historical_plan
 from copy import deepcopy
 
 from operon.capsules.frozen import asset_declarations, check_requirements, describe_verified, freeze, verify
@@ -40,7 +41,7 @@ class FrozenTests(unittest.TestCase):
                       for node, key in zip(("b", "a"), self.inputs)],
             "outputs": {},
         }
-        self.plan = freeze(self.graph, self.inputs, self.operators)
+        self.plan = historical_plan(self.graph, self.inputs, self.operators)
         self.files = self.plan["files"]
         self.meta = next(k for k in self.files if k.endswith("/operator.json"))
         self.source = next(k for k in self.files if k.endswith("/operator.py"))
@@ -58,7 +59,7 @@ class FrozenTests(unittest.TestCase):
         self.assertEqual(self.files["graph.json"], canonical(self.graph))
         self.assertEqual(verify(json.loads(json.dumps(self.plan))),
                          (self.graph, self.inputs, {KEY: (self.metadata, SOURCE)}))
-        self.assertEqual(self.plan, freeze(dict(reversed(self.graph.items())), self.inputs,
+        self.assertEqual(self.plan, historical_plan(dict(reversed(self.graph.items())), self.inputs,
                                            {KEY: (dict(reversed(self.metadata.items())), SOURCE)}))
 
     def test_no_mutable_aliases_or_library_dependency(self):
@@ -79,32 +80,36 @@ class FrozenTests(unittest.TestCase):
         for path, text in self.files.items():
             identities.add(repack({**self.files, path: text + " "})["capsule_id"])
         self.assertEqual(len(identities), 1 + len(self.files))
-        other = freeze(self.graph, {**self.inputs, "data": "item,price\npen,1"}, self.operators)
+        other = historical_plan(self.graph, {**self.inputs, "data": "item,price\npen,1"}, self.operators)
         self.assertNotEqual(other["capsule_id"], self.plan["capsule_id"])
         self.assertEqual(other["manifest"]["graph.json"], self.plan["manifest"]["graph.json"])
         self.graph["name"] = "updated"
-        revised = freeze(self.graph, self.inputs, self.operators)
+        revised = historical_plan(self.graph, self.inputs, self.operators)
         self.assertNotEqual(revised["manifest"]["graph.json"], self.plan["manifest"]["graph.json"])
 
     def test_distinct_versions_are_not_collapsed(self):
         self.graph["nodes"][0]["operator"]["library_version"] = "2.0.0"
         key = (KEY[0], "2.0.0", KEY[2])
         self.operators[key] = ({**self.metadata, "library_version": "2.0.0"}, SOURCE + "# revised")
-        plan = freeze(self.graph, self.inputs, self.operators)
+        plan = historical_plan(self.graph, self.inputs, self.operators)
         self.assertEqual(verify(plan)[2], {k: self.operators[k] for k in (KEY, key)})
 
     def test_same_operator_id_in_two_libraries_keeps_exact_source_and_asset_bindings(self):
         other = ("other", KEY[1], KEY[2])
         self.graph["nodes"][0]["operator"]["library_id"] = other[0]
         self.operators[other] = ({**self.metadata, "library_id": other[0]}, SOURCE + "# second library")
-        plan = freeze(self.graph, self.inputs, self.operators)
+        plan = historical_plan(self.graph, self.inputs, self.operators)
         graph, _, selected = verify(plan)
         self.assertEqual(selected, {k: self.operators[k] for k in (KEY, other)})
         for key, pair in selected.items():
             prefix = "operators/" + digest(canonical(key))
             self.assertEqual(plan["files"][prefix + "/operator.json"], canonical(pair[0]))
             self.assertEqual(plan["files"][prefix + "/operator.py"], pair[1])
-        requirements = check_requirements(graph, self.operators)
+        with self.assertRaisesRegex(ValueError, "validation evidence"):
+            freeze(graph, self.inputs, self.operators)
+        with self.assertRaisesRegex(ValueError, "validation evidence"):
+            check_requirements(graph, self.operators)
+        requirements = check_requirements(graph, selected)
         refs = [node["operator"] for node in reversed(graph["nodes"])]
         self.assertEqual(requirements["operators"], refs)
         preview = describe_verified(plan, graph, selected)
@@ -173,7 +178,7 @@ class FrozenTests(unittest.TestCase):
         for args in ("inputs, params, /", "inputs, params, optional=None", "inputs, *rest", "*args"):
             source = f"def run({args}): raise AssertionError('must not execute')"
             with self.subTest(args=args):
-                plan = freeze(self.graph, self.inputs, {KEY: (self.metadata, source)})
+                plan = historical_plan(self.graph, self.inputs, {KEY: (self.metadata, source)})
                 self.assertEqual(verify(plan)[2][KEY][1], source)
 
     def test_reject_missing_extra_or_aliased_paths_even_with_new_digests(self):

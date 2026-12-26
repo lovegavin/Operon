@@ -151,6 +151,14 @@ def snapshot_sources(payload, library, snapshot, requested):
     if not metadata:
         return {}
 
+    # Read each current operator's own instructions at its verified entry path.
+    # The historical scan below also understands old library-wide plans.
+    from ..capsules import validation
+
+    if any(path.endswith("/validation.json") for path in payload):
+        return {_identity(item): validation.asset_sources(item, validation.companions(payload, entry))
+                for item, entry, _ in snapshot if _identity(item) in metadata}
+
     def documents():
         union = plan.OPERATOR_PLAN_NAME
         paths = sorted(path for path in payload if path.endswith(union) and path != union
@@ -191,6 +199,21 @@ def combine_sources(catalog, projections):
     return sources
 
 
+def standalone_selection(operators, creator):
+    from ..capsules import validation
+
+    per_operator = {key: validation.asset_sources(pair[0], operators.companions[key])
+                    for key, pair in operators.items()}
+    sources = combine_sources(operators, per_operator)
+    # Retain the local-only shape for historical workspace links. Downloads
+    # need the same provenance check as any packaged asset plan.
+    library = None
+    if any(any(item["kind"] != "local" for item in spec["sources"]) for spec in sources.values()):
+        name, version, _ = next(iter(operators))
+        library = {"name": name, "version": version}
+    return local_files.selection(operators, creator, library=library, sources=sources)
+
+
 def selection(folder, manifest, names, creator, *, standalone=None):
     from ..graphs.bindings import validate_declaration
 
@@ -214,7 +237,13 @@ def selection(folder, manifest, names, creator, *, standalone=None):
     for name in sorted(supplemental.keys() & set(requested)):
         record, code = supplemental[name]
         validate_declaration(record)
-        selected[_identity(record)] = (record, code)
+        key = _identity(record)
+        selected[key] = (record, code)
+        if key in getattr(standalone, "companions", {}):
+            from ..capsules import validation
+
+            for identifier, spec in validation.asset_sources(record, standalone.companions[key]).items():
+                _merge(sources, identifier, spec.get("size"), spec["sources"])
     return local_files.selection(selected, creator, library=library, sources=sources)
 
 
@@ -294,8 +323,25 @@ def check_provenance(data, document):
     source = document["source"]
     validate_origin(source)
     operators = [ref["operator_id"] for ref in source["implementations"].values()]
-    approved = installed_selection(data, source["library_id"], source["library_version"],
-                                   operators, document.get("created_by"))
+    approved = None
+    if source["library_id"] == "tables":
+        from ..analysis import _TABLE_VERSION, _available, _catalog
+
+        if source["library_version"] == _TABLE_VERSION:
+            requested = {("tables", _TABLE_VERSION, name) for name in operators}
+            standalone = _catalog()
+            _, installed, conflicts = _available(data, standalone, requested=requested)
+            if requested & conflicts:
+                raise _conflict()
+            if requested <= standalone.keys() and not requested.intersection(installed):
+                from ..capsules.frozen import Operators
+
+                subset = Operators({key: standalone[key] for key in requested})
+                subset.companions = {key: standalone.companions[key] for key in requested}
+                approved = standalone_selection(subset, document.get("created_by"))
+    if approved is None:
+        approved = installed_selection(data, source["library_id"], source["library_version"],
+                                       operators, document.get("created_by"))
     if (approved["source"] != source or approved["operators"] != document["operators"]
             or source_choices(approved) != source_choices(document)):
         raise _conflict()

@@ -14,13 +14,14 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
+from operon.capsules import documentation, validation
 from operon.capsules.sources import check_imports
-from operon.libraries.manifest import operator_entries, parse_manifest
+from operon.libraries.manifest import operator_declaration, operator_entries, parse_manifest
 from operon.libraries.package import build_library_wheel, canonical_json_bytes, read_library_wheel
 
 SEED = ROOT / "library/seed"
 SOURCES = ROOT / "library/official"
-LIBRARY = {"name": "operon-seed", "version": "2.5.0"}
+LIBRARY = {"name": "operon-seed", "version": "2.6.0"}
 INDEX = "catalog/original.json"
 READERS = {"read_table": ("CsvReader", "TsvReader", "JsonTableReader")}
 EXTRA = {"read_table": "Read numeric Form · CSV / TSV / JSON", "to_csv": "Export Form to CSV"}
@@ -81,8 +82,28 @@ def stage_operator(source, dest, names):
             fields[target.id] = ast.literal_eval(statement.value)
     if fields.keys() != set(names):
         raise ValueError(f"missing declarations: {source.stem}")
-    (dest / source.name).write_bytes(text.encode())
+    folder = dest / source.stem
+    folder.mkdir()
+    (folder / "operator.py").write_bytes(text.encode())
     return fields
+
+
+def stage_files(source, dest, item, library):
+    """Write the companions alongside the checked entry in the temporary wheel payload."""
+    folder = dest / source.stem
+    metadata = operator_declaration(item, library)
+    key = library["name"], library["version"], item["id"]
+    text = (folder / "operator.py").read_bytes().decode()
+    pair = metadata, text
+    files = {
+        "operator.json": validation.canonical(metadata),
+        "operator.md": documentation.build({"nodes": []}, {key: pair})[key].encode(),
+        "asset-plan.json": source.with_suffix(".asset-plan.json").read_bytes(),
+        "validation.json": validation.bind(metadata, text, source.with_suffix(".validation.json").read_bytes()),
+    }
+    validation.check_files(key, pair, files)
+    for name, raw in files.items():
+        (folder / name).write_bytes(raw)
 
 
 def declaration(source, titles, dest):
@@ -90,7 +111,7 @@ def declaration(source, titles, dest):
     key = LIBRARY["name"] + "." + name
     fields = stage_operator(source, dest, {"PARAMETERS", "OUTPUTS"})
     return dict(id=key, title=EXTRA[name] if name in EXTRA else titles[key],
-                entry=f"{name}.run", inputs={"text": "text"} if name in READERS else {"form": "form"},
+                entry=f"{name}.operator.run", inputs={"text": "text"} if name in READERS else {"form": "form"},
                 outputs=fields["OUTPUTS"], parameters=fields["PARAMETERS"], environment=[], assets=[])
 
 
@@ -107,6 +128,7 @@ def build(out):
         operators = []
         for src in sorted(SOURCES.glob("*.py")):
             operators.append(declaration(src, titles, dest))
+            stage_files(src, dest, operators[-1], LIBRARY)
         (dest / INDEX).parent.mkdir()
         (dest / INDEX).write_bytes(canonical_json_bytes(original))
         (dest / "library.json").write_bytes(canonical_json_bytes(dict(library=LIBRARY, operators=operators)))

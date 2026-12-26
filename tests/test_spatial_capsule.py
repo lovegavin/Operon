@@ -289,7 +289,7 @@ def test_exact_spatial_catalog_and_bilingual_search(installed):
         assert not listing.get("unsupported_operators")
         return {op["operator_id"] for op in listing["operators"]}
 
-    assert search(library_version="1.2.0") == {"spatial." + name for name in spatial.TITLES}
+    assert search(library_version="1.3.0") == {"spatial." + name for name in spatial.TITLES}
     assert not search(library_version="1.1.0")
     assert not search(library_version="1.0.2")
     assert not search(library_version="1.0.1")

@@ -223,7 +223,7 @@ def test_canvas_only_retries_missing_remote_run_after_confirmation(
         assert cached['trace'] == running
         progress = json.loads((outgoing / (run + '.progress')).read_bytes())['progress']
         assert progress == dict(completed=1, total=3, current=2, reused=0, operator=dict(
-            library_id='tables', library_version='1.2.0', operator_id='chart.bar'))
+            library_id='tables', library_version='1.3.0', operator_id='chart.bar'))
         reconnected = step('live')['trace']
         assert len(reconnected) == len(running) + 1 and reconnected[-1]['command'] == 'analysis.collect'
         interrupt_poll.set()

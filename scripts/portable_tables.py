@@ -8,7 +8,7 @@ import tempfile
 import zipfile
 
 from operon.analysis import TABLES, _worker_lease
-from operon.table_wheel import ALL, BASE, layout, present as _present, verified as _verified
+from operon.table_wheel import ALL, BASE, OPERATOR_FILES, layout, present as _present, verified as _verified
 
 
 @contextmanager
@@ -33,7 +33,7 @@ def _inspect(target: Path, *, partial=False) -> set[str]:
             raise ValueError(f"unexpected entry in the table library: {folder}")
         folders.add(folder.name)
         for path in folder.iterdir():
-            if path.name not in ("operator.py", "operator.json") or not _present(path):
+            if path.name not in OPERATOR_FILES or not _present(path):
                 raise ValueError(f"unexpected entry in the table library: {path}")
             files.add(f"{folder.name}/{path.name}")
     if not partial and files != layout(folders):

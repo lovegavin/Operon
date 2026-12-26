@@ -105,7 +105,8 @@ def test_release_and_portable_outputs_feed_a_clean_install_without_manual_restag
     }))
 
 
-@pytest.mark.parametrize("damage", ["not-wheel", "identity", "source", "linked", "empty-metadata"])
+@pytest.mark.parametrize("damage", ["not-wheel", "identity", "source", "linked", "empty-metadata",
+                                    "operator.md", "validation.json", "asset-plan.json"])
 def test_invalid_wheel_never_masks_or_substitutes_for_a_valid_download(inputs, tmp_path, damage):
     release = tmp_path / "release"
     release.mkdir()
@@ -126,6 +127,8 @@ def test_invalid_wheel_never_masks_or_substitutes_for_a_valid_download(inputs, t
             with zipfile.ZipFile(inputs / WHEEL) as source, zipfile.ZipFile(bad, "w") as target:
                 for name in source.namelist():
                     payload = source.read(name)
+                    if name == f"library/tables/chart.bar/{damage}":
+                        continue
                     if damage == "empty-metadata" and name.endswith("/WHEEL"):
                         payload = b""
                     if damage == "source" and name.endswith("operator.py"):

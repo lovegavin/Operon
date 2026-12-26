@@ -7,14 +7,15 @@ import pytest
 
 from operon import analysis, analysis_catalog
 from operon.capsules import frozen, interpreter
-from operon.libraries import build_library_wheel, install_library, uninstall_library
+from operon.libraries import install_library, uninstall_library
+from library_fixtures import counter_entry, counting_wheel, ledger_dependency, legacy_wheel
 from test_analysis_surfaces import analysts
 from test_fixed_library_package import make_package
 from test_frozen import canonical, repack
 from test_library_graph_binding import RAW, _graph, ws
 
 
-ENTRY = b'from . import helper\r\ndef run(inputs, params):\r\n    return {"rows": helper.count(inputs["csv"])}\r\n'
+ENTRY = counter_entry("from . import helper", 'helper.count(inputs["csv"])', newline="\r\n")
 SOURCES = {
     "count.py": ENTRY,
     "__init__.py": b"from .constants import LABEL\n",
@@ -25,14 +26,14 @@ SOURCES = {
 }
 
 
-def _install(ws, release="2.0.0", **changes):
+def _install(ws, release="2.0.0", *, incomplete=False, **changes):
     folder, _ = make_package(ws.data.parent, version=release)
     for name, content in {**SOURCES, "other.py": b"unused", **changes}.items():
         path = folder / "operators" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         if content is not None:
             path.write_bytes(content)
-    install_library(ws.data, build_library_wheel(folder))
+    install_library(ws.data, legacy_wheel(folder) if incomplete else counting_wheel(folder))
 
 
 def _build(ws, release="2.0.0"):
@@ -113,9 +114,9 @@ def test_library_upgrade_never_rebinds_existing_source(ws, member):
     {"helper.py": b'__import__("helper", level=1)\n'},
 ])
 def test_incomplete_sources_fail_before_publication(ws, changes):
-    _install(ws, **changes)
+    _install(ws, incomplete=True, **changes)
     saved = ws.save(json.dumps(_graph()))
-    with pytest.raises(analysis.AnalysisError) as failure:
+    with pytest.raises(analysis.AnalysisError, match="incomplete or ambiguous library source") as failure:
         ws.build(saved["revision"], json.dumps(RAW))
     assert failure.value.code == "build_failed" and not ws.capsules.exists()
     assert ws.show(saved["revision"]) == saved
@@ -187,8 +188,8 @@ def test_data_asset_cannot_supply_an_undeclared_package(ws, statement):
     (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
     entry = folder / "operators/count.py"
     entry.write_bytes(statement.encode() + b"\n" + entry.read_bytes())
-    install_library(ws.data, build_library_wheel(folder))
-    with pytest.raises(analysis.AnalysisError) as failure:
+    install_library(ws.data, legacy_wheel(folder))
+    with pytest.raises(analysis.AnalysisError, match="incomplete or ambiguous library source") as failure:
         _build(ws)
     assert failure.value.code == "build_failed" and not ws.capsules.exists()
 
@@ -196,20 +197,16 @@ def test_data_asset_cannot_supply_an_undeclared_package(ws, statement):
 @pytest.mark.parametrize("local", [False, True])
 def test_nested_external_import_needs_an_unambiguous_declaration(ws, local):
     folder, manifest = make_package(ws.data.parent)
-    manifest["operators"][0].update(
-        environment=["ledger_rates"], assets=[{"id": "ledger_rates", "kind": "file",
-                                               "mount": "ledger_rates.whl", "required": True,
-                                               "selector": {"sha256": "a" * 64}}],
-    )
+    dependency = ledger_dependency(folder, manifest["operators"][0])
     (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
     (folder / "operators/count.py").write_bytes(ENTRY)
     (folder / "operators/helper.py").write_bytes(b"from ledger_rates.rows import count\n")
     if local:
         (folder / "ledger_rates").mkdir()
         (folder / "ledger_rates/rows.py").write_bytes(b"def count(text): return 0\n")
-    install_library(ws.data, build_library_wheel(folder))
+    install_library(ws.data, legacy_wheel(folder) if local else counting_wheel(folder, dependency=dependency))
     if local:
-        with pytest.raises(analysis.AnalysisError) as failure:
+        with pytest.raises(analysis.AnalysisError, match="incomplete or ambiguous library source") as failure:
             _build(ws)
         assert failure.value.code == "build_failed" and not ws.capsules.exists()
         return

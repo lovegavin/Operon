@@ -70,9 +70,16 @@ def _source(folder, url, *, version=VERSION, separate=True, union=False):
     return manifest
 
 
-def _install(root, url, *, version=VERSION, separate=True, union=False):
-    from operon.libraries import build_library_wheel, install_library
+def measured_sales_wheel(folder):
+    from library_fixtures import counting_wheel
+
+    return counting_wheel(folder, sample="file", feature="rows")
+
+
+def _install(root, url, *, version=VERSION, separate=True, union=False, measured=False):
+    from operon.libraries import install_library
+    from library_fixtures import legacy_wheel
 
     folder = root / ("source-" + version)
     _source(folder, url, version=version, separate=separate, union=union)
-    return install_library(root / "data", build_library_wheel(folder))
+    return install_library(root / "data", measured_sales_wheel(folder) if measured else legacy_wheel(folder))

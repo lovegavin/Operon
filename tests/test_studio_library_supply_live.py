@@ -231,7 +231,8 @@ def test_reply_from_same_version_cannot_reset_a_later_selection(two_versions, li
 @pytest.fixture
 def local_sources(tmp_path):
     from operon.assets.plan import finalize_plan
-    from operon.libraries import build_library_wheel, install_library
+    from operon.libraries import install_library
+    from library_fixtures import legacy_wheel
     from test_selected_library_assets import _source
 
     folder = tmp_path / "local"
@@ -241,7 +242,7 @@ def local_sources(tmp_path):
     for entry in document["entries"]:
         entry["sources"] = [{"kind": "local", "path": entry["id"] + ".csv", "mode": "link"}]
     path.write_text(json.dumps(finalize_plan(document)), encoding="utf-8")
-    install_library(tmp_path / "data", build_library_wheel(folder))
+    install_library(tmp_path / "data", legacy_wheel(folder))
 
 
 ONLY_LINKS = OPEN + r"""

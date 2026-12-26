@@ -41,6 +41,45 @@ _ACCOUNT = {"username": "alice", "created_at": "test"}
 _FILENAME = "素材/门店.csv"
 
 
+def _measured_lookup(tmp_path, monkeypatch, key):
+    import csv
+    from io import StringIO
+    import platform
+    from operon.assets import plan
+    from operon.capsules import validation, documentation
+
+    form = {"dims": ["sample", "feature"], "data": [[2, 4.0, 2.0], [1, 2.0, 2.0]],
+            "labels": {"sample": {"A": 0, "B": 1}, "feature": {"count": 0, "sum": 1, "mean": 2}},
+            "info": {"missing_code": None}, "axis_info": {}}
+    folder = tmp_path / "validation"
+    folder.mkdir()
+    mapping = b"A,Left\nB,Right\n"
+    (folder / "labels.csv").write_bytes(mapping)
+    with monkeypatch.context() as local:
+        local.chdir(folder)
+        namespace = {}
+        exec(_SOURCE, namespace)
+        output = namespace["run"]({"groups": form}, {})["rows"]
+    observed = list(csv.reader(StringIO(output, newline=""), strict=True))
+    expected = [[name, str(form["data"][form["labels"]["sample"][code]][1])]
+                for code, name in csv.reader(StringIO(mapping.decode()))]
+    assert observed == expected
+    case = dict(reference=dict(implementation="csv.reader", version=platform.python_version()),
+                input=dict(source="Two rows in the test mapping and two grouped observations.",
+                           groups=form, mapping=mapping.decode()), parameters={}, expected=expected,
+                observed=observed, metric="exact", tolerance=0, deviation=0,
+                scope="Check mapped names and their group totals after CSV readback.",
+                limitations="Two known keys. No quoting, units or missing identifiers.")
+    raw = validation.canonical(dict(source_sha256=validation.source_digest(_SOURCE), cases=[case]))
+    acquisition = plan.build_operator_plan(key[2], [local_files._entry(_ASSET, _ASSET["mount"])])
+    pair = _META, _SOURCE
+    files = {"operator.json": validation.canonical(_META), "asset-plan.json": validation.canonical(acquisition),
+             "operator.md": documentation.build({"nodes": []}, {key: pair})[key].encode(),
+             "validation.json": validation.bind(_META, _SOURCE, raw)}
+    validation.check_files(key, pair, files)
+    return files
+
+
 @pytest.fixture
 def sample(tmp_path, monkeypatch):
     # Only this fixed test operator gains approval, and only for this test's lifetime.
@@ -51,13 +90,14 @@ def sample(tmp_path, monkeypatch):
     ))
     catalog = analysis._catalog()
     catalog[key] = (_META, _SOURCE)
+    catalog.companions[key] = _measured_lookup(tmp_path, monkeypatch, key)
     data = tmp_path / "本地"
     workspace = Workspace(data, _ACCOUNT)
     graph = {
         "graph_id": "sales",
         "inputs": {"sales": {"type": "text", "file": "sales.csv"}},
         "nodes": [
-            {"id": "totals", "operator": {"library_id": "tables", "library_version": "1.2.0", "operator_id": "table.group"},
+            {"id": "totals", "operator": {"library_id": "tables", "library_version": "1.3.0", "operator_id": "table.group"},
              "params": {"group": "store", "value": "price"}, "inputs": {"csv": "input.sales"}},
             {"id": "names", "operator": {"library_id": key[0], "library_version": key[1], "operator_id": key[2]},
              "params": {}, "inputs": {"groups": "totals.form"}},

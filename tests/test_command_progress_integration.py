@@ -63,7 +63,8 @@ def test_run_progress_is_visible_to_a_reopened_client(tmp_path, monkeypatch, out
     assert len(record["steps"]) == len(calls) == (3 if outcome == "succeeded" else 1)
     if outcome == "succeeded":
         assert workspace.result(capsule, run) == record
-        assert record["result"]["groups"] == [{"group": "A", "count": 2, "sum": 10, "mean": 5}]
+        assert record["steps"][0]["outputs"]["groups"] == [{"group": "A", "count": 2, "sum": 10, "mean": 5}]
+        assert record["result"].keys() == {"chart", "report"}
     else:
         assert "result" not in record
         with pytest.raises(analysis.AnalysisError) as caught:

@@ -8,25 +8,27 @@ import pytest
 from operon import analysis
 from operon.capsules import frozen, interpreter
 from operon.capsules.sources import collect
-from operon.libraries import LibraryError, build_library_wheel, install_library, uninstall_library
+from operon.libraries import LibraryError, install_library, uninstall_library
+from library_fixtures import counter_entry, counting_wheel, ledger_dependency, legacy_wheel
 from test_fixed_library_package import make_package
-from test_library_graph_binding import RAW, TABLES, _graph, _install, _install_table_packages, ws
+from test_library_graph_binding import RAW, TABLES, _graph, _install, _install_table_packages, _legacy_review, ws
 
 
-def _install_entry(ws, release, statement, *, include=True):
+def _install_entry(ws, release, statement, *, include=True, dynamic=False):
     root, _ = make_package(ws.data.parent, version=release)
-    code = (statement + '\ndef run(inputs, params):\n    return {"rows": count(inputs["csv"])}\n')
-    (root / "operators/count.py").write_text(code, encoding="utf-8")
+    (root / "operators/count.py").write_bytes(counter_entry(statement, 'count(inputs["csv"])'))
     if include:
         (root / "operators/helper.py").write_text("def count(csv):\n    return len(csv.splitlines())\n",
                                                  encoding="utf-8")
-    install_library(ws.data, build_library_wheel(root))
+    install_library(ws.data, counting_wheel(root) if include and not dynamic else legacy_wheel(root))
 
 
-def _attempt(ws, saved):
+def _attempt(ws, saved, *, incomplete=False):
     try:
         built = ws.build(saved["revision"], json.dumps(RAW))
     except analysis.AnalysisError as exc:
+        if incomplete:
+            assert 'incomplete or ambiguous library source' in str(exc)
         return {"error": exc.code}
     capsule = built["capsule_id"]
     plan = json.loads((ws.capsules / capsule / "plan.json").read_bytes())
@@ -43,7 +45,7 @@ def test_dependency_check_uses_only_the_requested_release(ws, helper_release, re
         _install_entry(ws, release, "from operators.helper import count", include=release == helper_release)
     other = "3.0.0" if helper_release == "2.0.0" else "2.0.0"
     incomplete = ws.save(json.dumps(_graph(other)))
-    assert _attempt(ws, incomplete) == {"error": "build_failed"}
+    assert _attempt(ws, incomplete, incomplete=True) == {"error": "build_failed"}
     assert not ws.capsules.exists()
     saved = ws.save(json.dumps(_graph(helper_release)))
     both = _attempt(ws, saved)
@@ -67,9 +69,9 @@ def test_dependency_check_uses_only_the_requested_release(ws, helper_release, re
     'count = __import__("helper", level=1, fromlist=["count"]).count',
 ])
 def test_explicit_library_lookup_cannot_freeze_only_the_entry(ws, statement, record_property):
-    _install_entry(ws, "2.0.0", statement)
+    _install_entry(ws, "2.0.0", statement, dynamic=True)
     saved = ws.save(json.dumps(_graph()))
-    result = _attempt(ws, saved)
+    result = _attempt(ws, saved, incomplete=True)
     record_property("literal_import", json.dumps({"source": statement, "freeze": result}))
     assert result == {"error": "build_failed"}
     assert not ws.capsules.exists()
@@ -79,12 +81,12 @@ def test_damaged_standalone_installation_does_not_shadow_a_distinct_version(ws, 
     example = analysis.discover()["example"]
     original = ws.save(json.dumps(example["graph"]))
     with pytest.raises(LibraryError) as conflict:
-        _install_table_packages(ws, change="source")
+        _install_table_packages(ws, change="source", version="1.2.0")
     assert conflict.value.code == "library_identity_conflict"
     root, doc = make_package(ws.data.parent, library="tables", version="2.5.0")
     doc["operators"][0]["id"] = "table.group"
     (root / "library.json").write_text(json.dumps(doc), encoding="utf-8")
-    install_library(ws.data, build_library_wheel(root))
+    install_library(ws.data, counting_wheel(root))
     graph = _graph("2.5.0")
     identity = graph["nodes"][0]["operator"]
     identity.update(library_id="tables", operator_id="table.group")
@@ -96,7 +98,7 @@ def test_damaged_standalone_installation_does_not_shadow_a_distinct_version(ws, 
     report = analysis.discover(data=ws.data)
     assert "table.group" in report["table_library"]["invalid"]
     assert identity in report["unsupported_operators"]
-    for call in (lambda: analysis.discover(data=ws.data, library_id="tables", operator_id="table.group", library_version="1.2.0"),
+    for call in (lambda: analysis.discover(data=ws.data, library_id="tables", operator_id="table.group", library_version="1.3.0"),
                  lambda: ws.save(json.dumps(example["graph"])),
                  lambda: ws.build(original["revision"], json.dumps(example["inputs"]))):
         with pytest.raises(analysis.AnalysisError) as rejected:
@@ -182,18 +184,20 @@ def test_missing_module_in_installed_namespace_cannot_freeze(ws, statement, reco
                      encoding="utf-8")
     manifest["operators"][0]["entry"] = "ledger_rows.count:run"
     (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
-    install_library(ws.data, build_library_wheel(folder))
+    install_library(ws.data, legacy_wheel(folder))
 
     saved = ws.save(json.dumps(_graph()))
-    observed = _attempt(ws, saved)
+    observed = _attempt(ws, saved, incomplete=True)
     record_property("missing_local_module", json.dumps({"statement": statement, "freeze": observed}))
     assert observed == {"error": "build_failed"}
     assert not ws.capsules.exists() and ws.show(saved["revision"]) == saved
 
-    # An unreferenced operator's incomplete source cannot block this independent choice.
+    # A sibling can still be selected and reviewed from a pre-evidence capsule.
     other = _graph()
     other["nodes"][0]["operator"]["operator_id"] = "prices.length"
-    assert _attempt(ws, ws.save(json.dumps(other)))["operators"] == [("prices", "2.0.0", "prices.length")]
+    capsule = _legacy_review(ws, ws.save(json.dumps(other)), RAW)
+    original = json.loads((ws.capsules / capsule / "plan.json").read_bytes())
+    assert list(frozen.verify(original)[2]) == [("prices", "2.0.0", "prices.length")]
 
 
 def test_declared_external_namespace_and_stdlib_do_not_require_library_source(ws):
@@ -201,18 +205,14 @@ def test_declared_external_namespace_and_stdlib_do_not_require_library_source(ws
     package = folder / "ledger"
     package.mkdir()
     (package / "columns.py").write_text("amount = 1\n", encoding="utf-8")
-    source = ('from csv import reader\nfrom ledger_rates.rows import count\n'
-              'def run(inputs, params):\n    return {"rows": count(reader(inputs["csv"].splitlines()))}\n')
-    (folder / "operators/count.py").write_text(source, encoding="utf-8", newline="\n")
-    manifest["operators"][0].update(
-        environment=["ledger_rates"],
-        assets=[{"id": "ledger_rates", "kind": "file", "mount": "ledger_rates.whl", "required": True,
-                 "selector": {"sha256": "a" * 64}}],
-    )
+    source = counter_entry("from csv import reader\nfrom ledger_rates.rows import count",
+                           'count(reader(inputs["csv"].splitlines()))')
+    (folder / "operators/count.py").write_bytes(source)
+    dependency = ledger_dependency(folder, manifest["operators"][0])
     (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
-    install_library(ws.data, build_library_wheel(folder))
+    install_library(ws.data, counting_wheel(folder, dependency=dependency))
     result = _attempt(ws, ws.save(json.dumps(_graph())))
     assert result["approved"] is False and len(result["sources"]) == 1
     plan = json.loads((ws.capsules / result["capsule"] / "plan.json").read_bytes())
-    assert plan["files"][result["sources"][0]] == source
+    assert plan["files"][result["sources"][0]].encode() == source
     assert list(frozen.asset_declarations(plan)) == [manifest["operators"][0]["assets"]]

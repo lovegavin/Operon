@@ -86,6 +86,11 @@ def test_codex_file_access_lost_reply_and_independent_readback(gateway, tmp_path
         ids = _read_groups(first)
         assert ids["capsule"] == capsule
         bundle = _payload(call("export", **ids))
+    assert first["steps"][0]["outputs"]["groups"] == [
+        {"group": "杭州", "count": 2, "sum": 44, "mean": 22},
+        {"group": "苏州", "count": 1, "sum": 33, "mean": 33},
+    ]
+    assert set(first["result"]) == {"chart", "report"}
 
     with httpx.Client(base_url=owner.base_url, trust_env=False, timeout=15) as alice:
         login = alice.post("/api/auth/login", json={"account": "alice", "password": "Alice-Test-12345"})
@@ -110,7 +115,8 @@ def test_codex_file_access_lost_reply_and_independent_readback(gateway, tmp_path
     assert _read_groups(again)["run"] != ids["run"] and again["result_sha256"] == first["result_sha256"]
     assert cli("analysis", "export", "--capsule", capsule, "--run", ids["run"]) == bundle
     assert bundle["result_sha256"] == first["result_sha256"]
-    assert set(bundle["files"]) == {"groups.json", "chart.svg", "report.txt"}
+    assert set(bundle["files"]) == {"chart.svg", "report.txt"}
+    assert "groups.json" not in bundle["files"]
     for item in bundle["files"].values():
         data = item["content"].encode()
         assert len(data) == item["bytes"] and hashlib.sha256(data).hexdigest() == item["sha256"]

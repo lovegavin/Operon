@@ -1,0 +1,256 @@
+{
+  "cases": [
+    {
+      "deviation": 0,
+      "expected": {
+        "assignments": [
+          [
+            1
+          ],
+          [
+            1
+          ],
+          [
+            2
+          ],
+          [
+            2
+          ],
+          [
+            2
+          ],
+          [
+            2
+          ],
+          [
+            1
+          ],
+          [
+            0
+          ],
+          [
+            0
+          ],
+          [
+            0
+          ],
+          [
+            1
+          ],
+          [
+            0
+          ]
+        ],
+        "inertia": 65.75,
+        "initial_indices": [
+          6,
+          10,
+          5
+        ],
+        "iterations": 5,
+        "sizes": [
+          4,
+          4,
+          4
+        ]
+      },
+      "input": {
+        "form": {
+          "axis_info": {
+            "sample": [
+              "spot",
+              "x",
+              "y"
+            ]
+          },
+          "data": [
+            [
+              1,
+              5
+            ],
+            [
+              2,
+              0
+            ],
+            [
+              6,
+              2
+            ],
+            [
+              8,
+              1
+            ],
+            [
+              9,
+              4
+            ],
+            [
+              11,
+              1
+            ],
+            [
+              4,
+              5
+            ],
+            [
+              11,
+              6
+            ],
+            [
+              9,
+              8
+            ],
+            [
+              7,
+              7
+            ],
+            [
+              1,
+              2
+            ],
+            [
+              10,
+              11
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "missing_code": null,
+            "spot": [
+              "s0",
+              "s1",
+              "s2",
+              "s3",
+              "s4",
+              "s5",
+              "s6",
+              "s7",
+              "s8",
+              "s9",
+              "s10",
+              "s11"
+            ],
+            "x": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11
+            ],
+            "y": [
+              110,
+              109,
+              108,
+              107,
+              106,
+              105,
+              104,
+              103,
+              102,
+              101,
+              100,
+              99
+            ]
+          },
+          "labels": {
+            "feature": {
+              "a": 0,
+              "b": 1
+            },
+            "sample": {
+              "0": 0,
+              "1": 1,
+              "10": 10,
+              "11": 11,
+              "2": 2,
+              "3": 3,
+              "4": 4,
+              "5": 5,
+              "6": 6,
+              "7": 7,
+              "8": 8,
+              "9": 9
+            }
+          }
+        },
+        "source": "Fixed synthetic fixture in test_spatial_validation_evidence.py"
+      },
+      "limitations": "One fixed starting configuration. No independent validation of random initialization or ties.",
+      "metric": "exact",
+      "observed": {
+        "assignments": [
+          [
+            1
+          ],
+          [
+            1
+          ],
+          [
+            2
+          ],
+          [
+            2
+          ],
+          [
+            2
+          ],
+          [
+            2
+          ],
+          [
+            1
+          ],
+          [
+            0
+          ],
+          [
+            0
+          ],
+          [
+            0
+          ],
+          [
+            1
+          ],
+          [
+            0
+          ]
+        ],
+        "inertia": 65.75,
+        "initial_indices": [
+          6,
+          10,
+          5
+        ],
+        "iterations": 5,
+        "sizes": [
+          4,
+          4,
+          4
+        ]
+      },
+      "parameters": {
+        "clusters": 3,
+        "iterations": 100,
+        "seed": 0
+      },
+      "reference": {
+        "implementation": "sklearn.cluster.KMeans.fit",
+        "version": "1.9.1"
+      },
+      "scope": "Ordered assignments, sizes, iterations and six-decimal inertia. Lloyd with fixed initial rows [6, 10, 5], n_init=1, tol=0, max_iter=100.",
+      "tolerance": 0
+    }
+  ],
+  "source_sha256": "cabd6a0c3b2b0ab57cefc20f92e25a13d9aa437f23e45609e1bc211a89500c7a"
+}

@@ -12,6 +12,7 @@ from . import analysis_files as files
 from .analysis import AnalysisError, _MATRIX_RELEASES
 from .assets import AssetError, library_files
 from .bytecode import io_path
+from .capsules import frozen, validation
 from .capsules.sources import SourceTree, collect, entry_text
 from .graphs.bindings import _identity, form_counts, operator_ref
 from .libraries.installer import INDEX_FILE, _index_records, _parse_version, _unavailable
@@ -73,6 +74,7 @@ def _snapshot(data, name, release):
     if (manifest["library"] != {"name": name, "version": release}
             or payload_digest(manifest, payload) != document.get("package_sha256")):
         raise ValueError("Installed library does not match its declared contents")
+    validation.check_release(manifest, payload)
     return list(operator_entries(manifest, payload)), payload, document["package_sha256"]
 
 
@@ -101,16 +103,23 @@ def _children(data, parts, validate):
 def select(data: Path, standalone: dict, *, requested=None, building=False, sources=None, entry_points=None,
            original_catalog=None):
     """Resolve only exact implementation identities. Conflicts affect their own key."""
-    selected = dict(standalone)
+    selected = frozen.Operators(standalone)
     titles, ambiguous, incomplete = {}, set(), set()
     freezing = building and sources is not None
     projections = {}
     relevant = None if requested is None else {(library, version) for library, version, _ in requested}
-    try:
-        releases = _release_pins(data)
-    except (AnalysisError, LibraryError, KeyError, OSError, TypeError, ValueError):
-        return selected, titles, ambiguous
-    for name in _children(data, ("libraries",), validate_library_name):
+    if freezing:
+        for key, files_for_key in selected.companions.items():
+            if requested is None or key in requested:
+                projections[key] = validation.asset_sources(selected[key][0], files_for_key)
+    names = ()
+    if data is not None and os.path.lexists(data / "libraries"):
+        try:
+            releases = _release_pins(data)
+            names = _children(data, ("libraries",), validate_library_name)
+        except (AnalysisError, LibraryError, KeyError, OSError, TypeError, ValueError):
+            pass
+    for name in names:
         for release in _children(data, ("libraries", name), validate_library_version):
             if relevant is not None and (name, release) not in relevant:
                 continue
@@ -142,15 +151,18 @@ def select(data: Path, standalone: dict, *, requested=None, building=False, sour
                     # Allow editing its graph, but never approve or publish an incomplete source.
                     incomplete.add(key)
                     source = SourceTree(entry, {entry: payload[entry].decode("utf-8")})
+                companions = validation.companions(payload, entry)
                 if key in selected:
                     previous, code = selected[key]
                     different = entry_text(source) != entry_text(code) if key in incomplete else source != code
                     if (different or canonical_json_bytes(metadata) != canonical_json_bytes(previous)
+                            or selected.companions.get(key, {}) != companions
                             or (freezing and projections.get(key, {}) != packaged[key])):
                         ambiguous.add(key)
                         del selected[key]
                     continue
                 selected[key] = metadata, source
+                selected.companions[key] = companions
                 titles[key] = item["title"]
                 if entry_points is not None:
                     entry_points[key] = item["entry"]
@@ -204,6 +216,7 @@ def operator_rows(data, library, library_version, *, operator_id=None):
                "entry": entry_points.get(key, "run"), "parameters": declaration["parameters"]}
         if operator_id is not None:
             row["declaration"] = declaration
+            row.update(validation.details(catalog.companions.get(key, {})))
             info_help = form_info_help.description(key)
             if info_help and analysis._supported(key, pair):
                 row["form_info"] = info_help

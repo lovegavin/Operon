@@ -50,13 +50,9 @@ DRIVER = r"""
   fill(canvas('graph-id'), 'regional_totals');
   q('#canvas-palette [data-add-input]').click();
   fill(inspector('[data-input-text]'), csv);
-  const columns = {group:'地区代码', value:'实收'};
-  // A runnable baseline comes first. The later M49 dependency must block even this step.
-  add('table.group', 'csv', 'input.csv1', columns);
-  add('table.m49_region', 'csv', 'input.csv1', {column:'地区代码'});
-  add('table.group', 'csv', 'n2.csv', columns, {groups:'groups'});
-  add('chart.bar', 'groups', 'n3.groups', {}, {svg:'chart'});
-  add('report.summary', 'groups', 'n3.groups', {}, {report:'report'});
+  add('table.m49_region', 'csv', 'input.csv1', {column:'地区代码', value:'实收'});
+  add('chart.bar', 'groups', 'n1.form', {}, {svg:'chart'});
+  add('report.summary', 'groups', 'n1.form', {}, {report:'report'});
   canvas('save').click();
   await wait('revision', () => !canvas('build').disabled && canvas('revision').textContent.trim());
   const revision = canvas('revision').textContent.trim();
@@ -114,7 +110,7 @@ DRIVER = r"""
   input('run-id', runs.find(id => id !== failed));
   await click('lookup');
   const success = await result();
-  for (const kind of ['groups','chart','report']) field('download-' + kind).click();
+  for (const kind of ['chart','report']) field('download-' + kind).click();
   await observe({downloading:true, ...success});
   check(await failure() === reason, 'failure preserved after successful run');
   await logout(); await login('Owner');
@@ -177,24 +173,28 @@ def test_studio_canvas_codex_failure_admin_link_and_recovery(live_studio, monkey
         capsule, revision = item['capsule_id'], graph['revision']
         assert {'capsule': capsule, 'revision': revision} == built
         assert item == {'capsule_id': capsule, 'revision': revision, 'runs': []}
-        assert graph['graph_id'] == 'regional_totals' and graph['node_count'] == 5
+        assert graph['graph_id'] == 'regional_totals'
         saved = _payload(call('show', revision=revision))['graph']
         assert saved == json.loads(frozen['files']['graph.json']) and _digest(saved) == revision
+        assert graph['node_count'] == len(saved['nodes']) == 3
+        assert graph['output_count'] == len(saved['outputs']) == 2
         assert [node['operator']['operator_id'] for node in saved['nodes']] == [
-            'table.group', 'table.m49_region', 'table.group', 'chart.bar', 'report.summary']
-        assert saved['outputs'] == {'groups': 'n3.groups', 'chart': 'n4.svg', 'report': 'n5.report'}
+            'table.m49_region', 'chart.bar', 'report.summary']
+        assert saved['nodes'][1]['inputs'] == {'groups': 'n1.form'}
+        assert saved['nodes'][2]['inputs'] == {'groups': 'n1.form'}
+        assert saved['outputs'] == {'chart': 'n2.svg', 'report': 'n3.report'}
         missing, = _payload(call('assets', capsule=capsule))['files']
         assert missing['selector']['sha256'] == digest and not missing['verified']
         assert missing['error'] == 'asset_not_found'
         failure = _failure(call('run', capsule=capsule, request_id='original'))
         failed = failure['details']['run_id']
         assert failure['details'] == {'capsule_id': capsule, 'revision': revision, 'run_id': failed,
-                                      'status': 'failed', 'failed_step': None}
+                                      'status': 'failed', 'failed_step': None, 'reason': 'asset_not_found'}
         failed_file = path / 'runs' / (failed + '.json')
         original = failed_file.read_bytes()
         stored = json.loads(original)['record']
         assert stored['steps'] == [] and 'result' not in stored and not list(cache.iterdir())
-        assert stored['error'] == {key: failure[key] for key in ('code', 'message')}
+        assert stored['error'] == dict(code=failure['code'], message=failure['message'], reason='asset_not_found')
         assert (path / 'plan.json').read_bytes() == plan
     resume.set()
     linked = observations.get(timeout=45)
@@ -210,16 +210,25 @@ def test_studio_canvas_codex_failure_admin_link_and_recovery(live_studio, monkey
         run = record['run_id']
         assert run != failed and record['capsule_id'] == capsule and record['revision'] == revision
         assert record['status'] == 'succeeded' and _digest(record['result']) == record['result_sha256']
+        # docs/protocol/capsule-run.md retains the groups log and the digest of the released Form.
+        expected_form = dict(dims=['sample', 'feature'], data=[[1, 3.0, 3.0], [2, 8.0, 4.0]],
+                             labels=dict(sample={'Africa': 0, 'Asia': 1}, feature=dict(count=0, sum=1, mean=2)),
+                             info={'missing_code': None}, axis_info={})
         for step in record['steps']:
-            assert step['status'] == 'succeeded' and _digest(step['outputs']) == step['outputs_sha256']
+            outputs = dict(step['outputs'])
+            if step['id'] == 'n1':
+                assert set(outputs) == {'groups'}
+                outputs['form'] = expected_form
+            assert step['status'] == 'succeeded' and _digest(outputs) == step['outputs_sha256']
+            assert step['port_sha256'] == {name: _digest(value) for name, value in outputs.items()}
             assert step['source_sha256'] in frozen['manifest'].values()
             assert step['metadata_sha256'] in frozen['manifest'].values()
-        assert [step['id'] for step in record['steps']] == ['n1', 'n2', 'n3', 'n4', 'n5']
+        assert [step['id'] for step in record['steps']] == ['n1', 'n2', 'n3']
         assert [step['operator'] for step in record['steps']] == [node['operator'] for node in saved['nodes']]
-        assert [row['group'] for row in record['steps'][0]['outputs']['groups']] == ['002', '142']
-        assert record['result']['groups'] == [
+        assert record['steps'][0]['outputs']['groups'] == [
             {'group': 'Africa', 'count': 1, 'sum': 3, 'mean': 3},
             {'group': 'Asia', 'count': 2, 'sum': 8, 'mean': 4}]
+        assert record['result'].keys() == {'chart', 'report'}
         assert _payload(call('run', capsule=capsule, request_id='after_link')) == record
         assert _payload(call('result', capsule=capsule, run=run)) == record
         for verb in ('result', 'export'):
@@ -235,7 +244,8 @@ def test_studio_canvas_codex_failure_admin_link_and_recovery(live_studio, monkey
         assert {'Africa: 3', 'Asia: 4'} <= set(ElementTree.fromstring(observed['chart']).itertext())
         assert '共 2 组，3 个有效值' in observed['report']
         files = wait_for_downloads(tmp_path)
-        assert set(bundle['files']) == {'groups.json', 'chart.svg', 'report.txt'}
+        assert set(bundle['files']) == {'chart.svg', 'report.txt'}
+        assert 'groups.json' not in bundle['files'] and not (files / 'groups.json').exists()
         for name, artifact in bundle['files'].items():
             data = (files / name).read_bytes()
             assert data == artifact['content'].encode() and len(data) == artifact['bytes']

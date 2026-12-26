@@ -209,7 +209,12 @@ def test_codex_queue_disconnection_restart_and_retry(tmp_path, record_property):
             assert _read_groups(record) == ids
             exported = _payload(call("export", **ids))
             assert exported["result_sha256"] == record["result_sha256"]
-            assert json.loads(exported["files"]["groups.json"]["content"]) == record["result"]["groups"]
+            assert record["steps"][0]["outputs"]["groups"] == [
+                {"group": "杭州", "count": 2, "sum": 44, "mean": 22},
+                {"group": "苏州", "count": 1, "sum": 33, "mean": 33},
+            ]
+            assert set(exported["files"]) == {"chart.svg", "report.txt"}
+            assert "groups.json" not in exported["files"]
             record_property("reconnect_and_read_seconds", round(time.monotonic() - started, 2))
 
     with _host(base, env, port) as owner:

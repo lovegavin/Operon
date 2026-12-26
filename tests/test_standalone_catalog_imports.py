@@ -46,6 +46,7 @@ def test_discovery_with_an_empty_data_root(tmp_path, empty_libraries):
 
 def test_installed_operator_can_be_discovered_and_frozen_without_site_packages(tmp_path):
     from operon.libraries import build_library_wheel, install_library
+    from library_fixtures import table_companions
 
     operator = ROOT / "library/tables/table.group"
     metadata = json.loads((operator / "operator.json").read_bytes())
@@ -59,6 +60,7 @@ def test_installed_operator_can_be_discovered_and_frozen_without_site_packages(t
         "operators": [{**metadata, "title": "Group", "entry": "operators.group:run"}],
     }
     (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
+    table_companions(folder, "operators/group.py", "table.group")
     install_library(tmp_path / "data", build_library_wheel(folder))
 
     _check(tmp_path, r"""
@@ -69,7 +71,7 @@ def test_installed_operator_can_be_discovered_and_frozen_without_site_packages(t
         analysis.TABLES = Path.cwd() / "absent"
         data = Path.cwd() / "data"
         found = analysis.discover(data=data)
-        identity = {"library_id": "tables", "library_version": "1.2.0", "operator_id": "table.group"}
+        identity = {"library_id": "tables", "library_version": "1.3.0", "operator_id": "table.group"}
         op, = found["operators"]
         assert {k: op[k] for k in identity} == identity
         assert not found.get("unsupported_operators")

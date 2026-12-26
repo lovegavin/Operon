@@ -13,7 +13,7 @@ from operon import analysis
 from operon.capsules import interpreter, python_runtime
 from operon.graphs.bindings import operator_ref, validate_declaration
 from operon.libraries.manifest import operator_declaration, validate_manifest
-from test_frozen_wheel_environments import _ACCOUNT, _before_first_step, _declarations, _link
+from test_frozen_wheel_environments import _ACCOUNT, _before_first_step, _declarations, _link, _rate_capsule
 
 
 def _declare(metadata, asset, version, payload):
@@ -101,12 +101,9 @@ def _freeze(tmp_path, monkeypatch, versions, payloads, *, extra_import=None):
                         dict(id="adjust", operator=second, params={}, inputs={"form": "read.form"})],
                  outputs={})
     ws = analysis.Workspace(tmp_path / "runtime", _ACCOUNT)
-    with monkeypatch.context() as patch:
-        operators = analysis._catalog()
-        operators.update(catalog)
-        patch.setattr(analysis, "_catalog", lambda: operators)
-        revision = ws.save(json.dumps(graph))["revision"]
-        cap = ws.build(revision, json.dumps({"value": "2"}))["capsule_id"]
+    invalid = extra_import is not None or tuple(versions) != ("3.10", "3.12") or not all(
+        payload.startswith(b"PK") for payload in payloads)
+    cap = _rate_capsule(ws, graph, catalog, files, monkeypatch, invalid=invalid)
     monkeypatch.setattr(analysis, "_catalog", lambda: pytest.fail("consulted mutable library"))
     assert ws._verified(cap) == (graph, {"value": "2"}, catalog)
     return ws, cap, catalog, files

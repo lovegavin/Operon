@@ -17,7 +17,7 @@ def selection(accounts, username, *names):
     data = accounts.data_root
     actor, = accounts.list(only=username)
     access = saved.PlanAccess(accounts, actor, saved.local_identity(data.parent, data))
-    document = analysis.Workspace(data, actor).asset_plan(access.creator(), version="1.2.0", names=names)
+    document = analysis.Workspace(data, actor).asset_plan(access.creator(), version="1.3.0", names=names)
     return saved.import_plan(data, document, access)
 
 
@@ -233,7 +233,7 @@ def test_extract_again_never_guesses_or_creates_a_second_selection(analysts, tmp
     content = target.read_bytes()
     context = {"root": tmp_path, "data": data, "account": "alice", "role": "agent"}
     result = root_modules.handle({"module": "asset", "kind": "resolve", "library": "tables", "save": True,
-                                  "operators": "table.m49_region", "version": "1.2.0"}, context)
+                                  "operators": "table.m49_region", "version": "1.3.0"}, context)
     assert target.read_bytes() == content
     if problem in ("duplicate", "folder-link"):
         assert result.get("code") == "asset_plan_invalid" and "plan" not in result
@@ -307,7 +307,7 @@ def test_a_short_name_collision_does_not_replace_an_existing_selection(analysts,
     accounts = Accounts(data, tmp_path / "secrets")
     actor, = accounts.list(only="alice")
     access = saved.PlanAccess(accounts, actor, saved.local_identity(tmp_path, data))
-    doc = analysis.Workspace(data, actor).asset_plan(access.creator(), version="1.2.0", names=["table.group"])
+    doc = analysis.Workspace(data, actor).asset_plan(access.creator(), version="1.3.0", names=["table.group"])
     fresh = plan.finalize_plan(doc)
     taken = data / plan.ASSET_PLAN_DIR / plan._published_name(fresh, plan.plan_origin(fresh))
     taken.parent.mkdir()

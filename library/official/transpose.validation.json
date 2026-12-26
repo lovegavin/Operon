@@ -1,0 +1,212 @@
+{
+  "source_sha256": "de1923151c85125cb24e234c4ee564d47a7c5218872b806f887daddd40fcc9ba",
+  "cases": [
+    {
+      "reference": {
+        "implementation": "numpy.transpose",
+        "version": "2.5.4"
+      },
+      "input": {
+        "source": "Synthetic four-row count matrix",
+        "inputs": {
+          "form": {
+            "dims": [
+              "sample",
+              "feature"
+            ],
+            "data": [
+              [
+                1,
+                null,
+                2
+              ],
+              [
+                3,
+                1,
+                4
+              ],
+              [
+                null,
+                5,
+                null
+              ],
+              [
+                8,
+                9,
+                6
+              ]
+            ],
+            "labels": {
+              "sample": {
+                "s0": 0,
+                "s1": 1,
+                "s2": 2,
+                "s3": 3
+              },
+              "feature": {
+                "x": 0,
+                "y": 1,
+                "z": 2
+              }
+            },
+            "info": {
+              "missing_code": null,
+              "representation": "counts",
+              "id": [
+                "001",
+                "1",
+                "００１",
+                "q,2"
+              ],
+              "channel": [
+                "blue",
+                "red",
+                "green"
+              ]
+            },
+            "axis_info": {
+              "sample": [
+                "id"
+              ],
+              "feature": [
+                "channel"
+              ]
+            }
+          }
+        }
+      },
+      "parameters": {
+        "order": "feature,sample"
+      },
+      "expected": {
+        "dims": [
+          "feature",
+          "sample"
+        ],
+        "data": [
+          [
+            1,
+            3,
+            null,
+            8
+          ],
+          [
+            null,
+            1,
+            5,
+            9
+          ],
+          [
+            2,
+            4,
+            null,
+            6
+          ]
+        ],
+        "labels": {
+          "sample": {
+            "s0": 0,
+            "s1": 1,
+            "s2": 2,
+            "s3": 3
+          },
+          "feature": {
+            "x": 0,
+            "y": 1,
+            "z": 2
+          }
+        },
+        "info": {
+          "missing_code": null,
+          "representation": "counts",
+          "id": [
+            "001",
+            "1",
+            "００１",
+            "q,2"
+          ],
+          "channel": [
+            "blue",
+            "red",
+            "green"
+          ]
+        },
+        "axis_info": {
+          "sample": [
+            "id"
+          ],
+          "feature": [
+            "channel"
+          ]
+        }
+      },
+      "observed": {
+        "dims": [
+          "feature",
+          "sample"
+        ],
+        "data": [
+          [
+            1,
+            3,
+            null,
+            8
+          ],
+          [
+            null,
+            1,
+            5,
+            9
+          ],
+          [
+            2,
+            4,
+            null,
+            6
+          ]
+        ],
+        "labels": {
+          "sample": {
+            "s0": 0,
+            "s1": 1,
+            "s2": 2,
+            "s3": 3
+          },
+          "feature": {
+            "x": 0,
+            "y": 1,
+            "z": 2
+          }
+        },
+        "info": {
+          "missing_code": null,
+          "representation": "counts",
+          "id": [
+            "001",
+            "1",
+            "００１",
+            "q,2"
+          ],
+          "channel": [
+            "blue",
+            "red",
+            "green"
+          ]
+        },
+        "axis_info": {
+          "sample": [
+            "id"
+          ],
+          "feature": [
+            "channel"
+          ]
+        }
+      },
+      "metric": "exact",
+      "tolerance": 0,
+      "deviation": 0,
+      "scope": "Full transposed rectangular Form including missing cells, labels and sample annotations.",
+      "limitations": "Two axes, one permutation and one annotation per axis."
+    }
+  ]
+}

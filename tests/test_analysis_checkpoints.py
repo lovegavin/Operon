@@ -132,7 +132,7 @@ def test_worker_killed_restart_and_explicit_resume(local, mode, preparing, tmp_p
                 if preparing:
                     assert 'progress' not in status
                 else:
-                    assert status['progress'] == dict(completed=1, total=3, current=2, operator={'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'chart.bar'}, reused=0)
+                    assert status['progress'] == dict(completed=1, total=3, current=2, operator={'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': 'chart.bar'}, reused=0)
             assert not work_once(accounts)
             assert not (directory / 'runs' / (run + '.json')).exists()
         finally:
@@ -157,8 +157,8 @@ def test_worker_killed_restart_and_explicit_resume(local, mode, preparing, tmp_p
         return
     assert details['checkpoint'] == {'completed': 1, 'total': 3, 'remote': False}
     assert len(interrupted['steps']) == 1
-    op = {'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'chart.bar'}
-    metadata, source = interpreter._APPROVED['tables', '1.2.0', 'chart.bar']
+    op = {'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': 'chart.bar'}
+    metadata, source = interpreter._APPROVED['tables', '1.3.0', 'chart.bar']
     attempted = dict(id='chart', operator=op, status='interrupted', metadata_sha256=metadata, source_sha256=source)
     assert interrupted['interrupted_step'] == attempted
     assert ws.result(capsule, run, include_failed=True)['record']['interrupted_step'] == attempted
@@ -521,7 +521,7 @@ def test_progress_between_steps(local, monkeypatch, resume, record_property):
     expected = []
     for i, name in enumerate(names):
         if i >= reused:
-            ref = {'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': name}
+            ref = {'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': name}
             expected.append((i, True, dict(completed=i, total=3, reused=reused, current=i + 1, operator=ref)))
         gap = dict(completed=i + 1, total=3, reused=reused, current=None, operator=None)
         if i + 1 >= reused:

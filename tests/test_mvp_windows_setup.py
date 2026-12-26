@@ -24,9 +24,11 @@ pytestmark = pytest.mark.skipif(
 LAUNCHER = "Operon Studio.exe"
 EXTRAS = {LAUNCHER, ".operon-mvp-install", "Uninstall.exe"}
 PACKAGES = "python/Lib/site-packages"
-MVP_TABLE_RELEASE = "1.0.2"
-TABLE_WHEEL = f"operon_table_library-{MVP_TABLE_RELEASE}-py3-none-any.whl"
-TABLE_SHA256 = "555a5e6ba5b668ece07983acc2b48775fa2e817a040a72413df60b5dfc1ba314"
+LEGACY_BUILD = 2026122614
+IRIS_RESULTS = {
+    "1.0.2": "3fcc976d48928d99de6131e25307996ffe378f3e466908e34652aa7cc614090f",
+    "1.3.0": "5c8e3c482b93e1f5a9759fa49de3d5e7c609eb2a0b4877698d7f94262c82704f",
+}
 
 
 def _registration():
@@ -145,14 +147,20 @@ def _studio(root, product, options, invoke):
         assert sock.connect_ex(("127.0.0.1", port)) == errno.WSAECONNREFUSED
 
 
-def _mvp_wheel(release):
-    wheel = release / TABLE_WHEEL
-    assert wheel.is_file(), f"Place the published {TABLE_WHEEL} beside the 2026122614 ZIP"
-    assert _digest(wheel) == TABLE_SHA256
-    return wheel
+def _mvp_wheel(release, build):
+    if build == LEGACY_BUILD:
+        version = "1.0.2"
+        digest = "555a5e6ba5b668ece07983acc2b48775fa2e817a040a72413df60b5dfc1ba314"
+    else:
+        from test_iris_table_capsule import TABLE_RELEASE
+        version = TABLE_RELEASE
+        digest = os.environ["OPERON_TEST_MVP_TABLE_SHA256"]
+    wheel = release / f"operon_table_library-{version}-py3-none-any.whl"
+    assert _digest(wheel) == digest
+    return wheel, version
 
 
-def _iris(root, wheel, options):
+def _iris(root, wheel, release, options):
     python = [root / "python/python.exe", "-IB", "-X", "utf8"]
     tables = [*python, root / "tables.py"]
     subprocess.run([*tables, "install", wheel], check=True, timeout=60, **options)
@@ -171,14 +179,17 @@ workspace = Path(sys.argv[2])
 assert Path(analysis.__file__).resolve().is_relative_to(workspace.parent / 'python')
 proof = {}
 runpy.run_path(sys.argv[1])['_verify'](workspace, proof, release=sys.argv[3])
-print(json.dumps({'steps': len(proof['checks']), 'result_sha256': proof['export_sha256']}))
+print(json.dumps({'steps': len(proof['checks']), 'result_sha256': proof['export_sha256'],
+                  'capsule_id': proof['capsule_id'], 'plan_sha256': proof['plan_sha256'],
+                  'observations': sum(proof['source']['counts']), 'cache_empty': proof['cache_empty']}))
 """
         check = Path(__file__).with_name("test_iris_table_capsule.py").resolve()
-        result = subprocess.run([*python, "-c", probe, check, root / "workspace", MVP_TABLE_RELEASE],
+        result = subprocess.run([*python, "-c", probe, check, root / "workspace", release],
                                 check=True, timeout=180, **{**options, "stdout": subprocess.PIPE})
         evidence = json.loads(result.stdout)
-        assert evidence["steps"] == 12
-        return {"library_version": MVP_TABLE_RELEASE, "wheel_sha256": TABLE_SHA256, **evidence}
+        assert evidence["steps"] == 12 and evidence["observations"] == 150
+        assert evidence["result_sha256"] == IRIS_RESULTS[release]
+        return {"library_version": release, "wheel_sha256": _digest(wheel), **evidence}
     finally:
         subprocess.run([*tables, "remove"], check=True, timeout=60, **options)
 
@@ -188,7 +199,8 @@ def test_mvp_setup(tmp_path, record_property):
     setup = Path(os.environ["OPERON_TEST_MVP_SETUP"]).resolve(strict=True)
     archive = Path(os.environ["OPERON_TEST_MVP_ZIP"]).resolve(strict=True)
     assert setup.suffix.lower() == ".exe" and archive.suffix.lower() == ".zip"
-    wheel = _mvp_wheel(archive.parent)
+    build = int(os.getenv("OPERON_TEST_MVP_BUILD", LEGACY_BUILD))
+    wheel, release = _mvp_wheel(archive.parent, build)
     env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR", "COMSPEC", "PATHEXT")}
     env["PATH"] = str(Path(env["SystemRoot"]) / "System32")
     for key in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP"):
@@ -220,10 +232,10 @@ def test_mvp_setup(tmp_path, record_property):
     assert invoke(setup, f"/NOREG /D={root}") == 0
     assert root.resolve(strict=True) == root
     payload, product = _check_files(root, archive)
-    assert product["build"] == 2026122614
+    assert product["build"] == build
     _studio(root, product, options, invoke)
     assert (root / "workspace/data").is_dir()
-    iris = _iris(root, wheel, options)
+    iris = _iris(root, wheel, release, options)
 
     for name in ("workspace/保留.txt", "外部 文件.txt", "python/Lib/用户.txt"):
         with (root / name).open("xb") as stream:

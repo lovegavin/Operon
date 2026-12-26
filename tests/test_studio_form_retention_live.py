@@ -5,6 +5,7 @@ import json
 import os
 
 import pytest
+from historical_capsule import historical_plan
 
 from operon.analysis import _encode
 from operon.capsules import interpreter
@@ -747,7 +748,7 @@ def _compatible_seed(request):
             source = archive.read(prefix + row['entry'].rsplit('.', 1)[0] + '.py').decode()
             key = (op['library_id'], op['library_version'], op['operator_id'])
             operators[key] = (operator_declaration(row, manifest['library']), source)
-    plan = frozen.freeze(graph, {'raw':'001,2\n1,3\n'}, operators)
+    plan = historical_plan(graph, {'raw':'001,2\n1,3\n'}, operators)
     capsule = plan['capsule_id']
     workspace.import_capsule(_encode(plan).decode(), capsule)
     preview = workspace.preview(capsule, expanded=True)
@@ -1097,7 +1098,7 @@ def _interrupted_process(request):
   check(c('receipt').dataset.run === ids.run && c('progress').value === 1 && c('progress').max === 3 &&
     c('steps').querySelectorAll('[data-step]').length === 1 && !c('output-cards'), 'interruption is not completion');
   const label = detail.querySelector('summary');
-  check(enabled(label) && label.innerText.includes('chart.bar') && label.innerText.includes('tables@1.2.0'),
+  check(enabled(label) && label.innerText.includes('chart.bar') && label.innerText.includes('tables@1.3.0'),
     'visible interrupted operator identity');
   label.click();
   const attempted = JSON.parse(detail.querySelector('pre').innerText);

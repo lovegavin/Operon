@@ -1,4 +1,4 @@
-"""CLI delivery of verified artifacts from docs/protocol/capsule-run.md."""
+"""Local CLI file exchange under docs/protocol/{graph,capsule,capsule-run}.md."""
 
 import hashlib
 import os
@@ -12,23 +12,26 @@ from .analysis import (AnalysisError, Workspace, _MAX_EXCHANGE_RECORD, _RUN, _di
 from .analysis_files import _lstat, _move_staged, _open, _pinned_directory, _regular, _stage, _write_staged
 from .bytecode import io_path
 from .capsules import exchange
+from .graphs import exchange as graph_exchange
+from .graphs.bindings import _filename
 
 
-def read_capsule_file(filename):
-    """Read the selected local archive without extracting any paths."""
+def _read_file(filename, suffix, limit, error):
+    """Read a bounded regular file without following links or changing its parent."""
     try:
         path = Path(os.path.abspath(Path(filename).expanduser()))
-        if path.suffix.lower() != '.operon':
+        if path.suffix.lower() != suffix:
             raise ValueError
         with _pinned_directory(Path(path.anchor), path.parts[1:-1]) as (_, parent, verify):
             before = _lstat(path, parent)
-            if not _regular(before) or not 0 < before.st_size <= exchange.MAX_ARCHIVE:
+            if not _regular(before) or not 0 < before.st_size <= limit:
                 raise ValueError
             with os.fdopen(_open(path, parent, folder=False), 'rb') as stream:
                 opened = os.fstat(stream.fileno())
-                if not _regular(opened) or not os.path.samestat(before, opened):
+                if (not _regular(opened) or not os.path.samestat(before, opened)
+                        or opened.st_size != before.st_size):
                     raise ValueError
-                data = stream.read(exchange.MAX_ARCHIVE + 1)
+                data = stream.read(limit + 1)
                 after = os.fstat(stream.fileno())
                 if (not _regular(after) or not os.path.samestat(after, _lstat(path, parent))
                         or after.st_size != len(data) or after.st_size != opened.st_size
@@ -37,7 +40,22 @@ def read_capsule_file(filename):
                 verify()
                 return data
     except (AnalysisError, OSError, RuntimeError, ValueError):
-        raise AnalysisError('invalid_plan', 'Cannot read a local .operon file of up to 9 MiB') from None
+        raise error from None
+
+
+def read_capsule_file(filename):
+    """Read the selected local archive without extracting any paths."""
+    error = AnalysisError('invalid_plan', 'Cannot read a local .opcapsule file of up to 9 MiB')
+    return _read_file(filename, '.opcapsule', exchange.MAX_ARCHIVE, error)
+
+
+def read_graph_file(filename):
+    limit = graph_exchange.MAX_GRAPH
+    error = AnalysisError('invalid_graph', f'Cannot read a local UTF-8 .opgraph file of up to {limit} bytes')
+    try:
+        return _read_file(filename, '.opgraph', limit, error).decode('utf-8')
+    except UnicodeDecodeError:
+        raise error from None
 
 
 def _file(item, media):
@@ -236,6 +254,21 @@ def save_export(bundle, directory, *, named, protected, output=None):
     files, summary = _artifacts(bundle, named, output)
     identity = [bundle['capsule_id'], bundle['run_id'], bundle['result_sha256'], summary]
     return _deliver(bundle, directory, protected, files, summary, identity)
+
+
+def save_graph_export(bundle, directory, *, protected):
+    """Publish the portable document only. No local bindings or input data travel."""
+    try:
+        name = bundle['filename']
+        _filename(name, 'graph filename')
+        data = bundle['document'].encode('utf-8')
+        graph = graph_exchange.import_document(data)
+        if name != graph_exchange.filename(graph['graph_id']):
+            raise ValueError
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
+        raise AnalysisError('integrity_error', 'Export file does not match the graph') from None
+    summary = {name: {'media_type': 'application/json', 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}}
+    return _deliver({'filename': name}, directory, protected, {name: data}, summary, [graph['graph_id'], summary])
 
 
 def save_capsule_export(bundle, directory, *, protected):

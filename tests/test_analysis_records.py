@@ -142,7 +142,7 @@ def test_real_failed_second_step_stops_the_record(sample, tmp_path):
     graph["inputs"]["bad"] = {"file": "bad.csv", "type": "text"}
     graph["nodes"].append({**graph["nodes"][0], "id": "second", "inputs": {"csv": "input.bad"}})
     inputs["bad"] = "group,value\nX,not-a-number\n"
-    plan = frozen.verify(frozen.freeze(graph, inputs, operators))
+    plan = frozen.verify(frozen.freeze(graph, inputs, analysis._catalog()))
     graph, _, operators = plan
     record = _execute(plan, tmp_path)
     assert record["error"]["code"] == "step_failed"

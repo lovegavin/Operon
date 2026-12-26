@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,7 +19,7 @@ from scripts import portable_tables
 from scripts.package_release import attribution_files, check_release
 
 CSC = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
-TABLE_WHEEL = "operon_table_library-1.2.0-py3-none-any.whl"
+TABLE_WHEEL = "operon_table_library-1.3.0-py3-none-any.whl"
 
 
 def _require_file(path: Path) -> None:
@@ -45,7 +46,9 @@ def build_table_wheel(out_dir: Path) -> Path:
                                  ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info", "build"))
         dist = Path(tmp).resolve() / "dist"
         subprocess.run([sys.executable, "-m", "build", "--no-isolation", "--wheel", "--outdir", dist],
-                       cwd=source, check=True, timeout=120)
+                       cwd=source, check=True, timeout=120,
+                       env={**os.environ, "OPERON_TABLE_BUILD_ROOT": str(Path(__file__).resolve().parents[1]),
+                            "PIP_NO_INDEX": "1"})
         wheel = dist / TABLE_WHEEL
         _check_table_wheel(wheel)
         packages.mkdir()

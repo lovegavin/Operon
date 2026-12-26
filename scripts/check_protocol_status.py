@@ -13,11 +13,10 @@ if str(ROOT) not in sys.path:
 
 from operon import version
 
+from scripts.check_docs import PROTOCOL
+
 PROTOCOL_DIR = ROOT / "docs/protocol"
-PROTOCOL_FILES = {
-    "operator.md", "operator-library.md", "graph.md", "capsule.md",
-    "asset-library.md", "asset-plan.md", "capsule-run.md",
-}
+PROTOCOL_FILES = set(PROTOCOL) - {"README.md"}
 
 
 def check() -> list[str]:

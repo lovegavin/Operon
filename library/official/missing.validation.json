@@ -1,0 +1,203 @@
+{
+  "source_sha256": "71e5e990a1c4d882d1ba65550c98bf34e6164cd8f321ddbd19a41690699c996a",
+  "cases": [
+    {
+      "reference": {
+        "implementation": "pandas.DataFrame.dropna",
+        "version": "2.3.3"
+      },
+      "input": {
+        "source": "Synthetic four-row count matrix",
+        "inputs": {
+          "form": {
+            "dims": [
+              "sample",
+              "feature"
+            ],
+            "data": [
+              [
+                1,
+                null,
+                2
+              ],
+              [
+                3,
+                1,
+                4
+              ],
+              [
+                null,
+                5,
+                null
+              ],
+              [
+                8,
+                9,
+                6
+              ]
+            ],
+            "labels": {
+              "sample": {
+                "s0": 0,
+                "s1": 1,
+                "s2": 2,
+                "s3": 3
+              },
+              "feature": {
+                "x": 0,
+                "y": 1,
+                "z": 2
+              }
+            },
+            "info": {
+              "missing_code": null,
+              "representation": "counts",
+              "id": [
+                "001",
+                "1",
+                "００１",
+                "q,2"
+              ],
+              "channel": [
+                "blue",
+                "red",
+                "green"
+              ]
+            },
+            "axis_info": {
+              "sample": [
+                "id"
+              ],
+              "feature": [
+                "channel"
+              ]
+            }
+          }
+        }
+      },
+      "parameters": {
+        "dim": "sample",
+        "threshold": 0.3333333333333333
+      },
+      "expected": {
+        "dims": [
+          "sample",
+          "feature"
+        ],
+        "data": [
+          [
+            1,
+            null,
+            2
+          ],
+          [
+            3,
+            1,
+            4
+          ],
+          [
+            8,
+            9,
+            6
+          ]
+        ],
+        "labels": {
+          "sample": {
+            "s0": 0,
+            "s1": 1,
+            "s3": 2
+          },
+          "feature": {
+            "x": 0,
+            "y": 1,
+            "z": 2
+          }
+        },
+        "info": {
+          "missing_code": null,
+          "representation": "counts",
+          "id": [
+            "001",
+            "1",
+            "q,2"
+          ],
+          "channel": [
+            "blue",
+            "red",
+            "green"
+          ]
+        },
+        "axis_info": {
+          "sample": [
+            "id"
+          ],
+          "feature": [
+            "channel"
+          ]
+        }
+      },
+      "observed": {
+        "dims": [
+          "sample",
+          "feature"
+        ],
+        "data": [
+          [
+            1,
+            null,
+            2
+          ],
+          [
+            3,
+            1,
+            4
+          ],
+          [
+            8,
+            9,
+            6
+          ]
+        ],
+        "labels": {
+          "sample": {
+            "s0": 0,
+            "s1": 1,
+            "s3": 2
+          },
+          "feature": {
+            "x": 0,
+            "y": 1,
+            "z": 2
+          }
+        },
+        "info": {
+          "missing_code": null,
+          "representation": "counts",
+          "id": [
+            "001",
+            "1",
+            "q,2"
+          ],
+          "channel": [
+            "blue",
+            "red",
+            "green"
+          ]
+        },
+        "axis_info": {
+          "sample": [
+            "id"
+          ],
+          "feature": [
+            "channel"
+          ]
+        }
+      },
+      "metric": "exact",
+      "tolerance": 0,
+      "deviation": 0,
+      "scope": "Row selection including equality at one third missing, with retained labels, IDs and cells.",
+      "limitations": "Sample filtering only. No removal of all rows or encoded metadata."
+    }
+  ]
+}

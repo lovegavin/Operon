@@ -18,7 +18,8 @@ import threading
 import httpx
 import pytest
 
-from operon.libraries import build_library_wheel, read_library_wheel
+from operon.libraries import read_library_wheel
+from library_fixtures import legacy_wheel
 from test_codex_asset_plan_live import _detail
 from test_codex_mcp_live import _codex, _payload, native_client
 from test_codex_portable_peer_live import BUNDLE, HOST, SHA, SSH, Peer, _login
@@ -119,7 +120,7 @@ def _mirror(command, *, cwd=None):
 def _wheel(tmp_path, url):
     source = tmp_path / NAME
     _source(source, url, union=True)
-    return Path(build_library_wheel(source))
+    return Path(legacy_wheel(source))
 
 
 def test_disposable_origin_exposes_only_the_selected_downloads(tmp_path):

@@ -39,6 +39,7 @@ from operon.libraries.package import (
     read_library_wheel,
     wheel_filename,
 )
+from library_fixtures import legacy_wheel
 
 NAME = "operon-core"
 VERSION = "1.0.0"
@@ -54,7 +55,7 @@ def _manifest(name: str = NAME, version: str = VERSION, **overrides) -> dict:
                 "entry": "operators.count:run",
                 "inputs": {"csv": "text"},
                 "parameters": {"limit": {"type": "integer", "required": True}},
-                "outputs": {"rows": "json"},
+                "outputs": {"form": "form", "rows": "json"},
                 "assets": [],
                 "environment": [],
             }
@@ -70,7 +71,11 @@ def _write_source(source: Path, document: dict) -> Path:
     operators.mkdir(exist_ok=True)
     (operators / "__init__.py").write_bytes(b"")
     (operators / "count.py").write_bytes(
-        b'def run(inputs, params):\n    return {"rows": min(len(inputs["csv"].splitlines()), params["limit"])}\n'
+        b'def run(inputs, params):\n'
+        b'    rows = min(len(inputs["csv"].splitlines()), params["limit"])\n'
+        b'    return {"rows": rows, "form": {"dims": ["sample", "feature"], "data": [[rows]],\n'
+        b'            "labels": {"sample": {"file": 0}, "feature": {"count": 0}},\n'
+        b'            "info": {"missing_code": None}, "axis_info": {}}}\n'
     )
     (source / "library.json").write_text(json.dumps(document), encoding="utf-8")
     return source
@@ -82,7 +87,7 @@ def _make_source(path: Path, name: str = NAME, version: str = VERSION, **overrid
 
 def _build(tmp_path: Path, name: str = NAME, version: str = VERSION, **overrides) -> Path:
     source = _make_source(tmp_path / f"src-{name}-{version}", name, version, **overrides)
-    return Path(build_library_wheel(source))
+    return Path(legacy_wheel(source))
 
 
 def _install_versions(root: Path, tmp_path: Path, versions) -> None:
@@ -112,10 +117,10 @@ def test_wheel_filename_and_paths() -> None:
 
 def test_build_writes_next_to_source_and_is_deterministic(tmp_path: Path) -> None:
     source = _make_source(tmp_path / "src")
-    wheel = Path(build_library_wheel(source))
+    wheel = Path(legacy_wheel(source))
     assert wheel == source.parent / wheel_filename(NAME, VERSION)
     first = wheel.read_bytes()
-    again = Path(build_library_wheel(source))
+    again = Path(legacy_wheel(source))
     assert again == wheel
     assert again.read_bytes() == first
     assert not (Path.cwd() / wheel.name).exists()
@@ -123,13 +128,13 @@ def test_build_writes_next_to_source_and_is_deterministic(tmp_path: Path) -> Non
 
 def test_layouts_produce_identical_wheels(tmp_path: Path) -> None:
     source = _make_source(tmp_path / "flat")
-    flat_bytes = Path(build_library_wheel(source)).read_bytes()
+    flat_bytes = Path(legacy_wheel(source)).read_bytes()
     packaged = tmp_path / "packaged"
     payload = packaged / "operon_library" / NAME
     payload.mkdir(parents=True)
     (payload / "library.json").write_bytes((source / "library.json").read_bytes())
     shutil.copytree(source / "operators", payload / "operators")
-    assert Path(build_library_wheel(packaged)).read_bytes() == flat_bytes
+    assert Path(legacy_wheel(packaged)).read_bytes() == flat_bytes
 
 
 def test_wheel_layout_is_reproducible(tmp_path: Path) -> None:
@@ -461,6 +466,7 @@ def test_operators_listing_and_show(tmp_path: Path) -> None:
             "library_id",
             "library_version",
             "operator_id",
+            "form_counts",
             "title",
             "entry",
             "parameters",
@@ -469,11 +475,12 @@ def test_operators_listing_and_show(tmp_path: Path) -> None:
         f"{NAME}.count"
     ]
     detail = show_operator(root, NAME, f"{NAME}.count")
+    assert detail["form_counts"] == {"inputs": 0, "outputs": 1}
     assert detail["title"] == "Count rows"
     assert detail["entry"] == "operators.count.run"
     assert "runtime" not in detail
     assert detail["library_version"] == VERSION
-    assert detail["declaration"]["outputs"] == {"rows": "json"}
+    assert detail["declaration"]["outputs"] == {"form": "form", "rows": "json"}
     assert detail["declaration"]["parameters"] == {"limit": {"type": "integer", "required": True}}
     with pytest.raises(LibraryError) as caught:
         show_operator(root, NAME, f"{NAME}.missing")
@@ -540,7 +547,7 @@ def _install_file_library(tmp_path: Path, files: dict[str, tuple[str, bytes]]) -
     })
     (folder / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
     root = tmp_path / "data"
-    install_library(root, build_library_wheel(folder))
+    install_library(root, legacy_wheel(folder))
     return root
 
 
@@ -583,7 +590,7 @@ def test_packaged_location_cannot_add_an_undeclared_file(tmp_path: Path, referen
     })
     (folder / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
     root = tmp_path / "data"
-    install_library(root, build_library_wheel(folder))
+    install_library(root, legacy_wheel(folder))
     account = Accounts(root, tmp_path / "secrets").create("supplier", "admin")["account"]
     for operation, options in [(fetch_library_assets, {"dry_run": True}), (deploy_assets, {"account": account})]:
         with pytest.raises(LibraryError) as denied:

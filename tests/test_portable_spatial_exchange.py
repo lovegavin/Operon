@@ -54,7 +54,7 @@ def _replay_downloads(tmp_path, record_property, peer, *, portable):
     try:
         operators = app.call("analysis", "discover")["operators"]
         assert {op["library_id"] for op in operators} == (set() if portable else {"tables"})
-        archive = peer / (original["capsule_id"] + ".operon")
+        archive = peer / (original["capsule_id"] + ".opcapsule")
         report_digest = studio["files"][archive.name]
         assert sha256(archive.read_bytes()).hexdigest() == report_digest
         replay, report = replay_cli(app, original, plan, record, capsule_file=archive)
@@ -129,7 +129,7 @@ def test_studio_keeps_received_plan_bytes_across_spatial_run(studio_chrome, tmp_
     text = json.dumps(document, ensure_ascii=False, indent=2).replace("\n", "\r\n") + "\r\n"
     received = text.encode("utf-8-sig")
     assert json.loads(received) == json.loads(canonical) and list(document) != list(json.loads(canonical))
-    archive = tmp_path / "原始 计划.operon"
+    archive = tmp_path / "原始 计划.opcapsule"
     with ZipFile(archive, "x", compression=ZIP_STORED) as package:
         entry = ZipInfo("plan.json")
         entry.create_system = 3
@@ -147,7 +147,7 @@ def test_studio_keeps_received_plan_bytes_across_spatial_run(studio_chrome, tmp_
 
     def delivered(folder):
         # Chrome can also place unrelated component downloads in its profile's download directory.
-        return {file.name: file for file in folder.iterdir() if file.suffix in {".operon", ".csv", ".json"}}
+        return {file.name: file for file in folder.iterdir() if file.suffix in {".opcapsule", ".csv", ".json"}}
 
     app = Initiator(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
@@ -179,7 +179,7 @@ def test_studio_keeps_received_plan_bytes_across_spatial_run(studio_chrome, tmp_
         assert path.parent.name == cap and path.read_bytes() == canonical
         assert not list(base.glob("*/capsules/*/runs/*")) and not list(base.glob("*/graphs/*.json"))
         before, = delivered(initial).values()
-        assert before.name == cap + ".operon"
+        assert before.name == cap + ".opcapsule"
         with (shots / "import" / before.name).open("xb") as out:
             out.write(before.read_bytes())
         replay = stage("run", original=reference_run, reference=str(reference))

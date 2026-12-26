@@ -96,7 +96,7 @@ CURRENT = DRIVER + VIEWS + '  edit(raw(), ' + json.dumps(CSV) + r""");
   await wait('preview', () => enabled(c('confirm-submit')));
   const capsule = c('result').textContent.trim();
   c('confirm-submit').click();
-  const seen = await readCards(capsule, '1.2.0');
+  const seen = await readCards(capsule, '1.3.0');
   const history = await readHistory(seen);
   await observe({seen,history});
 """
@@ -111,7 +111,7 @@ def test_studio_exact_integer_captions_and_distinct_group_names(live_studio, tmp
     record = json.loads(path.read_bytes())['record']
     assert seen['run'] == history['run'] == record['run_id']
     assert seen['capsule'] == history['capsule'] == record['capsule_id']
-    assert {step['operator']['library_version'] for step in record['steps']} == {'1.2.0'}
+    assert {step['operator']['library_version'] for step in record['steps']} == {'1.3.0'}
     result = record['result']
     rows = [[key, '1', str(n), str(n)] for key, n in VALUES.items()]
     assert seen['rows'] == history['visible'] == history['rows'] == rows
@@ -148,7 +148,7 @@ def _historical(request):
     return DRIVER + VIEWS + r"""
   const dialog = c('review-dialog'), visible = enabled;
   const version = op('table.group').dataset.version;
-  check(version === '1.2.0', 'current library available');
+  check(version === '1.3.0', 'current library available');
   const cases = """ + json.dumps(files).replace('<', r'\u003c') + ';\n' + FILES + r"""
   const runs = [], commands = [], request = win.fetch;
   win.fetch = (url, init) => {
@@ -158,7 +158,7 @@ def _historical(request):
   for (const {key,id,file,run} of cases) {
     c('open-capsule').click();
     await wait('open exchange', () => view('browse') && canPick());
-    selectFile(fromBase64(file), id + '.operon');
+    selectFile(fromBase64(file), id + '.opcapsule');
     c('read-file').click();
     await wait('inspect historical archive', () => view('inspect') && visible(c('close-review')));
     check(!c('import-plan') && !c('confirm-submit') && /只读|Read only/.test(dialog.innerText) &&

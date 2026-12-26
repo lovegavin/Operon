@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from web.resource_api import _ensure_directory
+from src.web.resource_api import _ensure_directory
 
 
 def test_ensure_directory_creates_nested_parents(tmp_path: Path) -> None:
@@ -38,7 +38,7 @@ def test_ensure_directory_recreates_a_dangling_junction_target(tmp_path: Path) -
     link = tmp_path / "resources"
     created = subprocess.run(
         ["cmd", "/c", "mklink", "/J", str(link), str(target)],
-        capture_output=True, text=True)
+        cwd=tmp_path, capture_output=True)
     if created.returncode != 0:
         pytest.skip(f"junctions are not available: {created.stderr}")
     assert not link.is_dir()

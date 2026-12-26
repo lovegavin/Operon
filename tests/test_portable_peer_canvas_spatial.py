@@ -122,7 +122,7 @@ def _peer_canvas(studio_chrome, record_property, exports, output, *, portable):
                            steps=steps, files=len(reference["result"]))
             with _browser(web, folder, studio_chrome, loopback_cert=source.root / "data/tls/server.pem") as browser:
                 preview = browser("canvas-peer-spatial", **context, password=source.analyst,
-                                  plan=str(exports / (cap + ".operon")))
+                                  plan=str(exports / (cap + ".opcapsule")))
                 review, = _commands(preview["trace"], pin, cap)
                 assert review["command"] == "analysis.review" and review["retain_forms"] is True
                 actions = [r["command"] for r in preview["trace"]]

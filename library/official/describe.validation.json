@@ -1,0 +1,106 @@
+{
+  "source_sha256": "eb237bada4f97b2f5d55820a49a127e7669ddb4e8db810a6837042bb7e60cff5",
+  "cases": [
+    {
+      "reference": {
+        "implementation": "numpy.nanmin, nanmax, nanmean, nanstd, isfinite, isnan",
+        "version": "2.5.4"
+      },
+      "input": {
+        "source": "Synthetic four-row count matrix",
+        "inputs": {
+          "form": {
+            "dims": [
+              "sample",
+              "feature"
+            ],
+            "data": [
+              [
+                1,
+                null,
+                2
+              ],
+              [
+                3,
+                1,
+                4
+              ],
+              [
+                null,
+                5,
+                null
+              ],
+              [
+                8,
+                9,
+                6
+              ]
+            ],
+            "labels": {
+              "sample": {
+                "s0": 0,
+                "s1": 1,
+                "s2": 2,
+                "s3": 3
+              },
+              "feature": {
+                "x": 0,
+                "y": 1,
+                "z": 2
+              }
+            },
+            "info": {
+              "missing_code": null,
+              "representation": "counts",
+              "id": [
+                "001",
+                "1",
+                "００１",
+                "q,2"
+              ],
+              "channel": [
+                "blue",
+                "red",
+                "green"
+              ]
+            },
+            "axis_info": {
+              "sample": [
+                "id"
+              ],
+              "feature": [
+                "channel"
+              ]
+            }
+          }
+        }
+      },
+      "parameters": {},
+      "expected": [
+        [
+          1.0,
+          9.0,
+          4.333333333333333,
+          2.748737083745107,
+          9.0,
+          3.0
+        ]
+      ],
+      "observed": [
+        [
+          1,
+          9,
+          4.333333333333333,
+          2.748737083745107,
+          9,
+          3
+        ]
+      ],
+      "metric": "max_abs",
+      "tolerance": 1e-14,
+      "deviation": 0.0,
+      "scope": "Global min, max, mean, population standard deviation, valid and missing counts, in that order. Separate fixture checks cover global labels and the removal of per-axis annotations.",
+      "limitations": "A partly observed matrix only. No all-missing or extreme-value case."
+    }
+  ]
+}

@@ -125,7 +125,7 @@ def _exercise(tmp_path, record_property):
     subprocess.run([manager, "install", wheel], cwd=app.cwd, env=app.env, check=True, timeout=30)
     cli = partial(analysis_cli, app)
     app.login("alice", app.analyst)
-    example = cli("discover", "--library-id", "tables", "--library-version", "1.2.0",
+    example = cli("discover", "--library-id", "tables", "--library-version", "1.3.0",
                   "--operator-id", "table.m49_region")["example"]
     graph = example["graph"]
     # A ready branch must not run while a later operator's environment is missing.

@@ -540,7 +540,10 @@ def library_operator_plans(library_root):
     union_plan = (root / "asset-plan.json").resolve()
     for path in sorted(root.rglob("*" + OPERATOR_PLAN_NAME)):
         parts = set(path.relative_to(root).parts)
-        if ".git" in parts or "dist" in parts or "build" in parts:
+        if ".git" in parts:
+            continue
+        if ("dist" in parts or "build" in parts) and not (
+                path.name == OPERATOR_PLAN_NAME and path.with_name("validation.json").is_file()):
             continue
         if path.resolve() == union_plan:
             continue

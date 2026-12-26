@@ -10,12 +10,22 @@ from operon.graphs.bindings import (
     OperatorKey, _identity as operator_key, normalize, operator_ref, reference_key, validate_structure, form_counts,
 )
 
-from . import documentation
+from . import documentation, validation
 from .sources import SourceTree, check_imports, collect, entry_text
 
 
 ASSET_PLAN = "asset-plan.json"
 _Operators = dict[OperatorKey, tuple[dict, str | SourceTree]]
+
+
+class Operators(dict):
+    """Keep the source and its companion bytes from one verified snapshot together."""
+
+    def __init__(self, source=()):
+        super().__init__(source)
+        self.companions = dict(getattr(source, "companions", {}))
+        self.original = None
+        self.asset_plan = None
 
 
 def _json(value) -> str:
@@ -103,7 +113,7 @@ def _read_source(directory: str, files: dict[str, str]) -> str | SourceTree:
 
 
 def _graph_files(graph: dict, operators: _Operators, *, history=False) -> tuple[dict, dict[str, str], _Operators]:
-    if type(operators) is not dict:
+    if not isinstance(operators, dict):
         raise ValueError("expected an operator mapping")
     declarations = {key: pair[0] for key, pair in operators.items()
                     if type(pair) is tuple and len(pair) == 2}
@@ -138,6 +148,43 @@ def _descriptions(operators, documents):
     return entries
 
 
+def _evidence(operators, evidence):
+    if not evidence and not any(key[:2] in validation.RELEASES for key in operators):
+        return {}
+    if evidence.keys() != operators.keys():
+        raise ValueError("Incomplete operator validation evidence")
+    result = {}
+    for key, raw in evidence.items():
+        validation.check(key, operators[key], raw)
+        result[f"{_operator_dir(key)}/validation.json"] = raw.decode("utf-8")
+    return result
+
+
+def _operator_files(graph, selected, catalog):
+    companions = getattr(catalog, "companions", {})
+    documents, evidence = {}, {}
+    for key in selected:
+        files = companions.get(key, {})
+        if "validation.json" in files:
+            evidence[key] = files["validation.json"]
+        if "operator.md" in files:
+            documents[key] = files["operator.md"].decode("utf-8")
+    original = getattr(catalog, "original", None)
+    if original is None:
+        for key, pair in selected.items():
+            files = companions.get(key, {})
+            if not set(validation.COMPANIONS) <= files.keys():
+                raise ValueError(f"Missing operator files including scientific validation evidence for {key!r}")
+            validation.check_files(key, pair, files)
+        documents = documentation.build(graph, selected, originals=documents)
+    entries = _evidence(selected, evidence)
+    if entries and documents.keys() != selected.keys():
+        raise ValueError("Incomplete operator descriptions")
+    if documents:
+        entries.update(_descriptions(selected, documents))
+    return entries
+
+
 def _identity(manifest: dict[str, str]) -> str:
     return "cap_" + _digest(_json(manifest))
 
@@ -151,13 +198,38 @@ def _asset_file(operators: _Operators, sources) -> str:
         raise ValueError("invalid capsule acquisition instructions") from error
 
 
+def _combined_plan(selected, catalog, sources):
+    """Combine the verified per-operator plans, or preserve the verified original."""
+    from ..assets import AssetError, library_files
+
+    if getattr(catalog, "original", None) is not None:
+        original = catalog.asset_plan
+        if original is None:
+            raise ValueError("Missing original capsule asset plan")
+        entries = _object(original)["entries"]
+        acquisition = {entry["id"]: {name: entry[name] for name in ("sources", "size") if name in entry}
+                       for entry in entries}
+        if sources is not None and _asset_file(selected, sources) != _asset_file(selected, acquisition):
+            raise ValueError("Conflicting capsule asset sources")
+        return original
+    try:
+        projections = {key: validation.asset_sources(pair[0], catalog.companions[key])
+                       for key, pair in selected.items()}
+        acquisition = library_files.combine_sources(selected, projections)
+    except (AssetError, KeyError, TypeError) as exc:
+        raise ValueError("Invalid operator asset plans") from exc
+    if sources is not None and sources != acquisition:
+        raise ValueError("Conflicting operator asset sources")
+    return _asset_file(selected, acquisition)
+
+
 def check_requirements(graph: dict, operators: _Operators, *, sources=None) -> dict:
     """Check docs/protocol/capsule.md declarations without reading or inventing input bytes."""
     normalized, _, selected = _graph_files(graph, operators)
     if normalized != graph:
         raise ValueError("saved graph is not in dependency order")
-    _descriptions(selected, documentation.build(normalized, selected))
-    assets = json.loads(_asset_file(selected, sources))
+    _operator_files(normalized, selected, operators)
+    assets = json.loads(_combined_plan(selected, operators, sources))
     return {"operators": [operator_ref(key) for key in selected],
             "asset_count": len(assets["entries"])}
 
@@ -165,11 +237,15 @@ def check_requirements(graph: dict, operators: _Operators, *, sources=None) -> d
 def freeze(graph: dict, inputs: dict[str, str], operators: _Operators, *, sources=None) -> dict:
     """Snapshot only referenced implementations. The graph digest identifies its revision."""
     graph, files, selected = _graph_files(graph, operators)
-    files.update(_descriptions(selected, documentation.build(graph, selected)))
+    files.update(_operator_files(graph, selected, operators))
     files.update(_input_files(graph, inputs))
-    files[ASSET_PLAN] = _asset_file(selected, sources)
+    files[ASSET_PLAN] = _combined_plan(selected, operators, sources)
     manifest = _manifest(files)
-    return {"capsule_id": _identity(manifest), "manifest": manifest, "files": files}
+    capsule = _identity(manifest)
+    original = getattr(operators, "original", None)
+    if original is not None and original != capsule:
+        raise ValueError("Cannot construct a different capsule from an archived operator snapshot")
+    return {"capsule_id": capsule, "manifest": manifest, "files": files}
 
 
 def _verified_files(plan: dict) -> dict[str, str]:
@@ -225,6 +301,10 @@ def describe_verified(plan: dict, graph: dict, operators: _Operators) -> dict:
         description = f"{directory}/operator.md"
         if description in files:
             item["documentation"] = {**inventory[description], "markdown": files[description]}
+        proof = f"{directory}/validation.json"
+        if proof in files:
+            item["source_sha256"] = validation.source_digest(source)
+            item["validation"] = {**inventory[proof], "json": files[proof]}
         implementations.append(item)
     result = {"graph": graph, "inputs": inputs, "operators": implementations, "files": list(inventory.values())}
     if ASSET_PLAN in files:
@@ -262,7 +342,8 @@ def _verify_contents(files, check_operators, *, archived, history=False):
     try:
         graph = _object(files["graph.json"])
         inputs = {key: files[_input_path(key)] for key in graph["inputs"]}
-        operators = {}
+        operators = Operators()
+        operators.original = _identity(_manifest(files))
         for key in _references(graph):
             directory = _operator_dir(key)
             operators[key] = (_object(files[f"{directory}/operator.json"]),
@@ -276,8 +357,15 @@ def _verify_contents(files, check_operators, *, archived, history=False):
     # Historical plans with no descriptions retain their original identity.
     documents = {key: files[path] for key in operators
                  if (path := f"{_operator_dir(key)}/operator.md") in files}
-    if documents:
+    evidence = {key: files[path].encode("utf-8") for key in operators
+                if (path := f"{_operator_dir(key)}/validation.json") in files}
+    expected.update(_evidence(operators, evidence))
+    if documents or evidence:
         expected.update(_descriptions(operators, documents))
+    for key in operators:
+        operators.companions[key] = {name: files[path].encode("utf-8")
+                                     for name in ("operator.md", "validation.json")
+                                     if (path := f"{_operator_dir(key)}/{name}") in files}
     expected.update(_input_files(graph, inputs))
     if not archived:
         from ..assets import AssetError
@@ -297,7 +385,7 @@ def _verify_contents(files, check_operators, *, archived, history=False):
             raise ValueError("missing or malformed capsule asset plan") from error
         if _json(body) != _asset_file(operators, sources):
             raise ValueError("unexpected capsule asset plan")
-        expected[ASSET_PLAN] = files[ASSET_PLAN]
+        operators.asset_plan = expected[ASSET_PLAN] = files[ASSET_PLAN]
     if files != expected:
         raise ValueError("unexpected plan paths or non-normalized graph")
     return graph, inputs, operators

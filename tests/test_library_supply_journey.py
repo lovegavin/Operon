@@ -15,6 +15,7 @@ from operon.capsules import frozen, interpreter
 from operon.libraries import (LibraryError, build_library_wheel, deploy_assets, fetch_library_assets,
                               fetch_status, install_library, show_operator,
                               verify_library_assets)
+from library_fixtures import csv_writer, measure_reader, table_companions
 from test_asset_install_cli import local_mirror
 from test_library_acquisition import _sha
 from test_library_supply_routes import _invoke
@@ -25,7 +26,7 @@ from test_table_regions import _failed
 CODES = b"code,region\n002,Africa\n009,Oceania\n019,Americas\n142,Asia\n150,Europe\n"
 SALES = b"store,turnover\nA,31\nB,45\n"
 VERSION = "1.9.0"
-TRUSTED = "1.2.0"
+TRUSTED = "1.3.0"
 ARGS = ("--library", "tables", "--version", TRUSTED)
 
 
@@ -42,10 +43,6 @@ def _package(tmp_path, url, *, name="table", version=VERSION, sales=SALES):
     declared, source = analysis._catalog()["tables", TRUSTED, "table.m49_region"]
     assert declared["assets"][0]["selector"]["sha256"] == _sha(CODES)
     (folder / "region.py").write_text(source, encoding="utf-8", newline="")
-    (folder / "copies.py").write_text(
-        'def run(inputs, params):\n'
-        '    return {"csv": "".join(",".join(map(str, row)) + "\\n" for row in inputs["form"]["data"])}\n',
-        encoding="utf-8")
     library = {"name": name, "version": version}
     extra = {"id": "table.copies", "title": "Copies", "entry": "operators.copies:run",
              "inputs": {"form": "form"}, "outputs": {"csv": "text"}, "parameters": {},
@@ -62,12 +59,16 @@ def _package(tmp_path, url, *, name="table", version=VERSION, sales=SALES):
         "local": {"kind": "local", "mode": "hardlink", "path": "已备/门店.csv"},
         "report": {"kind": "https", "url": url + "/sales.csv"},
     }
+    region = (table_companions(root, "operators/region.py", "table.m49_region")
+              if name == "tables" and version == TRUSTED
+              else measure_reader(root, "operators/region.py", library, operators[0]))
+    destinations = {"table.m49_region": region, "table.copies": csv_writer(root, library, extra)}
     for operator in operators:
         entries = [{"id": item["id"], "version": version, "platform": "any", "kind": "resource",
                     "unpack": "none", "sha256": item["selector"]["sha256"],
                     "sources": [locations[item["id"]]]} for item in operator["assets"]]
-        _write(folder / (operator["id"] + ".asset-plan.json"),
-               {"type": "operator", "operator": operator["id"]}, entries)
+        path = destinations[operator["id"]] / "asset-plan.json"
+        _write(path, {"type": "operator", "operator": operator["id"]}, entries)
     return build_library_wheel(root)
 
 

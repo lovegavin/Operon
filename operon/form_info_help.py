@@ -72,7 +72,7 @@ def _derived(fields):
 
 
 def _spatial(version, name):
-    if version == "1.2.0":
+    if version in ("1.2.0", "1.3.0"):
         if name == "spatial.read_reference":
             return ("CSV 需有两列表头 spot,label，最多 10,000 个互不重复的点位，非空标签共 1 至 10 类。"
                     "按原序写入样本轴 info.spot。用 info.encoders.feature.label 将参考标签编码为数字，空标签使用 info.missing_code=null。",
@@ -93,7 +93,7 @@ def _spatial(version, name):
         return None
     normalize = name == "spatial.normalize"
     zh, en = _NORMALIZE if normalize else _SMOOTH
-    if not normalize and version == "1.2.0":
+    if not normalize and version in ("1.2.0", "1.3.0"):
         zh = ("两个 Form 的样本轴必须按相同顺序记录 info.spot、info.row 和 info.col。"
               "网格坐标须为非负整数，可用十进制文本表示，位置唯一且行列之和同奇偶。保留特征 Form 的原始坐标写法。")
         en = ("Both Forms must agree in order on sample-axis info.spot, info.row and info.col. "
@@ -102,7 +102,7 @@ def _spatial(version, name):
     if version == "1.0.1":
         return (zh + "此版本原样传递 info，已有的 info.transform 等属性可能失效。",
                 en + "This version copies info unchanged. Previous properties such as info.transform may be stale.")
-    if normalize and version in ("1.1.0", "1.2.0"):
+    if normalize and version in ("1.1.0", "1.2.0", "1.3.0"):
         return zh + _COUNTS[0], en + _COUNTS[1]
     if normalize:
         zh += "拒绝带 info.transform 的输入，若提供 info.representation 则只接受 counts。CSV 重读会丢失处理标记，请核实计数来源。"
@@ -114,35 +114,35 @@ def _spatial(version, name):
 
 def _updates(version, name):
     fields = _UPDATES[name]
-    if not fields and version in ("2.3.3", "2.4.0", "2.4.1", "2.5.0"):
+    if not fields and version in ("2.3.3", "2.4.0", "2.4.1", "2.5.0", "2.6.0"):
         return ("info.transform=" + name,)
     return fields
 
 
 def description(binding):
     library, version, operator = binding
-    if library == "operon-seed" and version in ("2.3.2", "2.3.3", "2.4.0", "2.4.1", "2.5.0") and operator.startswith("operon-seed."):
+    if library == "operon-seed" and version in ("2.3.2", "2.3.3", "2.4.0", "2.4.1", "2.5.0", "2.6.0") and operator.startswith("operon-seed."):
         name = operator.removeprefix("operon-seed.")
         if name in _UPDATES:
             pair = _derived(_updates(version, name))
         else:
             pair = _MATRIX.get(name)
-        if name == "read_table" and version in ("2.4.0", "2.4.1", "2.5.0"):
+        if name == "read_table" and version in ("2.4.0", "2.4.1", "2.5.0", "2.6.0"):
             pair = pair[0] + _READ_COUNTS[0], pair[1] + _READ_COUNTS[1]
-        if name == "to_csv" and version in ("2.4.0", "2.4.1", "2.5.0"):
+        if name == "to_csv" and version in ("2.4.0", "2.4.1", "2.5.0", "2.6.0"):
             pair = (pair[0] + "CSV 也不保留 info.representation，重读时无法据此确认原始计数。",
                     pair[1] + " CSV also loses info.representation. A reread cannot establish source counts.")
-        if name == "read_table" and version in ("2.4.1", "2.5.0"):
+        if name == "read_table" and version in ("2.4.1", "2.5.0", "2.6.0"):
             pair = (pair[0] + "保留长文本注释。确认原始计数后，以精确整数保存可能被浮点简写改变的计数。",
                     pair[1] + " Keeps long text annotations and preserves confirmed counts as exact integers when "
                               "short float notation would change their decimal value.")
-        if name == "to_csv" and version in ("2.4.1", "2.5.0"):
+        if name == "to_csv" and version in ("2.4.1", "2.5.0", "2.6.0"):
             pair = (pair[0] + "浮点简写会改变整数值时，写出该数值的完整十进制整数。",
                     pair[1] + " Writes the full decimal integer when short float notation would change its value.")
-        if name == "describe" and version == "2.5.0":
+        if name == "describe" and version in ("2.5.0", "2.6.0"):
             pair = ("汇总矩阵仅写入 info.missing_code=null。输入的 info 和 axis_info 原样记入 JSON 摘要。",
                     "The summary matrix writes only info.missing_code=null. The JSON log copies input info and axis_info.")
-    elif library == "tables" and version == "1.2.0":
+    elif library == "tables" and version in ("1.2.0", "1.3.0"):
         if operator in ("table.group", "table.m49_region"):
             pair = ("组名作为样本标签，特征为计数、总和与均值。仅写入 info.missing_code=null。",
                     "Uses group names as sample labels and count, sum and mean as features. Writes only info.missing_code=null.")
@@ -165,7 +165,7 @@ def description(binding):
                     "Omits other columns, annotations and properties. Input is unchanged.")
         else:
             return None
-    elif library == "operon-spatial" and version in ("1.0.1", "1.0.2", "1.1.0", "1.2.0"):
+    elif library == "operon-spatial" and version in ("1.0.1", "1.0.2", "1.1.0", "1.2.0", "1.3.0"):
         pair = _spatial(version, operator)
     else:
         return None
@@ -193,11 +193,11 @@ def usage(binding):
         if local == "read_table":
             # Rejecting column-name collisions is independent of reading a property.
             writes.add("missing_code")
-            if version in ("2.4.0", "2.4.1", "2.5.0"):
+            if version in ("2.4.0", "2.4.1", "2.5.0", "2.6.0"):
                 writes.add("representation")
         else:
             depends.add("missing_code")
-        if local == "describe" and version == "2.5.0":
+        if local == "describe" and version in ("2.5.0", "2.6.0"):
             writes.add("missing_code")
         if local == "missing" or local in _UPDATES:
             depends.add("encoders")
@@ -221,23 +221,23 @@ def usage(binding):
             writes.update(depends | {"missing_code"})
         else:
             depends.add("missing_code")
-            if version == "1.2.0":
+            if version in ("1.2.0", "1.3.0"):
                 depends.add("encoders")
                 writes.update(depends)
     else:
-        if version == "1.2.0" and name == "spatial.neighbors":
+        if version in ("1.2.0", "1.3.0") and name == "spatial.neighbors":
             writes.update(("spot", "row", "col", "missing_code"))
-        if version == "1.2.0" and name == "spatial.smooth":
+        if version in ("1.2.0", "1.3.0") and name == "spatial.smooth":
             depends.add("missing_code")
         depends.update({"total"} if name == "spatial.normalize" else {"spot", "row", "col"})
-        if version in ("1.0.2", "1.1.0", "1.2.0") and name in ("spatial.normalize", "spatial.smooth"):
+        if version in ("1.0.2", "1.1.0", "1.2.0", "1.3.0") and name in ("spatial.normalize", "spatial.smooth"):
             depends.add("encoders")
             updates.add("encoders")
             removes.update((_CLEARED - {"transform"}) | {"encoders"})
             writes.add("transform")
             if name == "spatial.normalize":
                 depends.update(("representation", "transform"))
-                if version in ("1.1.0", "1.2.0"):
+                if version in ("1.1.0", "1.2.0", "1.3.0"):
                     parameters = {"method", "normal_score", "lower", "upper"}
                     depends.update(parameters)
                     removes.difference_update(parameters)

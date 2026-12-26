@@ -1,0 +1,367 @@
+{
+  "cases": [
+    {
+      "conclusion": "pass",
+      "deviation": 0,
+      "expected": {
+        "form": {
+          "axis_info": {},
+          "data": [
+            [
+              2,
+              4.5,
+              2.25
+            ],
+            [
+              2,
+              3.0,
+              1.5
+            ],
+            [
+              1,
+              5.0,
+              5.0
+            ],
+            [
+              2,
+              4.0,
+              2.0
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "missing_code": null
+          },
+          "labels": {
+            "feature": {
+              "count": 0,
+              "mean": 2,
+              "sum": 1
+            },
+            "sample": {
+              "001": 0,
+              "1": 1,
+              "West, A": 2,
+              "００１": 3
+            }
+          }
+        },
+        "groups": [
+          {
+            "count": 2,
+            "group": "001",
+            "mean": 2.25,
+            "sum": 4.5
+          },
+          {
+            "count": 2,
+            "group": "1",
+            "mean": 1.5,
+            "sum": 3.0
+          },
+          {
+            "count": 1,
+            "group": "West, A",
+            "mean": 5.0,
+            "sum": 5.0
+          },
+          {
+            "count": 2,
+            "group": "００１",
+            "mean": 2.0,
+            "sum": 4.0
+          }
+        ]
+      },
+      "input": {
+        "csv": "﻿team,amount\r\n001,1.5\r\n1,-2\r\n001,\r\n００１,4\r\n\"West, A\",5\r\n001,3\r\n1,5\r\n００１,0\r\nabsent,\r\n",
+        "source": "Synthetic CSV with literal identifiers, a quoted comma and a missing amount",
+        "sql": "SELECT label, COUNT(value), SUM(value), AVG(value) FROM observations WHERE value IS NOT NULL GROUP BY label ORDER BY label"
+      },
+      "limitations": "Finite binary fractions and integers only. The aggregate discards individual rows. No accuracy claim for extremes or other CSV dialects.",
+      "metric": "exact",
+      "observed": {
+        "form": {
+          "axis_info": {},
+          "data": [
+            [
+              2,
+              4.5,
+              2.25
+            ],
+            [
+              2,
+              3.0,
+              1.5
+            ],
+            [
+              1,
+              5.0,
+              5.0
+            ],
+            [
+              2,
+              4.0,
+              2.0
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "missing_code": null
+          },
+          "labels": {
+            "feature": {
+              "count": 0,
+              "mean": 2,
+              "sum": 1
+            },
+            "sample": {
+              "001": 0,
+              "1": 1,
+              "West, A": 2,
+              "００１": 3
+            }
+          }
+        },
+        "groups": [
+          {
+            "count": 2,
+            "group": "001",
+            "mean": 2.25,
+            "sum": 4.5
+          },
+          {
+            "count": 2,
+            "group": "1",
+            "mean": 1.5,
+            "sum": 3.0
+          },
+          {
+            "count": 1,
+            "group": "West, A",
+            "mean": 5.0,
+            "sum": 5.0
+          },
+          {
+            "count": 2,
+            "group": "００１",
+            "mean": 2.0,
+            "sum": 4.0
+          }
+        ]
+      },
+      "parameters": {
+        "group": "team",
+        "value": "amount"
+      },
+      "reference": {
+        "implementation": "sqlite3.Connection.execute",
+        "version": "3.45.1"
+      },
+      "scope": "UTF-8 BOM, CRLF, quoted comma, literal 001, 1 and full-width IDs. Compare the 4 by 3 Form, labels, null missing marker and JSON summaries. Omit blank values and the all-blank group.",
+      "tolerance": 0
+    },
+    {
+      "conclusion": "pass",
+      "deviation": 0,
+      "expected": {
+        "form": {
+          "axis_info": {},
+          "data": [
+            [
+              2,
+              4.5,
+              2.25
+            ],
+            [
+              2,
+              3.0,
+              1.5
+            ],
+            [
+              1,
+              5.0,
+              5.0
+            ],
+            [
+              2,
+              4.0,
+              2.0
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "missing_code": null
+          },
+          "labels": {
+            "feature": {
+              "count": 0,
+              "mean": 2,
+              "sum": 1
+            },
+            "sample": {
+              "001": 0,
+              "1": 1,
+              "West, A": 2,
+              "００１": 3
+            }
+          }
+        },
+        "groups": [
+          {
+            "count": 2,
+            "group": "001",
+            "mean": 2.25,
+            "sum": 4.5
+          },
+          {
+            "count": 2,
+            "group": "1",
+            "mean": 1.5,
+            "sum": 3.0
+          },
+          {
+            "count": 1,
+            "group": "West, A",
+            "mean": 5.0,
+            "sum": 5.0
+          },
+          {
+            "count": 2,
+            "group": "００１",
+            "mean": 2.0,
+            "sum": 4.0
+          }
+        ]
+      },
+      "input": {
+        "aggregate": [
+          "count",
+          "sum",
+          "mean"
+        ],
+        "csv": "﻿team,amount\r\n001,1.5\r\n1,-2\r\n001,\r\n００１,4\r\n\"West, A\",5\r\n001,3\r\n1,5\r\n００１,0\r\nabsent,\r\n",
+        "dropna": [
+          "amount"
+        ],
+        "group_by": "team",
+        "read_csv": {
+          "dtype": {
+            "amount": "float64",
+            "team": "str"
+          },
+          "engine": "c",
+          "keep_default_na": false,
+          "na_values": {
+            "amount": [
+              ""
+            ]
+          }
+        },
+        "sort": true,
+        "source": "Synthetic CSV with literal identifiers, a quoted comma and a missing amount"
+      },
+      "limitations": "Finite binary fractions and integers only. The aggregate discards individual rows. No accuracy claim for extremes or other CSV dialects.",
+      "metric": "exact",
+      "observed": {
+        "form": {
+          "axis_info": {},
+          "data": [
+            [
+              2,
+              4.5,
+              2.25
+            ],
+            [
+              2,
+              3.0,
+              1.5
+            ],
+            [
+              1,
+              5.0,
+              5.0
+            ],
+            [
+              2,
+              4.0,
+              2.0
+            ]
+          ],
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "info": {
+            "missing_code": null
+          },
+          "labels": {
+            "feature": {
+              "count": 0,
+              "mean": 2,
+              "sum": 1
+            },
+            "sample": {
+              "001": 0,
+              "1": 1,
+              "West, A": 2,
+              "００１": 3
+            }
+          }
+        },
+        "groups": [
+          {
+            "count": 2,
+            "group": "001",
+            "mean": 2.25,
+            "sum": 4.5
+          },
+          {
+            "count": 2,
+            "group": "1",
+            "mean": 1.5,
+            "sum": 3.0
+          },
+          {
+            "count": 1,
+            "group": "West, A",
+            "mean": 5.0,
+            "sum": 5.0
+          },
+          {
+            "count": 2,
+            "group": "００１",
+            "mean": 2.0,
+            "sum": 4.0
+          }
+        ]
+      },
+      "parameters": {
+        "group": "team",
+        "value": "amount"
+      },
+      "reference": {
+        "implementation": "pandas.read_csv + DataFrame.groupby",
+        "version": "2.3.3"
+      },
+      "scope": "UTF-8 BOM, CRLF, quoted comma, literal 001, 1 and full-width IDs. Compare the 4 by 3 Form, labels, null missing marker and JSON summaries. Omit blank values and the all-blank group.",
+      "tolerance": 0
+    }
+  ],
+  "metadata_sha256": "79c9820160e4a209b27e913b093d80ddeba37d9ecef27ad25dd44b6dfa128019",
+  "operator": {
+    "library_id": "tables",
+    "library_version": "1.3.0",
+    "operator_id": "table.group"
+  },
+  "source_sha256": "7cf4715d465474eba6fed4eeacfab1ab707fc95ae5f6ab68605cc19664ccc5ce"
+}

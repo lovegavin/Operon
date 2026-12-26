@@ -1,0 +1,132 @@
+{
+  "source_sha256": "feea35dc5bfbf51f7038156b6f3ea34ded65b6eb5825ae48c351091173856a5a",
+  "cases": [
+    {
+      "reference": {
+        "implementation": "sklearn.preprocessing.RobustScaler.fit_transform",
+        "version": "1.7.2"
+      },
+      "input": {
+        "source": "Synthetic four-row count matrix",
+        "inputs": {
+          "form": {
+            "dims": [
+              "sample",
+              "feature"
+            ],
+            "data": [
+              [
+                1,
+                7,
+                2
+              ],
+              [
+                3,
+                1,
+                4
+              ],
+              [
+                4,
+                5,
+                4
+              ],
+              [
+                8,
+                9,
+                6
+              ]
+            ],
+            "labels": {
+              "sample": {
+                "s0": 0,
+                "s1": 1,
+                "s2": 2,
+                "s3": 3
+              },
+              "feature": {
+                "x": 0,
+                "y": 1,
+                "z": 2
+              }
+            },
+            "info": {
+              "missing_code": null,
+              "representation": "counts",
+              "id": [
+                "001",
+                "1",
+                "００１",
+                "q,2"
+              ],
+              "channel": [
+                "blue",
+                "red",
+                "green"
+              ]
+            },
+            "axis_info": {
+              "sample": [
+                "id"
+              ],
+              "feature": [
+                "channel"
+              ]
+            }
+          }
+        }
+      },
+      "parameters": {
+        "dim": "sample"
+      },
+      "expected": [
+        [
+          -1.0,
+          0.2857142857142857,
+          -2.0
+        ],
+        [
+          -0.2,
+          -1.4285714285714286,
+          0.0
+        ],
+        [
+          0.2,
+          -0.2857142857142857,
+          0.0
+        ],
+        [
+          1.8,
+          0.8571428571428571,
+          2.0
+        ]
+      ],
+      "observed": [
+        [
+          -1.0,
+          0.2857142984867096,
+          -2.0
+        ],
+        [
+          -0.20000000298023224,
+          -1.4285714626312256,
+          0.0
+        ],
+        [
+          0.20000000298023224,
+          -0.2857142984867096,
+          0.0
+        ],
+        [
+          1.7999999523162842,
+          0.8571428656578064,
+          2.0
+        ]
+      ],
+      "metric": "max_abs",
+      "tolerance": 5.960464477539063e-08,
+      "deviation": 4.768371586472142e-08,
+      "scope": "Each column centered on its median and scaled by its interquartile range. Separate fixture checks cover axis order, IDs, channels and the replacement of counts metadata.",
+      "limitations": "No missing value or zero interquartile range."
+    }
+  ]
+}

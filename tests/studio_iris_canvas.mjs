@@ -149,7 +149,7 @@ export async function runCanvas(send, inputs) {
     await wait("both files", () => document.querySelectorAll("#canvas-downloads a[download]").length === 2);
     if (snapshot) await shot(snapshot);
     for (const id of withPlan ? [item.capsule, item.run] : [item.run]) {
-      const name = id + (id === item.capsule ? ".operon" : ".json");
+      const name = id + (id === item.capsule ? ".opcapsule" : ".json");
       const path = join(downloads, name);
       if (existsSync(path)) throw Error("Download already exists");
       await click('#canvas-downloads a[download="' + name + '"]');
@@ -215,7 +215,7 @@ export async function runCanvas(send, inputs) {
     const comparison = await compare(received, inputs.reference, "29-select-reference", "30-verified");
     return {frames, viewport, received, ...comparison};
   }
-  await wait("default workspace", () => document.querySelector('#canvas-palette [data-library="tables"][data-version="1.2.0"][data-operator="table.group"]')?.checkVisibility());
+  await wait("default workspace", () => document.querySelector('#canvas-palette [data-library="tables"][data-version="1.3.0"][data-operator="table.group"]')?.checkVisibility());
   if (inputs.phase === "canvas-reopen") {
     await click("#canvas-open");
     const load = '[data-canvas-graph-load="' + inputs.revision + '"]';
@@ -275,14 +275,14 @@ export async function runCanvas(send, inputs) {
   await edit("[data-input-name]", "iris.csv");
   await chooseFile();
   await shot("02-input", inputs.file);
-  await click('[data-library="tables"][data-version="1.2.0"][data-operator="table.group"]');
+  await click('[data-library="tables"][data-version="1.3.0"][data-operator="table.group"]');
   await edit('[data-connection="csv"]', "input.csv1");
   await edit('[data-param="group"]', "species");
   await edit('[data-param="value"]', "petal_length");
   if (await page(() => !!document.querySelector('[data-final="groups"]')))
     throw Error("A log port cannot be named as a result file");
   for (const [operator, port, name] of [["chart.bar", "svg", "plot"], ["report.summary", "report", "report"]]) {
-    await click('[data-library="tables"][data-version="1.2.0"][data-operator="' + operator + '"]');
+    await click('[data-library="tables"][data-version="1.3.0"][data-operator="' + operator + '"]');
     await edit('[data-connection="groups"]', "n1.form");
     await edit('[data-final="' + port + '"]', name);
   }
@@ -294,7 +294,7 @@ export async function runCanvas(send, inputs) {
   await page(() => {
     const subtitle = document.querySelector('.workflow-node[data-node="n1"] .node-copy p');
     if (!subtitle?.checkVisibility() || subtitle.title !== subtitle.innerText ||
-        subtitle.scrollWidth > subtitle.clientWidth || !subtitle.title.includes("tables@1.2.0"))
+        subtitle.scrollWidth > subtitle.clientWidth || !subtitle.title.includes("tables@1.3.0"))
       throw Error("Missing or clipped operator subtitle");
   });
   await shot("03-graph");

@@ -162,6 +162,7 @@ workspace = analysis.Workspace(Path('../data'), {'username': 'alice', 'created_a
     assert check("degraded")["state"] == "absent"
     candidate = selfcheck.run(site, bundle=wheel)
     assert _finding(candidate, "library.bundle")["status"] == "ok"
+    assert "4 verified operators" in _finding(candidate, "library.bundle")["detail"]
     assert _finding(candidate, "table_library")["actual"]["operators"] == []
     assert candidate["status"] == "degraded" and not tables.exists()
     portable_tables.install(wheel, tables)
@@ -169,7 +170,8 @@ workspace = analysis.Workspace(Path('../data'), {'username': 'alice', 'created_a
     first = installed(r"""
 print(json.dumps(workspace.group('部门,金额\n研发,3\n研发,5\n', '部门', '金额')))
 """)
-    assert first["result"]["groups"] == [{"group": "研发", "count": 2, "sum": 8, "mean": 4}]
+    assert first["result"].keys() == {"chart", "report"}
+    assert first["steps"][0]["outputs"]["groups"] == [{"group": "研发", "count": 2, "sum": 8, "mean": 4}]
     plan, = (tmp_path / "data").rglob("plan.json")
     frozen = plan.read_bytes()
     portable_tables.remove(tables)
@@ -244,6 +246,7 @@ def test_read_only_checks_respect_each_root_during_damage_and_repair(tmp_path, w
     report = selfcheck.run(two, bundle=wheel)
     assert report["status"] == "broken" and selfcheck.exit_code(report) == 2
     assert _finding(report, "table_library")["actual"] == {
+        "library_id": "tables", "library_version": "1.3.0",
         "state": "invalid", "operators": ["report.summary", "table.m49_region"],
         "missing": ["chart.bar"], "invalid": ["table.group"], "portable": None}
     assert analysis.TABLES == live and analysis.discover() == expected

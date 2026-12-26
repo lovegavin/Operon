@@ -7,7 +7,8 @@ plan contains:
 - every raw input data file;
 - the complete source and metadata of each operator actually referenced by the
   graph, keyed by its exact `(library_id, library_version, operator_id)`;
-- one frozen Markdown description for each of those operator identities;
+- one frozen Markdown description and one independent scientific validation
+  evidence file for each of those operator identities;
 - the environment requirements of each operator, including its Python
   version and runtime asset reference when declared;
 - the asset requirements declared by those operators;
@@ -46,9 +47,26 @@ consults a current library or keyword table to replace it. Existing capsules
 without descriptions retain their original bytes and identity. Report that
 the descriptions are absent when inspecting them.
 
+## Scientific validation evidence and asset plans
+
+For each distinct referenced identity in a new capsule, freeze its
+[scientific validation evidence](operator.md) as a separate UTF-8
+`validation.json` beside `operator.json`. Verify its identity, full source
+and declaration digests and recorded comparisons. Cover the file with the
+manifest. Repeated uses of one identity share the same evidence. Combine
+only the referenced operators' individual asset plans into the capsule's
+single asset plan, including operators with no assets.
+
+Inspection exposes the frozen evidence and its scope. Execution never runs
+the reference implementation or looks up current validation data. These
+comparisons describe the operator implementation and are independent of
+the capsule's run records. Existing capsules retain their original bytes,
+identity, records and results. Report missing evidence on inspection and
+never backfill it from a newer library.
+
 ## Single-file exchange
 
-The portable form of a capsule is one `.operon` file. It is a ZIP archive
+The portable form of a capsule is one `.opcapsule` file. It is a ZIP archive
 containing exactly one unencrypted regular file named `plan.json` at the
 archive root, stored or compressed with DEFLATE. This UTF-8 JSON document
 contains the complete frozen plan, including its manifest. The frozen plan

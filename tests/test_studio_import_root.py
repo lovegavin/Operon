@@ -118,7 +118,7 @@ def test_imported_code_root_inputs_prepare_save_export_and_run(analysts):
             api = analysts[0].http
             current = api('discover')['example']['graph']
             group, = [n for n in current['nodes'] if n['operator'] == {
-                'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'table.group'}]
+                'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': 'table.group'}]
             group['params'] = {'group': 'a', 'value': 'b'}
             revision = api('save', graph=json.dumps(current))['revision']
             contents = source.read_text(encoding='utf-8')

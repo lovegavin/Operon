@@ -13,6 +13,7 @@ from operon import analysis
 from operon.assets.plan import plan_path
 from operon.capsules import frozen, interpreter
 from operon.libraries import build_library_wheel
+from library_fixtures import legacy_wheel, table_companions
 from operon.receipts import ReceiptStore
 from test_codex_asset_plan_live import _detail
 from test_codex_mcp_live import _codex, _payload, native_client
@@ -24,7 +25,7 @@ from test_supplied_library_live import _execute, approved_supply
 
 ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = "tables"
-RELEASE = "1.2.0"
+RELEASE = "1.3.0"
 OPERATOR_IDS = ("table.m49_region", "table.group", "chart.bar", "report.summary")
 
 
@@ -89,6 +90,7 @@ def _wheels(tmp_path, catalog):
         meta, source = catalog[LIBRARY, RELEASE, identifier]
         module = identifier.replace(".", "_")
         (folder / "operators" / (module + ".py")).write_bytes(source.encode())
+        table_companions(folder, f"operators/{module}.py", identifier)
         contract = {field: value for field, value in meta.items() if field not in _ref(identifier)}
         operators.append({**contract, "id": identifier, "title": identifier, "entry": f"operators.{module}:run"})
     document = {"library": {"name": LIBRARY, "version": RELEASE}, "operators": operators}
@@ -350,20 +352,25 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
 
 
 @native_client
-def test_codex_can_freeze_unapproved_declarations_but_cannot_run_or_queue(tmp_path, record_property):
-    from sales_library import NAME, VERSION, _source
-    from test_library_graph_binding import RAW, _graph
+@pytest.mark.parametrize("legacy", [False, True], ids=["measured", "historical"])
+def test_codex_can_freeze_unapproved_declarations_but_cannot_run_or_queue(tmp_path, record_property, legacy):
+    from operon.accounts import Accounts
+    from sales_library import NAME, VERSION, _source, measured_sales_wheel
+    from test_library_graph_binding import RAW, _graph, _legacy_review
 
     app = _application(tmp_path, record_property)
     folder = tmp_path / "sample"
     _source(folder, "https://example.invalid")
     modules = folder / "operators"
     entry = modules / "count.py"
-    entry.write_bytes(b"from . import helper\r\n" + entry.read_bytes())
+    content = entry.read_bytes()
+    entry.write_bytes(b"from . import helper\r\n" + (content if legacy else content.replace(b"len(", b"helper.count(")))
     helper = modules / "helper.py"
-    helper.write_bytes(b'raise AssertionError("unapproved module executed")\r\n')
+    helper.write_bytes(b'raise AssertionError("unapproved module executed")\r\n' if legacy
+                       else b"def count(lines): return len(lines)\r\n")
     (modules / "unused.py").write_bytes(b"# not imported\n")
-    installed = _change(app, "install", "--file", build_library_wheel(folder))
+    wheel = legacy_wheel(folder) if legacy else measured_sales_wheel(folder)
+    installed = _change(app, "install", "--file", wheel)
     identity = {"library_id": NAME, "library_version": VERSION, "operator_id": "count"}
     verbs = "discover save build preview run list submit jobs".split()
     with app.serve() as admin:
@@ -373,14 +380,29 @@ def test_codex_can_freeze_unapproved_declarations_but_cannot_run_or_queue(tmp_pa
             assert set(tools) == {"analysis__" + v for v in verbs}
             found = _payload(call("discover", **identity))
             assert found["unsupported_operators"] == [identity] and found["example"] is None
+            if legacy:
+                assert found["missing_validation"] == [identity] and "operator_validation" not in found
+            else:
+                proof = found["operator_validation"]
+                assert "missing_validation" not in found
+                assert proof["json"].encode() == (modules / "count" / "validation.json").read_bytes()
+                assert hashlib.sha256(proof["json"].encode()).hexdigest() == proof["sha256"]
             assert "ambiguous_operators" in tools["analysis__discover"]["description"]
             for verb in ("discover", "build", "preview"):
                 assert "unsupported_operators" in tools["analysis__" + verb]["description"]
             graph = _graph()
             graph["nodes"][0].update(operator=identity, params={})
             saved = _payload(call("save", graph=json.dumps(graph)))
-            built = _payload(call("build", revision=saved["revision"], inputs=json.dumps(RAW)))
-            capsule = built["capsule_id"]
+            response = call("build", revision=saved["revision"], inputs=json.dumps(RAW))
+            if legacy:
+                _rejected(response, "build_failed")
+                assert _payload(call("list"))["capsules"] == []
+                actor, = Accounts(app.root / "data", app.root / "secrets").list(only="alice")
+                ws = analysis.Workspace(app.root / "data", actor)
+                capsule = _legacy_review(ws, saved, RAW)
+            else:
+                built = _payload(response)
+                capsule = built["capsule_id"]
             path, = (app.root / "data/analysis").glob("*/capsules/" + capsule + "/plan.json")
             before = path.read_bytes()
             _change(app, "uninstall", NAME, VERSION)
@@ -404,12 +426,14 @@ def test_codex_can_freeze_unapproved_declarations_but_cannot_run_or_queue(tmp_pa
             for verb in ("run", "submit"):
                 _rejected(call(verb, capsule=capsule, request_id=verb), "invalid_plan")
             assert _payload(call("jobs")) == {"jobs": []}
-            assert _payload(call("list"))["capsules"] == [{**built, "runs": [], "run_supported": False}]
+            assert _payload(call("list"))["capsules"] == [{
+                "revision": saved["revision"], "capsule_id": capsule, "runs": [], "run_supported": False}]
             _revoke(app, admin, key, config, call)
     assert not (path.parent / "runs").exists() and not (path.parents[2] / "cache").exists()
     assert path.read_bytes() == before
     record_property("codex_review_only", json.dumps({
-        **built, "package_sha256": installed["package_sha256"], "unsupported": preview["unsupported_operators"],
+        "capsule_id": capsule, "revision": saved["revision"], "build": "build_failed" if legacy else "ok",
+        "historical": legacy, "package_sha256": installed["package_sha256"], "unsupported": preview["unsupported_operators"],
         "plan_sha256": hashlib.sha256(before).hexdigest(), "run": "invalid_plan", "submit": "invalid_plan",
         "jobs": [], "runs": [], "source_digests": source_digests,
     }))

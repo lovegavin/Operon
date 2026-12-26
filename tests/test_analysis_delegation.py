@@ -391,7 +391,10 @@ def test_reject_unapproved_source_before_parse_and_request_conflict(pair, monkey
     key = next(iter(operators))
     metadata, source = operators[key]
     operators[key] = (metadata, source + '\n# different implementation')
-    changed = frozen.freeze(graph, inputs, operators)
+    with pytest.raises(ValueError, match="validation evidence"):
+        frozen.freeze(graph, inputs, operators)
+    from test_frozen import repack
+    changed = repack({**plan["files"], frozen._operator_dir(key) + "/operator.py": operators[key][1]})
     with monkeypatch.context() as patch:
         patch.setattr(frozen, '_check_source', lambda *_: pytest.fail('parsed unapproved source'))
         check('invalid_plan', peer.submit, dict(req, capsule_id=changed['capsule_id']), changed)
@@ -474,7 +477,7 @@ def test_receiver_rechecks_resume_parent_quota_and_actual_reused_outputs(pair, m
     assert req['resume'] == dict(run_id=parent, count=1, sha256=reply['envelope']['sha256'])
     for reused in (0, 1):
         invalid = dict(completed=0, total=3, current=1, reused=reused,
-                       operator={'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'table.group'})
+                       operator={'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': 'table.group'})
         check('integrity_error', out._observe, req, dict(req, state='started', progress=invalid))
     for fields, code in ((dict(count=True), 'invalid_argument'), (dict(count=2), 'resume_unavailable'),
                          (dict(sha256='f' * 64), 'resume_unavailable'), (dict(run_id=run), 'invalid_argument')):
@@ -797,7 +800,7 @@ def test_checkpoint_progress_between_remote_steps(pair, monkeypatch, record_prop
     expected = []
     for done, current, operator in ((0, 1, 'table.group'), (1, None, None), (1, 2, 'chart.bar'),
                                     (2, None, None), (2, 3, 'report.summary'), (3, None, None)):
-        ref = None if operator is None else dict(library_id='tables', library_version='1.2.0', operator_id=operator)
+        ref = None if operator is None else dict(library_id='tables', library_version='1.3.0', operator_id=operator)
         value = dict(completed=done, total=3, current=current, operator=ref, reused=0)
         expected.append(dict(completed=done, running=current is not None, remote=value, local=value, stored=value))
     assert samples == expected
@@ -810,9 +813,9 @@ def test_late_progress_cannot_replace_newer_progress_or_a_collected_result(pair)
     run = request['run_id']
     path = out.directory / (run + '.progress')
     first = dict(completed=0, total=3, current=1, reused=0,
-                 operator={'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'table.group'})
+                 operator={'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': 'table.group'})
     next_step = dict(completed=1, total=3, current=2, reused=0,
-                     operator={'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'chart.bar'})
+                     operator={'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': 'chart.bar'})
     late = dict(request, state='started', progress=first)
     latest = dict(request, state='started', progress=next_step)
     gap = dict(latest, progress=dict(next_step, current=None, operator=None))
@@ -826,7 +829,7 @@ def test_late_progress_cannot_replace_newer_progress_or_a_collected_result(pair)
     for invalid in (dict(next_step, completed=True), dict(next_step, operator='unexpected'),
                     dict(next_step, operator=dict(next_step['operator'], library_id='other')),
                     dict(next_step, operator=dict(next_step['operator'], library_version='1.0.1')),
-                    dict(next_step, operator=dict(next_step['operator'], version='1.2.0')),
+                    dict(next_step, operator=dict(next_step['operator'], version='1.3.0')),
                     dict(first, current=None, operator=None), dict(next_step, completed=3, current=4),
                     dict(next_step, operator=''), dict(next_step, current=None), dict(next_step, operator=None),
                     dict(next_step, outputs={}), dict(next_step, current=1), dict(next_step, reused=1)):

@@ -28,12 +28,13 @@ class TableOperatorTests(unittest.TestCase):
             'table.m49_region': ({'csv': 'text'}, {'form': 'form', 'groups': 'json'},
                                  {k: {'type': 'string', 'required': True} for k in ('column', 'value')}),
         }
-        self.assertEqual({p.name for p in LIBRARY.iterdir()}, set(specs) | {'pyproject.toml'})
+        self.assertEqual({p.name for p in LIBRARY.iterdir()}, set(specs) | {'pyproject.toml', 'setup.py'})
         self.assertTrue((LIBRARY / 'pyproject.toml').is_file())
         for name, (inputs, outputs, parameters) in specs.items():
             directory = LIBRARY / name
-            self.assertEqual({p.name for p in directory.iterdir()}, {'operator.json', 'operator.py'})
-            expected = {'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': name,
+            self.assertEqual({p.name for p in directory.iterdir()},
+                             {'operator.json', 'operator.py', 'asset-plan.json', 'validation.json'})
+            expected = {'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': name,
                         'inputs': inputs, 'outputs': outputs,
                         'parameters': parameters, 'environment': [], 'assets': []}
             if name == 'table.m49_region':
@@ -46,6 +47,13 @@ class TableOperatorTests(unittest.TestCase):
                     },
                 }]
             self.assertEqual(json.loads((directory / 'operator.json').read_text(encoding='utf-8')), expected)
+            plan = json.loads((directory / 'asset-plan.json').read_bytes())
+            self.assertEqual(plan['source'], {'type': 'operator', 'operator': name})
+            self.assertEqual([entry['id'] for entry in plan['entries']], expected['environment'])
+            evidence = json.loads((directory / 'validation.json').read_bytes())
+            self.assertEqual(evidence['operator'], {k: expected[k] for k in
+                                                    ('library_id', 'library_version', 'operator_id')})
+            self.assertTrue(evidence['cases'])
 
     def test_group_and_fan_out_with_form_only(self):
         result = invoke('table.group', {'csv': SAMPLE}, PARAMS)

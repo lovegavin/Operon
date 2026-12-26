@@ -515,12 +515,16 @@ COMMAND_TREE = """Operon root commands:
   analysis build-files --revision REVISION --files JSON  (use the path, bytes and sha256 from inspect)
   analysis draft (--graph JSON | --graph-stdin)  (new graph only; review on the canvas)
   analysis save (--graph JSON | --graph-stdin) [--create-only | --base-revision REVISION]
+  analysis export-graph (--graph JSON | --graph-stdin) [--output-dir DIR]
+      Optional local output is one .opgraph file. Its inputs contain no local file names.
+  analysis import-graph (--graph-file FILE | --document JSON | --document-stdin)
+      Inspect and unbind inputs only. It does not save a workspace revision.
   analysis show --revision REVISION
   analysis check --revision REVISION
   analysis build --revision REVISION (--inputs JSON | --inputs-stdin | --csv-stdin)
   analysis preview --capsule ID [--expanded]
   analysis export-capsule --capsule ID [--run ID] [--format operon] [--output-dir DIR]
-      Contains raw inputs and operator source. Local files are capsule.operon and optional record.json.
+      Contains raw inputs and operator source. Local files are capsule.opcapsule and optional record.json.
   analysis inspect-capsule (--capsule-file FILE | --plan JSON | --plan-stdin)
   analysis import-capsule --capsule ID (--capsule-file FILE | --plan JSON | --plan-stdin)
   analysis compare --capsule ID --run ID (--reference JSON | --reference-stdin)
@@ -718,7 +722,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     actions = analysis.add_subparsers(dest="analysis_command", required=True)
     for verb, fields in _ANALYSIS_ARGS.items():
         action = actions.add_parser(verb, allow_abbrev=False)
-        if verb in ("export", "export-capsule"):
+        if verb in ("export", "export-capsule", "export-graph"):
             add_output_dir(action)
         for field in fields:
             if field == "csv" or field in _ANALYSIS_JSON_STDIN:
@@ -728,10 +732,13 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
                     size = _ANALYSIS_JSON_STDIN[field]
                     help_text = f"read UTF-8 {field} JSON from stdin (up to {size} including BOM)"
                     if field == "plan":
-                        help_text += " or a .operon file (up to 9 MiB)"
+                        help_text += " or a .opcapsule file (up to 9 MiB)"
                         if local_output:
                             source.add_argument("--capsule-file", metavar="FILE",
-                                                help="read one local .operon file (up to 9 MiB)")
+                                                help="read one local .opcapsule file (up to 9 MiB)")
+                    if field == "document" and verb == "import-graph" and local_output:
+                        source.add_argument("--graph-file", metavar="FILE",
+                                            help="read one local UTF-8 .opgraph file (up to 65536 bytes)")
                     source.add_argument(f"--{field}-stdin", action="store_true", help=help_text)
                 if field in ("csv", "inputs"):
                     source.add_argument("--csv-stdin", action="store_true", help=(
@@ -754,7 +761,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
                                     help="return a record envelope, including completed steps on verified failure")
             elif field == "format":
                 action.add_argument("--format", help=(
-                    "use operon for a base64 .operon file (automatic with --output-dir)"
+                    "use operon for a base64 .opcapsule file (automatic with --output-dir)"
                     if verb == "export-capsule" else "use json for a map of all writer files in outputs.json"))
             elif field == "output":
                 action.add_argument("--output", metavar="NAME",
@@ -1249,7 +1256,8 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     return parser
 
 
-_ANALYSIS_JSON_STDIN = {"graph": "65536 bytes", "inputs": "1 MiB", "plan": "8 MiB", "reference": "32 MiB"}
+_ANALYSIS_JSON_STDIN = {"graph": "65536 bytes", "document": "65536 bytes", "inputs": "1 MiB",
+                        "plan": "8 MiB", "reference": "32 MiB"}
 
 _ANALYSIS_ARGS = {
     "discover": ("query", "operator_id", "library_id", "library_version"),
@@ -1263,6 +1271,8 @@ _ANALYSIS_ARGS = {
     "inspect": ("path",),
     "build-files": ("revision", "files"),
     "draft": ("graph",),
+    "export-graph": ("graph",),
+    "import-graph": ("document",),
     "save": ("graph", "base_revision", "create_only"),
     "show": ("revision",),
     "check": ("revision",),
@@ -3566,7 +3576,7 @@ class RootApp:
         directory = getattr(args, "output_dir", None)
         if directory is not None:
             from .analysis import AnalysisError
-            from .analysis_export import save_capsule_export, save_export
+            from .analysis_export import save_capsule_export, save_export, save_graph_export
 
             current, _ = self.require_session()
             if current["token"] != session["token"]:
@@ -3575,6 +3585,8 @@ class RootApp:
                 protected = (self.data, self.secrets)
                 if getattr(args, "analysis_command", None) == "export-capsule":
                     payload = save_capsule_export(payload, directory, protected=protected)
+                elif getattr(args, "analysis_command", None) == "export-graph":
+                    payload = save_graph_export(payload, directory, protected=protected)
                 else:
                     payload = save_export(payload, directory, named=getattr(args, "format", None) == "json",
                                           output=getattr(args, "output", None), protected=protected)
@@ -3598,6 +3610,10 @@ class RootApp:
                 from .analysis_export import read_capsule_file
 
                 fields["plan"] = read_capsule_file(args.capsule_file)
+            if getattr(args, "graph_file", None) is not None:
+                from .analysis_export import read_graph_file
+
+                fields["document"] = read_graph_file(args.graph_file)
             field = next((key for key in _ANALYSIS_JSON_STDIN if getattr(args, key + "_stdin", False)), None)
             if field == "plan":
                 from .capsules import exchange
@@ -3605,20 +3621,21 @@ class RootApp:
                 try:
                     fields[field] = exchange.read_stream(getattr(self.stdin, "buffer", self.stdin))
                 except (OSError, ValueError) as error:
-                    raise AnalysisError("invalid_plan", "Cannot read a .operon file or UTF-8 plan from stdin") from error
+                    raise AnalysisError("invalid_plan", "Cannot read a .opcapsule file or UTF-8 plan from stdin") from error
             elif field is not None:
                 from .analysis import _MAX_EXCHANGE_RECORD, _MAX_GRAPH, _MAX_INPUT
 
-                limit = {"graph": _MAX_GRAPH, "inputs": _MAX_INPUT, "reference": _MAX_EXCHANGE_RECORD}[field]
+                kind = "graph" if field == "document" else field
+                limit = {"graph": _MAX_GRAPH, "inputs": _MAX_INPUT, "reference": _MAX_EXCHANGE_RECORD}[kind]
                 try:
                     raw = getattr(self.stdin, "buffer", self.stdin).read(limit + 1)
                     data = raw.encode("utf-8") if isinstance(raw, str) else raw
                     if len(data) > limit:
-                        raise AnalysisError("invalid_" + field, f"JSON exceeds {limit} bytes")
-                    # Exchange verification accounts for a single leading BOM itself.
-                    fields[field] = data.decode("utf-8" if field == "reference" else "utf-8-sig")
+                        raise AnalysisError("invalid_" + kind, f"JSON exceeds {limit} bytes")
+                    # Exchange readers count a single leading BOM against the size limit.
+                    fields[field] = data.decode("utf-8" if field in ("reference", "document") else "utf-8-sig")
                 except (OSError, ValueError) as error:
-                    raise AnalysisError("invalid_" + field, f"Cannot read UTF-8 {field} JSON from stdin") from error
+                    raise AnalysisError("invalid_" + kind, f"Cannot read UTF-8 {kind} JSON from stdin") from error
             elif getattr(args, "csv_stdin", False) and verb == "stage-file":
                 from .table_data import read_input
 

@@ -20,9 +20,10 @@ from mcp.shared.memory import create_connected_server_and_client_session
 
 from operon import entry, mcp_server
 from operon.accounts import Accounts
-from operon.libraries import (LibraryError, build_library_wheel, install_library, list_operators,
+from operon.libraries import (LibraryError, install_library, list_operators,
                               read_library_wheel, show_operator)
 from src.web.v0 import create_app
+from library_fixtures import legacy_wheel
 from sales_library import NAME, _install, _source
 from test_studio_analysis_live import _serve_studio
 
@@ -50,7 +51,7 @@ def catalog(tmp_path, monkeypatch):
     module = source / "operators/count.py"
     module.write_text('raise AssertionError("catalog must not import operators")\n' +
                       module.read_text(encoding="utf-8"), encoding="utf-8")
-    install_library(data, build_library_wheel(source))
+    install_library(data, legacy_wheel(source))
     return tmp_path
 
 
@@ -168,11 +169,11 @@ def test_agent_cli_http_mcp_select_the_same_declaration(catalog, record_property
     assert not {"interpreter", "runtime", "source", "path"}.intersection(detail)
     all_rows = _cli(catalog, "list")
     sales = _cli(catalog, "list", "--library", NAME)
-    tables = _cli(catalog, "list", "--library", "tables", "--library-version", "1.2.0")
+    tables = _cli(catalog, "list", "--library", "tables", "--library-version", "1.3.0")
     assert {row["operator_id"] for row in tables["operators"]} == {
         "table.group", "table.m49_region", "chart.bar", "report.summary"}
     assert all_rows["operators"] == sales["operators"] + tables["operators"]
-    group = _cli(catalog, "show", "--library", "tables", "--library-version", "1.2.0",
+    group = _cli(catalog, "show", "--library", "tables", "--library-version", "1.3.0",
                  "--operator-id", "table.group")
     assert group["declaration"]["operator_id"] == "table.group"
     assert "missing_code" in group["form_info"]["en"]
@@ -181,7 +182,7 @@ def test_agent_cli_http_mcp_select_the_same_declaration(catalog, record_property
     for op in tables["operators"]:
         reader = op["operator_id"] in ("table.group", "table.m49_region")
         assert op["form_counts"] == {"inputs": int(not reader), "outputs": int(reader)}
-    assert {key: value for key, value in group.items() if key not in {"declaration", "form_info"}} in tables["operators"]
+    assert {key: value for key, value in group.items() if key not in {"declaration", "form_info", "validation", "asset_plan", "documentation"}} in tables["operators"]
     invalid = [
         ("list", {"implementation_version": "1.2.3"}),
         ("show", {**filters, "operator": COUNT}),
@@ -192,8 +193,8 @@ def test_agent_cli_http_mcp_select_the_same_declaration(catalog, record_property
     cases = [
         ("list", {}, all_rows),
         ("list", {"library": NAME}, sales),
-        ("list", {"library": "tables", "library_version": "1.2.0"}, tables),
-        ("show", {"library": "tables", "library_version": "1.2.0", "operator_id": "table.group"}, group),
+        ("list", {"library": "tables", "library_version": "1.3.0"}, tables),
+        ("show", {"library": "tables", "library_version": "1.3.0", "operator_id": "table.group"}, group),
         ("list", filters, listed),
         ("show", {**filters, "operator_id": row["operator_id"]}, detail),
         ("show", {**filters, "operator_id": NAME + ".count"}, "library_not_installed"),
@@ -256,7 +257,7 @@ def test_readers_project_exact_approved_bindings_across_surfaces(tmp_path, recor
     prior = os.environ.get("OPERON_PREVIOUS_SEED")
     if not previous or not prior:
         pytest.skip("OPERON_SEED_210 and OPERON_PREVIOUS_SEED must point to verified release wheels")
-    wheels = {"2.1.0": Path(previous), "2.5.0": current, "2.0.3": Path(prior)}
+    wheels = {"2.1.0": Path(previous), "2.6.0": current, "2.0.3": Path(prior)}
     for version in WHEELS:
         if version not in wheels and (path := os.environ.get("OPERON_SEED_" + version.replace(".", ""))):
             wheels[version] = Path(path)
@@ -267,7 +268,7 @@ def test_readers_project_exact_approved_bindings_across_surfaces(tmp_path, recor
         assert path.name == f"operon_library-operon-seed-{version}-py3-none-any.whl"
         digests[version] = sha256(path.read_bytes()).hexdigest()
         assert digests[version] == WHEELS[version]
-        if version != "2.5.0":
+        if version not in ("2.5.0", "2.6.0"):
             with pytest.raises(LibraryError) as denied:
                 install_library(data, path, expected_sha256=WHEELS[version])
             assert denied.value.code == "library_manifest_invalid"
@@ -282,20 +283,22 @@ def test_readers_project_exact_approved_bindings_across_surfaces(tmp_path, recor
                     if row["id"] == "operon-seed.read_table")
     impostor = tmp_path / "impostor"
     impostor.mkdir()
-    (impostor / "read_table.py").write_bytes(package["files"]["read_table.py"])
+    (impostor / "read_table").mkdir()
+    (impostor / "read_table/operator.py").write_bytes(package["files"]["read_table/operator.py"])
     (impostor / "library.json").write_text(json.dumps({
         "library": {"name": "operon-seed", "version": "3.0.0"},
         "operators": [declared],
     }), encoding="utf-8")
-    install_library(data, build_library_wheel(impostor))
+    install_library(data, legacy_wheel(impostor))
 
     accounts = Accounts(data, tmp_path / "secrets")
     accounts.create("reader", "agent", password="Reader-Catalog-12345")
     login = accounts.login("reader", "Reader-Catalog-12345", "test", "local")
     token = login["token"]
     server = mcp_server.build_server(tmp_path, accounts.issue_mcp_key("reader")["key"])
-    expected_identities = [("operon-seed", "2.5.0", "operon-seed.read_table")]
-    tables = [("tables", "1.2.0", operator) for operator in ("table.group", "table.m49_region")]
+    expected_identities = [("operon-seed", v, "operon-seed.read_table")
+                           for v in ("2.5.0", "2.6.0") if v in wheels]
+    tables = [("tables", "1.3.0", operator) for operator in ("table.group", "table.m49_region")]
 
     def cli(library=None):
         argv = ["--root", str(tmp_path), "--json", "--token", token, "operator", "readers"]
@@ -341,7 +344,8 @@ def test_readers_project_exact_approved_bindings_across_surfaces(tmp_path, recor
                 expected = [key for key in expected_identities + tables if library is None or key[0] == library]
                 assert [(row["library_id"], row["library_version"], row["operator_id"]) for row in rows_cli] == expected
                 assert all(row["kind"] == "reader" for row in rows_cli)
-                assert all(row["entry_point"] == ("read_table.run" if row["library_id"] == "operon-seed" else "run")
+                assert all(row["entry_point"] == ("read_table.operator.run" if row["library_version"] == "2.6.0"
+                                                  else "read_table.run" if row["library_id"] == "operon-seed" else "run")
                            for row in rows_cli)
                 assert all(row["library_version"] != "3.0.0" for row in rows_cli)
     record_property("approved_readers", json.dumps(dict(wheels=digests, identities=expected_identities,

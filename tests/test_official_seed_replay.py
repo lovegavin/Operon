@@ -22,7 +22,7 @@ from test_studio_spatial_live import INPUT_DIGEST, TITLE
 
 def _expected_output_digest(prior, previous_pair, release):
     # Preserve all fields except reviewed Form updates in docs/protocol/form-info.md.
-    assert release == ("2.5.0", "1.2.0")
+    assert release == ("2.6.0", "1.3.0")
     if previous_pair[1] == "1.1.0":
         return prior["outputs_sha256"]
     outputs = prior["outputs"]

@@ -1,4 +1,4 @@
-"""The .operon exchange container defined in docs/protocol/capsule.md."""
+"""The .opcapsule exchange container defined in docs/protocol/capsule.md."""
 
 import base64
 import hashlib
@@ -10,7 +10,7 @@ import zlib
 
 
 PLAN = "plan.json"
-NAME = "capsule.operon"
+NAME = "capsule.opcapsule"
 MEDIA_TYPE = "application/vnd.operon.capsule"
 PREFIX = f"data:{MEDIA_TYPE};base64,"
 MAX_PLAN = 8 * 1024 * 1024
