@@ -338,11 +338,11 @@ TRANSFORMS = DRIVER + r"""
     'language switch preserves both method and dimension');
   op('operon-seed.min_max_scale').click();
   edit(port('form'), 'n2.form', 'change');
-  check(param('dim').closest('label').innerText.includes('逐列'), 'column scaling hint');
+  check(param('dim').closest('label').innerText.includes('sample 可按列计算'), 'column scaling hint');
   edit(param('dim'), 'sample');
   op('operon-seed.softmax').click();
   edit(port('form'), 'n3.form', 'change');
-  check(param('dim').closest('label').innerText.includes('逐行'), 'default row normalization hint');
+  check(param('dim').closest('label').innerText.includes('默认 feature 按行计算'), 'default row normalization hint');
   choose('writer');
   op('operon-seed.to_csv').click();
   edit(port('form'), 'n4.form', 'change');
@@ -378,7 +378,8 @@ def test_canvas_transform_choices_and_csv(official_library, live_studio, tmp_pat
     assert record['revision'] == seen['saved'] and record['status'] == 'succeeded'
     steps = record['steps']
     assert [step['operator'] for step in steps] == [
-        dict(library_id='operon-seed', library_version='2.2.0', operator_id='operon-seed.' + name)
+        dict(library_id='operon-seed', library_version=official_library[1]['version'],
+             operator_id='operon-seed.' + name)
         for name in ('read_table', 'impute', 'min_max_scale', 'softmax', 'to_csv')]
     ids = ['001', '1', '002', '2', '003']
     assert seen['ids'] == ['id', *ids]

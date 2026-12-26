@@ -1,6 +1,8 @@
 """Live selectable catalog for docs/protocol/{operator,operator-library}.md."""
 
 import json
+import os
+from pathlib import Path
 import shutil
 
 import pytest
@@ -557,6 +559,7 @@ def test_combined_table_sources_in_one_release(combined_tables, live_studio, rec
 
 OFFICIAL_INDEX = r"""/* canvas */
   const win = doc.defaultView, q = selector => doc.querySelector(selector);
+  const version = 'SEED_VERSION';
   const change = (el, value) => {
     el.value = value;
     check(el.value === value, 'select ' + value);
@@ -586,7 +589,7 @@ OFFICIAL_INDEX = r"""/* canvas */
         'search scope follows ' + source);
       const rows = [...list.querySelectorAll('[data-operator]')];
       check(tab(source).getAttribute('aria-pressed') === 'true' &&
-        rows.some(row => row.dataset.operator === id && row.dataset.version === '2.2.0') &&
+        rows.some(row => row.dataset.operator === id && row.dataset.version === version) &&
         rows.length === counts[source] && !ids().length, 'installed ' + source);
       if (source === 'writer') {
         check(rows[0].dataset.library === 'operon-seed' &&
@@ -595,7 +598,7 @@ OFFICIAL_INDEX = r"""/* canvas */
       }
     }
     tab('installed').click();
-    for (const [terms, id] of [['operon-seed@2.2.0 无表头 CSV_NO_HEADER','operon-seed.read_table'],
+    for (const [terms, id] of [['operon-seed@' + version + ' 无表头 CSV_NO_HEADER','operon-seed.read_table'],
                               ['中位数 MEDIAN min_scale','operon-seed.impute'],
                               ['min_max_scale dim','operon-seed.min_max_scale'],
                               ['SOFTMAX feature_dim','operon-seed.softmax'],
@@ -609,7 +612,7 @@ OFFICIAL_INDEX = r"""/* canvas */
     query('');
     const allowed = list.querySelector('[data-operator="operon-seed.describe"]');
     check(tab('installed').getAttribute('aria-pressed') === 'true' && !ids().length && allowed &&
-      allowed.title.includes('operon-seed.describe') && allowed.title.includes('operon-seed@2.2.0'),
+      allowed.title.includes('operon-seed.describe') && allowed.title.includes('operon-seed@' + version),
       'available operators first; exact current release on hover');
     if (prefix === 'canvas') {
       check(allowed.draggable && allowed.querySelector('.palette-name').innerText === 'describe',
@@ -653,7 +656,7 @@ OFFICIAL_INDEX = r"""/* canvas */
     check(!ids().length && list.querySelector('[data-operator="operon-seed.describe"]') &&
       element('category').hidden, 'back to installed');
     if (prefix === 'operator') {
-      query('operon-seed@2.2.0 中位数 MEDIAN');
+      query('operon-seed@' + version + ' 中位数 MEDIAN');
       list.querySelector('[data-operator="operon-seed.impute"]').click();
       await wait('parameter descriptions', () => q('#operator-detail .operator-param-table'));
       check(q('#operator-detail').innerText.includes('一整列或一整行均缺失'), 'Chinese parameter help');
@@ -669,15 +672,34 @@ OFFICIAL_INDEX = r"""/* canvas */
 
 @pytest.fixture
 def official_library(tmp_path, tables):
-    from scripts.build_official_library import build, inspect_wheel
+    from scripts.build_official_library import LIBRARY, build, inspect_wheel
 
-    wheel = build(tmp_path / 'dist')
+    supplied = os.getenv('OPERON_TEST_OFFICIAL_WHEEL')
+    wheel = Path(supplied) if supplied else build(tmp_path / 'dist')
     data = tmp_path / 'data'
-    install_library(data, wheel)
-    return analysis.discover(data=data), inspect_wheel(wheel)
+    proof = inspect_wheel(wheel)
+    installed = install_library(data, wheel, expected_sha256=proof['sha256'])
+    version = installed['version']
+    assert installed['name'] == 'operon-seed'
+    previous = {
+        '2.2.0': 'f8f1df8b13fdb2836a30b3fdcf408be8a0642f041b919436dbbcbb489d25760d',
+        '2.3.0': '0a3bf2d600a77eac9f9f227cb34b283da200aaa1944a80120ee515edb0720907',
+    }
+    if supplied and version in previous:
+        assert proof['sha256'] == previous[version]
+    else:
+        assert version == LIBRARY['version']
+        if supplied:
+            assert proof['sha256'] == inspect_wheel(build(tmp_path / 'dist'))['sha256']
+    return analysis.discover(data=data), dict(proof, version=version)
 
 
-@pytest.mark.parametrize('live_studio', [OFFICIAL_INDEX], indirect=True, ids=['official-index'])
+def _official_index(request):
+    _, wheel = request.getfixturevalue('official_library')
+    return OFFICIAL_INDEX.replace('SEED_VERSION', wheel['version'])
+
+
+@pytest.mark.parametrize('live_studio', [_official_index], indirect=True, ids=['official-index'])
 def test_official_catalog_keeps_original_index_read_only(official_library, live_studio, record_property):
     listing, wheel = official_library
     original = listing['official_catalog']

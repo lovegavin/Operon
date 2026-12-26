@@ -106,6 +106,21 @@ function pretty(value) {
   return JSON.stringify(value, null, 2);
 }
 
+function parseAnalysisResult(text) {
+  // Preserve the root's number tokens in step comparisons and JSON previews.
+  return JSON.parse(text, (key, value, context) => {
+    if (typeof value !== "number" || (Math.abs(value) <= Number.MAX_SAFE_INTEGER && !Object.is(value, -0)))
+      return value;
+    if (!context?.source || typeof JSON.rawJSON !== "function")
+      throw new RangeError(L("请更新浏览器以准确显示结果数值。", "Update your browser to display result numbers exactly."));
+    return JSON.rawJSON(context.source);
+  });
+}
+
+function resultParser(command) {
+  return ["analysis.run", "analysis.result", "analysis.group"].includes(command) ? parseAnalysisResult : undefined;
+}
+
 async function api(path, options = {}, parse) {
   const headers = { "content-type": "application/json", ...(options.headers || {}) };
   if (state.token) headers.authorization = `Bearer ${state.token}`;
@@ -721,7 +736,7 @@ async function runQuery(command, args = {}) {
   const document = await api("/api/execute", {
     method: "POST",
     body: JSON.stringify({ command, args }),
-  }, graphReply ? parseCanvasReply : undefined);
+  }, graphReply ? parseCanvasReply : resultParser(command));
   if (!document.ok) {
     const error = new Error((document.error && document.error.message) || "command failed");
     error.code = (document.error && document.error.code) || "command_failed";
@@ -824,7 +839,8 @@ function tableOperator(op, id) {
 // A display filter for the reviewed implementations in docs/protocol/operator.md.
 // It never enters an operator declaration or determines whether the root can run it.
 function catalogRole(op) {
-  if (op.library_id === "operon-seed" && ["2.0.0","2.0.1","2.0.2","2.0.3","2.1.0","2.2.0"].includes(op.library_version)) {
+  if (op.library_id === "operon-seed" &&
+      ["2.0.0","2.0.1","2.0.2","2.0.3","2.1.0","2.2.0","2.3.0","2.3.1"].includes(op.library_version)) {
     if (op.operator_id === "operon-seed.read_table") return "reader";
     if (op.operator_id === "operon-seed.to_csv") return "writer";
   }
@@ -1102,11 +1118,17 @@ function renderOperatorDetail() {
   const ports = obj => join(Object.entries(obj).map(([key, kind]) => `${key} · ${kind}`));
   const parameterHelp = selected.description?.parameter_help || {};
   const rows = Object.entries(op.parameters).map(([name, spec]) => {
-    const help = parameterHelp[name]?.[currentLanguage()] || spec.description || none;
+    const hint = parameterHelp[name];
+    const help = hint?.[currentLanguage()] || spec.description || none;
+    const choices = hint?.choices?.length ? `
+      <ul class="operator-param-choices" aria-label="${L("可选值", "Choices")}" data-no-i18n>
+        ${hint.choices.map(item => `<li><span>${esc(item[currentLanguage()])}</span>
+          <code>${esc(item.value)}</code></li>`).join("")}
+      </ul>` : "";
     return `
-    <tr><td><code>${esc(name)}</code></td><td>${esc(spec.type)}</td>
+    <tr><td><code data-no-i18n>${esc(name)}</code></td><td>${esc(spec.type)}</td>
     <td>${spec.required ? L("必填", "Required") : L("可选", "Optional")}</td>
-    <td>${esc(help)}</td></tr>`;
+    <td>${esc(help)}${choices}</td></tr>`;
   }).join("");
   const params = rows
     ? `<table class="operator-param-table"><thead><tr><th>${L("参数", "Parameter")}</th>
@@ -2153,7 +2175,7 @@ async function executeCommand(command, args, ticket, stdin) {
   if (ticket) body.ticket = ticket;
   if (stdin !== undefined && stdin !== null) body.stdin = stdin;
   return api("/api/execute", { method: "POST", body: JSON.stringify(body) },
-    ["analysis.draft", "analysis.save"].includes(command) ? parseCanvasReply : undefined);
+    ["analysis.draft", "analysis.save"].includes(command) ? parseCanvasReply : resultParser(command));
 }
 
 async function askCredential(message, options = {}) {
@@ -5941,7 +5963,7 @@ const canvasRuns = (() => {
     if (!currentRun(item)) return;
     const file = out.files?.["outputs.json"];
     const content = await verifiedContent(file, "application/json");
-    const outputs = JSON.parse(content);
+    const outputs = parseAnalysisResult(content);
     if (!currentRun(item)) return;
     if (out.status !== "succeeded" || out.capsule_id !== capsule || out.run_id !== run ||
         out.revision !== item.plan.revision || file.sha256 !== out.result_sha256 ||
@@ -7030,7 +7052,7 @@ async function showGroupedFiles(record, field, current) {
     ',"report":' + JSON.stringify(report) + '}';
   const resultHash = await contentDigest(new TextEncoder().encode(payload));
   if (!current()) return;
-  const groups = JSON.parse(table);
+  const groups = parseAnalysisResult(table);
   if (Object.keys(record.files).length !== 3 || resultHash !== record.result_sha256 ||
       !Array.isArray(groups) || !groups.length) {
     throw new Error(L("未收到匹配的完整成功记录。", "No matching complete success record."));
@@ -7038,7 +7060,8 @@ async function showGroupedFiles(record, field, current) {
   showChartNotes(field("chart-notes"), staticChart(chart), groups);
   for (const row of groups) {
     const tr = field("rows").insertRow();
-    for (const key of ["group", "count", "sum", "mean"]) tr.insertCell().textContent = row[key];
+    for (const key of ["group", "count", "sum", "mean"])
+      tr.insertCell().textContent = JSON.isRawJSON?.(row[key]) ? row[key].rawJSON : row[key];
   }
   field("report").textContent = report;
   for (const [name, content, type] of [["groups", table, "application/json"],
@@ -8657,7 +8680,7 @@ const analysisPage = (() => {
       const file = record.files?.["outputs.json"];
       const content = await verifiedContent(file, "application/json");
       if (epoch !== state.sessionEpoch) return;
-      const outputs = JSON.parse(content);
+      const outputs = parseAnalysisResult(content);
       if (Object.keys(record.files).length !== 1 || file.sha256 !== record.result_sha256 ||
           !outputs || typeof outputs !== "object" ||
           Array.isArray(outputs) || !Object.keys(outputs).length ||
