@@ -14,6 +14,9 @@ def run(inputs, params):
         raise ValueError("Expected a positive integer scale up to one billion")
     if form["dims"] != ["sample", "feature"] or "total" not in form["axis_info"].get("sample", []):
         raise ValueError("Attach the full count total to each sample")
+    info = dict(form["info"])
+    if "transform" in info or ("representation" in info and info.pop("representation") != "counts"):
+        raise ValueError("Expected source counts. Check info.transform and info.representation")
     rows, totals = [], []
     for row, raw in zip(form["data"], form["info"]["total"], strict=True):
         if isinstance(raw, str) and raw.isascii() and raw.isdecimal() and len(raw) <= 16:
@@ -25,6 +28,21 @@ def run(inputs, params):
             raise ValueError("Expected nonnegative counts within the full sample total")
         totals.append(raw)
         rows.append([round(log1p(target * int(value) / raw), 8) for value in row])
-    return {"form": dict(form, data=rows),
+    # Keep only encodings of unchanged annotations (docs/protocol/form-info.md).
+    encoders = {}
+    mappings = info.pop("encoders", {})
+    if not isinstance(mappings, dict) or any(not isinstance(v, dict) for v in mappings.values()):
+        raise ValueError("Invalid info.encoders")
+    for dim, entries in mappings.items():
+        names = set(form["axis_info"].get(dim, ()))
+        retained = {key: value for key, value in entries.items() if key in names}
+        if retained:
+            encoders[dim] = retained
+    if encoders:
+        info["encoders"] = encoders
+    for key in ("alphabet", "ploidy", "method", "normal_score", "lower", "upper"):
+        info.pop(key, None)
+    info["transform"] = "spatial.normalize"
+    return {"form": dict(form, data=rows, info=info),
             "summary": {"scale": target, "samples": len(rows), "features": len(rows[0]),
                         "min_total": min(totals), "max_total": max(totals)}}

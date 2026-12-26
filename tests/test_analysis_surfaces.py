@@ -109,14 +109,19 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
 
     alice, _ = analysts
     install_library(tmp_path / "data", build(tmp_path / "dist"))
-    criteria = dict(library_id="operon-seed", library_version="2.3.2", operator_id="operon-seed.read_table")
+    criteria = dict(library_id="operon-seed", library_version="2.3.3", operator_id="operon-seed.read_table")
     listing = alice.mcp("discover", **criteria)
     assert listing == alice.http("discover", **criteria) == alice.cli("discover", **criteria)
     writer = alice.cli("discover", operator_id="operon-seed.to_csv")
+    assert listing["form_info"] == writer["form_info"] == alice.cli("discover")["form_info"]
+    assert listing["form_info"]["spot"]["axis"] == "sample" and listing["form_info"]["method"]["axis"] is None
+    assert "info_columns" in listing["operator_descriptions"][0]["form_info"]["zh"]
+    assert "info.transform" in writer["operator_descriptions"][0]["form_info"]["en"]
+    record_property("form_info_catalog", json.dumps(listing["form_info"]))
     assert writer["operators"][0]["inputs"] == {"form": "form"}
     assert writer["operators"][0]["outputs"] == {"csv": "text"}
     for read in (alice.cli, alice.http, alice.mcp):
-        assert read("discover", query="operon-seed@2.3.2 无表头 CSV_NO_HEADER") == listing
+        assert read("discover", query="operon-seed@2.3.3 无表头 CSV_NO_HEADER") == listing
         for word in ("读取器", "reader"):
             assert read("discover", query=word) == listing
         for word in ("写出器", "CSV writer"):
@@ -203,6 +208,8 @@ def test_transform_chain_and_failed_imputation_across_surfaces(analysts, tmp_pat
     assert first["result"]["summary"]["n_imputed"] == 1
     assert first["steps"][1]["outputs"]["form"]["data"] == [[1, 3], [3, 2], [5, 1]]
     assert first["steps"][2]["outputs"]["form"]["data"] == [[0, 1], [.5, .5], [1, 0]]
+    assert first["steps"][2]["outputs"]["form"]["info"]["transform"] == "min_max_scale"
+    assert first["steps"][3]["outputs"]["form"]["info"]["transform"] == "softmax"
     expected = ("x,y,id\r\n0.2689414322376251,0.7310585975646973,001\r\n"
                 "0.5,0.5,1\r\n0.7310585975646973,0.2689414322376251,007\r\n")
     assert first["result"]["csv"] == expected

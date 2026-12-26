@@ -1,0 +1,101 @@
+"""Display behavior of reviewed bindings under docs/protocol/form-info.md."""
+
+
+_MATRIX = {
+    "read_table": (
+        "写入 info.missing_code=null。info_columns 指定的列按原名写入 info，绑定 axis_info.sample。空注释与 JSON null 都写为空文本。不推断处理状态。",
+        "Writes info.missing_code=null. Columns selected by info_columns keep their names in info and bind to axis_info.sample. Blank annotations and JSON null become empty text. No processing state is inferred."),
+    "to_csv": (
+        "按特征名写数值，缺失值留空。写出 axis_info.sample 绑定的注释。隐式行标签、特征注释和整表属性（含 info.transform）不会写入 CSV。输入不变。",
+        "Writes measurements under feature names, blanks for missing cells and annotations bound to axis_info.sample. CSV omits implicit row labels, feature annotations and Form-wide properties including info.transform. Input is unchanged."),
+    "describe": (
+        "将 info 和 axis_info 原样复制到 JSON 摘要，不产生新 Form。",
+        "Copies info and axis_info into the JSON summary without producing another Form."),
+    "missing": (
+        "按保留位置同步筛选对应轴注释和 info.encoders 中的编码目标。保留其余属性。",
+        "Subsets annotations and info.encoders targets on the filtered axis. Retains other properties."),
+    "transpose": (
+        "维度换序，info 和 axis_info 仍按维度名绑定。标签、注释和属性不变。",
+        "Reorders dimensions. Bindings in info and axis_info follow dimension names. Labels, annotations and properties stay unchanged."),
+}
+
+_UPDATES = {
+    "impute": ("info.representation=impute",),
+    "log_transform": ("info.representation=log_transform",),
+    "scale_features": ("info.representation=scaled",),
+    "robust_scale": ("info.transform=robust_scale",),
+    "rank_transform": ("info.transform=rank", "info.method", "info.normal_score"),
+    "winsorize": ("info.transform=winsorize", "info.lower", "info.upper"),
+    "min_max_scale": (),
+    "softmax": (),
+    "zscore": (),
+}
+
+_SPATIAL = {
+    "spatial.neighbors": (
+        "样本轴需要唯一的 info.spot 和网格坐标 info.row、info.col。按样本顺序写入邻接图，不产生新 Form。",
+        "Requires unique info.spot and lattice coordinates info.row and info.col on the sample axis. Copies them in order to the graph. No Form output."),
+    "spatial.partition": (
+        "样本轴需要唯一的 info.spot 和像素坐标 info.x、info.y。分区 Form 只保留这三项和 info.missing_code，坐标转为整数。",
+        "Requires unique info.spot and pixel coordinates info.x and info.y on the sample axis. The assignments Form keeps only these three and info.missing_code, with integer coordinates."),
+    "spatial.agreement": (
+        "分区样本轴需要唯一的 info.spot 和整数像素坐标 info.x、info.y。按点位匹配参考标签，输出 JSON，不产生新 Form。",
+        "Requires unique info.spot and integer pixel coordinates info.x and info.y on the assignments sample axis. Matches reference labels by spot ID. Outputs JSON only."),
+}
+
+_NORMALIZE = (
+    "样本轴需要 info.total，表示完整总计数。核对非负整数计数和总量。",
+    "Requires info.total on the sample axis for full original totals. Checks nonnegative integer counts against those totals. ")
+_SMOOTH = (
+    "样本轴的 info.spot、info.row、info.col 必须与邻接图逐项同序。",
+    "Sample annotations info.spot, info.row and info.col must match the graph in order. ")
+_DERIVED = (
+    "保留轴注释及其 info.encoders。清除旧的数值编码、info.ploidy、info.alphabet、info.representation、info.transform 及关联参数。",
+    "Keeps axis annotations and their info.encoders. Clears old value encodings, info.ploidy, info.alphabet, info.representation, info.transform and its parameters. ")
+
+
+def _derived(fields):
+    if fields:
+        return _DERIVED[0] + "写入 " + "、".join(fields) + "。", _DERIVED[1] + "Writes " + ", ".join(fields) + "."
+    return (_DERIVED[0] + "不写新的表示或变换标记。",
+            _DERIVED[1] + "Does not set a new representation or transformation.")
+
+
+def _spatial(version, name):
+    if name in _SPATIAL:
+        return _SPATIAL[name]
+    if name not in ("spatial.normalize", "spatial.smooth"):
+        return None
+    normalize = name == "spatial.normalize"
+    zh, en = _NORMALIZE if normalize else _SMOOTH
+    if version == "1.0.1":
+        return (zh + "此版本原样传递 info，已有的 info.transform 等属性可能失效。",
+                en + "This version copies info unchanged. Previous properties such as info.transform may be stale.")
+    if normalize:
+        zh += "拒绝带 info.transform 的输入，若提供 info.representation 则只接受 counts。CSV 重读会丢失处理标记，请核实计数来源。"
+        en += ("Rejects info.transform and accepts only counts if info.representation is set. "
+               "Check the origin of counts after a CSV round trip because processing markers are lost. ")
+    update = _derived(("info.transform=" + name,))
+    return zh + update[0], en + update[1]
+
+
+def description(binding):
+    library, version, operator = binding
+    if library == "operon-seed" and version in ("2.3.2", "2.3.3") and operator.startswith("operon-seed."):
+        name = operator.removeprefix("operon-seed.")
+        if name in _UPDATES:
+            fields = _UPDATES[name]
+            if not fields and version == "2.3.3":
+                fields = ("info.transform=" + name,)
+            pair = _derived(fields)
+        else:
+            pair = _MATRIX.get(name)
+    elif library == "operon-spatial" and version in ("1.0.1", "1.0.2"):
+        pair = _spatial(version, operator)
+    else:
+        return None
+    if pair:
+        if operator != "operon-seed.read_table":
+            return {"zh": "输入矩阵使用 info.missing_code=null。" + pair[0],
+                    "en": "Input matrices use info.missing_code=null. " + pair[1].strip()}
+        return {"zh": pair[0], "en": pair[1].strip()}

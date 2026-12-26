@@ -20,6 +20,7 @@ from operon.graphs.bindings import validate_declaration
 from operon.libraries.manifest import operator_entries
 from operon.libraries.package import read_library_wheel
 from scripts.build_official_library import LIBRARY, build, inspect_wheel
+from scripts.check_form_info import check_writes
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -188,7 +189,7 @@ def _reference(name, params, form, result, x):
         dim = params.get("dim", "feature")
         axis = form["dims"].index(dim)
         assert summary == dict(sizes, dim=dim)
-        assert output["info"] == form["info"]
+        assert output["info"] == dict(form["info"], transform=name)
         if name == "softmax":
             return special.softmax(np.nan_to_num(x), axis=axis)
         low = np.nanmin(x, axis=axis, keepdims=True)
@@ -213,7 +214,7 @@ def _reference(name, params, form, result, x):
             return np.clip(scores, -limit, limit) if limit else scores
         assert summary == dict(sizes, dim=dim)
         if name == "zscore":
-            assert output["info"] == form["info"]
+            assert output["info"] == dict(form["info"], transform="zscore")
             return np.nan_to_num(stats.zscore(x, axis=axis, ddof=1, nan_policy="omit"))
         assert output["info"] == dict(form["info"], transform="robust_scale")
         a, b, c = np.nanpercentile(x, [25, 50, 75], axis=axis, keepdims=True)
@@ -454,7 +455,8 @@ def test_custom_feature_name_sets_default_axis_and_summary(name):
     assert result["summary"] == {"dim": "measurement", "n_samples": 2, "n_features": 3}
     expected = ([[2 / 3, 1, 0], [0, 0, 1]] if name == "min_max_scale"
                 else special.softmax(form["data"], axis=1))
-    assert result["form"] == dict(form, data=np.array(expected, dtype="f4").tolist())
+    assert result["form"] == dict(form, data=np.array(expected, dtype="f4").tolist(),
+                                  info=dict(form["info"], transform=name))
 
 
 def test_min_max_handles_extreme_and_adjacent_inputs():
@@ -524,6 +526,7 @@ def test_subset_metadata_and_order():
     ("winsorize", "transform"), ("winsorize", "upper"), ("rank_transform", "method"),
     ("rank_transform", "normal_score"), ("robust_scale", "transform"),
     ("impute", "representation"), ("min_max_scale", "encoders"), ("softmax", "alphabet"),
+    ("min_max_scale", "transform"), ("softmax", "transform"), ("zscore", "transform"),
 ])
 def test_reserved_metadata_must_not_overwrite_an_axis_annotation(name, field):
     form = _form([[1, 2], [3, 4]])
@@ -684,6 +687,8 @@ def test_frozen_iris_statistics(tmp_path, record_property, built):
         hashes = [step["metadata_sha256"], step["source_sha256"]]
         assert hashes == pins["operators"][ref(name)["operator_id"]]
         result = step["outputs"]
+        if "form" in result:
+            check_writes(result["form"], selected=["species"])
         assert first["result"][name] == result[outputs[name].split(".")[1]]
         expected = _reference(name, opts.get(name, {}), form, result, np.array(form["data"], dtype=float))
         metrics[name] = {"outputs_sha256": step["outputs_sha256"]}

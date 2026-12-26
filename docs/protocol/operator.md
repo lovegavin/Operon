@@ -37,6 +37,22 @@ under the [capsule run protocol](capsule-run.md). Saving a copy of a final
 output to a user-selected destination is a separate export action. The writer
 does not choose or write to that destination.
 
+## Form metadata
+
+Readers, computation operators and writers use the single official
+[Form info keyword table](form-info.md). Readers derive properties from the
+format, file contents and explicit parameters. They keep selected annotations
+under their input names. A computation checks the properties it needs, keeps
+annotations aligned with their axes and replaces or removes invalidated
+properties. A writer leaves its input unchanged and identifies what the
+external format can carry.
+
+For each operator with a Form port, describe the required properties and axis
+bindings, which properties it writes, retains or removes, and any information
+lost on export. Check these descriptions against actual outputs and connected
+operators when updating a library. The table guides development and review.
+It adds no declaration fields or runtime dependency.
+
 ## Execution contract
 
 The operator adheres to the one fixed operator protocol. It receives only its

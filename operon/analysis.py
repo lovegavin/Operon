@@ -25,6 +25,7 @@ from xml.etree import ElementTree
 from .assets import AssetError, blob_store, local_files
 from .assets.plan import _exclusive as _asset_writer
 from .authorization import is_admin
+from . import _form_info, form_info_help
 from .capsules import exchange, frozen, interpreter
 from .graphs.bindings import _identifier, _identity, normalize, operator_ref
 from .nodes import placement_fields
@@ -361,7 +362,7 @@ _SPATIAL_DESCRIPTIONS = {
     'spatial.agreement': ('按点位标识对齐分区和参考标签，计算调整兰德指数 ARI。',
                           'Compare assignments by spot ID with reference labels using adjusted Rand index (ARI).'),
 }
-_LAYOUT_RELEASES = ('2.1.0', '2.2.0', '2.3.0', '2.3.1', '2.3.2')
+_LAYOUT_RELEASES = ('2.1.0', '2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3')
 _MATRIX_RELEASES = ('2.0.0', '2.0.1', '2.0.2', '2.0.3', *_LAYOUT_RELEASES)
 _TABLE_READERS = tuple(('operon-seed', v, 'operon-seed.read_table') for v in _LAYOUT_RELEASES)
 _CSV_WRITERS = {('operon-seed', version, 'operon-seed.to_csv') for version in _MATRIX_RELEASES}
@@ -439,9 +440,9 @@ _IMPUTE_HELP = {
 _PARAMETER_HELP = {
     **dict.fromkeys(_TABLE_READERS, _READER_HELP),
     **{('operon-seed', version, 'operon-seed.read_table'): _EXACT_READER_HELP
-       for version in ('2.3.0', '2.3.1', '2.3.2')},
+       for version in ('2.3.0', '2.3.1', '2.3.2', '2.3.3')},
     **{('operon-seed', version, 'operon-seed.' + name): hints
-       for version in ('2.2.0', '2.3.0', '2.3.1', '2.3.2')
+       for version in ('2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3')
        for name, hints in (('impute', _IMPUTE_HELP), ('min_max_scale', _TRANSFORM_HELP),
                            ('softmax', _TRANSFORM_HELP))},
 }
@@ -739,7 +740,7 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
                 labels = _READER_DESCRIPTIONS[key]
             elif key[0] == 'operon-seed' and key[1] in _MATRIX_RELEASES:
                 labels = _MATRIX_DESCRIPTIONS.get(key[2].removeprefix('operon-seed.'))
-            elif key[0] == 'operon-spatial' and key[1] in ('1.0.0', '1.0.1'):
+            elif key[0] == 'operon-spatial' and key[1] in ('1.0.0', '1.0.1', '1.0.2'):
                 labels = _SPATIAL_DESCRIPTIONS.get(key[2])
             else:
                 labels = None
@@ -747,6 +748,9 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
                 description = {'zh': labels[0], 'en': labels[1]}
         terms = [*key, f'{key[0]}@{key[1]}', *description.values(), *meta['inputs'], *meta['outputs'],
                  *meta['parameters'], *meta['environment']]
+        info_help = form_info_help.description(key) if approved else None
+        if info_help:
+            terms.extend(info_help.values())
         for asset in meta['assets']:
             terms.extend((asset['id'], asset['mount'], asset['selector']['sha256']))
         hints = _PARAMETER_HELP.get(key, {}) if approved else {}
@@ -758,6 +762,8 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
         if all(word in text for word in words):
             operators.append(meta)
             entry = {**operator_ref(key), **description}
+            if info_help:
+                entry['form_info'] = info_help
             if hints:
                 entry['parameter_help'] = deepcopy(hints)
             descriptions.append(entry)
@@ -781,6 +787,7 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
                 example = _reader_example(key)
                 break
     result = {'operators': operators, 'operator_descriptions': descriptions, 'target': 'local',
+              'form_info': _form_info.catalog(),
               'max_inputs_json_bytes': _MAX_INPUT, 'example': example, 'table_library': tables.public()}
     if unsupported:
         result['unsupported_operators'] = unsupported

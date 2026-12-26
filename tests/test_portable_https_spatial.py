@@ -22,22 +22,26 @@ from test_codex_https_portable_transfer_live import _execute
 from test_codex_portable_peer_live import Initiator, _login
 
 
-# Each reviewed binding has a distinct plan even when all step outputs match.
-PLAN_BY_SEED = {
-    "2.0.2": "c78fa481f39da0820d7cb74e0cb65b1c78904fa77aa91459c0ae8f762b42f677",
-    "2.0.3": "a0d3b45a01f4d6e463ab46a6e2c7f387bf9b4e6db9264ff22121ed1e2b4bc58e",
-    "2.1.0": "21bcecebc80850dc6c77c85d4ba2c2ddc87c1bdb8f7ccb56a89b27a6a7be2ed7",
-    "2.2.0": "19fd7a74cdfcdce6bcd5bb70e3d9c8e654e3b710166f756017abbd8defaea657",
-    "2.3.0": "72db3e2435815a3b0edcc8cec34398c6bef7377faaca9eacba58a7d31be39583",
-    "2.3.1": "b100c03829f113dd5ec0bd00c50f32207911b1ae6d0e149b0d973685af6754fa",
-    "2.3.2": "36d81d1e490264aa0c84a5431da2f4090bc2d08a5eb625b31fadf894d79894e1",
+# Each reviewed (operon-seed, operon-spatial) pair has its own plan.
+PLAN_BY_RELEASE = {
+    ("2.0.2", "1.0.1"): "c78fa481f39da0820d7cb74e0cb65b1c78904fa77aa91459c0ae8f762b42f677",
+    ("2.0.3", "1.0.1"): "a0d3b45a01f4d6e463ab46a6e2c7f387bf9b4e6db9264ff22121ed1e2b4bc58e",
+    ("2.1.0", "1.0.1"): "21bcecebc80850dc6c77c85d4ba2c2ddc87c1bdb8f7ccb56a89b27a6a7be2ed7",
+    ("2.2.0", "1.0.1"): "19fd7a74cdfcdce6bcd5bb70e3d9c8e654e3b710166f756017abbd8defaea657",
+    ("2.3.0", "1.0.1"): "72db3e2435815a3b0edcc8cec34398c6bef7377faaca9eacba58a7d31be39583",
+    ("2.3.1", "1.0.1"): "b100c03829f113dd5ec0bd00c50f32207911b1ae6d0e149b0d973685af6754fa",
+    ("2.3.2", "1.0.1"): "36d81d1e490264aa0c84a5431da2f4090bc2d08a5eb625b31fadf894d79894e1",
+    ("2.3.2", "1.0.2"): "31aa594e55dc8a78f2890683fdc9ab9a85b171bcbd10d68b58c3f20e9bcf0ccd",
+    ("2.3.3", "1.0.2"): "f450898b55d1a077c94f334b09cdebcb27025d865281e05b6f2b362bea2f80a9",
 }
-WRITER_PLAN_BY_SEED = {
-    "2.1.0": "e1cdcce5b47c698116464304290dec21b71d2006846537f8158ac5b21137aa6d",
-    "2.2.0": "73b054dd1b0a886c054cb75d33f0b8a16dc7a0198bd445da1204857498d74ebe",
-    "2.3.0": "0d60c5bb5fa541810c8f0f86eb82092d75f79a809b0956bf250670c640f6c8d0",
-    "2.3.1": "b2509435364eeb9ddf833f1c274e9b65fd70d43623896bec307f363b07b0ed9b",
-    "2.3.2": "8e409495a50eb6243195ac32746688c385139e4c980083deef42a392ac01de81",
+WRITER_PLAN_BY_RELEASE = {
+    ("2.1.0", "1.0.1"): "e1cdcce5b47c698116464304290dec21b71d2006846537f8158ac5b21137aa6d",
+    ("2.2.0", "1.0.1"): "73b054dd1b0a886c054cb75d33f0b8a16dc7a0198bd445da1204857498d74ebe",
+    ("2.3.0", "1.0.1"): "0d60c5bb5fa541810c8f0f86eb82092d75f79a809b0956bf250670c640f6c8d0",
+    ("2.3.1", "1.0.1"): "b2509435364eeb9ddf833f1c274e9b65fd70d43623896bec307f363b07b0ed9b",
+    ("2.3.2", "1.0.1"): "8e409495a50eb6243195ac32746688c385139e4c980083deef42a392ac01de81",
+    ("2.3.2", "1.0.2"): "3e8a31052928aea4dabeeb57a425b8afa4ec823ed6188ebab1c2b4677a82fa65",
+    ("2.3.3", "1.0.2"): "f97dc1e8e446bf3874e5cdbced8bbdd6fa1cadc1eb4cf4d0e82a6a5a99ab0c88",
 }
 RESULT_SHA256 = "d370ea163f6aec1cb6a7399bbb749f7c643eb1f787967b82868f5b4a01eb72f1"
 WRITER_RESULT_SHA256 = "45f8a0e76f666127e63ecebaee3b471905cda591cd908c78d94b4bbc3ef95db9"
@@ -59,10 +63,10 @@ def _reference(folder):
         plan_digest = studio["files"][cap + ".json"]
     document = json.loads(plan)
     graph, _, operators = frozen.verify(document, check_operators=interpreter.check_trusted)
-    seed, = {n["operator"]["library_version"] for n in graph["nodes"]
-             if n["operator"]["library_id"] == "operon-seed"}
+    seed, = {version for library, version, _ in operators if library == "operon-seed"}
+    spatial, = {version for library, version, _ in operators if library == "operon-spatial"}
     writer = studio["entry"] == "writer"
-    expected_plan = (WRITER_PLAN_BY_SEED if writer else PLAN_BY_SEED)[seed]
+    expected_plan = (WRITER_PLAN_BY_RELEASE if writer else PLAN_BY_RELEASE)[seed, spatial]
     expected_result = WRITER_RESULT_SHA256 if writer else RESULT_SHA256
     assert sha256(plan).hexdigest() == expected_plan == plan_digest
     assert document["capsule_id"] == cap and document["manifest"]["graph.json"] == studio["revision"]

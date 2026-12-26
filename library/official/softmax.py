@@ -56,7 +56,7 @@ def _derived(form, data):
     axes = form.get("axis_info", {})
     info = dict(form.get("info", {}))
     bound = {field for fields in axes.values() for field in fields}
-    reserved = {"ploidy", "alphabet", "representation", "missing_code", "encoders"}
+    reserved = {"ploidy", "alphabet", "representation", "missing_code", "encoders", "transform"}
     conflicts = bound & reserved
     if conflicts:
         raise ValueError(f"Reserved axis annotations: {sorted(conflicts)}")
@@ -75,7 +75,7 @@ def _derived(form, data):
             retained[dim] = keep
     if retained:
         info["encoders"] = retained
-    info["missing_code"] = None
+    info.update(missing_code=None, transform="softmax")
     return dict(form, info=info, data=data)
 
 

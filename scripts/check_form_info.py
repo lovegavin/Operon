@@ -1,0 +1,62 @@
+"""Developer checks for the vocabulary in docs/protocol/form-info.md."""
+
+from operon._form_info import catalog
+
+_KEYS = catalog()
+_RESERVED = frozenset(key for key, definition in _KEYS.items() if definition["axis"] is None)
+_RANK = ("method", "normal_score")
+_PERCENTILES = ("lower", "upper")
+_PARAMETERS = _RANK + _PERCENTILES
+
+
+def check_output(form):
+    """Review the shared properties of an official numeric Form during development."""
+    info, labels, axes = form["info"], form["labels"], form["axis_info"]
+    bound = {key for names in axes.values() for key in names}
+    conflicts = _RESERVED.intersection(bound)
+    if conflicts:
+        raise ValueError(f"Reserved Form axis annotations: {sorted(conflicts)}")
+    if "missing_code" not in info or info["missing_code"] is not None:
+        raise ValueError("Expected info.missing_code to be null")
+    for name in ("representation", "transform", "alphabet"):
+        if name in info and (not isinstance(info[name], str) or not info[name].strip()):
+            raise ValueError(f"Expected a nonempty string in info.{name}")
+    if "ploidy" in info and (type(info["ploidy"]) is not int or info["ploidy"] <= 0):
+        raise ValueError("Expected a positive integer in info.ploidy")
+
+    encoders = info.get("encoders", {})
+    if not isinstance(encoders, dict):
+        raise ValueError("Expected a dimension mapping in info.encoders")
+    for dim, mapping in encoders.items():
+        if dim not in labels or not isinstance(mapping, dict):
+            raise ValueError("Invalid info.encoders dimension")
+        annotations = set(axes.get(dim, ()))
+        if any(key not in labels[dim] and key not in annotations for key in mapping):
+            raise ValueError("Unknown info.encoders target on dimension " + dim)
+
+    transform = info.get("transform")
+    expected = {"rank": _RANK, "winsorize": _PERCENTILES}.get(transform, ())
+    if (info.keys() & _PARAMETERS) != set(expected):
+        raise ValueError("Form info parameters do not match info.transform")
+    if transform == "rank":
+        if info["method"] not in ("average", "min", "max", "dense", "ordinal"):
+            raise ValueError("Invalid rank info.method")
+        if type(info["normal_score"]) is not bool:
+            raise ValueError("Expected a boolean in info.normal_score")
+    if transform == "winsorize":
+        low, high = info["lower"], info["upper"]
+        if type(low) not in (int, float) or type(high) not in (int, float) or not 0 <= low < high <= 100:
+            raise ValueError("Expected percentiles 0 <= info.lower < info.upper <= 100")
+
+
+def check_writes(form, *, inherited=(), selected=()):
+    """Check official writes without claiming user columns or upstream properties."""
+    check_output(form)
+    axes = {key: dim for dim, fields in form["axis_info"].items() for key in fields}
+    for key in form["info"].keys() - set(inherited):
+        if key in selected and key in axes:
+            continue
+        if key not in _KEYS:
+            raise ValueError(f"Undocumented official write to info.{key}")
+        if axes.get(key) != _KEYS[key]["axis"]:
+            raise ValueError(f"Wrong axis for info.{key}")

@@ -13,6 +13,7 @@ upgraded.
 The complete set is:
 
 - [Operator protocol](operator.md)
+- [Form info keyword table](form-info.md)
 - [Operator library protocol](operator-library.md)
 - [Graph protocol](graph.md)
 - [Capsule protocol](capsule.md)

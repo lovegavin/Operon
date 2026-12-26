@@ -61,10 +61,46 @@ def test_normalize_against_complete_total(value):
         invoke("normalize", {"form": form([value])}, target=100)
 
 
+@pytest.mark.parametrize("properties", [
+    {"transform": "rank", "method": "dense", "normal_score": False},
+    {"transform": "winsorize", "lower": 1, "upper": 99},
+    {"representation": "scaled"}, {"transform": "spatial.normalize"},
+])
+def test_spatial_value_changes_do_not_leave_obsolete_metadata(properties):
+    data = form()
+    data["info"].update(properties, batch=["B"] * 4, extra={"note": "kept"}, ploidy=2, alphabet="ACGT",
+                        encoders={"sample": {"spot": {}, "0": {}}, "feature": {"f": {}}})
+    data["axis_info"]["sample"].append("batch")
+    graph = invoke("neighbors", {"form": data})["graph"]
+    with pytest.raises(ValueError, match="info.transform"):
+        invoke("normalize", {"form": data}, target=100)
+    smoothed = invoke("smooth", {"form": data, "graph": graph}, rounds=1)["form"]
+    expected = dict(form()["info"], batch=["B"] * 4, extra={"note": "kept"}, encoders={"sample": {"spot": {}}})
+    assert smoothed["info"] == dict(expected, transform="spatial.smooth")
+    assert smoothed["axis_info"] == data["axis_info"]
+    for key in properties:
+        del data["info"][key]
+    data["info"]["representation"] = "counts"
+    normalized = invoke("normalize", {"form": data}, target=100)["form"]
+    assert normalized["info"] == dict(expected, transform="spatial.normalize")
+    assert normalized["axis_info"] == data["axis_info"]
+
+
+@pytest.mark.parametrize("bad", [None, [], {"feature": None}])
+def test_invalid_spatial_encodings(bad):
+    data = form()
+    data["info"]["encoders"] = bad
+    graph = invoke("neighbors", {"form": data})["graph"]
+    with pytest.raises(ValueError, match="info.encoders"):
+        invoke("normalize", {"form": data}, target=100)
+    with pytest.raises(ValueError, match="info.encoders"):
+        invoke("smooth", {"form": data, "graph": graph}, rounds=1)
+
+
 def test_trust_requires_exact_source_declaration_and_version(tmp_path):
     package = read_library_wheel(spatial.build(tmp_path))
     for meta, path, _ in operator_entries(package["manifest"], package["files"]):
-        key = ("operon-spatial", "1.0.1", meta["operator_id"])
+        key = ("operon-spatial", "1.0.2", meta["operator_id"])
         source = package["files"][path].decode()
         check_trusted({key: (meta, source)})
         with pytest.raises(ValueError, match="source"):
@@ -72,4 +108,4 @@ def test_trust_requires_exact_source_declaration_and_version(tmp_path):
         with pytest.raises(ValueError, match="metadata"):
             check_trusted({key: ({**meta, "outputs": {"other": "json"}}, source)})
         with pytest.raises(ValueError, match="unapproved"):
-            check_trusted({(key[0], "1.0.2", key[2]): ({**meta, "library_version": "1.0.2"}, source)})
+            check_trusted({(key[0], "1.0.3", key[2]): ({**meta, "library_version": "1.0.3"}, source)})

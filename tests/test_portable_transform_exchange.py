@@ -50,6 +50,8 @@ def _check(app, record, plan, platform, dest):
         assert step["id"] == node["id"] and step["operator"] == node["operator"]
         assert step["outputs_sha256"] == _digest(step["outputs"])
     reader, filled, scaled, scores, writer = [step["outputs"] for step in record["steps"]]
+    assert scaled["form"]["info"] == dict(reader["form"]["info"], transform="min_max_scale")
+    assert scores["form"]["info"] == dict(reader["form"]["info"], transform="softmax")
     assert filled["summary"]["n_imputed"] == 2 and filled["summary"]["per_feature_fill"] == {"x": 4, "y": 6}
     units = [[0, 1], [0.5, 0], [1, 0.5]]
     probabilities = [[_probability(a, b), _probability(b, a)] for a, b in units]

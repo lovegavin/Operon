@@ -170,7 +170,7 @@ def select(data: Path, standalone: dict, *, requested=None, building=False, sour
 
 def operator_rows(data, library, library_version, *, operator_id=None):
     """Use the graph catalog's verified snapshot for both operator list and show."""
-    from . import analysis
+    from . import analysis, form_info_help
 
     if library is not None:
         validate_library_name(library, "library")
@@ -204,6 +204,9 @@ def operator_rows(data, library, library_version, *, operator_id=None):
                "entry": entry_points.get(key, "run"), "parameters": declaration["parameters"]}
         if operator_id is not None:
             row["declaration"] = declaration
+            info_help = form_info_help.description(key)
+            if info_help and analysis._supported(key, pair):
+                row["form_info"] = info_help
         rows.append(row)
     if operator_id is not None and not rows:
         available = sorted(k[2] for k in catalog if k[:2] == (library, library_version))

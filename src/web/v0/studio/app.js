@@ -860,7 +860,7 @@ function tableOperator(op, id) {
 // It never enters an operator declaration or determines whether the root can run it.
 function catalogRole(op) {
   if (op.library_id === "operon-seed" &&
-      ["2.0.0","2.0.1","2.0.2","2.0.3","2.1.0","2.2.0","2.3.0","2.3.1","2.3.2"].includes(op.library_version)) {
+      ["2.0.0","2.0.1","2.0.2","2.0.3","2.1.0","2.2.0","2.3.0","2.3.1","2.3.2","2.3.3"].includes(op.library_version)) {
     if (op.operator_id === "operon-seed.read_table") return "reader";
     if (op.operator_id === "operon-seed.to_csv") return "writer";
   }
@@ -921,6 +921,44 @@ function operatorDescription(catalog, op) {
   return catalog.operator_descriptions?.find(item => sameBinding(item, op));
 }
 
+function formInfoEntries(catalog) {
+  const entries = Object.entries(catalog?.form_info || {});
+  return entries.every(([key, item]) => key && (item?.axis === null || typeof item?.axis === "string" && item.axis) &&
+    typeof item.zh === "string" && item.zh && typeof item.en === "string" && item.en) ? entries : [];
+}
+
+function formInfoTable(catalog) {
+  const entries = formInfoEntries(catalog);
+  if (!entries.length) return "";
+  const language = currentLanguage();
+  const binding = axis => axis === null ? L("整份 Form", "Form") : axis === "sample" ? L("样本轴", "Sample axis") : axis;
+  return `<details class="form-info-table" data-no-i18n>
+    <summary>${L("Form.info 全局关键字表", "Global Form.info keywords")}</summary>
+    <table><thead><tr><th>${L("名称", "Name")}</th><th>${L("绑定位置", "Binding")}</th>
+      <th>${L("含义与用法", "Meaning and use")}</th></tr></thead>
+    <tbody>${entries.map(([key, item]) => `<tr><th scope="row"><code>${esc(key)}</code></th>
+      <td>${esc(binding(item.axis))}</td>
+      <td>${esc(item[language])}</td></tr>`).join("")}</tbody></table>
+  </details>`;
+}
+
+function annotationNameHelp(catalog, op, name) {
+  if (name !== "info_columns" || catalogRole(op) !== "reader" || operatorUnsupported(catalog, op)) return "";
+  const entries = formInfoEntries(catalog);
+  if (!entries.length) return "";
+  const names = axis => entries.filter(([, item]) => item.axis === axis).map(([key]) => `<code>${esc(key)}</code>`);
+  const reserved = names(null), sample = names("sample");
+  return `<details class="form-info-help" data-no-i18n>
+    <summary>${L(`${reserved.length} 个保留名（区分大小写）`, `${reserved.length} reserved names (case-sensitive)`)}</summary>
+    <div>${L("读取器和计算算子在 Form.info 中维护以下名称。注释列不能与它们完全同名。数值列不受此限制。",
+      "Readers and computation operators maintain these names in Form.info. Annotation columns cannot use exact matches. Numeric columns may use these names.")}</div>
+    <div data-reserved>${reserved.join(" ")}</div>
+    <div>${L("其余列名可自选，包括以下样本注释。请核对实际含义和单位。",
+      "Other names are allowed, including these sample annotations. Check their meaning and units.")}</div>
+    <div data-sample>${sample.join(" ")}</div>
+  </details>`;
+}
+
 function executionUnavailable() {
   return L("当前根未获准运行这些算子，可查看冻结计划。",
     "Execution unavailable on this root. You can inspect the frozen plan.");
@@ -959,8 +997,9 @@ function operatorBindingIssue(catalog, refs) {
 function operatorSearchText(op, descriptions) {
   const help = Object.values(descriptions?.parameter_help || {}).flatMap(field =>
     [field.zh, field.en, ...(field.choices || []).flatMap(choice => [choice.value, choice.zh, choice.en])]);
-  return [op.operator_id, libraryLabel(op), descriptions?.zh, descriptions?.en, ...Object.keys(op.inputs),
-    ...Object.keys(op.outputs), ...Object.keys(op.parameters), ...op.environment,
+  return [op.operator_id, libraryLabel(op), descriptions?.zh, descriptions?.en,
+    descriptions?.form_info?.zh, descriptions?.form_info?.en,
+    ...Object.keys(op.inputs), ...Object.keys(op.outputs), ...Object.keys(op.parameters), ...op.environment,
     ...op.assets.flatMap(asset => [asset.id, asset.mount, asset.selector.sha256]), ...help].join(" ").toLowerCase();
 }
 
@@ -1103,6 +1142,7 @@ async function showOperator(binding) {
     if (!Array.isArray(result.operators) || !result.table_library) throw new Error("Missing operator details");
     // Another installation may have changed while this page was open.
     if (JSON.stringify(result.table_library) !== JSON.stringify(operatorView.catalog.table_library) ||
+        JSON.stringify(result.form_info) !== JSON.stringify(operatorView.catalog.form_info) ||
         Boolean(operatorUnsupported(result, row)) !== Boolean(operatorUnsupported(operatorView.catalog, row)) ||
         JSON.stringify(operatorDescription(result, row)) !== JSON.stringify(operatorDescription(operatorView.catalog, row))) {
       return loadOperators(binding);
@@ -1136,6 +1176,7 @@ function renderOperatorDetail() {
   const none = L("无", "None");
   const join = lines => lines.join(L("、", ", ")) || none;
   const ports = obj => join(Object.entries(obj).map(([key, kind]) => `${key} · ${kind}`));
+  const formInfo = selected.description?.form_info?.[currentLanguage()];
   const parameterHelp = selected.description?.parameter_help || {};
   const rows = Object.entries(op.parameters).map(([name, spec]) => {
     const hint = parameterHelp[name];
@@ -1148,7 +1189,7 @@ function renderOperatorDetail() {
     return `
     <tr><td><code data-no-i18n>${esc(name)}</code></td><td>${esc(spec.type)}</td>
     <td>${spec.required ? L("必填", "Required") : L("可选", "Optional")}</td>
-    <td>${esc(help)}${choices}</td></tr>`;
+    <td>${esc(help)}${choices}${annotationNameHelp(operatorView.catalog, op, name)}</td></tr>`;
   }).join("");
   const params = rows
     ? `<table class="operator-param-table"><thead><tr><th>${L("参数", "Parameter")}</th>
@@ -1167,6 +1208,8 @@ function renderOperatorDetail() {
       <div><dt>${L("输出", "Outputs")}</dt><dd>${esc(ports(op.outputs))}</dd></div>
       <div><dt>${L("环境要求", "Environment requirements")}</dt><dd>${esc(join(op.environment))}</dd></div>
     </dl>
+    ${formInfo ? `<div class="operator-form-info" data-no-i18n><h4>Form.info</h4><p>${esc(formInfo)}</p></div>` : ""}
+    ${formInfoTable(operatorView.catalog)}
     <h4>${L("参数定义", "Parameters")}</h4>${params}
     <h4>${L("所需资产", "Required assets")}</h4>
     ${assets ? `<dl class="operator-detail-meta">${assets}</dl>` : `<p class="muted">${none}</p>`}
@@ -4827,7 +4870,8 @@ function canvasFieldHtml(node, name, field, required, help) {
   const reset = required ? "" : `<button type="button" class="ghost" data-unset="${esc(name)}"
     aria-label="${esc(L("取消指定 " + name, "Unset " + name))}"></button>`;
   const hint = help?.[currentLanguage()] || field.description;
-  return `<div class="canvas-parameter"><label class="field"><span class="field-label">${label}</span>${control}${hint ? `<small class="muted">${esc(hint)}</small>` : ""}</label>${reset}</div>`;
+  return `<div class="canvas-parameter"><label class="field"><span class="field-label">${label}</span>${control}${hint ? `<small class="muted">${esc(hint)}</small>` : ""}</label>${reset}
+    ${annotationNameHelp(canvasState.catalog, node.operator, name)}</div>`;
 }
 
 function canvasReadField(input) {
@@ -5079,7 +5123,7 @@ async function freezeStudioGraph(revision, entries, limit = 1024 * 1024) {
 
 function spatialOutput(step, source, value) {
   if (step.operator.library_id !== "operon-spatial" ||
-      !["1.0.0","1.0.1"].includes(step.operator.library_version)) return;
+      !["1.0.0","1.0.1","1.0.2"].includes(step.operator.library_version)) return;
   const op = step.operator.operator_id;
   const index = (n, end) => Number.isInteger(n) && n >= 0 && n < end;
   const coord = n => index(n, 10000001);

@@ -14,6 +14,7 @@ import pytest
 from operon import analysis
 from operon.libraries import install_library, uninstall_library
 from scripts import build_official_library as official, build_spatial_library as spatial
+from scripts.check_form_info import check_writes
 
 
 def graph(*, annotated, clusters=7, name="人脑皮层 · 空间分区 151673", writer=False):
@@ -151,6 +152,10 @@ def test_two_disconnected_pairs_and_a_missing_annotation(installed):
     inputs = dict(counts=counts, reference="spot,label\ns3,B\ns0,A\ns1,\ns2,B\n")
     blind = _run(installed, graph(annotated=False, clusters=2, name="pairs"), {"counts": counts})
     actual = _run(installed, graph(annotated=True, clusters=2, name="pairs"), inputs)
+    for step in actual["steps"]:
+        for name in ("form", "assignments"):
+            if name in step["outputs"]:
+                check_writes(step["outputs"][name])
     assert actual["steps"][:-1] == blind["steps"]
     assert actual["steps"][2]["outputs"]["graph"]["neighbors"] == [[1], [0], [3], [2]]
     assert set(actual["result"]) == {"comparison", "domains", "metrics"}
@@ -165,7 +170,8 @@ def test_exact_spatial_catalog_and_bilingual_search(installed):
         assert not listing.get("unsupported_operators")
         return {op["operator_id"] for op in listing["operators"]}
 
-    assert search(library_version="1.0.1") == {"spatial." + name for name in spatial.TITLES}
+    assert search(library_version="1.0.2") == {"spatial." + name for name in spatial.TITLES}
+    assert not search(library_version="1.0.1")
     assert not search(library_version="1.0.0")
     assert search(query="六角网格") == search(query="hexagonal grid") == {"spatial.neighbors"}
     assert search(query="调整兰德") == search(query="adjusted Rand") == {"spatial.agreement"}

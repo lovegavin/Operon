@@ -39,5 +39,21 @@ def run(inputs, params):
             vectors = [rows[i], *(rows[j] for j in neighbors)]
             update.append([round(fsum(values) / len(vectors), 8) for values in zip(*vectors, strict=True)])
         rows = update
-    return {"form": dict(form, data=rows),
+    # Local to this independent operator (docs/protocol/form-info.md).
+    info = dict(form["info"])
+    encoders = {}
+    mappings = info.pop("encoders", {})
+    if not isinstance(mappings, dict) or any(not isinstance(v, dict) for v in mappings.values()):
+        raise ValueError("Invalid info.encoders")
+    for dim, entries in mappings.items():
+        names = set(form["axis_info"].get(dim, ()))
+        retained = {key: value for key, value in entries.items() if key in names}
+        if retained:
+            encoders[dim] = retained
+    if encoders:
+        info["encoders"] = encoders
+    for key in ("representation", "alphabet", "ploidy", "method", "normal_score", "lower", "upper"):
+        info.pop(key, None)
+    info["transform"] = "spatial.smooth"
+    return {"form": dict(form, data=rows, info=info),
             "summary": {"rounds": rounds, "include_self": True, "spots": len(rows)}}

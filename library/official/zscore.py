@@ -132,4 +132,4 @@ def run(inputs, params):
         observed = _standardized(vector)
         scores.append([next(observed) if x is not None else 0.0 for x in vector])
     data = [list(row) for row in zip(*scores)] if dim == dims[0] else scores
-    return {"form": _derived(inputs["form"], data), "summary": dict(summary, dim=dim)}
+    return {"form": _derived(inputs["form"], data, transform="zscore"), "summary": dict(summary, dim=dim)}

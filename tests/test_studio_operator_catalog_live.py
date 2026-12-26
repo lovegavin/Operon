@@ -684,6 +684,8 @@ def official_library(tmp_path, tables):
     previous = {
         '2.2.0': 'f8f1df8b13fdb2836a30b3fdcf408be8a0642f041b919436dbbcbb489d25760d',
         '2.3.0': '0a3bf2d600a77eac9f9f227cb34b283da200aaa1944a80120ee515edb0720907',
+        '2.3.1': '6d91925fa434ceb3b8f12223948e14227d1096bc5bf61dc19aae851262ca4c6b',
+        '2.3.2': '205f25b28676d404061f23770e0f693ac3e57f9536997a4aa25138877e6ef039',
     }
     if supplied and version in previous:
         assert proof['sha256'] == previous[version]
