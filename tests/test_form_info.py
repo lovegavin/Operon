@@ -99,6 +99,34 @@ def test_check_new_writes_without_claiming_other_columns():
     check_writes(form, inherited={"operator_key"}, selected=["batch"])
 
 
+@pytest.mark.parametrize("fields", [
+    {"spot": [""]}, {"spot": [1]}, {"spot": ["s", "s"]}, {"spot": []},
+    {"total": [0]}, {"total": ["000"]}, {"total": [False]}, {"total": [-1]},
+    {"x": [1]}, {"y": [2]}, {"row": [0]}, {"col": [0]},
+    {"row": [0], "col": ["-1"]}, {"x": ["1.0"], "y": [0]},
+])
+def test_only_semantic_sample_writes_require_official_values(fields):
+    form = _form(**fields)
+    if fields.get("spot") == ["s", "s"]:
+        form["labels"]["sample"]["t"] = 1
+        form["data"].append([2])
+        form["info"]["batch"].append("B")
+    form["axis_info"]["sample"].extend(fields)
+    with pytest.raises(ValueError, match="info"):
+        check_writes(form, selected=["batch"])
+    if all(len(v) == 1 for v in fields.values()):
+        check_writes(form, selected=["batch", *fields])
+
+
+def test_sample_writes_accept_decimal_text_and_ignore_unrelated_passthrough():
+    form = _form(spot=["001"], total=["0010"], row=[0], col=["00"], x=["03"], y=[4])
+    form["axis_info"]["sample"].extend(["spot", "total", "row", "col", "x", "y"])
+    check_writes(form, selected=["batch"])
+    form["info"]["total"] = ["未统计"]
+    check_writes(form, selected=["batch", "total"])
+    check_writes(form, selected=["batch"], inherited=["total"])
+
+
 def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_path, record_property):
     install_library(workspace.data, spatial.build(tmp_path / "dist"))
     listing = analysis.discover(data=workspace.data)
@@ -157,6 +185,9 @@ def test_format_only_metadata_does_not_define_or_keep_a_keyword(workspace, monke
     ops = analysis.discover(data=workspace.data)["operators"]
     formats = [op for op in ops if op["operator_id"] in ("operon-seed.read_table", "operon-seed.to_csv")]
     assert len(formats) == 2
+    for operator in formats:
+        with pytest.raises(ValueError, match="Duplicate official operator"):
+            review_keywords([*formats, operator], {})
     with pytest.raises(ValueError, match="unused definitions.*missing_code"):
         review_keywords(formats, {"missing_code": _form_info.catalog()["missing_code"]})
     usage = form_info_help.usage

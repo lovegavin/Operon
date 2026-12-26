@@ -125,6 +125,7 @@ def usage(binding):
         else:
             depends.add("missing_code")
         if local == "missing" or local in _UPDATES:
+            depends.add("encoders")
             updates.add("encoders")
             removes.add("encoders")
         if local in _UPDATES:
@@ -141,6 +142,7 @@ def usage(binding):
     else:
         depends.update({"total"} if name == "spatial.normalize" else {"spot", "row", "col"})
         if version == "1.0.2" and name in ("spatial.normalize", "spatial.smooth"):
+            depends.add("encoders")
             updates.add("encoders")
             removes.update((_CLEARED - {"transform"}) | {"encoders"})
             writes.add("transform")

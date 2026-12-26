@@ -49,17 +49,46 @@ def check_output(form):
             raise ValueError("Expected percentiles 0 <= info.lower < info.upper <= 100")
 
 
+def _check_sample_values(info, keys, bound, size):
+    """Check only annotations used with the meanings in docs/protocol/form-info.md."""
+    for first, second in (("row", "col"), ("x", "y")):
+        if {first, second} & keys and not {first, second} <= bound:
+            raise ValueError(f"Pair info.{first} and info.{second} on the sample axis")
+    for key in keys:
+        values = info[key]
+        if not isinstance(values, list) or len(values) != size:
+            raise ValueError(f"Expected one info.{key} value per sample")
+        if key == "spot":
+            if (any(not isinstance(v, str) or not v.strip() for v in values)
+                    or len(set(values)) != size):
+                raise ValueError("Expected distinct nonempty text in info.spot")
+        elif key in {"row", "col", "x", "y", "total"}:
+            for value in values:
+                if type(value) is int:
+                    valid = value > 0 if key == "total" else value >= 0
+                else:
+                    valid = (isinstance(value, str) and value.isascii() and value.isdecimal()
+                             and (key != "total" or bool(value.strip("0"))))
+                if not valid:
+                    raise ValueError(f"Invalid integer annotation in info.{key}")
+
+
 def check_writes(form, *, inherited=(), selected=()):
     """Check official writes without claiming user columns or upstream properties."""
     check_output(form)
     axes = {key: dim for dim, fields in form["axis_info"].items() for key in fields}
-    for key in form["info"].keys() - set(inherited):
+    written = form["info"].keys() - set(inherited)
+    for key in written:
         if key in selected and key in axes:
             continue
         if key not in _KEYS:
             raise ValueError(f"Undocumented official write to info.{key}")
         if axes.get(key) != _KEYS[key]["axis"]:
             raise ValueError(f"Wrong axis for info.{key}")
+    samples = set(form["axis_info"].get("sample", ()))
+    semantic = (samples & written) - set(selected)
+    if semantic:
+        _check_sample_values(form["info"], semantic, samples, len(form["labels"]["sample"]))
 
 
 def review_keywords(operators, definitions):
@@ -71,7 +100,7 @@ def review_keywords(operators, definitions):
     for op in operators:
         binding = tuple(op[field] for field in ("library_id", "library_version", "operator_id"))
         identity = "{}@{}:{}".format(*binding)
-        if identity in forward:
+        if identity in forward or identity in formats:
             raise ValueError(f"Duplicate official operator {identity}")
         uses = form_info_help.usage(binding)
         has_form = "form" in (*op["inputs"].values(), *op["outputs"].values())

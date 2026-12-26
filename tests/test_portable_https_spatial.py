@@ -43,9 +43,13 @@ WRITER_PLAN_BY_RELEASE = {
     ("2.3.2", "1.0.2"): "3e8a31052928aea4dabeeb57a425b8afa4ec823ed6188ebab1c2b4677a82fa65",
     ("2.3.3", "1.0.2"): "f97dc1e8e446bf3874e5cdbced8bbdd6fa1cadc1eb4cf4d0e82a6a5a99ab0c88",
 }
-DOCUMENTED_PLAN_BY_RELEASE = {
+PRIOR_DOCUMENTED_PLAN = {
     ("2.3.3", "1.0.2", False): "0ad310b2359d0d0c6f15f40310d237f14feaff370bc44a8e4d3366b13d84fb3d",
     ("2.3.3", "1.0.2", True): "63f05fbe2ee2ac8c8d93100cfc677716d04b754e1f9cc94ee06e8d29d4cbd03c",
+}
+DOCUMENTED_PLAN_BY_RELEASE = {
+    ("2.3.3", "1.0.2", False): "e362a18da68bcc9af229595713b6357c0257e9135f484e7a10468a526032f403",
+    ("2.3.3", "1.0.2", True): "fd0bc9bd476375e799fd86c6e3e459caf04026cb645edf04a66fceb00c3ecbe4",
 }
 RESULT_SHA256 = "d370ea163f6aec1cb6a7399bbb749f7c643eb1f787967b82868f5b4a01eb72f1"
 WRITER_RESULT_SHA256 = "45f8a0e76f666127e63ecebaee3b471905cda591cd908c78d94b4bbc3ef95db9"
@@ -65,7 +69,7 @@ def _description_digests(document, operators):
     return {name: document["manifest"][name] for name in sorted(paths)}
 
 
-def _reference(folder):
+def _reference(folder, *, prior_documented=False):
     studio = json.loads((folder / "spatial.json").read_bytes())
     cap = studio["first"]["capsule"]
     if cap + ".operon" in studio["files"]:
@@ -84,7 +88,8 @@ def _reference(folder):
     spatial, = {version for library, version, _ in operators if library == "operon-spatial"}
     writer = studio["entry"] == "writer"
     if _description_digests(document, operators):
-        expected_plan = DOCUMENTED_PLAN_BY_RELEASE[seed, spatial, writer]
+        plans = PRIOR_DOCUMENTED_PLAN if prior_documented else DOCUMENTED_PLAN_BY_RELEASE
+        expected_plan = plans[seed, spatial, writer]
     else:
         expected_plan = (WRITER_PLAN_BY_RELEASE if writer else PLAN_BY_RELEASE)[seed, spatial]
     expected_result = WRITER_RESULT_SHA256 if writer else RESULT_SHA256
