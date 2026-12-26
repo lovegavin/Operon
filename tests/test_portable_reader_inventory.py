@@ -28,6 +28,7 @@ WHEELS = {
     "2.3.2": "205f25b28676d404061f23770e0f693ac3e57f9536997a4aa25138877e6ef039",
     "2.3.3": "31e80707455165fa4bf8e5182472b9b4c9e03336377ff1c2c8130011c8ace066",
     "2.4.0": "0d036f617ac205a832d3134c8eae5821faded3778f0117f290fadfe3c11c9f13",
+    "2.4.1": "0f53412b8ab3ca6d6d456e28411b55d120ee0530f919d2588483e36618d97090",
 }
 
 
@@ -62,7 +63,7 @@ def _inventory(app, web, operator, analysis, versions, pins):
     for meta in result["operators"]:
         assert "kind" not in meta and "category" not in meta
         assert meta["inputs"] == {"text": "text"} and meta["outputs"] == {"form": "form"}
-        if meta["library_version"] == "2.4.0":
+        if meta["library_version"] in ("2.4.0", "2.4.1"):
             assert meta["parameters"]["representation"] == {"type": "string", "required": False}
         else:
             assert "representation" not in meta["parameters"]
@@ -89,7 +90,9 @@ def test_live_reader_versions_with_same_operator_id(tmp_path, record_property):
             wheels[version] = path if path.is_file() else Path(os.environ["OPERON_SEED_" + version.replace(".", "")])
     digests = {version: sha256(path.read_bytes()).hexdigest() for version, path in wheels.items()}
     assert digests == {version: WHEELS[version] for version in wheels}
-    pins = {version: inspect_wheel(path)["operators"][READER] for version, path in wheels.items()}
+    operators = {version: inspect_wheel(path)["operators"] for version, path in wheels.items()}
+    pins = {version: entries[READER] for version, entries in operators.items()}
+    assert len({metadata for metadata, _ in pins.values()}) == len(wheels)
     # Releases with identical reader source must remain independently selectable.
     assert pins["2.1.0"][1] == pins["2.2.0"][1] and pins["2.1.0"][0] != pins["2.2.0"][0]
     if "2.3.0" in pins:
@@ -99,6 +102,10 @@ def test_live_reader_versions_with_same_operator_id(tmp_path, record_property):
             assert pins[version][1] == pins["2.3.0"][1] and pins[version][0] != pins["2.3.0"][0]
     if "2.4.0" in pins:
         assert pins["2.4.0"][1] != pins["2.3.3"][1]
+    if "2.4.1" in pins:
+        old, new = operators["2.4.0"], operators["2.4.1"]
+        assert old.keys() == new.keys()
+        assert {op for op in old if old[op][1] != new[op][1]} == {READER, "operon-seed.to_csv"}
     app = _application(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
     observations = {}
@@ -126,7 +133,8 @@ def test_live_reader_versions_with_same_operator_id(tmp_path, record_property):
                 observe("coexisting", ["2.0.3", "2.1.0", "2.2.0"])
                 stages = {"2.3.0": ("four_versions", "coexisting"), "2.3.1": ("five_versions", "four_versions"),
                           "2.3.2": ("six_versions", "five_versions"), "2.3.3": ("seven_versions", "six_versions"),
-                          "2.4.0": ("eight_versions", "seven_versions")}
+                          "2.4.0": ("eight_versions", "seven_versions"),
+                          "2.4.1": ("nine_versions", "eight_versions")}
                 for version, (event, _) in stages.items():
                     if version in wheels:
                         install(version)

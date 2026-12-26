@@ -61,6 +61,32 @@ def test_invalid_form_properties(values):
         check_output(form)
 
 
+@pytest.mark.parametrize("value", [None, 0, -0.0, 1.0, 2**53 + 1])
+def test_count_review_accepts_exact_measurements_and_missing_cells(value):
+    form = _form(representation="counts")
+    form["data"] = [[value]]
+    before = deepcopy(form)
+    check_writes(form, selected=["batch"])
+    assert form == before
+
+
+@pytest.mark.parametrize("value", [-1, 0.25, False, "1", float("nan"), float("inf")])
+def test_count_review_rejects_an_invalid_measurement(value):
+    form = _form(representation="counts")
+    form["data"] = [[value]]
+    with pytest.raises(ValueError, match="info.representation"):
+        check_writes(form, selected=["batch"])
+
+
+def test_review_detects_stale_source_claim_after_integer_valued_transform():
+    form = _form(representation="counts", transform="min_max_scale")
+    interpreter._validate_form(form)
+    with pytest.raises(ValueError, match="info.transform"):
+        check_writes(form, selected=["batch"])
+    del form["info"]["representation"]
+    check_writes(form, selected=["batch"])
+
+
 def test_reserved_names_cannot_be_bound_to_an_axis():
     form = _form()
     del form["info"]["missing_code"]

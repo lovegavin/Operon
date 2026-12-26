@@ -1,12 +1,21 @@
 """Return a table of feature values and sample annotations in their declared order."""
 
 import csv
+from decimal import Decimal
 import io
 import math
 
 
 PARAMETERS = {}
 OUTPUTS = {"csv": "text"}
+
+
+def _measurement(value):
+    # Shortest float formatting can round a large integer in decimal even
+    # when a binary64 reader would recover the same bits.
+    if type(value) is float and abs(value) >= 2**53 and value.is_integer() and Decimal(str(value)) != value:
+        return int(value)
+    return value
 
 
 def run(inputs, params):
@@ -42,5 +51,5 @@ def run(inputs, params):
         annotations = [info[field][index] for field in fields]
         if any(type(x) not in (int, float, str, type(None)) for x in annotations):
             raise ValueError("Expected scalar annotations")
-        writer.writerow([*row, *annotations])
+        writer.writerow([*map(_measurement, row), *annotations])
     return {"csv": stream.getvalue()}

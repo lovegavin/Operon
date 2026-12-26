@@ -22,9 +22,9 @@ from test_studio_spatial_live import INPUT_DIGEST, TITLE
 
 def _expected_output_digest(prior, previous_pair, release):
     # Preserve all fields except reviewed Form updates in docs/protocol/form-info.md.
-    if release == previous_pair:
+    if release == previous_pair or previous_pair == ("2.4.0", "1.1.0"):
         return prior["outputs_sha256"]
-    assert release == ("2.4.0", "1.1.0")
+    assert release == ("2.4.1", "1.1.0")
     outputs = prior["outputs"]
     if prior["id"] == "matrix":
         form = outputs["form"]
@@ -93,8 +93,9 @@ def test_spatial_writer_adds_only_its_own_description(installed):
     (("2.3.3", "1.0.2"), "OPERON_SPATIAL_SEED_233"),
     (("2.3.3", "1.0.2"), "OPERON_SPATIAL_DOCUMENTED_233"),
     (("2.3.3", "1.0.2"), "OPERON_SPATIAL_DOCUMENTED_233_2626"),
+    (("2.4.0", "1.1.0"), "OPERON_SPATIAL_SEED_240"),
 ], ids=["seed_210", "seed_220", "seed_231", "seed_232", "seed_233", "seed_233_documented",
-        "seed_233_documented_2626"])
+        "seed_233_documented_2626", "seed_240"])
 @pytest.mark.parametrize("writer", [False, True], ids=["seven_steps", "eight_steps"])
 def test_old_and_new_spatial_capsules_without_libraries(
         installed, previous_pair, variable, writer, record_property, monkeypatch):
@@ -105,24 +106,26 @@ def test_old_and_new_spatial_capsules_without_libraries(
     if writer:
         folder = folder / "writer"
     prior_documented = variable == "OPERON_SPATIAL_DOCUMENTED_233"
-    old_documented = prior_documented or variable == "OPERON_SPATIAL_DOCUMENTED_233_2626"
+    old_documented = variable in {"OPERON_SPATIAL_DOCUMENTED_233", "OPERON_SPATIAL_DOCUMENTED_233_2626",
+                                  "OPERON_SPATIAL_SEED_240"}
     studio, old, reference = _reference(folder, prior_documented=prior_documented)
     path = Path(os.environ["OPERON_SPATIAL_INPUTS"])
     raw = {k: (path / (k + ".csv")).read_bytes().decode("utf-8") for k in ("counts", "reference")}
     assert analysis._digest(raw) == INPUT_DIGEST
     ws = installed
     current_pair = (official.LIBRARY["version"], spatial.LIBRARY["version"])
-    source_changes = {"matrix", "depth"}
+    source_changes = {"matrix", "write"}
+    if previous_spatial != "1.1.0":
+        source_changes.add("depth")
     if previous_spatial == "1.0.1":
         source_changes.add("smooth")
     if previous in ("2.1.0", "2.2.0", "2.3.1"):
         source_changes.add("scale")
-    if previous in ("2.1.0", "2.2.0"):
-        source_changes.add("write")
     if old_documented:
         plans = PRIOR_DOCUMENTED_PLAN if prior_documented else DOCUMENTED_PLAN_BY_RELEASE
         assert sha256(old).hexdigest() == plans[*previous_pair, writer]
-        _check_documented_history(old, previous_pair, writer, prior_documented)
+        if previous == "2.3.3":
+            _check_documented_history(old, previous_pair, writer, prior_documented)
     else:
         plans = WRITER_PLAN_BY_RELEASE if writer else PLAN_BY_RELEASE
         assert sha256(old).hexdigest() == plans[previous_pair]
@@ -138,7 +141,7 @@ def test_old_and_new_spatial_capsules_without_libraries(
     for node in expected_graph["nodes"]:
         op = node["operator"]
         op["library_version"] = versions[op["library_id"]]
-        if node["id"] == "matrix":
+        if node["id"] == "matrix" and previous != "2.4.0":
             assert "representation" not in node["params"]
             node["params"]["representation"] = "counts"
     assert expected_graph == saved["graph"] and analysis._digest(expected_graph) == saved["revision"]
@@ -188,6 +191,8 @@ def test_old_and_new_spatial_capsules_without_libraries(
             assert (step["source_sha256"] != prior["source_sha256"]) == changed
             expected = _expected_output_digest(prior, previous_pair, release)
             assert step["outputs_sha256"] == analysis._digest(step["outputs"]) == expected
+            if previous == "2.4.0":
+                assert step["outputs"] == prior["outputs"]
         assert (ws.capsules / capsule / "plan.json").read_bytes() == plan
         assert not list((ws.base / "cache").iterdir())
         case = dict(

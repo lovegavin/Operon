@@ -239,32 +239,29 @@ def test_agent_cli_http_mcp_select_the_same_declaration(catalog, record_property
     record_property("transport_cases", json.dumps({"http": total, "mcp_stdio": total}))
 
 
-def test_readers_project_exact_approved_bindings_across_surfaces(tmp_path):
+def test_readers_project_exact_approved_bindings_across_surfaces(tmp_path, record_property):
     """Keep reader roles as a projection of approved complete identities."""
     from scripts.build_official_library import build
+    from test_portable_reader_inventory import WHEELS
 
     current = build(tmp_path / "current")
-    previous_value = os.environ.get("OPERON_SEED_210")
-    prior_value = os.environ.get("OPERON_PREVIOUS_SEED")
-    if not previous_value or not prior_value:
+    previous = os.environ.get("OPERON_SEED_210")
+    prior = os.environ.get("OPERON_PREVIOUS_SEED")
+    if not previous or not prior:
         pytest.skip("OPERON_SEED_210 and OPERON_PREVIOUS_SEED must point to verified release wheels")
-    previous, prior = Path(previous_value), Path(prior_value)
-    assert previous.is_file() and prior.is_file()
-    assert sha256(previous.read_bytes()).hexdigest() == "923873eee08787d4c4094212512aeaf4793c87092c2a2858fbd56ca519380978"
-    assert sha256(prior.read_bytes()).hexdigest() == "b761f3ecbfca2d977f09dcd6f586c5fbd60d5a3105d530eeb5864a409abbfbbf"
-    assert prior.name == "operon_library-operon-seed-2.0.3-py3-none-any.whl"
+    wheels = {"2.1.0": Path(previous), "2.4.1": current, "2.0.3": Path(prior)}
+    for version in WHEELS:
+        if version not in wheels and (path := os.environ.get("OPERON_SEED_" + version.replace(".", ""))):
+            wheels[version] = Path(path)
 
     data = tmp_path / "data"
-    versions = {"2.1.0", "2.4.0"}
-    if path := os.environ.get("OPERON_SEED_220"):
-        historical = Path(path)
-        assert sha256(historical.read_bytes()).hexdigest() == "f8f1df8b13fdb2836a30b3fdcf408be8a0642f041b919436dbbcbb489d25760d"
-        install_library(data, historical)
-        versions.add("2.2.0")
-    install_library(data, previous)
-    install_library(data, current)
-    install_library(data, prior)
-    versions.add("2.0.3")
+    digests = {}
+    for version, path in wheels.items():
+        assert path.name == f"operon_library-operon-seed-{version}-py3-none-any.whl"
+        digests[version] = sha256(path.read_bytes()).hexdigest()
+        assert digests[version] == WHEELS[version]
+        installed = install_library(data, path, expected_sha256=WHEELS[version])
+        assert (installed["name"], installed["version"]) == ("operon-seed", version)
 
     # The same operator ID in an unapproved release must not become a reader.
     package = read_library_wheel(current)
@@ -286,7 +283,7 @@ def test_readers_project_exact_approved_bindings_across_surfaces(tmp_path):
     server = mcp_server.build_server(tmp_path, accounts.issue_mcp_key("reader")["key"])
     expected_identities = [
         ("operon-seed", version, "operon-seed.read_table")
-        for version in sorted(versions, key=lambda value: tuple(map(int, value.split("."))))
+        for version in sorted(wheels, key=lambda value: tuple(map(int, value.split("."))))
     ]
 
     def cli(library=None):
@@ -337,3 +334,5 @@ def test_readers_project_exact_approved_bindings_across_surfaces(tmp_path):
                 assert all(row["kind"] == "reader" for row in rows_cli)
                 assert all(row["entry_point"] == "read_table.run" for row in rows_cli)
                 assert all(row["library_version"] != "3.0.0" for row in rows_cli)
+    record_property("approved_readers", json.dumps(dict(wheels=digests, identities=expected_identities,
+                                                         interfaces=["cli", "http", "mcp"])))

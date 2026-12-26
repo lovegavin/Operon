@@ -52,6 +52,8 @@ DOCUMENTED_PLAN_BY_RELEASE = {
     ("2.3.3", "1.0.2", True): "fd0bc9bd476375e799fd86c6e3e459caf04026cb645edf04a66fceb00c3ecbe4",
     ("2.4.0", "1.1.0", False): "634e96afd5727073eec33530f09f9c319efed771a892e68ecb364786b99370ef",
     ("2.4.0", "1.1.0", True): "4df1a61aea5ba66604aea6e40ee2b2f6083cf29d15489d16fad04ab14dd027d7",
+    ("2.4.1", "1.1.0", False): "c343b69f882de89cf1ef3ed644c365d834174136137392ca19e891ca43408ef3",
+    ("2.4.1", "1.1.0", True): "22b1e6d0bb668a7b6d26670743ad13ae3463c53c61ea126597893362b1719c23",
 }
 RESULT_SHA256 = "d370ea163f6aec1cb6a7399bbb749f7c643eb1f787967b82868f5b4a01eb72f1"
 WRITER_RESULT_SHA256 = "45f8a0e76f666127e63ecebaee3b471905cda591cd908c78d94b4bbc3ef95db9"
@@ -126,7 +128,7 @@ def _reference(folder, *, prior_documented=False):
         assert step["status"] == "succeeded" and step["outputs_sha256"] == _digest(step["outputs"])
         if node["id"] == "matrix":
             info = step["outputs"]["form"]["info"]
-            if (seed, spatial) == ("2.4.0", "1.1.0"):
+            if (seed, spatial) in {("2.4.0", "1.1.0"), ("2.4.1", "1.1.0")}:
                 assert node["params"]["representation"] == info["representation"] == "counts"
             else:
                 assert "representation" not in node["params"] and "representation" not in info

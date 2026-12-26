@@ -107,6 +107,12 @@ def run(inputs, params):
     counts = "representation" in params
     if counts and params["representation"] != "counts":
         raise ValueError("Omit representation for unknown values or confirm source counts with representation=counts")
+    # The CSV parser has a process-wide field limit. This worker parses one
+    # input at a time. Keep the bound in place until lazy row iteration ends.
+    previous_limit = csv.field_size_limit()
+    expand = params.get("format", "").lower() != "json" and len(text) > previous_limit
+    if expand:
+        csv.field_size_limit(len(text))
     try:
         header, rows = _records(text, params.get("format", "").lower(), params.get("column_names"))
         if (not header or len(set(header)) != len(header)
@@ -137,6 +143,10 @@ def run(inputs, params):
                 value = _number(cell, explicit=spellings is None)
                 if counts and value is not None and (value < 0 or int(value) != value or Decimal(cell) != value):
                     raise ValueError(f"Expected nonnegative integer source counts in column {name!r}")
+                # An exact integer in binary64 can have a shorter, different
+                # decimal spelling in JSON. Keep confirmed counts exact there too.
+                if counts and type(value) is float and value >= 2**53 and Decimal(str(value)) != value:
+                    value = int(value)
                 if spellings is not None and value is not None:
                     previous = spellings.setdefault((name, value), cell)
                     if (previous != cell or "_" in cell or not cell.strip().isascii()
@@ -152,6 +162,9 @@ def run(inputs, params):
                 info[field].append("" if cell is None else cell)
     except csv.Error as exc:
         raise ValueError("Invalid delimited input") from exc
+    finally:
+        if expand:
+            csv.field_size_limit(previous_limit)
     if not data:
         raise ValueError("Table has no observations")
     if counts:

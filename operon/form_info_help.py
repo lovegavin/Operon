@@ -93,24 +93,31 @@ def _spatial(version, name):
 
 def _updates(version, name):
     fields = _UPDATES[name]
-    if not fields and version in ("2.3.3", "2.4.0"):
+    if not fields and version in ("2.3.3", "2.4.0", "2.4.1"):
         return ("info.transform=" + name,)
     return fields
 
 
 def description(binding):
     library, version, operator = binding
-    if library == "operon-seed" and version in ("2.3.2", "2.3.3", "2.4.0") and operator.startswith("operon-seed."):
+    if library == "operon-seed" and version in ("2.3.2", "2.3.3", "2.4.0", "2.4.1") and operator.startswith("operon-seed."):
         name = operator.removeprefix("operon-seed.")
         if name in _UPDATES:
             pair = _derived(_updates(version, name))
         else:
             pair = _MATRIX.get(name)
-        if name == "read_table" and version == "2.4.0":
+        if name == "read_table" and version in ("2.4.0", "2.4.1"):
             pair = pair[0] + _READ_COUNTS[0], pair[1] + _READ_COUNTS[1]
-        if name == "to_csv" and version == "2.4.0":
+        if name == "to_csv" and version in ("2.4.0", "2.4.1"):
             pair = (pair[0] + "CSV 也不保留 info.representation，重读时无法据此确认原始计数。",
                     pair[1] + " CSV also loses info.representation. A reread cannot establish source counts.")
+        if name == "read_table" and version == "2.4.1":
+            pair = (pair[0] + "保留长文本注释。确认原始计数后，以精确整数保存可能被浮点简写改变的计数。",
+                    pair[1] + " Keeps long text annotations and preserves confirmed counts as exact integers when "
+                              "short float notation would change their decimal value.")
+        if name == "to_csv" and version == "2.4.1":
+            pair = (pair[0] + "浮点简写会改变整数值时，写出该数值的完整十进制整数。",
+                    pair[1] + " Writes the full decimal integer when short float notation would change its value.")
     elif library == "operon-spatial" and version in ("1.0.1", "1.0.2", "1.1.0"):
         pair = _spatial(version, operator)
     else:
@@ -139,7 +146,7 @@ def usage(binding):
         if local == "read_table":
             # Rejecting column-name collisions is independent of reading a property.
             writes.add("missing_code")
-            if version == "2.4.0":
+            if version in ("2.4.0", "2.4.1"):
                 writes.add("representation")
         else:
             depends.add("missing_code")

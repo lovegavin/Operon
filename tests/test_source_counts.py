@@ -66,6 +66,19 @@ def test_explicit_large_integer_remains_exact():
     assert result["form"]["data"] == [[9007199254740993]]
 
 
+@pytest.mark.parametrize("token,expected", [
+    ("1000000000000000128", "1000000000000000128"), (str(2**100), str(2**100)),
+    ("9007199254740993", "9007199254740993"), ("9007199254740992", "9007199254740992.0"),
+    ("1e18", "1e+18"), ("-0", "-0.0"), ("123", "123.0"),
+])
+def test_confirmed_count_json_preserves_integer_and_float_spelling(token, expected):
+    for kind, text in [("csv_header", f"a\n{token}\n"), ("json", '[{"a":' + token + '}]')]:
+        params = dict(format=kind, columns="a", representation="counts")
+        form = read({"text": text}, params)["form"]
+        assert form["info"]["representation"] == "counts"
+        assert json.dumps(form["data"]) == f"[[{expected}]]"
+
+
 @pytest.mark.parametrize("conflict", [
     {"representation": "scaled"}, {"representation": None}, {"representation": "impute"},
     {"transform": "rank"}, {"transform": None}, {"method": "dense"}, {"normal_score": False},
@@ -179,3 +192,54 @@ def test_frozen_counts_after_library_removal(installed, case, success, record_pr
         assert outputs["again"]["form"]["info"] == (dict(INFO, representation="counts") if success else INFO)
     evidence = dict(case=case, acceptance=False, plan_sha256=sha256(original).hexdigest(), record=record)
     record_property("source_counts", json.dumps(evidence, sort_keys=True))
+
+
+@pytest.mark.parametrize("case", ["confirmed", "plain", "negative", "long_id"])
+def test_frozen_csv_boundary_after_library_removal(installed, case, record_property):
+    ws = installed
+    value = 123 if case == "long_id" else 1000000000000000128
+    if case == "negative":
+        value = -value
+    exported = "123.0" if case == "long_id" else str(value)
+    label = "0" * 131072 + "1" if case == "long_id" else "001"
+    raw = json.dumps([{"v": value, "id": label}])
+    plain = dict(columns="v", info_columns="id")
+    counts = dict(plain, representation="counts")
+    first = counts if case in ("confirmed", "long_id") else plain
+    nodes = [_node("read_table", "input.raw", format="json", **first),
+             _node("to_csv", "read_table.form"),
+             dict(_node("read_table", "to_csv.csv", format="csv_header", **counts), id="again")]
+    graph = dict(graph_id="csv_boundary", inputs={"raw": {"type": "text", "file": "input.json"}},
+                 nodes=nodes, outputs={"roundtrip": "again.form"})
+    revision = ws.save(json.dumps(graph))["revision"]
+    capsule = ws.build(revision, json.dumps({"raw": raw}))["capsule_id"]
+    plan = ws.capsules / capsule / "plan.json"
+    original = plan.read_bytes()
+    for library in (seed.LIBRARY, spatial.LIBRARY):
+        uninstall_library(ws.data, library["name"], library["version"])
+    if case == "negative":
+        with pytest.raises(analysis.AnalysisError, match="nonnegative integer source counts") as failure:
+            ws.run(capsule)
+        assert failure.value.code == "step_failed" and failure.value.details["failed_step"] == "again"
+        record = ws.result(capsule, failure.value.details["run_id"], include_failed=True)["record"]
+        assert record["status"] == "failed" and "result" not in record
+        assert record["steps"][-1]["status"] == "failed" and "outputs" not in record["steps"][-1]
+    else:
+        record = ws.run(capsule)
+        assert record["status"] == "succeeded" and not record.get("reused_steps")
+        result = record["result"]["roundtrip"]
+        assert json.dumps(result["data"]) == f"[[{exported}]]"
+        assert result["info"] == dict(missing_code=None, id=[label], representation="counts")
+    assert plan.read_bytes() == original
+    assert ws.result(capsule, record["run_id"], include_failed=True)["record"] == record
+    assert [step["operator"] for step in record["steps"]] == [node["operator"] for node in nodes]
+    form = record["steps"][0]["outputs"]["form"]
+    assert form["data"] == [[value]] and form["info"]["id"] == [label]
+    assert type(form["data"][0][0]) is (int if case == "confirmed" else float)
+    assert form["info"].get("representation") == first.get("representation")
+    text = record["steps"][1]["outputs"]["csv"]
+    assert text == f"v,id\r\n{exported},{label}\r\n"
+    evidence = dict(case=case, acceptance=False, capsule=capsule, run=record["run_id"], status=record["status"],
+                    plan_sha256=sha256(original).hexdigest(), csv_sha256=sha256(text.encode()).hexdigest(),
+                    steps=[(step["id"], step.get("outputs_sha256")) for step in record["steps"]])
+    record_property("csv_boundary", json.dumps(evidence, sort_keys=True))

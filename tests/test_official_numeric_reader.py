@@ -1,5 +1,6 @@
 """Direct source checks for the numeric Form reader (docs/protocol/operator.md)."""
 
+import csv
 import json
 import math
 from pathlib import Path
@@ -238,3 +239,50 @@ def test_empty_record_is_distinct_from_one_missing_field(kind):
         run({"text": prefix + "1\n\n3\n"}, {"format": kind})
     form = run({"text": prefix + '1\n""\n3\n'}, {"format": kind})["form"]
     assert form["data"] == [[1], [None], [3]]
+
+
+@pytest.mark.parametrize("token,exported", [
+    ("1000000000000000128", "1000000000000000128"),
+    ("-1000000000000000128", "-1000000000000000128"),
+    (str(2**100), str(2**100)), ("1e100", str(int(1e100))),
+    (str(sys.float_info.max), str(int(sys.float_info.max))),
+    ("1e18", "1e+18"), ("9007199254740992", "9007199254740992.0"),
+    ("-0", "-0.0"), ("123", "123.0"), ("0.25", "0.25"), ("5e-324", "5e-324"),
+])
+def test_csv_only_expands_inexact_integer_spellings(token, exported):
+    label = str(float(token))
+    table = _read("csv_header", f"x,label\n{token},{label}\n")
+    value = table["data"][0][0]
+    assert type(value) is float and value.hex() == float(token).hex()
+    text = write_csv({"form": table}, {})["csv"]
+    assert text == f"x,label\r\n{exported},{label}\r\n"
+    again = _read("csv_header", text)
+    assert again == table and again["data"][0][0].hex() == value.hex()
+
+
+@pytest.mark.parametrize("kind,sep", [("csv", ","), ("tsv", "\t")])
+@pytest.mark.parametrize("header", [True, False])
+@pytest.mark.parametrize("limit,length", [(131072, 131072), (131072, 131073), (256, 250000), (262144, 131073)])
+def test_long_annotation_restores_csv_field_limit(kind, sep, header, limit, length):
+    suffix = '甲,\t"\r\n乙'
+    label = "0" * (length - len(suffix)) + suffix
+    options = {"format": kind + "_header"} if header else dict(format=kind + "_no_header", column_names="x,label")
+    text = (f"x{sep}label\r\n" if header else "") + f'1{sep}"' + label.replace('"', '""') + '"\r\n'
+    previous = csv.field_size_limit(limit)
+    try:
+        def parse(content):
+            return run({"text": content}, dict(options, info_columns="label"))["form"]
+
+        table = parse(text)
+        assert csv.field_size_limit() == limit
+        assert table["data"] == [[1]] and table["info"]["label"] == [label]
+        assert _read("csv_header", write_csv({"form": table}, {})["csv"]) == table
+        assert csv.field_size_limit() == limit
+        with pytest.raises(ValueError, match="Invalid delimited input"):
+            parse(text + f'2{sep}"unfinished')
+        assert csv.field_size_limit() == limit
+        with pytest.raises(ValueError, match="number of columns"):
+            parse(text + "2\r\n")
+        assert csv.field_size_limit() == limit
+    finally:
+        csv.field_size_limit(previous)

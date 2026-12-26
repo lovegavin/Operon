@@ -109,7 +109,7 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
 
     alice, _ = analysts
     install_library(tmp_path / "data", build(tmp_path / "dist"))
-    criteria = dict(library_id="operon-seed", library_version="2.4.0", operator_id="operon-seed.read_table")
+    criteria = dict(library_id="operon-seed", library_version="2.4.1", operator_id="operon-seed.read_table")
     listing = alice.mcp("discover", **criteria)
     assert listing == alice.http("discover", **criteria) == alice.cli("discover", **criteria)
     writer = alice.cli("discover", operator_id="operon-seed.to_csv")
@@ -121,7 +121,7 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
     assert writer["operators"][0]["inputs"] == {"form": "form"}
     assert writer["operators"][0]["outputs"] == {"csv": "text"}
     for read in (alice.cli, alice.http, alice.mcp):
-        assert read("discover", query="operon-seed@2.4.0 无表头 CSV_NO_HEADER") == listing
+        assert read("discover", query="operon-seed@2.4.1 无表头 CSV_NO_HEADER") == listing
         for word in ("读取器", "reader"):
             assert read("discover", query=word) == listing
         for word in ("写出器", "CSV writer"):
@@ -162,6 +162,64 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
     assert result["steps"] == alice.http("run", capsule=cap)["steps"]
     record_property("group_identity", json.dumps(dict(capsule=cap, revision=revision,
                     groups=result["result"]["groups"], result_sha256=result["result_sha256"])))
+
+
+def test_long_ids_and_exact_count_exports_across_surfaces(analysts, tmp_path, record_property):
+    from hashlib import sha256
+
+    from operon.libraries import install_library, uninstall_library
+    from scripts.build_official_library import build
+    from test_official_form_formats import _node
+
+    alice, _ = analysts
+    installed = install_library(tmp_path / "data", build(tmp_path / "dist"))
+    assert installed["version"] == "2.4.1"
+    long_id = "0" * 131072 + '甲,"乙'
+    quoted = '"' + long_id.replace('"', '""') + '"'
+    ids = ["001", "1", long_id]
+    values = [1000000000000000128, 2**53 + 1, 2**100]
+    raw = f"001,{values[0]}\n1,{values[1]}\n{quoted},{values[2]}\n"
+    csv = f"value,id\r\n{values[0]},001\r\n{values[1]},1\r\n{values[2]},{quoted}\r\n"
+    params = dict(format="csv_no_header", column_names="id,value", columns="value", info_columns="id")
+    # Exercise both the unconfirmed binary64 writer input and the confirmed JSON integer path.
+    ordinary = _node("read_table", "input.raw", **params)
+    counts = dict(_node("read_table", "input.raw", **params, representation="counts"), id="confirmed")
+    graph = dict(graph_id="exact_exports", inputs={"raw": {"type": "text", "file": "values.csv"}},
+                 nodes=[ordinary, counts, _node("to_csv", "read_table.form")],
+                 outputs={"counts": "confirmed.form", "table": "to_csv.csv"})
+    revision = alice.cli("save", graph=json.dumps(graph))["revision"]
+    capsule = alice.http("build", revision=revision, inputs=json.dumps({"raw": raw}))["capsule_id"]
+    uninstall_library(tmp_path / "data", installed["name"], installed["version"])
+    records = []
+    for read in (alice.cli, alice.http, alice.mcp):
+        record = read("run", capsule=capsule)
+        assert record["status"] == "succeeded" and record["revision"] == revision
+        steps = {step["id"]: step["outputs"] for step in record["steps"]}
+        plain = steps["read_table"]["form"]
+        assert "representation" not in plain["info"] and type(plain["data"][0][0]) is float
+        assert plain["info"]["id"] == ids and plain["data"] == [[v] for v in values]
+        confirmed = record["result"]["counts"]
+        assert confirmed == steps["confirmed"]["form"]
+        assert confirmed["info"] == dict(id=ids, missing_code=None, representation="counts")
+        assert confirmed["data"] == [[v] for v in values] and all(type(x) is int for x, in confirmed["data"])
+        location = dict(capsule=capsule, run=record["run_id"])
+        table = read("export", **location, output="table")["files"]["result.csv"]
+        assert table["content"] == csv == record["result"]["table"]
+        assert table["sha256"] == sha256(csv.encode()).hexdigest()
+        output = read("export", **location, format="json")["files"]["outputs.json"]
+        body = output["content"].encode()
+        assert output["sha256"] == record["result_sha256"] == sha256(body).hexdigest()
+        # Comparing Python numbers alone would equate certain rounded floats with these integers.
+        exact = json.loads(body, parse_float=str, parse_int=str)
+        assert exact["counts"]["data"] == [[str(v)] for v in values]
+        assert json.loads(body) == record["result"]
+        records.append(record)
+    assert len({r["run_id"] for r in records}) == 3
+    assert all(r["steps"] == records[0]["steps"] for r in records)
+    record_property("exact_count_exports", json.dumps(dict(
+        wheel=installed["digest"], revision=revision, capsule=capsule, long_id_chars=len(long_id),
+        input_sha256=sha256(raw.encode()).hexdigest(), decimal_tokens=[str(v) for v in values],
+        csv_sha256=table["sha256"], json_sha256=output["sha256"], runs=[r["run_id"] for r in records])))
 
 
 def test_source_confirmation_is_frozen_and_checked_on_all_surfaces(analysts, tmp_path, record_property):

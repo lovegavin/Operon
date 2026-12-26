@@ -21,6 +21,14 @@ def check_output(form):
     for name in ("representation", "transform", "alphabet"):
         if name in info and (not isinstance(info[name], str) or not info[name].strip()):
             raise ValueError(f"Expected a nonempty string in info.{name}")
+    if info.get("representation") == "counts":
+        if "transform" in info:
+            raise ValueError("Source counts in info.representation conflict with info.transform")
+        for row in form["data"]:
+            for value in row:
+                if value is not None and (type(value) not in (int, float) or value < 0
+                                          or type(value) is float and not value.is_integer()):
+                    raise ValueError("Expected nonnegative integer values for info.representation=counts")
     if "ploidy" in info and (type(info["ploidy"]) is not int or info["ploidy"] <= 0):
         raise ValueError("Expected a positive integer in info.ploidy")
 
