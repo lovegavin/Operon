@@ -138,8 +138,14 @@ def test_import_publishes_both_files_or_neither(external_plan, monkeypatch):
         patch.setattr(analysis.Path, "rename", interrupted)
         with pytest.raises(OSError, match="interrupted"):
             ws.import_capsule(archive, capsule)
-    assert not list(ws.capsules.iterdir())
+    stage, = ws.capsules.iterdir()
+    assert stage.name == ".import-" + sha256(raw).hexdigest()
+    assert not ws.list()["capsules"] and ws.history_state() == "empty"
+    # A process can also stop between writes, leaving only a prefix of a file.
+    (stage / "exchange").write_bytes(raw[:10])
+    (stage / "exchange.sha256").unlink()
     ws.import_capsule(archive, capsule)
+    assert list(ws.capsules.iterdir()) == [ws.capsules / capsule]
     assert (ws.capsules / capsule / exchange.PLAN).read_bytes() == canonical
     assert analysis.blob_store.referencing_files(ws.data, "0" * 64) == []
     reopened = analysis.Workspace(ws.data, {"username": ws.username, "created_at": ws.created_at})
@@ -149,8 +155,8 @@ def test_import_publishes_both_files_or_neither(external_plan, monkeypatch):
 def test_reexport_checks_original_against_verified_plan(external_plan):
     ws, capsule, canonical, raw = external_plan
     ws.import_capsule(exchange.pack(raw), capsule)
-    folder = ws.capsules / capsule / "exchange"
-    saved, = folder.iterdir()
+    folder = ws.capsules / capsule
+    saved, checksum = folder / "exchange", folder / "exchange.sha256"
 
     def rejected():
         with pytest.raises(analysis.AnalysisError) as error:
@@ -164,18 +170,47 @@ def test_reexport_checks_original_against_verified_plan(external_plan):
     assert error.value.code == "integrity_error" and saved.read_bytes() == raw + b" "
     saved.unlink()
     rejected()
+    saved.write_bytes(raw)
+    checksum.unlink()
+    rejected()
     for data in (b"{}", b"\xff", b" " * (exchange.MAX_PLAN + 1), canonical.replace(
             b'{"capsule_id"', b'{"capsule_id":"duplicate","capsule_id"', 1)):
-        other = folder / sha256(data).hexdigest()
-        other.write_bytes(data)
+        saved.write_bytes(data)
+        checksum.write_bytes(sha256(data).hexdigest().encode())
         rejected()
-        other.unlink()
     if os.name == "posix":
-        link = folder / sha256(canonical).hexdigest()
-        link.symlink_to(folder.parent / exchange.PLAN)
+        saved.unlink()
+        saved.symlink_to(folder / exchange.PLAN)
+        checksum.write_bytes(sha256(canonical).hexdigest().encode())
         rejected()
-        link.unlink()
     assert ws.export_capsule(capsule)["files"][exchange.PLAN]["content"].encode() == canonical
+
+
+@pytest.mark.parametrize("kind", ["unknown", "conflict", "hardlink", "directory", "file"])
+def test_retry_never_overwrites_unrelated_staging_files(external_plan, kind):
+    ws, capsule, canonical, raw = external_plan
+    stage = ws.capsules / (".import-" + sha256(raw).hexdigest())
+    stage.parent.mkdir(parents=True)
+    if kind != "file":
+        stage.mkdir()
+    path = stage if kind == "file" else stage / ("unknown" if kind == "unknown" else exchange.PLAN)
+    if kind == "directory":
+        path.mkdir()
+    elif kind == "hardlink":
+        outside = ws.base / "other"
+        outside.write_bytes(canonical[:3])
+        os.link(outside, path)
+    else:
+        path.write_bytes(b"unrelated")
+    with pytest.raises(analysis.AnalysisError) as error:
+        ws.import_capsule(exchange.pack(raw), capsule)
+    assert error.value.code == "integrity_error" and not ws.list()["capsules"]
+    if kind != "file":
+        assert list(stage.iterdir()) == [path]
+    if kind == "directory":
+        assert path.is_dir()
+    else:
+        assert path.read_bytes() == (canonical[:3] if kind == "hardlink" else b"unrelated")
 
 
 def test_concurrent_imports_keep_one_complete_original(external_plan):

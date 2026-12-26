@@ -118,6 +118,31 @@ def _exchange_document(text, limit, code):
     return _parse(text, limit, code)
 
 
+def _stage_import(staged, files):
+    """Under the asset writer lock, resume only an exact prefix left by an interrupted import."""
+    _local_paths(staged)
+    if staged.is_file():
+        raise AnalysisError('integrity_error', 'Unexpected import staging path')
+    staged.mkdir(parents=True, exist_ok=True, mode=0o700)
+    offsets = {}
+    for path in staged.iterdir():
+        _regular_file(path)
+        if path.name not in files or path.lstat().st_nlink != 1:
+            raise AnalysisError('integrity_error', 'Unexpected import staging entry')
+        data = files[path.name]
+        with path.open('rb') as stream:
+            prefix = stream.read(len(data) + 1)
+        if not data.startswith(prefix):
+            raise AnalysisError('integrity_error', 'Damaged import staging data')
+        offsets[path.name] = len(prefix)
+    for name, data in files.items():
+        mode = 'ab' if name in offsets else 'xb'
+        with open(staged / name, mode, opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
+            stream.write(data[offsets.get(name, 0):])
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
 def _publish_import(path, plan, original):
     """Keep the first verified serialization without changing local plan storage."""
     canonical = _encode(plan)
@@ -126,36 +151,31 @@ def _publish_import(path, plan, original):
             raise AnalysisError('integrity_error', 'Existing capsule does not match its identity')
         _exchange_bytes(path.parent, canonical)
         return
-    # Publish both files together. An incomplete import must never look like a capsule.
-    path.parent.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with tempfile.TemporaryDirectory(dir=path.parent.parent, prefix='.import-') as tmp:
-        staged = Path(tmp) / 'capsule'
-        _publish(staged / path.name, plan)
-        if original is not None and original != canonical:
-            source = staged / 'exchange'
-            source.mkdir(mode=0o700)
-            destination = source / hashlib.sha256(original).hexdigest()
-            with open(destination, 'xb', opener=lambda name, flags: os.open(name, flags, 0o600)) as stream:
-                stream.write(original)
-                stream.flush()
-                os.fsync(stream.fileno())
-        staged.rename(path.parent)
+    digest = hashlib.sha256(original if original is not None else canonical).hexdigest()
+    files = {path.name: canonical}
+    if original is not None and original != canonical:
+        files.update({'exchange': original, 'exchange.sha256': digest.encode('ascii')})
+    # The staging directory itself becomes the published capsule in one rename.
+    staged = path.parent.with_name('.import-' + digest)
+    _stage_import(staged, files)
+    staged.rename(path.parent)
 
 
 def _exchange_bytes(directory, canonical):
     """Only the outer JSON representation can differ from the verified local plan."""
     source = directory / 'exchange'
-    try:
-        source.lstat()
-    except FileNotFoundError:
+    checksum = directory / 'exchange.sha256'
+    _local_paths(source, checksum)
+    if not source.exists() and not checksum.exists():
         return canonical
     try:
-        _local_paths(source)
-        path, = source.iterdir()
-        _regular_file(path)
-        with path.open('rb') as stream:
+        _regular_file(source)
+        _regular_file(checksum)
+        with source.open('rb') as stream:
             raw = stream.read(_MAX_EXCHANGE_PLAN + 1)
-        if len(raw) > _MAX_EXCHANGE_PLAN or hashlib.sha256(raw).hexdigest() != path.name:
+        with checksum.open('rb') as stream:
+            expected = stream.read(65)
+        if len(raw) > _MAX_EXCHANGE_PLAN or hashlib.sha256(raw).hexdigest().encode('ascii') != expected:
             raise ValueError
         plan = _exchange_document(raw.decode('utf-8'), _MAX_EXCHANGE_PLAN, 'integrity_error')
         if _encode(plan) != canonical:
