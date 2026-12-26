@@ -362,10 +362,10 @@ def test_studio_reviews_concurrent_graph_edits_without_losing_csv(live_studio):
         assert next(n for n in graph['nodes'] if n['id'] == 'grouped')['params']['value'] == '实收'
 
 
-def wait_for_downloads(tmp_path):
+def wait_for_downloads(tmp_path, names=('chart.svg', 'report.txt')):
     files = tmp_path / 'Downloads'
     deadline = time.monotonic() + 10
-    for name in ('groups.json', 'chart.svg', 'report.txt'):
+    for name in names:
         while not (files / name).is_file() and time.monotonic() < deadline:
             time.sleep(.05)
         assert (files / name).is_file(), (name, list(files.iterdir()))
@@ -382,7 +382,9 @@ def test_studio_revise_recover_download_switch_and_rerun(live_studio, tmp_path):
     observed = observations.get(timeout=60)
     assert 'error' not in observed, observed
     assert observed['rows'] == [['华东', '2', '12', '6'], ['华西', '1', '-3', '-3']]
-    assert json.loads((files / 'groups.json').read_bytes()) == [
+    path, = (tmp_path / 'data/analysis').glob(f"*/capsules/{observed['capsule']}/runs/{observed['run']}.json")
+    assert not (files / 'groups.json').exists()
+    assert json.loads(path.read_bytes())['record']['steps'][0]['outputs']['groups'] == [
         {'group': '华东', 'count': 2, 'sum': 12, 'mean': 6},
         {'group': '华西', 'count': 1, 'sum': -3, 'mean': -3},
     ]
@@ -428,7 +430,13 @@ def verify_exports(root, accounts, url, observed, files, *, account='alice', ver
         bundle = api('export', ids)
         assert bundle['run_id'] == ids['run'] and bundle['capsule_id'] == ids['capsule']
         assert bundle['status'] == 'succeeded'
-        assert set(bundle['files']) == {'groups.json', 'chart.svg', 'report.txt'}
+        assert set(bundle['files']) == {'chart.svg', 'report.txt'} and not (files / 'groups.json').exists()
+        record = api('result', ids)
+        first = record['steps'][0]
+        assert bundle['groups_source'] == first['id'] + '.groups'
+        assert first['outputs'].keys() == {'groups'} and first['port_sha256'].keys() == {'groups', 'form'}
+        assert record['result'] == dict(chart=observed['chart'], report=observed['report'])
+        assert record['result_sha256'] == bundle['result_sha256']
         for name, item in bundle['files'].items():
             data = (files / name).read_bytes()
             assert data == item['content'].encode('utf-8')
@@ -641,7 +649,7 @@ def test_studio_unfinished_request_does_not_survive_revocation(live_studio, tmp_
   check(field('rows').checkVisibility() && JSON.stringify(rows) === JSON.stringify(original.rows) &&
         field('report').textContent === original.report && link.href === url && link.checkVisibility(),
         'keep table, report and original download');
-  for (const name of ['groups','chart','report']) field('download-' + name).click();
+  for (const name of ['chart','report']) field('download-' + name).click();
   await observe({downloading:true});
   await click('lookup');
   const restored = await result(), next = link.href;
@@ -709,7 +717,8 @@ def test_studio_assistant_config_group_revoke_and_recover(live_studio):
                     return json.loads(reply.content[0].text)
 
     run = asyncio.run(asyncio.wait_for(analyze(), timeout=30))
-    assert run['result']['groups'] == [{'group': 'North', 'count': 2, 'sum': 12, 'mean': 6}]
+    assert set(run['result']) == {'chart', 'report'}
+    assert run['steps'][0]['outputs']['groups'] == [{'group': 'North', 'count': 2, 'sum': 12, 'mean': 6}]
     resume.set()
     readonly = observations.get(timeout=45)
     assert 'config' in readonly, readonly.get('error')
@@ -1006,6 +1015,13 @@ async function exercise() {
     return {capsule:field('capsule').value, run:field('run-id').value,
       rows:Array.from(field('rows').rows, row => Array.from(row.cells, cell => cell.textContent)),
       report:field('report').textContent, chart:await (await fetch(field('chart').src)).text()};
+  }
+  async function groupLog() {
+    await click('load-steps');
+    await wait('group log', () => !field('step-detail').hidden);
+    check(field('step-output').value === 'groups' && !field('download-groups').hasAttribute('href'),
+      'groups are in the step log');
+    return JSON.parse(field('step-value').textContent);
   }
   async function firstLogin() {
     const hint = doc.querySelector('#bootstrap-hint');
@@ -1309,7 +1325,7 @@ async function exercise() {
     input('query', '地区代码'); input('library_id', 'tables'); input('operator_id', 'table.m49_region'); input('library_version', '2.0.0');
     await click('search');
     check(!options('operator').length && !field('operator-meta').textContent, 'no exact match');
-    input('library_version', '1.1.0'); await click('search');
+    input('library_version', '1.2.0'); await click('search');
     check(options('operator').length === 1 && field('description').textContent.includes('地区代码') &&
           field('operator-meta').textContent.includes('m49-regions.csv'), 'operator details');
     const lang = doc.querySelector('#lang');
@@ -1445,7 +1461,7 @@ async function exercise() {
     await click('run');
     const success = await result();
     check(success.capsule === capsule && success.run !== failed && options('runs').length === 2, 'same plan rerun');
-    for (const kind of ['groups','chart','report']) field('download-' + kind).click();
+    for (const kind of ['chart','report']) field('download-' + kind).click();
     check(field('plan-help').hidden && !field('plan-id').textContent, 'clear plan when verified');
     await observe({downloading:true, missing, verified, revision, failed, capsule, confirmed_requests:resolved, planID});
     await choose('mode', 'standard');
@@ -1833,7 +1849,8 @@ async function exercise() {
     };
     await click('lookup');
     const view = await result();
-    check(!field('steps').hidden && field('step-detail').hidden && calls.join() === 'analysis.export', 'on demand');
+    check(!field('steps').hidden && field('step-detail').hidden && calls.join() === 'analysis.export,analysis.result',
+      'load the verified log with grouped results and defer rendering details');
     field('load-steps').click();
     await wait('grouped steps', () => !field('load-steps').disabled);
     check(!field('step-detail').hidden && field('step-operator').textContent === 'table.group', 'group step');
@@ -1894,7 +1911,7 @@ async function exercise() {
     await click('run');
     const original = await result();
     check(original.run && original.run !== failed, 'new success');
-    for (const kind of ['groups','chart','report']) field('download-' + kind).click();
+    for (const kind of ['chart','report']) field('download-' + kind).click();
     await click('preview');
     check(!field('scope').hidden && !field('result').hidden && field('run-id').value === original.run, 'preview after run');
     await observe({downloading:true});
@@ -1975,7 +1992,7 @@ window.onload = () => exercise().catch(error => observe({error:String(error), st
     if (fast) await click('quick');
     else { await click('build'); await click('run'); }
     const {capsule,run,rows} = await result();
-    const groups = await (await fetch(field('download-groups').href)).json();
+    const groups = await groupLog();
     return {capsule,run,rows,groups,params:params(),id:field('revision').textContent,shown:field('value').value};
   }
   const before = await analyze();
@@ -2056,7 +2073,7 @@ def test_studio_edit_one_column_keeps_the_other_quoted_header(live_studio, tmp_p
     shown(field('group'),group); shown(field('value'),'null');
     const nodes = JSON.parse(field('graph').textContent).nodes;
     const params = name => nodes.find(n => n.operator.operator_id === name)?.params;
-    views.push({columns:params('table.group'), region:params('table.m49_region')?.column});
+    views.push({columns:params('table.group'), region:params('table.m49_region')});
   }
   capture();
   await choose('mode','m49'); capture();
@@ -2088,15 +2105,14 @@ def test_studio_string_parameters_and_exact_group_across_templates(live_studio, 
     assert seen['typed'] == ['123', 'true', 'null', '实\\n收', '实\n收', '实收']
     assert seen['hints'] == ['"团\\r队"', '"实\\r\\n收"'] * 2
     standard = dict(columns=dict(group='团\r队', value='null'))
-    regional = dict(standard, region='团\r队')
+    regional = dict(region=dict(column='团\r队', value='null'))
     assert seen['views'] == [standard, regional, regional, standard, standard]
     assert seen['rows'] == [['B', '1', '8', '8']]
     assert record['run_id'] == seen['run'] and record['capsule_id'] == seen['capsule']
     assert record['status'] == 'succeeded' and record['revision'] != seen['regional']
     grouped, chart, report = record['steps']
     assert grouped['outputs'] == {'groups': [dict(group='B', count=1, sum=8, mean=8)]}
-    assert record['result'] == dict(groups=grouped['outputs']['groups'], chart=chart['outputs']['svg'],
-                                    report=report['outputs']['report'])
+    assert record['result'] == dict(chart=chart['outputs']['svg'], report=report['outputs']['report'])
 
 
 @pytest.mark.parametrize('live_studio', [r"""
@@ -2147,7 +2163,7 @@ def test_studio_string_parameters_and_exact_group_across_templates(live_studio, 
     else { await click('build'); await click('run'); }
     const out = await result(), id = field('revision').textContent;
     const receipt = ['revision','capsule','run'].map(k => field('result-' + k).textContent);
-    const groups = await (await fetch(field('download-groups').href)).json();
+    const groups = await groupLog();
     return {...out, groups, id, receipt, graph:graph(), columns:columns()};
   }
   async function find() {
@@ -2155,7 +2171,7 @@ def test_studio_string_parameters_and_exact_group_across_templates(live_studio, 
     return options('matches').sort();
   }
   const original = await analyze(false), first = await find(), fast = await analyze(true);
-  for (const name of ['groups','chart','report']) field('download-' + name).click();
+  for (const name of ['chart','report']) field('download-' + name).click();
   await observe({downloading:true});
   input('value','实收');
   const plain = await analyze(true);
@@ -2180,7 +2196,7 @@ def test_studio_exact_column_after_csv_bom(live_studio, tmp_path, record_propert
     download = observations.get(timeout=60)
     assert download == {'downloading': True}, download
     files = wait_for_downloads(tmp_path)
-    downloads = {name: (files / name).read_bytes() for name in ('groups.json', 'chart.svg', 'report.txt')}
+    downloads = {name: (files / name).read_bytes() for name in ('chart.svg', 'report.txt')}
     resume.set()
     seen = observations.get(timeout=60)
     assert 'error' not in seen, seen
@@ -2203,7 +2219,7 @@ def test_studio_exact_column_after_csv_bom(live_studio, tmp_path, record_propert
         return [text, bool(expected[text]), expected[text]]
 
     assert seen['hints'] == [hint(literal), hint(plain), hint(exact)]
-    assert seen['regional'] == [dict(column=other), dict(group=other, value=exact), {}, {}]
+    assert seen['regional'] == [dict(column=other, value=exact), {}, {}]
     assert seen['first'] == [seen['original']['run']]
     assert seen['matches'] == sorted(seen[k]['run'] for k in ('original', 'fast', 'edited'))
     for lookup, case in (('byGroup', 'reverse'), ('byPlain', 'plain'), ('byLiteral', 'escaped')):
@@ -2234,13 +2250,18 @@ def test_studio_exact_column_after_csv_bom(live_studio, tmp_path, record_propert
         assert record['status'] == 'succeeded' and doc['sha256'] == hashlib.sha256(encode(record)).hexdigest()
         for step, node in zip(record['steps'], nodes, strict=True):
             assert (step['id'], step['operator'], step['status']) == (node['id'], node['operator'], 'succeeded')
-            assert step['outputs_sha256'] == hashlib.sha256(encode(step['outputs'])).hexdigest()
+            for port, output in step['outputs'].items():
+                assert step['port_sha256'][port] == hashlib.sha256(encode(output)).hexdigest()
+            if step['id'] == 'grouped':
+                assert step['port_sha256'].keys() == {'form', 'groups'} and step['outputs'].keys() == {'groups'}
+            else:
+                assert step['port_sha256'].keys() == step['outputs'].keys()
+                assert step['outputs_sha256'] == hashlib.sha256(encode(step['outputs'])).hexdigest()
         grouped, chart, report = (s['outputs'] for s in record['steps'])
         assert grouped['groups'] == row['groups'] == [dict(group=label, count=1, sum=number, mean=number)]
-        assert record['result'] == dict(groups=row['groups'], chart=row['chart'], report=row['report'])
+        assert record['result'] == dict(chart=row['chart'], report=row['report'])
         assert record['result_sha256'] == hashlib.sha256(encode(record['result'])).hexdigest()
         assert chart['svg'] == row['chart'] and f'{label}: {number}' in ElementTree.fromstring(row['chart']).itertext()
         assert report['report'] == row['report'] and f'"{label}"：有效值 1 个，合计 {number}，均值 {number}' in row['report']
         if name == 'fast':
-            assert downloads == {'groups.json': encode(grouped['groups']), 'chart.svg': row['chart'].encode(),
-                                 'report.txt': row['report'].encode()}
+            assert downloads == {'chart.svg': row['chart'].encode(), 'report.txt': row['report'].encode()}

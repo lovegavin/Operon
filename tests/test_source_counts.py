@@ -6,11 +6,12 @@ import json
 import os
 from pathlib import Path
 import runpy
+from zipfile import ZipFile
 
 import pytest
 
 from operon import analysis
-from operon.libraries import install_library, uninstall_library
+from operon.libraries import LibraryError, install_library, library_path, list_libraries, uninstall_library
 from scripts import build_official_library as seed, build_spatial_library as spatial
 from test_official_form_formats import _node
 from test_spatial_capsule import installed
@@ -112,34 +113,107 @@ PREVIOUS = {
 }
 
 
-def _use_previous(ws, library):
-    name = library["name"]
-    version, digest = PREVIOUS[name]
+@pytest.mark.parametrize("prior", [("operon-seed",), ("operon-spatial",), tuple(PREVIOUS)])
+def test_existing_old_installations_cannot_supply_bindings_or_hide_current_ones(tmp_path, prior, record_property):
     directory = os.getenv("OPERON_TEST_PREVIOUS_LIBRARIES")
     if not directory:
         pytest.skip("Supply the previous seed and spatial wheels")
-    wheel = Path(directory) / f"operon_library-{name}-{version}-py3-none-any.whl"
-    assert sha256(wheel.read_bytes()).hexdigest() == digest
-    uninstall_library(ws.data, name, library["version"])
-    install_library(ws.data, wheel)
-    return version
+    ws = analysis.Workspace(tmp_path / "data", {"username": "alice", "created_at": "test"})
+    snapshots, releases = {}, []
+    for name in prior:
+        version, digest = PREVIOUS[name]
+        wheel = Path(directory) / f"operon_library-{name}-{version}-py3-none-any.whl"
+        assert sha256(wheel.read_bytes()).hexdigest() == digest
+        with pytest.raises(LibraryError) as rejected:
+            install_library(ws.data, wheel)
+        assert rejected.value.code == "library_manifest_invalid" and rejected.value.field == "operators[0]"
+        dest = library_path(ws.data, name, version)
+        assert not dest.exists()
+        # Reproduce an upgrade in a disposable root, preserving the pinned pre-upgrade bytes.
+        with ZipFile(wheel) as archive:
+            for item in archive.namelist():
+                target = dest / item
+                assert item.startswith(f"operon_library/{name}/") and target.resolve().is_relative_to(dest.resolve())
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(archive.read(item))
+        (dest / "wheel.sha256").write_text(digest + "\n", encoding="utf-8")
+        manifest = json.loads((dest / "operon_library" / name / "library.json").read_bytes())
+        assert manifest["library"] == {"name": name, "version": version}
+        releases.append(dict(manifest["library"], package_sha256=manifest["package_sha256"]))
+        snapshots.update({f: f.read_bytes() for f in dest.rglob("*") if f.is_file()})
+    index = ws.data / "libraries/index.json"
+    index.write_text(json.dumps(dict(schema="library-index/1", libraries=releases, releases=releases)), encoding="utf-8")
+    assert list_libraries(ws.data) == []
+    for lib in (seed, spatial):
+        install_library(ws.data, lib.build(tmp_path / "dist"))
+    listing = analysis.discover(data=ws.data)
+    assert not listing.get("ambiguous_operators") and len(listing["operators"]) == 24
+    current = {lib.LIBRARY["name"]: lib.LIBRARY["version"] for lib in (seed, spatial)}
+    assert {lib["name"]: lib["version"] for lib in list_libraries(ws.data)} == current
+    assert all(op["library_version"] == current[op["library_id"]]
+               for op in listing["operators"] if op["library_id"] in current)
+    nodes = [_node("read_table", "input.raw", **PARAMS, representation="counts"),
+             dict(id="depth", operator=dict(library_id="operon-spatial", library_version=current["operon-spatial"],
+                                            operator_id="spatial.normalize"),
+                  inputs={"form": "read_table.form"}, params={"target": 100})]
+    for name in prior:
+        old = deepcopy(nodes)
+        op, = [node["operator"] for node in old if node["operator"]["library_id"] == name]
+        op["library_version"] = PREVIOUS[name][0]
+        with pytest.raises(analysis.AnalysisError, match="unavailable operator") as caught:
+            _freeze(ws, "incompatible", old, RAW)
+        assert caught.value.code == "invalid_graph"
+    capsule = _freeze(ws, "mixed_installations", nodes, RAW)
+    run = ws.run(capsule, retain_forms=True)
+    assert run["steps"][-1]["outputs"]["form"]["data"] == EXPECTED and run["result"] == {}
+    for name, version in current.items():
+        uninstall_library(ws.data, name, version)
+    replay = ws.run(capsule, retain_forms=True)
+    assert replay["steps"] == run["steps"] and replay["run_id"] != run["run_id"]
+    assert all(f.read_bytes() == original for f, original in snapshots.items())
+    assert all(entry in json.loads(index.read_bytes())["releases"] for entry in releases)
+    record_property("mixed_releases", json.dumps(dict(
+        acceptance=False, historical=releases, current=current, capsule=capsule, runs=[run["run_id"], replay["run_id"]],
+        steps=[s["port_sha256"] for s in replay["steps"]], preserved_files=len(snapshots))))
+
+
+def _freeze(ws, graph_id, nodes, raw, *, writer=False):
+    graph = dict(graph_id=graph_id, inputs={"raw": {"type": "text", "file": "values.csv"}},
+                 nodes=nodes, outputs={"csv": "to_csv.csv"} if writer else {})
+    revision = ws.save(json.dumps(graph))["revision"]
+    return ws.build(revision, json.dumps({"raw": raw}))["capsule_id"]
+
+
+def _export_csv(ws, nodes, raw):
+    cap = _freeze(ws, "csv_export", nodes, raw, writer=True)
+    record = ws.run(cap, retain_forms=True)
+    assert record["status"] == "succeeded" and not record.get("reused_steps")
+    assert [s["operator"] for s in record["steps"]] == [node["operator"] for node in nodes]
+    exported = ws.export(cap, record["run_id"], output="csv")["files"]["result.csv"]
+    assert record["result"] == {"csv": exported["content"]}
+    assert exported["sha256"] == sha256(exported["content"].encode()).hexdigest()
+    assert record["steps"][-1]["outputs"] == record["result"]
+    return record, exported["content"]
+
+
+def _replay_csv(ws, previous):
+    cap = previous["capsule_id"]
+    current = ws.run(cap, retain_forms=True)
+    assert current["run_id"] != previous["run_id"] and current == dict(previous, run_id=current["run_id"])
+    assert ws.result(cap, current["run_id"]) == current
+    return current
 
 
 @pytest.mark.parametrize("case,success", [
     ("confirmed", True), ("unknown", False), ("filtered", True), ("scaled", False),
     ("csv", False), ("scaled_csv", False), ("reconfirmed_csv", True),
-    ("old_reader", False), ("old_normalize", True), ("old_pair", True),
 ])
 def test_frozen_counts_after_library_removal(installed, case, success, record_property):
     ws = installed
-    confirm = case not in ("unknown", "old_reader", "old_pair")
+    confirm = case != "unknown"
     params = dict(PARAMS, representation="counts") if confirm else PARAMS
     reader = _node("read_table", "input.raw", **params)
-    if case in ("old_reader", "old_pair"):
-        reader["operator"]["library_version"] = _use_previous(ws, seed.LIBRARY)
     version = spatial.LIBRARY["version"]
-    if case in ("old_normalize", "old_pair"):
-        version = _use_previous(ws, spatial.LIBRARY)
     nodes = [reader]
     raw = RAW
     if case == "filtered":
@@ -147,31 +221,33 @@ def test_frozen_counts_after_library_removal(installed, case, success, record_pr
         nodes.append(_node("missing", "read_table.form", dim="sample", threshold=0))
     if case.startswith("scaled"):
         nodes.append(_node("min_max_scale", "read_table.form"))
+    exported = None
     if case.endswith("csv"):
         nodes.append(_node("to_csv", nodes[-1]["id"] + ".form"))
+        exported, raw = _export_csv(ws, nodes, raw)
         reread = params if case == "reconfirmed_csv" else PARAMS
-        nodes.append(dict(_node("read_table", "to_csv.csv", **reread), id="again"))
+        nodes = [dict(_node("read_table", "input.raw", **reread), id="again")]
     operator = dict(library_id="operon-spatial", library_version=version, operator_id="spatial.normalize")
     nodes.append(dict(id="depth", operator=operator, inputs={"form": nodes[-1]["id"] + ".form"},
                       params={"target": 100}))
-    graph = dict(graph_id="source_counts", inputs={"raw": {"type": "text", "file": "values.csv"}},
-                 nodes=nodes, outputs={"normalized": "depth.form"})
-    revision = ws.save(json.dumps(graph))["revision"]
-    capsule = ws.build(revision, json.dumps({"raw": raw}))["capsule_id"]
+    capsule = _freeze(ws, "source_counts", nodes, raw)
     plan = ws.capsules / capsule / "plan.json"
     original = plan.read_bytes()
     for op in (reader["operator"], operator):
         uninstall_library(ws.data, op["library_id"], op["library_version"])
+    if exported:
+        exported = _replay_csv(ws, exported)
     if success:
-        record = ws.run(capsule)
+        record = ws.run(capsule, retain_forms=True)
         assert record["status"] == "succeeded" and not record.get("reused_steps")
-        result = record["result"]["normalized"]
+        assert record["result"] == {} and record["steps"][-1]["id"] == "depth"
+        result = record["steps"][-1]["outputs"]["form"]
         assert result["data"] == EXPECTED
         assert result["info"] == dict(INFO, transform="spatial.normalize")
     else:
         expected = "transform" if case == "scaled" else "representation"
         with pytest.raises(analysis.AnalysisError, match=r"info\." + expected) as failure:
-            ws.run(capsule)
+            ws.run(capsule, retain_forms=True)
         assert failure.value.code == "step_failed" and failure.value.details["failed_step"] == "depth"
         record = ws.result(capsule, failure.value.details["run_id"], include_failed=True)["record"]
         assert record["status"] == "failed" and "result" not in record
@@ -181,6 +257,8 @@ def test_frozen_counts_after_library_removal(installed, case, success, record_pr
     assert plan.read_bytes() == original
     assert [s["operator"] for s in record["steps"]] == [node["operator"] for node in nodes]
     outputs = {s["id"]: s["outputs"] for s in record["steps"][:-1]}
+    if exported:
+        outputs.update({s["id"]: s["outputs"] for s in exported["steps"]})
     source = outputs["missing" if case == "filtered" else "read_table"]["form"]
     assert source["data"] == [[2, 4], [7, 3]]
     assert source["info"] == (dict(INFO, representation="counts") if confirm else INFO)
@@ -190,7 +268,7 @@ def test_frozen_counts_after_library_removal(installed, case, success, record_pr
         assert outputs["to_csv"]["csv"].splitlines()[0] == "a,b,id,total"
         assert outputs["again"]["form"]["data"] == ([[0, 1], [1, 0]] if case == "scaled_csv" else [[2, 4], [7, 3]])
         assert outputs["again"]["form"]["info"] == (dict(INFO, representation="counts") if success else INFO)
-    evidence = dict(case=case, acceptance=False, plan_sha256=sha256(original).hexdigest(), record=record)
+    evidence = dict(case=case, acceptance=False, plan_sha256=sha256(original).hexdigest(), record=record, export=exported)
     record_property("source_counts", json.dumps(evidence, sort_keys=True))
 
 
@@ -207,39 +285,41 @@ def test_frozen_csv_boundary_after_library_removal(installed, case, record_prope
     counts = dict(plain, representation="counts")
     first = counts if case in ("confirmed", "long_id") else plain
     nodes = [_node("read_table", "input.raw", format="json", **first),
-             _node("to_csv", "read_table.form"),
-             dict(_node("read_table", "to_csv.csv", format="csv_header", **counts), id="again")]
-    graph = dict(graph_id="csv_boundary", inputs={"raw": {"type": "text", "file": "input.json"}},
-                 nodes=nodes, outputs={"roundtrip": "again.form"})
-    revision = ws.save(json.dumps(graph))["revision"]
-    capsule = ws.build(revision, json.dumps({"raw": raw}))["capsule_id"]
+             _node("to_csv", "read_table.form")]
+    source, text = _export_csv(ws, nodes, raw)
+    reader = dict(_node("read_table", "input.raw", format="csv_header", **counts), id="again")
+    capsule = _freeze(ws, "csv_boundary", [reader], text)
     plan = ws.capsules / capsule / "plan.json"
     original = plan.read_bytes()
     for library in (seed.LIBRARY, spatial.LIBRARY):
         uninstall_library(ws.data, library["name"], library["version"])
+    replay = _replay_csv(ws, source)
     if case == "negative":
         with pytest.raises(analysis.AnalysisError, match="nonnegative integer source counts") as failure:
-            ws.run(capsule)
+            ws.run(capsule, retain_forms=True)
         assert failure.value.code == "step_failed" and failure.value.details["failed_step"] == "again"
         record = ws.result(capsule, failure.value.details["run_id"], include_failed=True)["record"]
         assert record["status"] == "failed" and "result" not in record
         assert record["steps"][-1]["status"] == "failed" and "outputs" not in record["steps"][-1]
     else:
-        record = ws.run(capsule)
+        record = ws.run(capsule, retain_forms=True)
         assert record["status"] == "succeeded" and not record.get("reused_steps")
-        result = record["result"]["roundtrip"]
+        assert record["result"] == {}
+        result = record["steps"][0]["outputs"]["form"]
         assert json.dumps(result["data"]) == f"[[{exported}]]"
         assert result["info"] == dict(missing_code=None, id=[label], representation="counts")
     assert plan.read_bytes() == original
     assert ws.result(capsule, record["run_id"], include_failed=True)["record"] == record
-    assert [step["operator"] for step in record["steps"]] == [node["operator"] for node in nodes]
-    form = record["steps"][0]["outputs"]["form"]
+    assert [step["operator"] for step in record["steps"]] == [reader["operator"]]
+    form = replay["steps"][0]["outputs"]["form"]
     assert form["data"] == [[value]] and form["info"]["id"] == [label]
     assert type(form["data"][0][0]) is (int if case == "confirmed" else float)
     assert form["info"].get("representation") == first.get("representation")
-    text = record["steps"][1]["outputs"]["csv"]
+    assert replay["steps"][1]["outputs"]["csv"] == text
     assert text == f"v,id\r\n{exported},{label}\r\n"
     evidence = dict(case=case, acceptance=False, capsule=capsule, run=record["run_id"], status=record["status"],
                     plan_sha256=sha256(original).hexdigest(), csv_sha256=sha256(text.encode()).hexdigest(),
-                    steps=[(step["id"], step.get("outputs_sha256")) for step in record["steps"]])
+                    source_capsule=source["capsule_id"], source_runs=[source["run_id"], replay["run_id"]],
+                    steps=[(step["id"], step.get("outputs_sha256"))
+                           for step in replay["steps"] + record["steps"]])
     record_property("csv_boundary", json.dumps(evidence, sort_keys=True))

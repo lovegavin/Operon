@@ -12,8 +12,8 @@ from xml.etree import ElementTree
 from . import analysis_files
 from .accounts import Accounts, AccountsError, _peer_generation
 from .analysis import (AnalysisError, Workspace, _CAPSULE, _MAX_GRAPH, _MAX_INPUT, _REQUEST,
-                       _REVISION, _RUN, _TABLE_RELEASES, _digest, _encode, _group_outputs, _id, _parse,
-                       _static_chart, _unique, _valid_groups)
+                       _REVISION, _RUN, _TABLE_RELEASES, _digest, _encode, _group_sources, _TABLE_VERSION, _id, _parse,
+                       _retention, _static_chart, _unique, _valid_groups)
 from .analysis_queue import LocalQueue
 from .graphs.bindings import _fields, _filename, _identifier, _mapping, _source, reference_key
 
@@ -24,7 +24,7 @@ _ARGUMENTS = {
     'save': ({'graph'}, {'base_revision', 'create_only'}),
     'build': ({'revision', 'files'}, set()),
     'list': (set(), set()),
-    'submit': ({'capsule', 'request_id'}, set()),
+    'submit': ({'capsule', 'request_id'}, {'retain_forms'}),
     'status': ({'run'}, set()),
     'cancel': ({'run'}, set()),
     'export': ({'capsule', 'run'}, set()),
@@ -44,7 +44,7 @@ _MESSAGES = {
     'invalid_plan': 'Cannot verify the frozen plan',
     'request_conflict': 'Request ID is already bound to another operation',
     'request_in_progress': 'Request in progress. Retry with the same request ID',
-    'unsupported_export': 'Only a grouped table, chart and report can be exported',
+    'unsupported_export': 'Only a grouped chart and report with their verified group log can be exported',
     'integrity_error': 'Cannot verify workspace records',
     'storage_error': 'Cannot access workspace storage',
     'cancelled': 'The run was cancelled',
@@ -70,7 +70,7 @@ _PORTS = {
     for release in _TABLE_RELEASES
     for name, ports in {
         'table.group': ({'group', 'value'}, 'csv'),
-        'table.m49_region': ({'column'}, 'csv'),
+        'table.m49_region': ({'column', 'value'} if release == _TABLE_VERSION else {'column'}, 'csv'),
         'chart.bar': (set(), 'groups'),
         'report.summary': (set(), 'groups'),
     }.items()
@@ -151,6 +151,8 @@ def validate(action, arguments) -> None:
             _check_graph(arguments['graph'])
         if action == 'build':
             _check_files(arguments['files'])
+        if action == 'submit':
+            _retention(arguments.get('retain_forms', False))
     except AnalysisError as exc:
         raise _failure(exc.code) from None
 
@@ -200,11 +202,32 @@ def _saved_revision(text):
     return {'graph_id': graph['graph_id'], 'revision': _digest(graph)}
 
 
-def _check_job(job):
-    _fields(job, 'job', {'capsule_id', 'run_id', 'state'})
+def _job_receipt(job, *, status=False):
+    fields = ('capsule_id', 'run_id', 'state', 'retain_forms')
+    if status:
+        fields += ('progress',)
+    return {key: job[key] for key in fields if key in job}
+
+
+def _check_job(job, *, status=False):
+    optional = {'retain_forms', 'progress'} if status else {'retain_forms'}
+    _fields(job, 'job', {'capsule_id', 'run_id', 'state'}, optional)
     _id(_CAPSULE, job['capsule_id'])
     _id(_RUN, job['run_id'])
     _require(job['state'] in ('queued', 'started', 'cancel_requested', 'succeeded', 'failed', 'cancelled'))
+    _require('retain_forms' not in job or job['retain_forms'] is True)
+    if 'progress' in job:
+        _require(job['state'] in ('started', 'cancel_requested'))
+        progress = job['progress']
+        _fields(progress, 'progress', {'completed', 'total', 'reused', 'current', 'operator'})
+        _require(all(type(progress[key]) is int for key in ('completed', 'total', 'reused')))
+        done, total, current = progress['completed'], progress['total'], progress['current']
+        _require(0 <= progress['reused'] <= done <= total <= 16 and total > 0)
+        if current is None:
+            _require(done > 0 and progress['operator'] is None)
+        else:
+            _require(type(current) is int and current == done + 1 and current <= total)
+            reference_key(progress['operator'])
 
 
 def _check_history(result):
@@ -220,10 +243,11 @@ def _check_history(result):
         _id(_REVISION, row['revision'])
         _require(row['revision'] not in revisions and type(row['current']) is bool and _label(row['name']))
         _require(all(type(row[k]) is int and row[k] >= 0 for k in counts))
-        _require(1 <= row['node_count'] <= 16 and row['output_count'] > 0)
+        _require(1 <= row['node_count'] <= 16)
         revisions.add(row['revision'])
     for row in _rows(result['capsules']):
-        _fields(row, 'capsule', {'capsule_id', 'revision', 'runs'})
+        _fields(row, 'capsule', {'capsule_id', 'revision', 'runs'}, {'run_supported'})
+        _require('run_supported' not in row or row['run_supported'] is False)
         capsule = _id(_CAPSULE, row['capsule_id'])
         _id(_REVISION, row['revision'])
         _require(capsule not in capsules)
@@ -286,8 +310,8 @@ def _report_matches(groups, lines, legacy):
 
 
 def _check_summaries(groups, chart, report, releases):
-    # The destination has the verified graph. The peer sees only the three
-    # artifacts, with no local catalog or graph (docs/protocol/graph.md).
+    # The destination has the verified graph. The peer sees only the files
+    # and group statistics, with no local catalog or graph (docs/protocol/graph.md).
     _require(_static_chart(chart))
     root = ElementTree.fromstring(chart)
     _require(any(_chart_matches(groups, root, version == '1.0.2') for version in releases['chart']))
@@ -298,13 +322,50 @@ def _check_summaries(groups, chart, report, releases):
     _require(any(_report_matches(groups, lines, version == '1.0.2') for version in releases['report']))
 
 
+def _writer_labels(result, source):
+    defaults = {'chart': 'chart', 'report': 'report'}
+    names = result.get('writer_names', defaults)
+    aliases = result.get('writer_aliases', {})
+    _fields(names, 'writer_names', set(defaults))
+    _fields(aliases, 'writer_aliases', set(), set(defaults))
+    _require('writer_names' not in result or names != defaults)
+    _require('writer_aliases' not in result or aliases)
+    seen, owners = set(), {'input', source}
+    for role, port in (('chart', 'svg'), ('report', 'report')):
+        name = names[role]
+        if '.' in name:
+            # node.port is only used for an unnamed file (docs/protocol/graph.md).
+            owner, actual = _source(name, 'writer name')
+            _require(actual == port and owner not in owners and role not in aliases)
+            owners.add(owner)
+        else:
+            _identifier(name, 'writer name')
+        _require(name not in seen)
+        seen.add(name)
+        if role in aliases:
+            extra = _rows(aliases[role])
+            _require(extra)
+            for label in extra:
+                _identifier(label, 'writer alias')
+                _require(label > name and label not in seen)
+                seen.add(label)
+                name = label
+    return names, aliases
+
+
 def _check_export(args, result, graph):
-    _fields(result, 'export', {'revision', 'capsule_id', 'run_id', 'status', 'result_sha256', 'files'})
+    legacy = 'groups_source' not in result
+    required = {'revision', 'capsule_id', 'run_id', 'status', 'result_sha256', 'files'}
+    if not legacy:
+        required.update(('groups_source', 'group_log'))
+    _fields(result, 'export', required, () if legacy else {'writer_names', 'writer_aliases'})
     _id(_REVISION, result['revision'])
     _require(result['status'] == 'succeeded' and result['capsule_id'] == args['capsule']
              and result['run_id'] == args['run'])
     files = result['files']
     types = {'groups.json': 'application/json', 'chart.svg': 'image/svg+xml', 'report.txt': 'text/plain'}
+    if not legacy:
+        del types['groups.json']
     _fields(files, 'files', types.keys())
     for name, media in types.items():
         item = files[name]
@@ -313,19 +374,38 @@ def _check_export(args, result, graph):
         data = item['content'].encode('utf-8')
         _require(type(item['bytes']) is int and item['bytes'] == len(data)
                  and item['sha256'] == hashlib.sha256(data).hexdigest())
-    text = files['groups.json']['content']
-    groups = json.loads(text, object_pairs_hook=_unique)
     chart, report = files['chart.svg']['content'], files['report.txt']['content']
-    _require(_valid_groups(groups) and _encode(groups) == text.encode('utf-8'))
-    releases = {'chart': _TABLE_RELEASES, 'report': _TABLE_RELEASES}
+    if legacy:
+        roles, aliases = {'chart': 'chart', 'report': 'report', 'groups': 'groups'}, {}
+        text = files['groups.json']['content']
+        groups = json.loads(text, object_pairs_hook=_unique)
+        _require(_encode(groups) == text.encode('utf-8'))
+    else:
+        source, port = _source(result['groups_source'], 'groups_source')
+        _require(port == 'groups' and source != 'input')
+        entry = result['group_log']
+        _fields(entry, 'group_log', {'groups', 'sha256'})
+        groups = entry['groups']
+        _require(entry['sha256'] == _digest(groups))
+        roles, aliases = _writer_labels(result, source)
+    _require(_valid_groups(groups))
+    versions = _TABLE_RELEASES[:-1] if legacy else (_TABLE_VERSION,)
+    releases = {'chart': versions, 'report': versions}
     if graph is not None:
-        _require(_group_outputs(graph) and _digest(graph) == result['revision'])
-        nodes = {n['id']: reference_key(n['operator']) for n in graph['nodes']}
-        releases = {name: (nodes[ref.partition('.')[0]][1],) for name, ref in graph['outputs'].items()}
-        if releases['groups'] == ('1.0.2',):
-            _require(_valid_groups(groups, legacy=True))
+        provenance = _group_sources(graph)
+        _require(provenance and _digest(graph) == result['revision'] and provenance[1:] == (roles, aliases))
+        _require(legacy or provenance[0] == source)
+        if legacy:
+            nodes = {n['id']: reference_key(n['operator']) for n in graph['nodes']}
+            releases = {name: (nodes[ref.partition('.')[0]][1],) for name, ref in graph['outputs'].items()}
+            if releases['groups'] == ('1.0.2',):
+                _require(_valid_groups(groups, legacy=True))
     _check_summaries(groups, chart, report, releases)
-    _require(result['result_sha256'] == _digest({'groups': groups, 'chart': chart, 'report': report}))
+    outputs = {label: content for role, content in (('chart', chart), ('report', report))
+               for label in (roles[role], *aliases.get(role, ()))}
+    if legacy:
+        outputs['groups'] = groups
+    _require(result['result_sha256'] == _digest(outputs))
 
 
 def validate_result(action, arguments, result, *, _frozen_graph=None) -> None:
@@ -348,9 +428,10 @@ def validate_result(action, arguments, result, *, _frozen_graph=None) -> None:
         elif action == 'export':
             _check_export(arguments, result, _frozen_graph)
         else:
-            _check_job(result)
+            _check_job(result, status=action == 'status')
             if action == 'submit':
                 _require(result['capsule_id'] == arguments['capsule'])
+                _require(result.get('retain_forms', False) is arguments.get('retain_forms', False))
             else:
                 _require(result['run_id'] == arguments['run'])
     except (AnalysisError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
@@ -425,19 +506,26 @@ def _dispatch(queue, action, args):
     if action == 'build':
         return analysis_files.build(workspace, **args)
     if action == 'list':
-        # The peer history only admits runnable capsule records.
+        # Archived plans have a read-only history entry.
         history, jobs = workspace.list(include_unsupported=False), queue.jobs()
-        history['jobs'] = jobs['jobs']
+        history['jobs'] = [_job_receipt(job) for job in jobs['jobs']]
         if 'unavailable_count' in jobs:
             history['unavailable_count'] = history.get('unavailable_count', 0) + jobs['unavailable_count']
         return history
     if action in ('submit', 'status', 'cancel'):
         job = getattr(queue, action)(**args)
-        return {name: job[name] for name in ('capsule_id', 'run_id', 'state')}
+        return _job_receipt(job, status=action == 'status')
     if action == 'export':
         # The default verifies common grouping provenance and the static SVG.
         # Never pass a caller-selected format or expose Workspace.result.
-        return workspace.export(args['capsule'], args['run'])
+        bundle = workspace.export(args['capsule'], args['run'])
+        if 'groups_source' in bundle:
+            source, _ = _source(bundle['groups_source'], 'groups_source')
+            record = workspace.result(args['capsule'], args['run'])
+            _require('group_log' not in bundle and bundle['result_sha256'] == record['result_sha256'])
+            step = next(item for item in record['steps'] if item['id'] == source)
+            bundle['group_log'] = {'groups': step['outputs']['groups'], 'sha256': step['port_sha256']['groups']}
+        return bundle
     raise _failure('invalid_argument')
 
 
@@ -450,7 +538,7 @@ def perform(accounts: Accounts, username: str, action: str, arguments: dict, *, 
         queue = LocalQueue(accounts, account)
         _check_storage(queue.workspace, action, arguments)
         result = _dispatch(queue, action, arguments)
-        graph = queue.workspace._verified(arguments['capsule'])[0] if action == 'export' else None
+        graph = queue.workspace._plan(arguments['capsule'], history=True)[1][0] if action == 'export' else None
         validate_result(action, arguments, result, _frozen_graph=graph)
         _check_storage(queue.workspace, action, arguments)
         current = _account(accounts, username, generation)

@@ -1,4 +1,4 @@
-"""Replay real Studio plans across library releases under docs/protocol/capsule-run.md."""
+"""Inspect archived Studio runs and independently compute with current releases (docs/protocol/capsule-run.md)."""
 
 from hashlib import sha256
 import json
@@ -22,9 +22,9 @@ from test_studio_spatial_live import INPUT_DIGEST, TITLE
 
 def _expected_output_digest(prior, previous_pair, release):
     # Preserve all fields except reviewed Form updates in docs/protocol/form-info.md.
-    if release == previous_pair or previous_pair == ("2.4.0", "1.1.0"):
+    assert release == ("2.5.0", "1.2.0")
+    if previous_pair[1] == "1.1.0":
         return prior["outputs_sha256"]
-    assert release == ("2.4.1", "1.1.0")
     outputs = prior["outputs"]
     if prior["id"] == "matrix":
         form = outputs["form"]
@@ -75,7 +75,7 @@ def test_spatial_writer_adds_only_its_own_description(installed):
         document = json.loads((installed.capsules / cap / "plan.json").read_bytes())
         _, _, operators = frozen.verify(document, check_operators=interpreter.check_trusted)
         descriptions = _description_digests(document, operators)
-        assert len(descriptions) == 7 + int(writer)
+        assert len(descriptions) == 8 + int(writer)
         return descriptions
 
     base, expanded = build(False), build(True)
@@ -94,9 +94,10 @@ def test_spatial_writer_adds_only_its_own_description(installed):
     (("2.3.3", "1.0.2"), "OPERON_SPATIAL_DOCUMENTED_233"),
     (("2.3.3", "1.0.2"), "OPERON_SPATIAL_DOCUMENTED_233_2626"),
     (("2.4.0", "1.1.0"), "OPERON_SPATIAL_SEED_240"),
+    (("2.4.1", "1.1.0"), "OPERON_SPATIAL_SEED_241"),
 ], ids=["seed_210", "seed_220", "seed_231", "seed_232", "seed_233", "seed_233_documented",
-        "seed_233_documented_2626", "seed_240"])
-@pytest.mark.parametrize("writer", [False, True], ids=["seven_steps", "eight_steps"])
+        "seed_233_documented_2626", "seed_240", "seed_241"])
+@pytest.mark.parametrize("writer", [False, True], ids=["without_writer", "with_writer"])
 def test_old_and_new_spatial_capsules_without_libraries(
         installed, previous_pair, variable, writer, record_property, monkeypatch):
     previous, previous_spatial = previous_pair
@@ -107,18 +108,18 @@ def test_old_and_new_spatial_capsules_without_libraries(
         folder = folder / "writer"
     prior_documented = variable == "OPERON_SPATIAL_DOCUMENTED_233"
     old_documented = variable in {"OPERON_SPATIAL_DOCUMENTED_233", "OPERON_SPATIAL_DOCUMENTED_233_2626",
-                                  "OPERON_SPATIAL_SEED_240"}
+                                  "OPERON_SPATIAL_SEED_240", "OPERON_SPATIAL_SEED_241"}
     studio, old, reference = _reference(folder, prior_documented=prior_documented)
     path = Path(os.environ["OPERON_SPATIAL_INPUTS"])
     raw = {k: (path / (k + ".csv")).read_bytes().decode("utf-8") for k in ("counts", "reference")}
     assert analysis._digest(raw) == INPUT_DIGEST
     ws = installed
     current_pair = (official.LIBRARY["version"], spatial.LIBRARY["version"])
-    source_changes = {"matrix", "write"}
+    source_changes = {"lattice", "smooth", "evaluate"}
+    if previous != "2.4.1":
+        source_changes.update({"matrix", "write"})
     if previous_spatial != "1.1.0":
         source_changes.add("depth")
-    if previous_spatial == "1.0.1":
-        source_changes.add("smooth")
     if previous in ("2.1.0", "2.2.0", "2.3.1"):
         source_changes.add("scale")
     if old_documented:
@@ -141,9 +142,17 @@ def test_old_and_new_spatial_capsules_without_libraries(
     for node in expected_graph["nodes"]:
         op = node["operator"]
         op["library_version"] = versions[op["library_id"]]
-        if node["id"] == "matrix" and previous != "2.4.0":
+        if node["id"] == "matrix" and previous_spatial != "1.1.0":
             assert "representation" not in node["params"]
             node["params"]["representation"] = "counts"
+        if node["id"] == "evaluate":
+            assert node["inputs"]["reference"] == "input.reference"
+            node["inputs"]["reference"] = "labels.form"
+    expected_graph["nodes"].insert(0, dict(
+        id="labels", operator=dict(library_id="operon-spatial", library_version=current_pair[1],
+                                   operator_id="spatial.read_reference"),
+        inputs={"text": "input.reference"}, params={}))
+    expected_graph["outputs"] = {"domains_csv": "write.csv"} if writer else {}
     assert expected_graph == saved["graph"] and analysis._digest(expected_graph) == saved["revision"]
 
     for package in (official, spatial):
@@ -156,66 +165,98 @@ def test_old_and_new_spatial_capsules_without_libraries(
 
     monkeypatch.setattr(documentation, "build", unavailable)
     monkeypatch.setattr(_form_info, "catalog", unavailable)
-    ws.import_capsule(old.decode("utf-8"), reference["capsule_id"])
-    evidence = {}
-    for release, plan, documented in ((previous_pair, old, old_documented), (current_pair, current, True)):
-        seed_version, spatial_version = release
-        versions = {"operon-seed": seed_version, "operon-spatial": spatial_version}
-        document = json.loads(plan)
-        capsule = document["capsule_id"]
-        ordered, inputs, operators = frozen.verify(document, check_operators=interpreter.check_trusted)
-        descriptions = _description_digests(document, operators)
-        assert len(descriptions) == (7 + int(writer) if documented else 0)
-        preview = ws.preview(capsule, expanded=True, require_approved=True)
-        assert ("operator_documentation" in preview["includes"]) == documented
-        notes = [op["documentation"] for op in preview["operators"] if "documentation" in op]
-        assert {note["path"]: sha256(note["markdown"].encode()).hexdigest() for note in notes} == descriptions
-        assert inputs == raw
-        actual = ws.run(capsule)
-        interpreter.verify_record(actual, ordered, operators)
-        assert actual["status"] == "succeeded" and actual["run_id"] != reference["run_id"]
-        assert actual["capsule_id"] == capsule and actual["revision"] == document["manifest"]["graph.json"]
-        assert not {"resume_from", "resume_sha256", "reused_steps"}.intersection(actual)
-        assert actual["result_sha256"] == analysis._digest(actual["result"]) == reference["result_sha256"]
-        assert actual["result"] == reference["result"]
-        assert len(actual["steps"]) == 7 + int(writer)
-        for step, node, prior in zip(actual["steps"], ordered["nodes"], reference["steps"], strict=True):
-            binding = dict(prior["operator"], library_version=versions[prior["operator"]["library_id"]])
-            assert step["operator"] == node["operator"] == binding
-            assert step["id"] == node["id"] == prior["id"]
-            assert step["status"] == "succeeded" and not step.get("reused")
-            previous_pin = interpreter._APPROVED[_identity(prior["operator"])]
-            assert (prior["metadata_sha256"], prior["source_sha256"]) == previous_pin
-            assert (step["metadata_sha256"], step["source_sha256"]) == interpreter._APPROVED[_identity(binding)]
-            changed = release != previous_pair and step["id"] in source_changes
-            assert (step["source_sha256"] != prior["source_sha256"]) == changed
-            expected = _expected_output_digest(prior, previous_pair, release)
-            assert step["outputs_sha256"] == analysis._digest(step["outputs"]) == expected
-            if previous == "2.4.0":
-                assert step["outputs"] == prior["outputs"]
-        assert (ws.capsules / capsule / "plan.json").read_bytes() == plan
-        assert not list((ws.base / "cache").iterdir())
-        case = dict(
-            capsule=capsule, plan_sha256=sha256(plan).hexdigest(), run=actual["run_id"],
-            operator_descriptions=descriptions,
-            revision=actual["revision"], result_sha256=actual["result_sha256"],
-            table=check_public_rows(raw, actual),
-            bindings={s["id"]: {k: s[k] for k in ("operator", "metadata_sha256", "source_sha256")}
-                      for s in actual["steps"]},
-            steps={s["id"]: s["outputs_sha256"] for s in actual["steps"]})
-        if writer:
-            files = ws.export(capsule, actual["run_id"], output="domains_csv")["files"]
-            data = files["result.csv"]["content"].encode("utf-8")
-            assert data == (folder / "result.csv").read_bytes()
-            csv = check_domain_csv(actual, data)
-            assert csv["sha256"] == files["result.csv"]["sha256"] == CSV_SHA256
-            case["csv"] = csv
-        key = f"{seed_version}+{spatial_version}"
-        if release == ("2.3.3", "1.0.2"):
-            key += {"OPERON_SPATIAL_SEED_233": "+without_descriptions",
-                    "OPERON_SPATIAL_DOCUMENTED_233": "+prior_descriptions",
-                    "OPERON_SPATIAL_DOCUMENTED_233_2626": "+descriptions_2626"}[variable]
-        evidence[key] = case
-    record_property("spatial_seed_replay", json.dumps(dict(
-        acceptance=False, source_run=reference["run_id"], source_package=studio["package"],
-        input_sha256=INPUT_DIGEST, cases=evidence)))
+    # Bytes already in local history may be inspected. Incoming or executable old plans are refused.
+    old_id, old_run = reference["capsule_id"], reference["run_id"]
+    original_record = (folder / (old_run + ".json")).read_bytes()
+    old_dir = ws.capsules / old_id
+    (old_dir / "runs").mkdir(parents=True)
+    (old_dir / "plan.json").write_bytes(old)
+    (old_dir / "runs" / (old_run + ".json")).write_bytes(original_record)
+    old_doc = json.loads(old)
+    prior_graph, prior_inputs, prior_ops = frozen.inspect_history(
+        old_doc, check_operators=lambda ops: interpreter.check_trusted(ops, history=True))
+    assert frozen.historical(old_doc, prior_graph, prior_ops) and prior_inputs == raw
+    prior_notes = _description_digests(old_doc, prior_ops)
+    assert len(prior_notes) == (7 + int(writer) if old_documented else 0)
+    preview = ws.preview(old_id, expanded=True)
+    assert preview["run_supported"] is False and preview["graph"] == prior_graph
+    assert ("operator_documentation" in preview["includes"]) == old_documented
+    assert ws.result(old_id, old_run) == reference
+    files = ws.export_capsule(old_id, old_run)["files"]
+    assert files["plan.json"]["content"].encode("utf-8") == old
+    assert files["record.json"]["content"].encode("utf-8") == original_record
+    with pytest.raises(analysis.AnalysisError) as rerun:
+        ws.run(old_id)
+    with pytest.raises(analysis.AnalysisError) as incoming:
+        ws.import_capsule(old.decode("utf-8"), old_id)
+    assert incoming.value.code == rerun.value.code == "invalid_plan"
+    assert (old_dir / "plan.json").read_bytes() == old
+    record_path, = (old_dir / "runs").iterdir()
+    assert record_path.name == old_run + ".json" and record_path.read_bytes() == original_record
+    prior_rows = check_public_rows(raw, reference)
+
+    doc = json.loads(current)
+    ordered, inputs, operators = frozen.verify(doc, check_operators=interpreter.check_trusted)
+    descriptions = _description_digests(doc, operators)
+    assert len(descriptions) == 8 + int(writer) and inputs == raw
+    preview = ws.preview(cap, expanded=True, require_approved=True)
+    assert "operator_documentation" in preview["includes"] and preview["writer_outputs"] == spec["outputs"]
+    notes = [op["documentation"] for op in preview["operators"]]
+    assert {note["path"]: sha256(note["markdown"].encode()).hexdigest() for note in notes} == descriptions
+    actual = ws.run(cap, retain_forms=True)
+    interpreter.verify_record(actual, ordered, operators)
+    assert actual["status"] == "succeeded" and actual["run_id"] != old_run
+    assert actual["capsule_id"] == cap and actual["revision"] == doc["manifest"]["graph.json"]
+    assert not {"resume_from", "resume_sha256", "reused_steps"}.intersection(actual)
+    assert actual["result_sha256"] == analysis._digest(actual["result"])
+    assert actual["result"] == {name: reference["result"][name] for name in spec["outputs"]}
+    assert len(actual["steps"]) == 8 + int(writer)
+    assert check_public_rows(raw, actual) == prior_rows
+    previous_steps = {s["id"]: s for s in reference["steps"]}
+    for step, node in zip(actual["steps"], ordered["nodes"], strict=True):
+        name = step["id"]
+        assert name == node["id"] and step["operator"] == node["operator"]
+        assert step["status"] == "succeeded" and not step.get("reused")
+        assert (step["metadata_sha256"], step["source_sha256"]) == interpreter._APPROVED[_identity(node["operator"])]
+        outputs = step["outputs"]
+        assert step["outputs_sha256"] == analysis._digest(outputs)
+        assert step["port_sha256"] == {port: analysis._digest(value) for port, value in outputs.items()}
+        if name == "labels":
+            assert node["operator"]["operator_id"] == "spatial.read_reference"
+            continue
+        prior = previous_steps.pop(name)
+        assert step["operator"] == dict(prior["operator"], library_version=versions[prior["operator"]["library_id"]])
+        assert (prior["metadata_sha256"], prior["source_sha256"]) == interpreter._APPROVED[_identity(prior["operator"])]
+        assert (step["source_sha256"] != prior["source_sha256"]) == (name in source_changes)
+        if name == "lattice":
+            adjacency = outputs["graph"]
+            assert outputs["summary"] == prior["outputs"]["summary"]
+            assert prior["outputs"]["graph"] == dict(
+                spots=adjacency["info"]["spot"], row=adjacency["info"]["row"], col=adjacency["info"]["col"],
+                neighbors=[[i for i in row if i is not None] for row in adjacency["data"]])
+        elif name == "evaluate":
+            assert outputs["summary"] == prior["outputs"]["summary"] == reference["result"]["metrics"]
+        else:
+            assert step["outputs_sha256"] == _expected_output_digest(prior, previous_pair, current_pair)
+    assert not previous_steps and (ws.capsules / cap / "plan.json").read_bytes() == current
+    assert not list((ws.base / "cache").iterdir())
+
+    evidence = dict(
+        acceptance=False, source_run=old_run, source_package=studio["package"], input_sha256=INPUT_DIGEST,
+        historical=dict(releases=previous_pair, capsule=old_id, plan_sha256=sha256(old).hexdigest(),
+                        record_sha256=sha256(original_record).hexdigest(), operator_descriptions=prior_notes,
+                        result_sha256=reference["result_sha256"], revision=reference["revision"],
+                        execution=rerun.value.code, incoming=incoming.value.code),
+        current=dict(releases=current_pair, capsule=cap, plan_sha256=sha256(current).hexdigest(), run=actual["run_id"],
+                     operator_descriptions=descriptions, revision=actual["revision"], result_sha256=actual["result_sha256"],
+                     bindings={s["id"]: {k: s[k] for k in ("operator", "metadata_sha256", "source_sha256", "port_sha256")}
+                               for s in actual["steps"]}), table=prior_rows)
+    if writer:
+        files = ws.export(cap, actual["run_id"], output="domains_csv")["files"]
+        data = files["result.csv"]["content"].encode("utf-8")
+        assert data == (folder / "result.csv").read_bytes()
+        csv = check_domain_csv(actual, data)
+        assert csv == check_domain_csv(reference, data)
+        assert csv["sha256"] == files["result.csv"]["sha256"] == CSV_SHA256
+        evidence["csv"] = csv
+    record_property("spatial_seed_replay", json.dumps(evidence))

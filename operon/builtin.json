@@ -163,7 +163,7 @@
     {
       "name": "analysis.group",
       "kind": "invoke",
-      "description": "Run a local grouped CSV analysis in one call only when both columns are unambiguous. If the requested measure fits multiple columns, first ask which one to use. 多列符合用户描述时，必须先询问并等待选择，不得自行选列或试算。 Saves a standard graph, freezes the supplied CSV and appends a run. Returns counts, sums, means, SVG, report and revision/capsule/run IDs. Skips blank values. tables 库 1.1.0 的 table.group 按原样区分分组名，按十进制原文求和。合计和均值分别计算，保留大整数，非整数以浮点数表示，非零值下溢至零会报错。 If a reply is lost without a request_id, check analysis.list before retrying. Not for preview, remote execution or reading history.",
+      "description": "Run a local grouped CSV analysis in one call only when both columns are unambiguous. If the requested measure fits multiple columns, first ask which one to use. 多列符合用户描述时，必须先询问并等待选择，不得自行选列或试算。 Saves a standard graph, freezes the supplied CSV and appends a run. The grouped step logs counts, sums and means in outputs.groups. Only the SVG and report are result files. Returns revision/capsule/run IDs. Skips blank values. tables 库 1.2.0 的 table.group 按原样区分分组名，按十进制原文求和。合计和均值分别计算，保留大整数，非整数以浮点数表示，非零值下溢至零会报错。 If a reply is lost without a request_id, check analysis.list before retrying. Not for preview, remote execution or reading history.",
       "args": [
         {
           "name": "csv",
@@ -192,6 +192,13 @@
           "type": "string",
           "required": false,
           "description": "Optional unique ID per account. Retry the identical request with the same ID after a lost reply. Use a fresh ID to rerun. 1-64 ASCII letters, digits, _ or -, starting with a letter or digit."
+        },
+        {
+          "name": "retain_forms",
+          "flag": "--retain-forms",
+          "type": "boolean",
+          "required": false,
+          "description": "Keep every step output including intermediate Forms for this run only. Off by default. Choose before running. A complete audit cannot restore discarded outputs from a prior checkpoint. Keep this choice unchanged when retrying."
         }
       ],
       "roles": [
@@ -308,14 +315,14 @@
     {
       "name": "analysis.draft",
       "kind": "invoke",
-      "description": "Create a new graph for human review on the canvas. Discover installed operators first. Ask about ambiguous inputs or intended final outputs. Use a new graph_id. Returns the normalized graph and exact revision for analysis.show and analysis.check. On revision_conflict, review the current revision; never overwrite it. No input data, capsule or run is created. Hand the revision to the user before execution.",
+      "description": "Create a new graph for human review on the same Studio canvas. Use analysis.show and analysis.save to continue editing that graph. Discover installed operators first. Ask about ambiguous inputs or intended final outputs. Use a new graph_id. Returns the normalized graph and exact revision for analysis.show and analysis.check. On revision_conflict, review the current revision; never overwrite it. No input data, capsule or run is created. Hand the revision to the user before execution.",
       "args": [
         {
           "name": "graph",
           "flag": "--graph",
           "type": "string",
           "required": true,
-          "description": "JSON string with graph_id, name, inputs (id to {file,type}), nodes (id, operator {library_id,library_version,operator_id}, params, inputs mapped to input.id or node.port), and explicit outputs mapped to node.port. See analysis.discover example.graph. No raw input contents, source or results."
+          "description": "JSON string with graph_id, name, inputs (id to {file,type}), nodes (id, operator {library_id,library_version,operator_id}, params, inputs mapped to input.id or node.port), and outputs (writer file names mapped to node.port, or {}). Only Forms connect nodes. Readers take raw files. JSON logs and writer files cannot connect to other nodes. See analysis.discover example.graph. No raw input contents, source or results."
         }
       ],
       "roles": [
@@ -337,7 +344,7 @@
           "flag": "--graph",
           "type": "string",
           "required": true,
-          "description": "JSON object as a string, based on analysis.discover example.graph. No source, CSV contents or results."
+          "description": "JSON object as a string, based on analysis.discover example.graph. Connect only declared Form ports between nodes. Use outputs to name writer files or supply {}. No source, CSV contents or results."
         },
         {
           "name": "base_revision",
@@ -555,7 +562,7 @@
     {
       "name": "analysis.compare",
       "kind": "query",
-      "description": "Compare a successful run of this capsule with a supplied reference record, step by step and for the final result. Does not rerun or save the reference. MCP also requires analysis.result.",
+      "description": "Compare a successful run of this capsule with a supplied reference record, step by step and for the final result. port_differences identifies changed output ports, including intermediate data and calculation summaries. Check reused_steps on both sides before claiming independent replay. For older runs the comparison can include unnamed writer files from saved steps. stored_result_sha256 or reference_stored_result_sha256 preserves the original digest when the compared map differs. Does not rerun or save the reference. MCP also requires analysis.result.",
       "args": [
         {
           "name": "capsule",
@@ -627,6 +634,13 @@
           "type": "string",
           "required": false,
           "description": "Explicitly resume from a prior failed run ID of this capsule on the same execution account. Omit to start from the beginning. A new run requires a fresh request ID."
+        },
+        {
+          "name": "retain_forms",
+          "flag": "--retain-forms",
+          "type": "boolean",
+          "required": false,
+          "description": "Keep every step output including intermediate Forms for this run only. Off by default. Choose before running. A complete audit cannot restore discarded outputs from a prior checkpoint. Keep this choice unchanged when retrying."
         }
       ],
       "roles": [
@@ -698,6 +712,13 @@
           "type": "string",
           "required": false,
           "description": "Explicitly resume from a prior failed run ID of this capsule on the same execution account. Omit to start from the beginning. A new run requires a fresh request ID."
+        },
+        {
+          "name": "retain_forms",
+          "flag": "--retain-forms",
+          "type": "boolean",
+          "required": false,
+          "description": "Keep every step output including intermediate Forms for this run only. Off by default. Choose before running. A complete audit cannot restore discarded outputs from a prior checkpoint. Keep this choice unchanged when retrying."
         }
       ],
       "roles": [
@@ -890,7 +911,7 @@
     {
       "name": "analysis.run",
       "kind": "invoke",
-      "description": "Run one frozen analysis locally. Without a request_id each call appends a run. Use analysis.result to retrieve an existing run. Returns steps, outputs, digests and run_id.",
+      "description": "Run one frozen analysis locally. Without a request_id each call appends a run. Use analysis.result to retrieve an existing run. Returns run_id, a JSON computation log and result containing only writer files. Unnamed files use node.port. Without a writer, result is {}. file_sha256 covers the UTF-8 file bytes. Choose retain_forms before execution to audit all intermediate Forms.",
       "args": [
         {
           "name": "capsule",
@@ -912,6 +933,13 @@
           "type": "string",
           "required": false,
           "description": "Explicitly resume from a prior failed run ID of this capsule on the same execution account. Omit to start from the beginning. A new run requires a fresh request ID."
+        },
+        {
+          "name": "retain_forms",
+          "flag": "--retain-forms",
+          "type": "boolean",
+          "required": false,
+          "description": "Keep every step output including intermediate Forms for this run only. Off by default. Choose before running. A complete audit cannot restore discarded outputs from a prior checkpoint. Keep this choice unchanged when retrying."
         }
       ],
       "roles": [
@@ -948,6 +976,13 @@
           "type": "string",
           "required": false,
           "description": "Explicitly resume from a prior failed run ID of this capsule on the same execution account. Omit to start from the beginning. A new run requires a fresh request ID."
+        },
+        {
+          "name": "retain_forms",
+          "flag": "--retain-forms",
+          "type": "boolean",
+          "required": false,
+          "description": "Keep every step output including intermediate Forms for this run only. Off by default. Choose before running. A complete audit cannot restore discarded outputs from a prior checkpoint. Keep this choice unchanged when retrying."
         }
       ],
       "roles": [
@@ -1035,7 +1070,7 @@
     {
       "name": "analysis.result",
       "kind": "query",
-      "description": "Read recorded steps, actual outputs and provenance without rerunning. When authorized, use analysis.show with this record's revision to check parameters and connections. 查看 table.group 的结果时，按对应步骤的 count、sum、mean 报告运行值。图和报告可能舍入，零宽柱的均值也可能非零。需要精确值时，只用已获授权且确认属于该步的输入原文另行复核，否则注明精度未核实。",
+      "description": "Read the JSON computation log without rerunning. Check steps[].outputs for non-Form outputs and summaries, and steps[].port_sha256 for each completed port. Ordinary successes discard intermediate Forms. Only writer files appear in result, with UTF-8 byte digests in file_sha256. Both maps can be empty. When authorized, use analysis.show with this record's revision to check parameters and connections. 查看 table.group 的结果时，按对应步骤的 count、sum、mean 报告运行值。图和报告可能舍入，零宽柱的均值也可能非零。需要精确值时，只用已获授权且确认属于该步的输入原文另行复核，否则注明精度未核实。",
       "args": [
         {
           "name": "capsule",
@@ -1056,7 +1091,7 @@
           "flag": "--include-failed",
           "type": "boolean",
           "required": false,
-          "description": "If true, wrap the verified run in a record field, including failed or cancelled runs. Those have status failed, completed steps and no final result."
+          "description": "If true, wrap the verified run in a record field, including failed or cancelled runs. Failures have status failed and no final result. Inspect error, steps and any interrupted_step. Only a verified checkpoint offers explicit resumption."
         }
       ],
       "roles": [
@@ -1071,7 +1106,7 @@
     {
       "name": "analysis.export",
       "kind": "query",
-      "description": "Export a verified successful run. Select one final CSV writer output by name for result.csv. Set format to json for outputs.json with all named outputs of any graph. Omit both for groups.json, chart.svg and report.txt from one grouping. Returns UTF-8 content, byte length and SHA-256 per file. No writes or reruns.",
+      "description": "Export a verified successful run. Select a writer by output name for result.csv, result.svg or result.txt. Use format=json for the writer file map, empty without writers. Omit both for chart.svg and report.txt from one grouping. Use analysis.result for the grouping log. Returns UTF-8 content, byte length and SHA-256 per file. No writes or reruns.",
       "args": [
         {
           "name": "capsule",
@@ -1092,14 +1127,14 @@
           "flag": "--format",
           "type": "string",
           "required": false,
-          "description": "Use json for one file containing all named outputs. Omit when selecting one writer output."
+          "description": "Use json for one file containing the writer file map. Omit when selecting one writer output."
         },
         {
           "name": "output",
           "flag": "--output",
           "type": "string",
           "required": false,
-          "description": "Exact final graph output name bound to operon-seed.to_csv's csv port. Returns only result.csv. Omit format."
+          "description": "Exact file alias or node.port of an unnamed writer file. Omit format."
         }
       ],
       "roles": [
@@ -1114,7 +1149,7 @@
     {
       "name": "analysis.list",
       "kind": "query",
-      "description": "Find runs where a grouping with both columns feeds a final output. matched_steps lists matching nodes across outputs, even in failed runs. Check status. 命中的分组节点可能只用于部分输出。按该次运行的图修订回查指定输出的连线，查不到就注明来源未核实。标准三件导出省略格式，命名输出用 format=json。“按 X 分析 Y”已经给出了检索词，首次调用就传 group=X、value=Y，无需确认列名或先列出全部记录。若有 unavailable_count，请回答“有 N 项无法核验”，并逐个贴出成功候选的完整运行号 run_id，哪怕只剩一个也要写全。检索不完整或有多个成功候选时，等用户选择再打开，不猜先后。 For an incomplete search or multiple successes, include every successful candidate’s full run_id in your answer, even a sole candidate. Report unavailable_count and wait for a choice. A single successful match in a complete search gives capsule_id and run_id for analysis.result and analysis.export. Use capsule alone for verified statuses and checkpoints in one capsule. Require an explicit choice of resume_from when several checkpoints are available. IDs are not chronological. Omit all filters for a general inventory of graph revisions, capsules and run IDs. current=true marks the current graph revision. run_supported=false marks a capsule unavailable for execution on this root. Never reruns.",
+      "description": "Find runs where a grouping with both columns feeds a final output. matched_steps lists matching nodes across outputs, even in failed runs. Check status. 命中的分组节点可能只用于部分输出。按该次运行的图修订回查指定输出的连线，查不到就注明来源未核实。标准图表与报告导出省略格式，所有写出文件用 format=json，分组明细从计算日志读取。“按 X 分析 Y”已经给出了检索词，首次调用就传 group=X、value=Y，无需确认列名或先列出全部记录。若有 unavailable_count，请回答“有 N 项无法核验”，并逐个贴出成功候选的完整运行号 run_id，哪怕只剩一个也要写全。检索不完整或有多个成功候选时，等用户选择再打开，不猜先后。 For an incomplete search or multiple successes, include every successful candidate’s full run_id in your answer, even a sole candidate. Report unavailable_count and wait for a choice. A single successful match in a complete search gives capsule_id and run_id for analysis.result and analysis.export. Use capsule alone for verified statuses and checkpoints in one capsule. Require an explicit choice of resume_from when several checkpoints are available. IDs are not chronological. Omit all filters for a general inventory of graph revisions, capsules and run IDs. current=true marks the current graph revision. run_supported=false marks a capsule unavailable for execution on this root. Never reruns.",
       "args": [
         {
           "name": "group",
@@ -1264,7 +1299,7 @@
           "flag": "--graph",
           "type": "string",
           "required": true,
-          "description": "Graph JSON string. Use an exact library_id, library_version and operator_id from discovery for each node. Replace the graph ID and exact column names in this example. {\"graph_id\":\"grouped_csv\",\"name\":\"Grouped CSV\",\"inputs\":{\"csv\":{\"file\":\"data.csv\",\"type\":\"text\"}},\"nodes\":[{\"id\":\"grouped\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.1.0\",\"operator_id\":\"table.group\"},\"params\":{\"group\":\"category\",\"value\":\"amount\"},\"inputs\":{\"csv\":\"input.csv\"}},{\"id\":\"chart\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.1.0\",\"operator_id\":\"chart.bar\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}},{\"id\":\"summary\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.1.0\",\"operator_id\":\"report.summary\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}}],\"outputs\":{\"groups\":\"grouped.groups\",\"chart\":\"chart.svg\",\"report\":\"summary.report\"}}"
+          "description": "Graph JSON string. Use an exact library_id, library_version and operator_id from discovery for each node. Replace the graph ID and exact column names in this example. {\"graph_id\":\"grouped_csv\",\"name\":\"Grouped CSV\",\"inputs\":{\"csv\":{\"file\":\"data.csv\",\"type\":\"text\"}},\"nodes\":[{\"id\":\"grouped\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.2.0\",\"operator_id\":\"table.group\"},\"params\":{\"group\":\"category\",\"value\":\"amount\"},\"inputs\":{\"csv\":\"input.csv\"}},{\"id\":\"chart\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.2.0\",\"operator_id\":\"chart.bar\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.form\"}},{\"id\":\"summary\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.2.0\",\"operator_id\":\"report.summary\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.form\"}}],\"outputs\":{\"chart\":\"chart.svg\",\"report\":\"summary.report\"}}"
         },
         {
           "name": "base_revision",
@@ -1415,6 +1450,13 @@
           "type": "string",
           "required": true,
           "description": "Unique per submission. 1–64 ASCII letters, digits, underscores or hyphens, starting with a letter or digit."
+        },
+        {
+          "name": "retain_forms",
+          "flag": "--retain-forms",
+          "type": "boolean",
+          "required": false,
+          "description": "Keep all completed Forms in the SSH workspace for this run only. Off by default. Keep this choice unchanged when retrying. Workspace export does not include retained Forms."
         }
       ],
       "roles": [
@@ -1429,7 +1471,7 @@
     {
       "name": "workspace.status",
       "kind": "query",
-      "description": "Check a job in the selected SSH account by run ID. Returns only job state and identifiers. If the server worker is offline the job stays queued.",
+      "description": "Check a job in the selected SSH account by run ID. Returns job state, identifiers, retain_forms when enabled, and verified progress when available. If the server worker is offline the job stays queued.",
       "args": [
         {
           "name": "target",
@@ -1515,7 +1557,7 @@
     {
       "name": "workspace.export",
       "kind": "query",
-      "description": "Only when requested, download the grouped table, static bar chart and text report of a successful SSH run. No raw CSV, per-step or arbitrary file download.",
+      "description": "Only when requested, download the static bar chart and text report of a successful grouped SSH run. The grouping log is included for verification. No raw CSV, Form or arbitrary file download.",
       "args": [
         {
           "name": "target",

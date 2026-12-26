@@ -119,7 +119,7 @@ def execute(tmp_path_factory):
         plan = workspace.capsules / capsule / "plan.json"
         before = _sha(plan.read_bytes())
         try:
-            record = workspace.run(capsule)
+            record = workspace.run(capsule, retain_forms=True)
         except analysis.AnalysisError as error:
             if not error.details or "run_id" not in error.details:
                 raise
@@ -152,6 +152,17 @@ def _check_groups(actual, expected):
             assert abs(Fraction(value) - exact) <= Fraction(math.ulp(float(exact)))
 
 
+def _check_form(outputs):
+    assert outputs.keys() == {"form", "groups"}
+    groups = outputs["groups"]
+    expected = {"dims": ["sample", "feature"],
+                "data": [[r["count"], r["sum"], r["mean"]] for r in groups],
+                "labels": {"sample": {r["group"]: i for i, r in enumerate(groups)},
+                           "feature": {"count": 0, "sum": 1, "mean": 2}},
+                "info": {"missing_code": None}, "axis_info": {}}
+    assert _encode(outputs["form"]) == _encode(expected)
+
+
 def _check_chart(svg, expected):
     root = ElementTree.fromstring(svg)
     assert root.tag == SVG + "svg" and root.get("viewBox") == f"0 0 850 {88 + 40 * len(expected)}"
@@ -176,7 +187,7 @@ def _report(expected):
 
 
 @pytest.mark.parametrize("source,field,node", [
-    (s, f, node) for s, f in COLUMNS for node in OPERATORS if node != "regions" or s == "forest"
+    (s, f, node) for s, f in COLUMNS for node in ("regions" if s == "forest" else "grouped", "chart", "summary")
 ])
 def test_step(execute, source, field, node, request):
     _, evidence = execute(source, field)
@@ -187,19 +198,16 @@ def test_step(execute, source, field, node, request):
         expected=[[k, n, str(t), str(m)] for k, n, t, m in expected])).decode()))
     step, = [s for s in record["steps"] if s["id"] == node]
     assert step["status"] == "succeeded"
-    assert step["operator"] == {"library_id": "tables", "library_version": "1.1.0", "operator_id": OPERATORS[node]}
+    assert step["operator"] == {"library_id": "tables", "library_version": "1.2.0", "operator_id": OPERATORS[node]}
     folder = ROOT / "library/tables" / OPERATORS[node]
     assert step["source_sha256"] == _sha((folder / "operator.py").read_bytes())
     assert step["metadata_sha256"] == _sha(_encode(json.loads((folder / "operator.json").read_bytes())))
     out = step["outputs"]
     assert step["outputs_sha256"] == _sha(_encode(out))
-    if node == "regions":
-        names = SOURCES["forest"]["region_names"]
-        lines = _input(source).splitlines()
-        labelled = [",".join([iso, names[code], val]) for iso, code, val in csv.reader(lines[1:])]
-        assert out == {"csv": "\r\n".join([lines[0], *labelled, ""])}
-    elif node == "grouped":
+    assert step["port_sha256"] == {name: _sha(_encode(value)) for name, value in out.items()}
+    if node in ("regions", "grouped"):
         _check_groups(out["groups"], expected)
+        _check_form(out)
     elif node == "chart":
         _check_chart(out["svg"], expected)
     else:
@@ -216,11 +224,17 @@ def test_observation_record(execute, source, field, request):
     assert evidence["plan_sha256"] == evidence["after_sha256"]
     assert [step["id"] for step in record["steps"]] == [n["id"] for n in graph["nodes"]]
     steps = {s["id"]: s["outputs"] for s in record["steps"]}
-    result = {"groups": steps["grouped"]["groups"], "chart": steps["chart"]["svg"], "report": steps["summary"]["report"]}
+    reader = "regions" if source == "forest" else "grouped"
+    assert record["retain_forms"] is True
+    assert all(node["inputs"] == {"groups": reader + ".form"} for node in graph["nodes"][1:])
+    result = {"chart": steps["chart"]["svg"], "report": steps["summary"]["report"]}
     assert record["result"] == result and record["result_sha256"] == _sha(_encode(result))
+    assert record["file_sha256"] == {key: _sha(value.encode()) for key, value in result.items()}
     ids = record["capsule_id"], record["run_id"]
     assert workspace.result(*ids) == record
-    files = workspace.export(*ids)["files"]
-    for key, value in (("groups.json", _encode(result["groups"])), ("chart.svg", result["chart"].encode()),
-                       ("report.txt", result["report"].encode())):
+    export = workspace.export(*ids)
+    assert export["groups_source"] == reader + ".groups"
+    files = export["files"]
+    assert files.keys() == {"chart.svg", "report.txt"}
+    for key, value in (("chart.svg", result["chart"].encode()), ("report.txt", result["report"].encode())):
         assert files[key]["content"].encode() == value and files[key]["sha256"] == _sha(value)

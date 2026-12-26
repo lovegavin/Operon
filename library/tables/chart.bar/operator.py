@@ -1,6 +1,6 @@
-"""Render a standalone, zero-based horizontal bar chart of group means."""
+"""Write a Form's sample means to SVG (docs/protocol/operator.md)."""
 
-import math
+from sys import float_info
 from xml.etree import ElementTree as ET
 
 
@@ -21,17 +21,30 @@ def _label(name):
 
 
 def run(inputs, params) -> dict:
-    groups = inputs['groups']
-    if not isinstance(groups, list) or not groups:
-        raise ValueError('Expected a non-empty list of groups')
+    form = inputs['groups']
+    if not isinstance(form, dict) or form.get('dims') != ['sample', 'feature']:
+        raise ValueError('Expected a sample by feature Form')
+    data, labels, info = form.get('data'), form.get('labels'), form.get('info')
+    if (not isinstance(data, list) or not data or not isinstance(labels, dict)
+            or not isinstance(info, dict) or info.get('missing_code', False) is not None
+            or not isinstance(form.get('axis_info'), dict)):
+        raise ValueError('Invalid group matrix or metadata')
+    samples, features = labels.get('sample'), labels.get('feature')
+    for index in (samples, features):
+        if (not isinstance(index, dict) or not all(isinstance(k, str) and type(i) is int for k, i in index.items())
+                or set(index.values()) != set(range(len(index)))):
+            raise ValueError('Invalid group label positions')
+    if len(samples) != len(data) or 'mean' not in features:
+        raise ValueError('Expected one mean per labeled group')
     means = {}
-    for item in groups:
-        if not isinstance(item, dict):
-            raise ValueError('Expected a group record')
-        label, mean = item.get('group'), item.get('mean')
-        if not isinstance(label, str) or not label.strip() or not label.isprintable() or label in means:
-            raise ValueError('Expected a unique, printable group name')
-        if type(mean) not in (float, int) or not math.isfinite(mean):
+    for label, position in samples.items():
+        if not label.strip() or not label.isprintable():
+            raise ValueError('Expected a printable group name')
+        row = data[position]
+        if not isinstance(row, list) or len(row) != len(features):
+            raise ValueError('Expected rectangular group data')
+        mean = row[features['mean']]
+        if type(mean) not in (float, int) or not -float_info.max <= mean <= float_info.max:
             raise ValueError('Expected a finite group mean')
         means[label] = mean
 

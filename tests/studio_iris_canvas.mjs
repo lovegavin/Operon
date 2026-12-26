@@ -57,7 +57,8 @@ export async function runCanvas(send, inputs) {
       const host = q("#canvas-output-view");
       if (host) {
         const name = q("#canvas-review-title").innerText;
-        const source = q('#canvas-output-cards [data-output="' + name + '"]').dataset.source;
+        const source = (name === "groups" ? q('#canvas-log-cards [data-source="n1.groups"]') :
+          q('#canvas-output-cards [data-output="' + name + '"]')).dataset.source;
         if (!dialog.innerText.includes(source) || !dialog.innerText.includes(card.dataset.run))
           throw Error("Missing output source or run");
         visible(host.firstElementChild);
@@ -74,8 +75,12 @@ export async function runCanvas(send, inputs) {
         else output.text = host.querySelector("pre").textContent;
       }
       const step = q("#canvas-steps details[open][data-step]");
-      if (!dialog.open && step) visible(step.querySelector("pre"));
-      if (!dialog.open) {
+      if (!dialog.open && step) {
+        visible(step.querySelector("pre"));
+        if (!step.querySelector('[data-port="groups"][data-retained="true"]') ||
+            !step.querySelector('[data-port="form"][data-retained="false"]'))
+          throw Error("Missing grouped log or Form retention state");
+      } else if (!dialog.open) {
         for (const label of document.querySelectorAll("#canvas-output-cards .canvas-output-label")) visible(label);
       }
       for (const row of document.querySelectorAll("#canvas-comparison [data-match] summary")) visible(row);
@@ -166,7 +171,7 @@ export async function runCanvas(send, inputs) {
       const pane = document.querySelector('#canvas-comparison[data-match="true"]');
       if (!pane || ![id, original].every(run => pane.parentElement.innerText.includes(run))) return;
       const rows = [...pane.querySelectorAll("details[data-match]")];
-      return rows.length === 6 && rows.every(row => row.dataset.match === "true") &&
+      return rows.length === 5 && rows.every(row => row.dataset.match === "true") &&
         rows.map(row => row.querySelector("summary").innerText);
     }, item.run, basename(reference, ".json"));
     await shot(snapshot);
@@ -210,7 +215,7 @@ export async function runCanvas(send, inputs) {
     const comparison = await compare(received, inputs.reference, "29-select-reference", "30-verified");
     return {frames, viewport, received, ...comparison};
   }
-  await wait("default workspace", () => document.querySelector('#canvas-palette [data-library="tables"][data-version="1.1.0"][data-operator="table.group"]')?.checkVisibility());
+  await wait("default workspace", () => document.querySelector('#canvas-palette [data-library="tables"][data-version="1.2.0"][data-operator="table.group"]')?.checkVisibility());
   if (inputs.phase === "canvas-reopen") {
     await click("#canvas-open");
     const load = '[data-canvas-graph-load="' + inputs.revision + '"]';
@@ -270,14 +275,15 @@ export async function runCanvas(send, inputs) {
   await edit("[data-input-name]", "iris.csv");
   await chooseFile();
   await shot("02-input", inputs.file);
-  await click('[data-library="tables"][data-version="1.1.0"][data-operator="table.group"]');
+  await click('[data-library="tables"][data-version="1.2.0"][data-operator="table.group"]');
   await edit('[data-connection="csv"]', "input.csv1");
   await edit('[data-param="group"]', "species");
   await edit('[data-param="value"]', "petal_length");
-  await edit('[data-final="groups"]', "groups");
+  if (await page(() => !!document.querySelector('[data-final="groups"]')))
+    throw Error("A log port cannot be named as a result file");
   for (const [operator, port, name] of [["chart.bar", "svg", "plot"], ["report.summary", "report", "report"]]) {
-    await click('[data-library="tables"][data-version="1.1.0"][data-operator="' + operator + '"]');
-    await edit('[data-connection="groups"]', "n1.groups");
+    await click('[data-library="tables"][data-version="1.2.0"][data-operator="' + operator + '"]');
+    await edit('[data-connection="groups"]', "n1.form");
     await edit('[data-final="' + port + '"]', name);
   }
   await click(".canvas-edit-menu > summary");
@@ -288,7 +294,7 @@ export async function runCanvas(send, inputs) {
   await page(() => {
     const subtitle = document.querySelector('.workflow-node[data-node="n1"] .node-copy p');
     if (!subtitle?.checkVisibility() || subtitle.title !== subtitle.innerText ||
-        subtitle.scrollWidth > subtitle.clientWidth || !subtitle.title.includes("tables@1.1.0"))
+        subtitle.scrollWidth > subtitle.clientWidth || !subtitle.title.includes("tables@1.2.0"))
       throw Error("Missing or clipped operator subtitle");
   });
   await shot("03-graph");
@@ -334,13 +340,15 @@ export async function runCanvas(send, inputs) {
   await click("#canvas-zoom-fit");
   await shot("09-results");
   for (const [name, frame] of [["groups", "10-groups"], ["plot", "11-plot"], ["report", "12-report"]]) {
-    await click('#canvas-output-cards [data-output="' + name + '"]');
+    await click(name === "groups" ? '#canvas-log-cards [data-source="n1.groups"]' :
+      '#canvas-output-cards [data-output="' + name + '"]');
     await wait("expanded " + name, key => {
       const host = document.querySelector("#canvas-output-view");
       if (!host || document.querySelector("#canvas-review-title").innerText !== key) return;
       const image = host.querySelector(".canvas-result-chart");
       if (key === "plot" && !(image?.complete && image.naturalWidth === 850)) return;
-      const original = JSON.parse(document.querySelector("#canvas-outputs").textContent)[key];
+      const original = JSON.parse(document.querySelector(key === "groups" ?
+        '#canvas-steps [data-step="n1"] pre' : "#canvas-outputs").textContent)[key];
       const content = host.querySelector("pre").textContent;
       return key === "groups" ? JSON.stringify(JSON.parse(content)) === JSON.stringify(original) : content === original;
     }, name);

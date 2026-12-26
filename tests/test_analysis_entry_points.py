@@ -257,7 +257,7 @@ def test_reopen_from_overview_after_removal_with_one_damaged_run(tmp_path, recor
         for extra in ((), ('--format', 'json')):
             reference = cli('analysis', 'export', *flags, *extra)
             args = ('analysis', 'export', *flags, *extra, '--output-dir', str(path))
-            stage = 'outputs.json' if extra else 'groups.json'
+            stage = 'outputs.json' if extra else ('chart.svg' if 'groups_source' in reference else 'groups.json')
             first_copy, proof = resume_delivery(app, tmp_path / ('paused-' + stage), path, stage, args, reference)
             resumed.append(proof)
             copied.update(proof['files'])

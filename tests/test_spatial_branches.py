@@ -33,7 +33,7 @@ def _spec():
                 nodes=[reader("matrix"), reader("positions"),
                        node("lattice", "neighbors", dict(form="positions.form")),
                        node("once", "smooth", shared, rounds=1), node("four", "smooth", shared, rounds=4)],
-                outputs=dict(once="once.form", four="four.form"))
+                outputs={})
 
 
 def _build(ws, matrix, positions):
@@ -67,11 +67,12 @@ def test_shared_graph_is_equivariant_to_joint_permutation(installed, record_prop
         cap = _build(installed, rows, rows)
         plan = json.loads((installed.capsules / cap / "plan.json").read_bytes())
         assert sum(k.endswith("/operator.md") for k in plan["files"]) == 3
-        run = installed.run(cap)
+        run = installed.run(cap, retain_forms=True)
+        assert run["result"] == {}
         assert run["status"] == "succeeded" and len(run["steps"]) == 5
         steps = {step["id"]: step for step in run["steps"]}
         for name, iterations in (("once", 1), ("four", 4)):
-            form = run["result"][name]
+            form = steps[name]["outputs"]["form"]
             assert form["info"]["spot"] == [row[0] for row in rows]
             assert form["info"]["row"] == [str(row[1]) for row in rows]
             assert form["info"]["col"] == [str(row[2]) for row in rows]
@@ -86,6 +87,10 @@ def test_shared_graph_is_equivariant_to_joint_permutation(installed, record_prop
             assert error <= iterations * (5e-9 + 1e-13)
             errors[name] = float(error)
         assert steps["once"]["operator"] == steps["four"]["operator"]
+        graph = steps["lattice"]["outputs"]["graph"]
+        assert graph["data"][graph["info"]["spot"].index("孤立")] == [None] * 6
+        assert set(graph["data"][graph["info"]["spot"].index("001")]) == {
+            i for i, row in enumerate(rows) if row[0] not in ("孤立", "001")}
         runs.append(dict(capsule=cap, run=run["run_id"], revision=run["revision"],
                          steps={key: step["outputs_sha256"] for key, step in steps.items()}))
     assert runs[0]["revision"] == runs[1]["revision"] and runs[0]["capsule"] != runs[1]["capsule"]
@@ -116,3 +121,21 @@ def test_inconsistent_matrix_fails_before_either_branch_publishes(installed, cha
     assert failure["failed_step"] in ("once", "four")
     assert [step["status"] for step in record["steps"]] == ["succeeded"] * 3 + ["failed"]
     assert "outputs" not in record["steps"][-1]
+
+
+def test_two_readers_with_identical_invalid_coordinates_do_not_authorize_smoothing(installed):
+    graph = _spec()
+    smooth = graph["nodes"][3]
+    smooth["inputs"] = dict(form="matrix.form", graph="positions.form")
+    graph["nodes"] = [dict(_node("read_table", "input." + name, format="csv_header",
+                                 info_columns="spot,row,col"), id=name) for name in graph["inputs"]] + [smooth]
+    saved = installed.save(json.dumps(graph))
+    fields = ",".join("neighbor_" + str(i) for i in range(1, 7))
+    raw = dict(matrix="spot,row,col,value\nS,x,-1,4\n", positions=f"spot,row,col,{fields}\nS,x,-1,,,,,,\n")
+    cap = installed.build(saved["revision"], json.dumps(raw))["capsule_id"]
+    with pytest.raises(analysis.AnalysisError, match="lattice coordinates") as caught:
+        installed.run(cap)
+    assert caught.value.code == "step_failed" and caught.value.details["failed_step"] == "once"
+    record = installed.result(cap, caught.value.details["run_id"], include_failed=True)["record"]
+    assert [s["status"] for s in record["steps"]] == ["succeeded", "succeeded", "failed"]
+    assert record["status"] == "failed" and "result" not in record

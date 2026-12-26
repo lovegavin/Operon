@@ -132,7 +132,7 @@ def test_worker_killed_restart_and_explicit_resume(local, mode, preparing, tmp_p
                 if preparing:
                     assert 'progress' not in status
                 else:
-                    assert status['progress'] == dict(completed=1, total=3, current=2, operator={'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': 'chart.bar'}, reused=0)
+                    assert status['progress'] == dict(completed=1, total=3, current=2, operator={'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'chart.bar'}, reused=0)
             assert not work_once(accounts)
             assert not (directory / 'runs' / (run + '.json')).exists()
         finally:
@@ -157,6 +157,15 @@ def test_worker_killed_restart_and_explicit_resume(local, mode, preparing, tmp_p
         return
     assert details['checkpoint'] == {'completed': 1, 'total': 3, 'remote': False}
     assert len(interrupted['steps']) == 1
+    op = {'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'chart.bar'}
+    metadata, source = interpreter._APPROVED['tables', '1.2.0', 'chart.bar']
+    attempted = dict(id='chart', operator=op, status='interrupted', metadata_sha256=metadata, source_sha256=source)
+    assert interrupted['interrupted_step'] == attempted
+    assert ws.result(capsule, run, include_failed=True)['record']['interrupted_step'] == attempted
+    graph, _, ops = ws._verified(capsule)
+    for change in (dict(id='summary'), dict(outputs={}), dict(status='succeeded'), dict(source_sha256='f' * 64)):
+        with pytest.raises(ValueError, match='interrupted step'):
+            interpreter.verify_record(dict(interrupted, interrupted_step={**attempted, **change}), graph, ops)
     calls = _fail_at(monkeypatch, 100)
     prepare = interpreter._prepare
     prepared = []
@@ -168,12 +177,19 @@ def test_worker_killed_restart_and_explicit_resume(local, mode, preparing, tmp_p
 
     monkeypatch.setattr(interpreter, '_prepare', observe)
     monkeypatch.setattr(analysis, '_catalog', lambda: pytest.fail('unexpected library lookup'))
+    if mode != 'queued':
+        # This queue was opened before the child initialized its execution root.
+        failure('resume_unavailable', queue.submit, capsule, 'stale', run)
+        queue = analysis_queue.LocalQueue(accounts, user)
     new = queue.submit(capsule, 'continue', run)['run_id']
     failure('request_conflict', queue.submit, capsule, 'continue')
     assert work_once(accounts) and not work_once(accounts)
     assert queue.submit(capsule, 'continue', run)['run_id'] == new != run
     result = ws.result(capsule, new)
-    assert result['steps'][:1] == interrupted['steps']
+    prefix = deepcopy(interrupted['steps'])
+    form = prefix[0]['outputs'].pop('form')
+    assert analysis._digest(form) == prefix[0]['port_sha256']['form']
+    assert result['steps'][:1] == prefix
     assert result['resume_from'] == run and result['reused_steps'] == 1
     assert calls == ['chart.bar', 'report.summary'] and len(prepared) == 3
     assert not list((ws.base / 'cache').iterdir())
@@ -183,7 +199,7 @@ def test_worker_killed_restart_and_explicit_resume(local, mode, preparing, tmp_p
                     prepared=prepared, calls=calls, reused=result['reused_steps'], result=result['result_sha256'])))
 
 
-@pytest.mark.parametrize('change', ['output', 'chain', 'missing', 'order', 'count', 'root', 'account', 'capsule'])
+@pytest.mark.parametrize('change', ['output', 'chain', 'missing', 'order', 'count', 'root', 'account', 'capsule', 'error_type'])
 def test_source_must_be_intact_and_owned(local, monkeypatch, tmp_path, change):
     accounts, user, queue, ws, capsule = local
     run = _parent(ws, capsule, monkeypatch, 3)
@@ -209,6 +225,8 @@ def test_source_must_be_intact_and_owned(local, monkeypatch, tmp_path, change):
         step = record['steps'][0]
         step['outputs']['groups'][0]['count'] = True
         step['outputs_sha256'] = analysis._digest(step['outputs'])
+    elif change == 'error_type':
+        record['error']['code'] = ['step_failed']
     elif change == 'chain':
         record['checkpoint_sha256'] = 'c' * 64
     elif change == 'missing':
@@ -222,6 +240,9 @@ def test_source_must_be_intact_and_owned(local, monkeypatch, tmp_path, change):
     path.write_bytes(analysis._encode(obj))
     monkeypatch.setattr(interpreter, '_prepare', lambda *a: pytest.fail('started before verification'))
     failure(code, ws.run, capsule, 'continue', run)
+    if change == 'error_type':
+        failure('integrity_error', ws.result, capsule, run)
+        assert ws.list(capsule=capsule)['unavailable_count'] == 1
     if change in ('root', 'account'):
         assert 'checkpoint' not in failure('step_failed', ws.result, capsule, run).details
     assert list(path.parent.iterdir()) == [path]
@@ -419,7 +440,7 @@ def test_archive_rechecks_reuse_against_request_and_parent(local, monkeypatch, q
         step = record['steps'][0]
         step['outputs']['groups'][0]['group'] = 'different'
         step['outputs_sha256'] = analysis._digest(step['outputs'])
-        record['result']['groups'] = step['outputs']['groups']
+        step['port_sha256']['groups'] = analysis._digest(step['outputs']['groups'])
         record['result_sha256'] = analysis._digest(record['result'])
     elif change == 'missing':
         for key in ('resume_from', 'resume_sha256', 'reused_steps'):
@@ -435,12 +456,11 @@ def test_archive_rechecks_reuse_against_request_and_parent(local, monkeypatch, q
         failure('integrity_error', queue.submit, capsule, 'child', source)
     else:
         failure('integrity_error', ws.run, capsule, 'child', source)
-    if queued or change in ('output', 'count'):
-        failure('integrity_error', ws.result, capsule, run)
-        failure('integrity_error', ws.export, capsule, run)
-        assert run in ws.list()['capsules'][0]['runs']
-        filtered = ws.list('group', 'value')
-        assert filtered['unavailable_count'] == 1 and [row['run_id'] for row in filtered['matches']] == [prior]
+    failure('integrity_error', ws.result, capsule, run)
+    failure('integrity_error', ws.export, capsule, run)
+    assert run in ws.list()['capsules'][0]['runs']
+    filtered = ws.list('group', 'value')
+    assert filtered['unavailable_count'] == 1 and [row['run_id'] for row in filtered['matches']] == [prior]
 
 
 def test_only_supported_failures_can_resume_and_old_records_stay_readable(local, monkeypatch):
@@ -450,7 +470,7 @@ def test_only_supported_failures_can_resume_and_old_records_stay_readable(local,
     run = _parent(ws, capsule, monkeypatch)
     path = ws.capsules / capsule / 'runs' / (run + '.json')
     record = stored(ws, capsule, run)
-    for code in ('checkpoint_failed', 'resume_unavailable'):
+    for code in ('environment_failed', 'resume_unavailable'):
         changed = {**record, 'steps': record['steps'][:1], 'error': dict(record['error'], code=code)}
         _replace_record(path, changed)
         failure('integrity_error', ws.run, capsule, None, run)
@@ -493,15 +513,19 @@ def test_progress_between_steps(local, monkeypatch, resume, record_property):
     assert queue.status(run)['state'] == 'succeeded' and not ws._progress(run).exists()
     if resume:
         assert record['resume_from'] == parent != run and source.read_bytes() == before
-        assert record['steps'][:2] == stored(ws, capsule, parent)['steps'][:2]
+        prefix = stored(ws, capsule, parent)['steps'][:2]
+        form = prefix[0]['outputs'].pop('form')
+        assert analysis._digest(form) == prefix[0]['port_sha256']['form']
+        assert record['steps'][:2] == prefix
 
     expected = []
     for i, name in enumerate(names):
         if i >= reused:
-            ref = {'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': name}
+            ref = {'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': name}
             expected.append((i, True, dict(completed=i, total=3, reused=reused, current=i + 1, operator=ref)))
         gap = dict(completed=i + 1, total=3, reused=reused, current=None, operator=None)
-        expected.append((i + 1, False, gap if i + 1 >= reused else None))
+        if i + 1 >= reused:
+            expected.append((i + 1, False, gap))
     assert samples == expected
 
 
@@ -570,7 +594,7 @@ def test_checkpoint_replacement_during_poll(local, monkeypatch, persistent, reco
     assert len(ws.result(capsule, run)['steps']) == 3
 
 
-def test_interrupted_during_reuse_keeps_only_the_restored_prefix(local, monkeypatch):
+def test_interrupted_during_reuse_keeps_the_whole_verified_boundary(local, monkeypatch):
     accounts, _, queue, ws, capsule = local
     prior = _parent(ws, capsule, monkeypatch, 3)
     original = analysis._create
@@ -580,7 +604,7 @@ def test_interrupted_during_reuse_keeps_only_the_restored_prefix(local, monkeypa
         result = original(path, obj, **kwargs)
         if path.suffix == '.progress':
             assert not obj['running'] and queue.status(run)['state'] == 'started'
-            assert 'progress' not in queue.status(run)
+            assert queue.status(run)['progress'] == dict(completed=2, total=3, reused=2, current=None, operator=None)
             raise SystemExit()
         return result
 
@@ -591,11 +615,11 @@ def test_interrupted_during_reuse_keeps_only_the_restored_prefix(local, monkeypa
     assert work_once(accounts)
     record = stored(ws, capsule, run)
     assert record['status'] == 'failed' and record['resume_from'] == prior
-    assert record['reused_steps'] == record['checkpoint_count'] == 1
-    assert record['steps'] == stored(ws, capsule, prior)['steps'][:1]
+    assert record['reused_steps'] == record['checkpoint_count'] == 2
+    assert record['steps'] == stored(ws, capsule, prior)['steps'][:2]
     calls = _fail_at(monkeypatch, 10)
-    assert ws.run(capsule, 'next', run)['reused_steps'] == 1
-    assert calls == ['chart.bar', 'report.summary']
+    assert ws.run(capsule, 'next', run)['reused_steps'] == 2
+    assert calls == ['report.summary']
 
 
 @pytest.mark.parametrize('queued', [False, True])
@@ -675,3 +699,155 @@ def test_ambiguous_or_incomplete_job_index_blocks_success(local):
     ticket, = (ws.base / 'requests').glob('*/queue.json')
     ticket.unlink()
     failure('integrity_error', ws.result, capsule, run)
+
+
+def test_first_mcp_run_can_resume_after_receipt_initializes_root(tmp_path, monkeypatch, record_property):
+    from operon.root_state import read_root_id
+
+    accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
+    accounts.create('alice', 'owner')
+    key = accounts.issue_mcp_key('alice', scope='analysis.*,root.targets')['key']
+    assert read_root_id(tmp_path) is None
+    with monkeypatch.context() as patch:
+        calls = _fail_at(patch, 2)
+        reply = mcp_server.dispatch_tool(tmp_path, key, 'analysis.group',
+                                         dict(csv='id,v\n001,1\n', group='id', value='v'))
+        assert reply['error']['code'] == 'step_failed' and calls == ['table.group', 'chart.bar']
+    first = reply['error']['details']
+    source, cap = first['run_id'], first['capsule_id']
+    identity = read_root_id(tmp_path)
+    assert identity
+    calls = _fail_at(monkeypatch, 99)
+    resumed = mcp_server.dispatch_tool(tmp_path, key, 'analysis.run', dict(capsule=cap, resume_from=source))
+    assert resumed['resume_from'] == source and resumed['reused_steps'] == 1
+    assert calls == ['chart.bar', 'report.summary'] and read_root_id(tmp_path) == identity
+    record_property('first_mcp', json.dumps(dict(capsule=cap, parent=source, child=resumed['run_id'],
+                                               replayed=calls, reused=resumed['reused_steps'])))
+
+
+@pytest.mark.parametrize('queued', [False, True])
+def test_run_scope_uses_selected_data_directory(tmp_path, monkeypatch, queued):
+    from operon.tree_registry import root_id
+    from operon.root_state import read_root_id
+
+    other = root_id(tmp_path)
+    data = tmp_path / 'standalone'
+    monkeypatch.setenv('OPERON_DATA', str(data))
+    accounts = Accounts(data, tmp_path / 'secrets')
+    user = accounts.create('alice')['account']
+    queue = analysis_queue.LocalQueue(accounts, user)
+    ws = queue.workspace
+    capsule = build(ws)
+    assert ws.list(capsule=capsule)['runs'] == []
+    assert ws.preview(capsule)['capsule_id'] == capsule
+    assert not (data / 'root_id').exists()
+    with monkeypatch.context() as patch:
+        _fail_at(patch, 2)
+        if queued:
+            run = queue.submit(capsule, 'first')['run_id']
+            assert (data / 'root_id').is_file() and work_once(accounts)
+        else:
+            run = failure('step_failed', ws.run, capsule).details['run_id']
+    assert (data / 'root_id').is_file() and root_id(tmp_path) != other == read_root_id(tmp_path)
+    reopened = analysis.Workspace(data, user)
+    assert reopened._checkpoint_scope == ws._checkpoint_scope == stored(ws, capsule, run)['checkpoint_scope']
+    assert reopened.run(capsule, resume_from=run)['reused_steps'] == 1
+    (data / 'root_id').write_text('replaced', encoding='utf-8')
+    assert 'checkpoint' not in ws.result(capsule, run, include_failed=True)['record']
+    failure('resume_unavailable', ws.run, capsule, 'old', run)
+    failure('resume_unavailable', analysis.Workspace(data, user).run, capsule, None, run)
+
+
+@pytest.mark.parametrize('retain', [False, True])
+@pytest.mark.parametrize('mode', ['cancel', 'first', 'remote'])
+def test_failed_record_bound_to_retention_without_checkpoint(local, pair, monkeypatch, retain, mode):
+    if mode == 'remote':
+        out, peer, (original, _) = pair
+        ws, cap = out.workspace, original['capsule_id']
+        run = out.prepare(cap, peer.target, retain_forms=retain)
+        request, plan = out.submission(run, peer.target)
+        _fail_at(monkeypatch, 1)
+        peer.submit(request, plan)
+        assert peer.execute(request)['state'] == 'failed'
+        failure('step_failed', out.collect, run, peer.target, peer.fetch(request))
+    else:
+        accounts, _, queue, ws, cap = local
+        run = queue.submit(cap, 'attempt', retain_forms=retain)['run_id']
+        if mode == 'cancel':
+            assert queue.cancel(run)['state'] == 'cancelled'
+        else:
+            _fail_at(monkeypatch, 1)
+            assert work_once(accounts) and queue.status(run)['state'] == 'failed'
+    shown = ws.result(cap, run, include_failed=True)['record']
+    assert shown.get('retain_forms', False) is retain and 'checkpoint' not in shown
+    assert ws.list(capsule=cap)['runs'][0]['run_id'] == run
+    path = ws.capsules / cap / 'runs' / (run + '.json')
+    record = stored(ws, cap, run)
+    if retain:
+        del record['retain_forms']
+    else:
+        record['retain_forms'] = True
+    path.write_bytes(analysis._encode(dict(record=record, sha256=analysis._digest(record))))
+    failure('integrity_error', ws.result, cap, run)
+    failure('integrity_error', lambda: ws.result(cap, run, include_failed=True))
+    assert ws.list(capsule=cap)['unavailable_count'] == 1
+    assert ws.list('group', 'value')['unavailable_count'] == 1
+    if mode != 'remote':
+        failure('integrity_error', queue.status, run)
+
+
+def test_first_mcp_and_queue_distinguish_two_roots_sharing_data(tmp_path, monkeypatch, record_property):
+    from operon.root_state import runtime_fingerprint
+
+    first, second = tmp_path / 'A', tmp_path / 'B'
+    first.mkdir()
+    second.mkdir()
+    data, secrets = tmp_path / 'shared' / 'data', tmp_path / 'shared' / 'secrets'
+    monkeypatch.setenv('OPERON_DATA', str(data))
+    monkeypatch.setenv('OPERON_SECRETS', str(secrets))
+    a, b = (Accounts(data, secrets, execution_root=root) for root in (first, second))
+    a.create('alice', 'owner')
+    key = a.issue_mcp_key('alice', scope='analysis.*,analysis.submit,analysis.status,root.targets')['key']
+
+    def call(root, verb, **options):
+        return mcp_server.dispatch_tool(root, key, 'analysis.' + verb, options)
+
+    with monkeypatch.context() as patch:
+        _fail_at(patch, 2)
+        failure = call(first, 'group', csv='id,v\n001,1\n', group='id', value='v')['error']
+        assert failure['code'] == 'step_failed'
+    cap, run = (failure['details'][field] for field in ('capsule_id', 'run_id'))
+    assert runtime_fingerprint(first, data) != runtime_fingerprint(second, data)
+    lookup = dict(capsule=cap, run=run, include_failed=True)
+    assert call(first, 'result', **lookup)['record']['checkpoint']['completed'] == 1
+    assert 'checkpoint' not in call(second, 'result', **lookup)['record']
+    source = dict(capsule=cap, resume_from=run)
+    calls = _fail_at(monkeypatch, 100)
+    for verb in ('run', 'submit'):
+        rejected = call(second, verb, request_id='wrong-' + verb, **source)
+        assert rejected['error']['code'] == 'resume_unavailable'
+    child = call(first, 'submit', request_id='continue', **source)['run_id']
+    assert not work_once(b) and not calls
+    assert call(first, 'status', run=child)['state'] == 'queued'
+    assert work_once(a) and calls == ['chart.bar', 'report.summary']
+    success = call(first, 'result', capsule=cap, run=child)
+    assert success['reused_steps'] == 1 and success['resume_from'] == run
+    assert call(second, 'result', capsule=cap, run=child) == success
+    record_property('shared_data', json.dumps(dict(source=run, child=child, reused=1, executed=calls,
+                                                   foreign_run=False, foreign_queue=False, foreign_dispatch=False)))
+
+
+def test_repeating_a_request_cannot_recreate_its_missing_parent(local, monkeypatch):
+    _, _, _, ws, cap = local
+    run = _parent(ws, cap, monkeypatch)
+    resumed = ws.run(cap, 'child', resume_from=run)
+    directory = ws.capsules / cap / 'runs'
+    parent, child = (directory / (identity + '.json') for identity in (run, resumed['run_id']))
+    prior, before = parent.read_bytes(), child.read_bytes()
+    parent.unlink()
+    monkeypatch.setattr(interpreter, 'execute', lambda *a, **k: pytest.fail('unexpected replay'))
+    failure('integrity_error', ws.run, cap, 'prior')
+    failure('integrity_error', ws.result, cap, resumed['run_id'])
+    assert not parent.exists() and child.read_bytes() == before
+    parent.write_bytes(prior)
+    assert ws.result(cap, resumed['run_id']) == resumed

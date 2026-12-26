@@ -42,11 +42,12 @@ def test_group_sum_before_float_conversion(ws, rows, expected, record_property):
     count = len(rows.splitlines())
     groups = [dict(group='F', count=count, sum=expected, mean=expected / count)]
     record_property('numeric', json.dumps(dict(csv=HEADER + rows, expected=groups, record=run, acceptance=False)))
-    assert run['result']['groups'] == run['steps'][0]['outputs']['groups'] == groups
+    assert set(run['result']) == {'chart', 'report'} and run['steps'][0]['outputs']['groups'] == groups
     assert [s['operator'] for s in run['steps']] == [
         dict(_group_ref(), operator_id=name) for name in ('table.group', 'chart.bar', 'report.summary')]
     files = ws.export(run['capsule_id'], run['run_id'])['files']
-    assert json.loads(files['groups.json']['content']) == groups
+    assert set(files) == {'chart.svg', 'report.txt'}
+    assert ws.result(run['capsule_id'], run['run_id'])['steps'][0]['outputs']['groups'] == groups
 
 
 @pytest.mark.parametrize('rows,message', [
@@ -86,9 +87,10 @@ def test_independently_rounded_group_results_export(ws, values, total, mean, rec
     csv = HEADER + ''.join(f'F,{x}\n' for x in values)
     run = ws.group(csv, 'group', 'value')
     files = ws.export(run['capsule_id'], run['run_id'])['files']
+    assert set(files) == {'chart.svg', 'report.txt'}
     expected = [dict(group='F', count=len(values), sum=total, mean=mean)]
     # JSON distinguishes a preserved integer from an equal rounded float.
-    assert json.dumps(json.loads(files['groups.json']['content']), sort_keys=True) == json.dumps(expected, sort_keys=True)
+    assert json.dumps(ws.result(run['capsule_id'], run['run_id'])['steps'][0]['outputs']['groups'], sort_keys=True) == json.dumps(expected, sort_keys=True)
     record_property('rounded_groups', json.dumps(dict(csv=csv, expected=expected, record=run, acceptance=False)))
 
 
@@ -100,7 +102,8 @@ def test_group_rounding_intervals_respect_subnormal_ties(ws, sign):
     # Exactly 4.5 units rounds to 4 while the mean of 1.5 units rounds to 2.
     run = ws.group(HEADER + f'F,{value}\nF,0\nF,0\n', 'group', 'value')
     files = ws.export(run['capsule_id'], run['run_id'])['files']
-    assert json.loads(files['groups.json']['content']) == [
+    assert set(files) == {'chart.svg', 'report.txt'}
+    assert ws.result(run['capsule_id'], run['run_id'])['steps'][0]['outputs']['groups'] == [
         dict(group='F', count=3, sum=4 * sign * TINY, mean=2 * sign * TINY)]
     # A proposed sum and mean of 1 unit each would require both ties to round to odd.
     assert not analysis._rounded_groups_agree(sign * TINY, 3, sign * TINY)
@@ -123,7 +126,8 @@ def test_group_keys_and_integer_captions_survive_all_exports(ws, record_property
     csv = HEADER + ''.join(f'"{name}",{value}\n' for name, value in values.items())
     run = ws.group(csv, 'group', 'value')
     files = ws.export(run['capsule_id'], run['run_id'])['files']
-    groups = json.loads(files['groups.json']['content'])
+    assert set(files) == {'chart.svg', 'report.txt'}
+    groups = ws.result(run['capsule_id'], run['run_id'])['steps'][0]['outputs']['groups']
     assert [row['group'] for row in groups] == sorted(values)
     report = files['report.txt']['content']
     chart = ElementTree.fromstring(files['chart.svg']['content'])
@@ -144,7 +148,7 @@ def test_group_keys_and_integer_captions_survive_all_exports(ws, record_property
     record_property('keys_and_captions', json.dumps(dict(csv=csv, record=run, acceptance=False)))
 
 
-def _group_ref(library='tables', release='1.1.0'):
+def _group_ref(library='tables', release='1.2.0'):
     return {'library_id': library, 'library_version': release, 'operator_id': 'table.group'}
 
 
@@ -152,6 +156,14 @@ def _install_group(ws, ref, *, legacy=False, approve=None):
     # Only this test pins the earlier arithmetic implementation under a new library identity.
     folder = Path(__file__).parent / 'fixtures/table_group_1_0_0' if legacy else analysis.TABLES / 'table.group'
     source = (folder / 'operator.py').read_bytes()
+    if legacy:
+        assert hashlib.sha256(source).hexdigest() == '4505ce1e90e7f130a75d2e6cd459ea96497670fca924cbb8e9c25d8c732367b3'
+        # Exercise the prior arithmetic under an isolated test binding with current Form ports.
+        source = source.replace(b"    return {'groups': groups}", b"""    return {'groups': groups, 'form': {
+        'dims': ['sample', 'feature'], 'info': {'missing_code': None}, 'axis_info': {},
+        'labels': {'sample': {r['group']: i for i, r in enumerate(groups)},
+                   'feature': {'count': 0, 'sum': 1, 'mean': 2}},
+        'data': [[r[k] for k in ('count', 'sum', 'mean')] for r in groups]}}""")
     meta = json.loads((analysis.TABLES / 'table.group/operator.json').read_bytes())
     fields = {k: v for k, v in meta.items() if k not in ref}
     root = ws.data.parent / (ref['library_id'] + '-' + ref['library_version'])
@@ -163,8 +175,7 @@ def _install_group(ws, ref, *, legacy=False, approve=None):
     install_library(ws.data, build_library_wheel(root))
     if approve is not None:
         assert legacy
-        digest = '4505ce1e90e7f130a75d2e6cd459ea96497670fca924cbb8e9c25d8c732367b3'
-        assert hashlib.sha256(source).hexdigest() == digest
+        digest = hashlib.sha256(source).hexdigest()
         approve.setitem(analysis.interpreter._APPROVED, analysis._identity(ref),
                         (analysis._digest({**fields, **ref}), digest))
 
@@ -179,14 +190,14 @@ def test_upgrade_leaves_old_revision_and_frozen_replay_intact(ws, monkeypatch, r
     capsule = ws.build(saved['revision'], json.dumps({'csv': args[0]}))['capsule_id']
     original = ws.run(capsule, 'original')
     assert original['steps'][0]['operator'] == old
-    assert original['result']['groups'] == [dict(group='F', count=2, sum=0.0, mean=0.0)]
+    assert original['steps'][0]['outputs']['groups'] == [dict(group='F', count=2, sum=0.0, mean=0.0)]
     parent = _parent(ws, capsule, monkeypatch)
     uninstall_library(ws.data, 'tables', '1.0.1')
     plan = ws.capsules / capsule / 'plan.json'
     snapshots = {p: p.read_bytes() for p in [plan, *(plan.parent / 'runs').glob('*.json')]}
     assert len(snapshots) == 3
     fresh = ws.group(*args, 'updated')
-    assert fresh['result']['groups'] == [dict(group='F', count=2, sum=1.0, mean=0.5)]
+    assert fresh['steps'][0]['outputs']['groups'] == [dict(group='F', count=2, sum=1.0, mean=0.5)]
     assert fresh['steps'][0]['operator'] == _group_ref()
     assert all(original[k] != fresh[k] for k in ('revision', 'capsule_id', 'run_id'))
     assert ws.show(original['revision']) == saved
@@ -219,7 +230,7 @@ def test_freeze_explicit_implementations_of_same_id(ws, tmp_path, monkeypatch, r
     assert not catalog.get('ambiguous_operators')
     assert catalog['example']['graph']['nodes'][0]['operator'] == _group_ref()
     quick = ws.group(HEADER + CANCEL, 'group', 'value')
-    assert quick['result']['groups'] == [dict(group='F', count=2, sum=1.0, mean=0.5)]
+    assert quick['steps'][0]['outputs']['groups'] == [dict(group='F', count=2, sum=1.0, mean=0.5)]
     nodes = []
     for name, ref in [('old', other), ('new', _group_ref())]:
         exact = analysis.discover(data=ws.data, **ref)
@@ -227,7 +238,7 @@ def test_freeze_explicit_implementations_of_same_id(ws, tmp_path, monkeypatch, r
         assert {k: op[k] for k in ref} == ref
         nodes.append(dict(analysis._group_graph('group', 'value')['nodes'][0], id=name, operator=ref))
     graph = dict(graph_id='comparison', inputs={'csv': {'type': 'text', 'file': 'data.csv'}},
-                 nodes=nodes, outputs={n['id']: n['id'] + '.groups' for n in nodes})
+                 nodes=nodes, outputs={})
     saved = ws.save(json.dumps(graph))
     cap = ws.build(saved['revision'], json.dumps({'csv': HEADER + CANCEL}))['capsule_id']
     uninstall_library(ws.data, other['library_id'], other['library_version'])
@@ -236,7 +247,8 @@ def test_freeze_explicit_implementations_of_same_id(ws, tmp_path, monkeypatch, r
     versions = ws.asset_plan({'username': 'alice'}, capsule=cap)['source']['implementations']
     assert versions == {'{library_id}@{library_version}:{operator_id}'.format(**r): r for r in (other, _group_ref())}
     run = ws.run(cap)
-    assert run['result'] == {'old': [dict(group='F', count=2, sum=0.0, mean=0.0)], 'new': quick['result']['groups']}
+    assert run['result'] == {}
+    assert {s['id']: s['outputs']['groups'] for s in run['steps']} == {'old': [dict(group='F', count=2, sum=0.0, mean=0.0)], 'new': quick['steps'][0]['outputs']['groups']}
     assert {s['id']: s['operator'] for s in run['steps']} == {'old': other, 'new': _group_ref()}
     record_property('coexistence', json.dumps(dict(implementations=versions, graph=saved,
                     csv=HEADER + CANCEL, quick=quick, record=run, acceptance=False)))
@@ -283,6 +295,6 @@ def test_same_local_id_does_not_confer_approval_or_change_table_plan(ws):
     _install_group(ws, other)
     found = analysis.discover(data=ws.data, **other)
     assert found['unsupported_operators'] == [other] and found['example'] is None
-    plan = ws.asset_plan({'username': 'alice'}, names=['table.group'], version='1.1.0')
-    assert plan['source']['implementations'] == {'tables@1.1.0:table.group': _group_ref()}
-    assert ws.group(HEADER + CANCEL, 'group', 'value')['result']['groups'][0]['sum'] == 1.0
+    plan = ws.asset_plan({'username': 'alice'}, names=['table.group'], version='1.2.0')
+    assert plan['source']['implementations'] == {'tables@1.2.0:table.group': _group_ref()}
+    assert ws.group(HEADER + CANCEL, 'group', 'value')['steps'][0]['outputs']['groups'][0]['sum'] == 1.0

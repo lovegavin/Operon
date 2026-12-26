@@ -106,7 +106,7 @@ def test_quick_analysis_never_selects_a_template_over_an_edited_revision(analyst
         columns = dict(group='team', value=f'total{index}')
         raw = f'team,total{index}\nA,5\nA,4\n'
         result = quick('group', csv=raw, **columns)
-        assert result['result']['groups'][0]['sum'] == 9
+        assert result['steps'][0]['outputs']['groups'][0]['sum'] == 9
         assert result['revision'] != base
         assert alice.cli('show', revision=result['revision'])['graph']['nodes'][0]['params'] == columns
         rows = alice.http('list')['graphs']

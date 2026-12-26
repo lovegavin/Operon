@@ -10,12 +10,12 @@ import uuid
 from .accounts import LIMIT_FIELDS, USERNAME_PATTERN, AccountsError
 from .assets import blob_store
 from .assets.plan import _exclusive as _asset_writer
-from .capsules.frozen import ASSET_PLAN
+from .capsules.frozen import ASSET_PLAN, historical
 from .engine.fs import FileLock
 from .nodes import placement_fields
 from .analysis import (AnalysisError, Workspace, _CAPSULE, _REVISION, _RUN, _RunStorage, _create, _digest,
                        _encode, _id, _local_paths, _publish, _read, _regular_file, _request_claim, _retire_cache,
-                       _run_cache, _worker_lease)
+                       _retention, _run_cache, _worker_lease)
 
 
 def can_submit(quota, *, steps=1, plan_bytes=0, previously_collected=False):
@@ -51,7 +51,8 @@ def _entries(directory):
 
 def _check_request(request, target):
     fields = {'target', 'capsule_id', 'run_id'}
-    if not isinstance(request, dict) or request.keys() not in (fields, fields | {'resume'}):
+    if (not isinstance(request, dict) or not fields <= request.keys() <= fields | {'resume', 'retain_forms'}
+            or ('retain_forms' in request and request['retain_forms'] is not True)):
         raise AnalysisError('invalid_argument', 'Expected a single capsule run request')
     if request['target'] != target:
         raise AnalysisError('target_changed', 'Compute root or authorized account changed')
@@ -97,7 +98,8 @@ def _check_claim(base, request):
     cache = _run_cache(base / 'cache' / run, _digest(request))
     result = base / 'capsules' / request['capsule_id'] / 'runs' / (run + '.json')
     storage = _RunStorage(base)
-    if ((cache.exists() or result.exists() or storage._staging(run).exists() or storage._progress(run).exists())
+    if ((cache.exists() or result.exists() or storage._staging(run).exists() or storage._progress(run).exists()
+         or _was_published(claim.parent, request))
             and not claim.exists()):
         raise AnalysisError('integrity_error', 'Missing worker claim for existing execution')
 
@@ -108,9 +110,14 @@ def _result_state(record):
 
 def _asset_failure(record, plan):
     # Only a locally verified record identifies why preparation failed.
-    if record.get('error', {}).get('reason') == 'asset_not_found':
+    if record.get('error', {}).get('reason') == 'asset_not_found' and ASSET_PLAN in plan['manifest']:
         return {'reason': 'asset_not_found', 'asset_plan_sha256': plan['manifest'][ASSET_PLAN]}
     return {}
+
+
+def _check_checkpoint_binding(record, request):
+    if 'checkpoint_sha256' in record and record['checkpoint_scope'] != _digest(request['target']['binding']):
+        raise AnalysisError('integrity_error', 'Checkpoint belongs to another compute account')
 
 
 def _stored(request):
@@ -133,16 +140,20 @@ class Outbox:
         self.directory = workspace.base / 'outgoing'
 
     def transfer(self, adapter, action, *, target, expected_root_id, expected_account,
-                 capsule=None, run=None, request_id=None, confirmation=None, resume_from=None):
+                 capsule=None, run=None, request_id=None, confirmation=None, resume_from=None, retain_forms=False):
         """Review locally first. Only an explicit, matching delegation can send a frozen plan."""
         from .root_remote import RemoteError
 
+        retention = _retention(retain_forms)
+        if retention and action not in ('review', 'delegate'):
+            raise AnalysisError('invalid_argument', 'Existing run options cannot be changed')
         if action == 'request_assets' and any(v is not None for v in (capsule, confirmation, request_id, resume_from)):
             raise AnalysisError('invalid_argument', 'Select only an existing delegated run')
         if action == 'delegate' and (request_id is None) == (run is None):
             raise AnalysisError('invalid_argument', 'Provide a request_id or a pending run, but not both')
         if action in ('review', 'delegate'):
             review = self.workspace.preview(capsule, require_approved=True)
+            review.update(retention)
         else:
             # Reject unknown or mismatched local runs before contacting any service.
             request = self._outgoing(run)
@@ -167,9 +178,9 @@ class Outbox:
             quota = access['quota']
             verified = self.workspace._verified(capsule)
             graph, _, operators = verified
-            resume = self._source(capsule, peer, verified, resume_from)
+            resume = self._source(capsule, peer, verified, resume_from, retain_forms=retain_forms)
             steps = len(graph['nodes']) - (resume['count'] if resume else 0)
-            pending, collected = self._history(capsule, peer, graph, operators, resume)
+            pending, collected = self._history(capsule, peer, graph, operators, resume, retain_forms=retain_forms)
             available = (access['analysis_submission'] or steps == 0) and can_submit(
                 quota, steps=steps, plan_bytes=review['plan_bytes'], previously_collected=collected)
             # Bind confirmation to the frozen inputs and destination. Live occupancy varies on retries.
@@ -177,6 +188,8 @@ class Outbox:
             if resume:
                 selection.append(resume)
                 review.update(resume_from=resume_from, reused_steps=resume['count'])
+            if retention:
+                selection.append(retention)
             approval = _digest(selection)
             if action == 'review':
                 review.update(steps=steps, analysis_submission=available)
@@ -191,12 +204,13 @@ class Outbox:
                 raise AnalysisError('confirmation_required', 'Review this capsule and compute account again')
             retry = run is not None
             if run is None:
-                run, retry = self._prepare(capsule, peer, request_id, allow_new=available, resume=resume)
+                run, retry = self._prepare(capsule, peer, request_id, allow_new=available, resume=resume,
+                                           retain_forms=retain_forms)
             elif _id(_RUN, run) not in pending:
                 raise AnalysisError('not_found', 'No pending run for this capsule and compute account')
             request = self.request(run, peer)
-            if request.get('resume') != resume:
-                raise AnalysisError('request_conflict', 'Retry must keep the original source run')
+            if request.get('resume') != resume or request.get('retain_forms', False) is not retain_forms:
+                raise AnalysisError('request_conflict', 'Retry must keep the original source and run options')
             if retry:
                 # A missing local receipt says nothing about whether the peer accepted the plan.
                 try:
@@ -257,7 +271,7 @@ class Outbox:
             record = self.collect(request['run_id'], peer, reply, expected_state=status['state'],
                                   expected_placement=placement_fields(status))
             if 'reason' in record.get('error', {}):
-                result.update(_asset_failure(record, self.workspace._plan(request['capsule_id'])[0]))
+                result.update(_asset_failure(record, self.workspace._plan(request['capsule_id'], history=True)[0]))
         return result
 
     def _asset_request_digest(self, request):
@@ -269,7 +283,8 @@ class Outbox:
         record = Workspace._verify_record(capsule, run, verified[0], verified[2], obj)
         self.workspace._verify_reuse(record, verified[0], verified[2], request)
         if 'resume' in request:
-            prior = self._source(capsule, request['target'], verified, request['resume']['run_id'])
+            prior = self._source(capsule, request['target'], verified, request['resume']['run_id'],
+                                 retain_forms=request.get('retain_forms', False))
             if prior != request['resume']:
                 raise AnalysisError('resume_unavailable', 'Original source changed')
         failure = _asset_failure(record, plan)
@@ -277,7 +292,7 @@ class Outbox:
             raise AnalysisError('asset_request_unavailable', 'No collected missing asset failure')
         return failure['asset_plan_sha256']
 
-    def _source(self, capsule, peer, verified, resume_from):
+    def _source(self, capsule, peer, verified, resume_from, *, retain_forms=False):
         if resume_from is None:
             return None
         try:
@@ -288,11 +303,14 @@ class Outbox:
             raise AnalysisError('resume_unavailable', 'No matching outgoing run') from exc
         if prior['capsule_id'] != capsule:
             raise AnalysisError('resume_unavailable', 'Source run belongs to another capsule')
-        return self.workspace._resume(capsule, resume_from, verified, scope=peer['binding'])
+        return self.workspace._resume(capsule, resume_from, verified, scope=peer['binding'], retain_forms=retain_forms)
 
-    def prepare(self, capsule, target, request_id=None, *, allow_new=True, resume_from=None):
-        resume = self._source(capsule, target, self.workspace._verified(capsule), resume_from)
-        run, _ = self._prepare(capsule, target, request_id, allow_new=allow_new, resume=resume)
+    def prepare(self, capsule, target, request_id=None, *, allow_new=True, resume_from=None, retain_forms=False):
+        _retention(retain_forms)
+        resume = self._source(capsule, target, self.workspace._verified(capsule), resume_from,
+                              retain_forms=retain_forms)
+        run, _ = self._prepare(capsule, target, request_id, allow_new=allow_new, resume=resume,
+                               retain_forms=retain_forms)
         return run
 
     def _submission_path(self, run):
@@ -313,14 +331,15 @@ class Outbox:
             raise AnalysisError('integrity_error', 'Damaged delegation submission time')
         return stamp
 
-    def _prepare(self, capsule, target, request_id, *, allow_new, resume=None):
+    def _prepare(self, capsule, target, request_id, *, allow_new, resume=None, retain_forms=False):
         # The caller provides an explicitly approved destination, not a connection alias.
         if (not isinstance(target, dict) or target.keys() != {'root_id', 'account', 'binding'}
                 or not all(isinstance(v, str) and v.strip() for v in target.values())):
             raise AnalysisError('invalid_argument', 'A verified compute account is required')
         target = dict(target)
         self.workspace._verified(capsule)
-        request = {'target': target, 'capsule_id': capsule}
+        retention = _retention(retain_forms)
+        request = {'target': target, 'capsule_id': capsule, **retention}
         if resume:
             request['resume'] = resume
 
@@ -339,24 +358,26 @@ class Outbox:
             arguments = ['delegate', capsule, target]
             if resume:
                 arguments.append(resume)
+            if retention:
+                arguments.append(retention)
             with self.workspace._locked_request(request_id, arguments) as (key, signature, claim):
                 if claim:
-                    if claim['capsule_id'] != capsule:
-                        raise AnalysisError('integrity_error', 'Wrong outgoing capsule identity')
+                    if claim['capsule_id'] != capsule or claim.get('retain_forms', False) is not retain_forms:
+                        raise AnalysisError('integrity_error', 'Wrong outgoing capsule or run options')
                     run = claim['run_id']
                 else:
                     if not allow_new:
                         raise AnalysisError('quota_exceeded', 'No capacity for a new run')
                     run = reserve()
                     job = self.workspace._request_directory(key)
-                    _publish(job / 'claim.json', _request_claim(key, signature, capsule, run))
+                    _publish(job / 'claim.json', _request_claim(key, signature, capsule, run, **retention))
         request['run_id'] = run
         path = self.directory / (run + '.json')
         _local_paths(self.directory, path)
         _publish(path, _stored(request))
         return run, claim is not None
 
-    def _history(self, capsule, target, graph, operators, resume=None):
+    def _history(self, capsule, target, graph, operators, resume=None, *, retain_forms=False):
         # No capsule identifiers go to the peer during review. Credit an existing plan
         # only after verifying a result collected from this exact compute account.
         runs = self.workspace.capsules / capsule / 'runs'
@@ -370,7 +391,7 @@ class Outbox:
                 continue
             result = runs / path.name
             if not result.exists():
-                if request.get('resume') == resume:
+                if request.get('resume') == resume and request.get('retain_forms', False) is retain_forms:
                     pending.append(path.stem)
             elif not collected:
                 record = self.workspace._verify_record(capsule, path.stem, graph, operators,
@@ -424,6 +445,9 @@ class Outbox:
 
     def _observe(self, request, status):
         """Retain only verified progress counters, serialized with terminal publication."""
+        if (('retain_forms' in status) != ('retain_forms' in request)
+                or status.get('retain_forms') is not request.get('retain_forms')):
+            raise AnalysisError('integrity_error', 'Unexpected Form retention in remote receipt')
         run, capsule = request['run_id'], request['capsule_id']
         path = self.directory / (run + '.progress')
         lock = self.directory / 'collect.lock'
@@ -431,13 +455,15 @@ class Outbox:
         _local_paths(self.directory, lock, path, result.parent.parent, result.parent, result)
         with FileLock(lock, timeout=15):
             state = status['state']
-            if not result.exists() and (state in ('succeeded', 'failed', 'cancelled')
-                                        or (state == 'queued' and not path.exists())):
+            published = result.exists()
+            if not published and (state in ('succeeded', 'failed', 'cancelled')
+                                  or (state == 'queued' and not path.exists())):
                 return status
-            plan, (graph, _, operators) = self.workspace._plan(capsule)
-            if result.exists():
+            plan, (graph, _, operators) = self.workspace._plan(capsule, history=published)
+            if published:
                 record = self.workspace._verify_record(capsule, run, graph, operators, self.workspace._published(result))
                 self.workspace._verify_reuse(record, graph, operators, request)
+                _check_checkpoint_binding(record, request)
                 return {**request, 'state': _result_state(record), **placement_fields(record), **_asset_failure(record, plan)}
             value = status.get('progress')
             if 'progress' in status and not _valid_progress(value, request, graph):
@@ -459,7 +485,7 @@ class Outbox:
     def collect(self, run, verified_target, reply, *, expected_state=None, expected_placement=None):
         request = self.request(run, verified_target)
         capsule = request['capsule_id']
-        verified = self.workspace._verified(capsule)
+        plan, verified = self.workspace._plan(capsule, history=True)
         graph, _, operators = verified
         try:
             if (not isinstance(reply, dict) or reply.keys() != {'request', 'envelope'}
@@ -469,7 +495,11 @@ class Outbox:
             record = self.workspace._verify_record(capsule, run, graph, operators, obj)
             self.workspace._verify_reuse(record, graph, operators, request)
             if 'checkpoint_sha256' in record:
-                self.workspace._resume(capsule, run, verified, scope=verified_target['binding'], obj=obj)
+                if historical(plan, graph, operators):
+                    _check_checkpoint_binding(record, request)
+                else:
+                    self.workspace._resume(capsule, run, verified, scope=verified_target['binding'], obj=obj,
+                                           retain_forms=request.get('retain_forms', False))
             if expected_state is not None and expected_state != _result_state(record):
                 raise AnalysisError('integrity_error', 'Conflicting remote status and outcome')
             if expected_placement is not None and expected_placement != placement_fields(record):
@@ -551,7 +581,8 @@ def _remaining(base, request, verified):
         original = _load(job / 'request.json')
         if (_check_request(original, request['target']) != (capsule, source)
                 or _read(job / 'claim.json') != {'action': 'execute'}
-                or _RunStorage(base)._resume(capsule, source, verified) != resume):
+                or _RunStorage(base)._resume(capsule, source, verified,
+                                             retain_forms=request.get('retain_forms', False)) != resume):
             raise AnalysisError('resume_unavailable', 'Cannot verify the selected source on this root')
     except AnalysisError as exc:
         if exc.code != 'not_found':
@@ -560,13 +591,51 @@ def _remaining(base, request, verified):
     return steps - resume['count']
 
 
-def _with_source(request, obj):
-    """Even a cancellation or crash before the first step retains its source."""
-    if 'resume' in request and 'resume_from' not in obj['record']:
-        record = {**obj['record'], 'resume_from': request['resume']['run_id'],
-                  'resume_sha256': request['resume']['sha256'], 'reused_steps': 0}
-        return {'record': record, 'sha256': _digest(record)}
-    return obj
+def _early_failure(request, claim):
+    if claim == {'action': 'execute'}:
+        return None
+    if claim == {'action': 'cancel'}:
+        return {'code': 'cancelled', 'message': 'Cancelled before execution'}
+    if claim == {'action': 'resume_unavailable'} and 'resume' in request:
+        return {'code': 'resume_unavailable', 'message': 'Cannot verify prior checkpoint before execution'}
+    raise AnalysisError('integrity_error', 'Unknown worker claim')
+
+
+def _was_published(job, request):
+    """A finished request cannot become a new interruption (docs/protocol/capsule-run.md)."""
+    receipt = job / 'published.json'
+    _local_paths(job.parent, job, receipt)
+    if receipt.exists():
+        if _read(receipt) != {'request_sha256': _digest(request)}:
+            raise AnalysisError('integrity_error', 'Publication belongs to another request')
+        return True
+    return (job / 'asset-request.json').exists()
+
+
+def _check_unpublished(job, request):
+    if _was_published(job, request):
+        raise AnalysisError('integrity_error', 'Previously published run record is missing')
+    # Earlier receivers left no separate receipt. A child could only be admitted
+    # after verifying this exact parent on this account. Scan only on recovery.
+    for child in _entries(job.parent):
+        if child == job:
+            continue
+        _local_paths(child)
+        path = child / 'request.json'
+        if not path.exists():
+            continue
+        other = _load(path)
+        capsule, run = _check_request(other, request['target'])
+        if run != child.name:
+            raise AnalysisError('integrity_error', 'Invalid compute queue identity')
+        if capsule == request['capsule_id'] and other.get('resume', {}).get('run_id') == request['run_id']:
+            raise AnalysisError('integrity_error', 'Previously published source run is missing')
+
+
+def _publish_outcome(job, request, path, obj):
+    _publish(path, obj)
+    # Do not mark a failed first publication as finished. Keep staging until both links exist.
+    _publish(job / 'published.json', {'request_sha256': _digest(request)})
 
 
 class Inbox:
@@ -615,9 +684,10 @@ class Inbox:
                 continue
             plan = _read(path)
             plans[capsule] = Workspace._verify_plan(capsule, plan, history=True)
-            if ASSET_PLAN not in plan['files']:
+            if historical(plan, plans[capsule][0], plans[capsule][2]):
                 archived.add(capsule)
             usage['stored_plan_bytes'] += len(_encode(plan))
+        jobs, sources = {}, set()
         for job in _entries(base / 'jobs'):
             if job.is_symlink() or not _RUN.fullmatch(job.name):
                 raise AnalysisError('integrity_error', 'Unexpected incoming job directory')
@@ -630,9 +700,20 @@ class Inbox:
             capsule, run = _check_request(request, target)
             if run != job.name or capsule not in plans:
                 raise AnalysisError('integrity_error', 'Invalid compute queue identity')
-            usage['accepted_runs'] += 1
+            jobs[capsule, run] = job, request, claimed
+            if 'resume' in request:
+                sources.add((capsule, request['resume']['run_id']))
+        for source in sources:
+            if source not in jobs or _read(jobs[source][0] / 'claim.json') != {'action': 'execute'}:
+                raise AnalysisError('integrity_error', 'Missing original execution claim')
+        usage['accepted_runs'] = len(jobs)
+        for (capsule, run), (job, request, claimed) in jobs.items():
             verified = plans[capsule]
-            steps = _remaining(base, request, verified)
+            # A reservation was verified at admission. Counting it neither grants
+            # reuse nor requires the original checkpoint to remain available.
+            steps = len(verified[0]['nodes']) - request.get('resume', {}).get('count', 0)
+            if steps < 0:
+                raise AnalysisError('integrity_error', 'Invalid reserved step count')
             if not claimed:
                 _check_claim(base, request)
                 # Read-only history has no dispatchable work (docs/protocol/capsule-run.md).
@@ -643,23 +724,27 @@ class Inbox:
             pending.discard(run)
             results.discard((capsule, run))
             directory = base / 'capsules' / capsule
-            read = _published if capsule in archived else terminal
+            # An admitted child proves its parent had a published outcome. Never
+            # replace a lost parent with a newly synthesized interruption.
+            missing = (not (directory / 'runs' / (run + '.json')).exists() and _was_published(job, request))
+            read_only = capsule in archived or (capsule, run) in sources or missing
+            read = _published if read_only else terminal
             obj = read(request, job, directory, verified=verified)
-            if obj is None:
-                if _read(job / 'claim.json') == {'action': 'cancel'}:
-                    # Cancellation won before execution, even if its record is still pending.
-                    continue
-                if capsule in archived:
-                    # This claim cannot run again, but it may have spent its full budget.
-                    usage['interrupted_steps'] += steps
-                    continue
+            if obj is None and _early_failure(request, _read(job / 'claim.json')):
+                # No execution can start, even if its record is still pending.
+                continue
+            record = obj['record'] if obj else None
+            interrupted = record is not None and record.get('error', {}).get('code') == 'worker_interrupted'
+            if capsule not in archived and (record is None or interrupted or record['steps']):
+                steps = _remaining(base, request, verified)
+            if interrupted or (record is None and read_only):
+                # This claim cannot run again, but it may have spent its full budget.
+                usage['interrupted_steps'] += steps
+            elif record is None:
                 usage['running'] += 1
                 usage['reserved_steps'] += steps
-            elif obj['record'].get('error', {}).get('code') == 'worker_interrupted':
-                # Progress was lost. Do not grant a second budget for steps that may have run.
-                usage['interrupted_steps'] += steps
             else:
-                usage['recorded_steps'] += len(obj['record']['steps']) - obj['record'].get('reused_steps', 0)
+                usage['recorded_steps'] += len(record['steps']) - record.get('reused_steps', 0)
         if results or pending:
             raise AnalysisError('integrity_error', 'Run records without matching claimed requests')
         return usage, plans
@@ -719,7 +804,7 @@ class Inbox:
         capsule, run = _check_request(request, self.target)
         job = self.directory / 'jobs' / run
         if not new:
-            if _load(job / 'request.json') != request:
+            if _encode(_load(job / 'request.json')) != _encode(request):
                 raise AnalysisError('request_conflict', 'Run already bound to another capsule')
             _check_claim(self.directory, request)
         return job, self.directory / 'capsules' / capsule
@@ -745,36 +830,47 @@ class Inbox:
         if not (job / 'claim.json').exists():
             return {**request, 'state': 'queued'}
         capsule, run = request['capsule_id'], request['run_id']
-        verified = Workspace._verify_plan(capsule, _read(directory / 'plan.json'))
-        obj = self._terminal(request, job, directory, verified=verified)
+        obj, verified = self._read_outcome(request, job, directory)
         if obj is not None:
             return {**request, 'state': _result_state(obj['record']), **placement_fields(obj['record'])}
         state = 'cancel_requested' if (job / 'cancel.json').exists() else 'started'
         progress = self._runs._live(capsule, run, verified[0], verified[2], request)
         return {**request, 'state': state, **(progress or {})}
 
-    def _terminal(self, request, job, directory, *, verified=None):
+    def _read_outcome(self, request, job, directory):
+        plan = _read(directory / 'plan.json')
+        verified = Workspace._verify_plan(request['capsule_id'], plan, history=True)
+        if historical(plan, verified[0], verified[2]):
+            # An old claim must never be recovered or promoted from pending storage.
+            obj = _published(request, job, directory, verified=verified)
+            if obj is None:
+                raise AnalysisError('invalid_plan', 'Archived run has no published outcome')
+            return obj, verified
+        return self._terminal(request, job, directory, verified=verified), verified
+
+    def _terminal(self, request, job, directory, *, verified):
         capsule, run = request['capsule_id'], request['run_id']
         path = directory / 'runs' / (run + '.json')
         pending = self._runs._staging(run)
         _local_paths(directory, path.parent, path)
-        if verified is None:
-            verified = Workspace._verify_plan(capsule, _read(directory / 'plan.json'))
         graph, _, operators = verified
         progress = self._runs._progress(run)
         claim = _read(job / 'claim.json')
-        if claim == {'action': 'cancel'}:
+        error = _early_failure(request, claim)
+        if error:
             if pending.exists() or progress.exists():
-                raise AnalysisError('integrity_error', 'Cancelled claim has an execution outcome')
-            if not path.exists():
-                error = {'code': 'cancelled', 'message': 'Cancelled before execution'}
-                record = {'capsule_id': capsule, 'run_id': run, 'revision': _digest(verified[0]),
-                          'status': 'failed', 'steps': [], 'error': error}
-                _publish(path, _with_source(request, {'record': record, 'sha256': _digest(record)}))
+                raise AnalysisError('integrity_error', 'Unstarted claim has an execution outcome')
+            if not path.exists() and not _was_published(job, request):
+                failure = {'status': 'failed', 'steps': [], 'error': error}
+                obj = self._runs._envelope(capsule, run, _digest(graph), failure, request.get('resume'),
+                                           retain_forms=request.get('retain_forms', False))
+                _publish_outcome(job, request, path, obj)
         elif claim == {'action': 'execute'} and (not path.exists() or pending.exists() or progress.exists()):
             with _worker_lease(job) as acquired:
                 if acquired:
                     # A claimed run is never replayed. Recover only its verified outcome.
+                    if not path.exists():
+                        _check_unpublished(job, request)
                     binding = _digest(request)
                     cache = self.directory / 'cache' / run
                     if pending.exists():
@@ -782,18 +878,25 @@ class Inbox:
                         record = Workspace._verify_record(capsule, run, graph, operators, obj)
                         self._runs._verify_reuse(record, graph, operators, request)
                         _retire_cache(cache, binding)
-                        if not path.exists():
-                            _publish(path, obj)
-                        elif _encode(_read(path)) != _encode(obj):
+                        if path.exists() and _encode(_read(path)) != _encode(obj):
                             raise AnalysisError('integrity_error', 'Published and pending run records disagree')
+                        if not _was_published(job, request):
+                            _publish_outcome(job, request, path, obj)
                         pending.unlink()
                     elif not path.exists():
                         _retire_cache(cache, binding)
                         self._runs._discard_draft(run, binding)
                         obj = self._runs._lost(capsule, run, graph, operators, binding, request)
-                        _publish(path, _with_source(request, obj))
+                        _publish_outcome(job, request, path, obj)
                     self._runs._retire_progress(run)
-        return _published(request, job, directory, verified=verified)
+        published = _was_published(job, request)
+        obj = _published(request, job, directory, verified=verified)
+        if published and obj is None:
+            raise AnalysisError('integrity_error', 'Previously published run record is missing')
+        if obj is not None and not published:
+            # A worker may have stopped after linking the record but before its receipt.
+            _publish(job / 'published.json', {'request_sha256': _digest(request)})
+        return obj
 
     def cancel(self, request):
         job, directory = self._paths(request)
@@ -818,7 +921,18 @@ class Inbox:
                 binding = _digest(request)
                 environment = _run_cache(cache, binding, fresh=True)
                 with self._allocation() as limits:
-                    self._reserve(limits, starting=True)
+                    # Only the selected source can fail this accepted run before
+                    # execution. Keep quota checks for any actual worker start.
+                    action = 'execute'
+                    if 'resume' in request:
+                        try:
+                            _remaining(self.directory, request, verified)
+                        except (AnalysisError, OSError):
+                            action = 'resume_unavailable'
+                    if action == 'execute':
+                        self._reserve(limits, starting=True)
+                    else:
+                        self._check_access()
                     try:
                         self._runs._check_destination(directory / 'runs' / (run + '.json'), binding)
                     except (AnalysisError, OSError):
@@ -826,15 +940,19 @@ class Inbox:
                         if (job / 'claim.json').exists():
                             return
                         raise
-                    if not _create(job / 'claim.json', {'action': 'execute'}):
+                    if not _create(job / 'claim.json', {'action': action}):
                         return
+                if action != 'execute':
+                    self._terminal(request, job, directory, verified=verified)
+                    return
                 obj = self._runs._execute(capsule, run, *verified, environment, binding=binding,
                                           resume=request.get('resume'), data=self.accounts.data_root,
+                                          retain_forms=request.get('retain_forms', False),
                                           cancelled=lambda: self._cancelled(job, limits))
                 pending = self._runs._stage(cache, binding, obj)
                 path = directory / 'runs' / (run + '.json')
                 _local_paths(directory, path.parent, path)
-                _publish(path, obj)
+                _publish_outcome(job, request, path, obj)
                 if pending is not None:
                     pending.unlink()
                 self._runs._retire_progress(run)
@@ -875,7 +993,7 @@ class Inbox:
 
     def fetch(self, request):
         job, directory = self._paths(request)
-        obj = self._terminal(request, job, directory)
+        obj, _ = self._read_outcome(request, job, directory)
         if obj is None:
             raise AnalysisError('not_found', 'Run has no published result yet')
         self._check_access()
@@ -886,14 +1004,13 @@ def _published(request, job, directory, *, verified):
     """Read an existing outcome without probing worker locks or recovering a claim."""
     capsule, run = request['capsule_id'], request['run_id']
     claim = _read(job / 'claim.json')
-    if claim not in ({'action': 'cancel'}, {'action': 'execute'}):
-        raise AnalysisError('integrity_error', 'Unknown worker claim')
+    error = _early_failure(request, claim)
     path = directory / 'runs' / (run + '.json')
     _local_paths(directory, path.parent, path)
     storage = _RunStorage(directory.parent.parent)
     pending = storage._staging(run)
-    if claim['action'] == 'cancel' and (pending.exists() or storage._progress(run).exists()):
-        raise AnalysisError('integrity_error', 'Cancelled claim has an execution outcome')
+    if error and (pending.exists() or storage._progress(run).exists()):
+        raise AnalysisError('integrity_error', 'Unstarted claim has an execution outcome')
     if not path.exists():
         # Keep a full reservation until the worker or normal recovery publishes its outcome.
         return None
@@ -910,8 +1027,9 @@ def _published(request, job, directory, *, verified):
                 raise AnalysisError('integrity_error', 'Published and pending run records disagree')
     record = Workspace._verify_record(capsule, run, verified[0], verified[2], obj)
     storage._verify_reuse(record, verified[0], verified[2], request)
-    if claim['action'] == 'cancel' and (record.get('error', {}).get('code') != 'cancelled' or record['steps']):
-        raise AnalysisError('integrity_error', 'Inconsistent cancellation record')
+    _check_checkpoint_binding(record, request)
+    if error and (record.get('error', {}).get('code') != error['code'] or record['steps']):
+        raise AnalysisError('integrity_error', 'Inconsistent failure before execution')
     return obj
 
 

@@ -7,6 +7,7 @@ import pytest
 
 from operon.accounts import Accounts
 from operon.analysis import Workspace
+from operon.analysis_queue import LocalQueue
 from test_analysis_checkpoints import _parent
 from test_analysis_queue import failure, snapshot
 from test_studio_analysis_live import _studio_cli, live_studio, studio_chrome
@@ -86,7 +87,7 @@ HISTORY = r"""
   await wait('queue refreshed', () => calls('jobs').length > reads && !c('reload-jobs').disabled &&
     visible(operator('table.group')));
   check(visible(c('compare-record')) && receipt.dataset.run === succeeded && !c('job-list').childElementCount &&
-    !receipt.querySelector(':scope > details'), 'direct result preserved after empty queue refresh');
+    !receipt.querySelector(':scope > details'), 'direct result preserved after queue refresh');
   keptDraft();
   press('compare-record');
   await wait('pick external record', () => view('compare') && canPick());
@@ -94,7 +95,7 @@ HISTORY = r"""
   press('read-file');
   await wait('verified comparison', () => view('comparison') && c('comparison').dataset.match === 'true');
   const flags = Array.from(c('comparison').querySelectorAll('[data-match]'), row => row.dataset.match);
-  check(flags.length === 6 && flags.every(value => value === 'true') &&
+  check(flags.length === 5 && flags.every(value => value === 'true') &&
     [capsule,succeeded,reference.run_id].every(id => dialog.innerText.includes(id)) &&
     /复用 0 步|0 steps reused/.test(dialog.innerText) && /复用 1 步|1 steps reused/.test(dialog.innerText) &&
     /未经认证|not authenticated/.test(dialog.innerText), 'both identities, reuse counts and all outputs');
@@ -136,7 +137,8 @@ HISTORY = r"""
 
 
 @pytest.mark.parametrize("live_studio", [_existing_runs], indirect=True, ids=["direct-and-reference"])
-def test_canvas_opens_existing_direct_runs_without_resubmission(live_studio, tmp_path, record_property):
+@pytest.mark.parametrize("damaged", [False, True], ids=["empty", "unrelated-bad-ticket"])
+def test_canvas_opens_existing_direct_runs_without_resubmission(live_studio, tmp_path, damaged, record_property):
     observed, resume, accounts, _ = live_studio
     ids = observed.get(timeout=45)
     assert ids.get("lease") == "ready", ids
@@ -144,7 +146,17 @@ def test_canvas_opens_existing_direct_runs_without_resubmission(live_studio, tmp
     alice = Workspace(tmp_path / "data", actor)
     capsule = ids["capsule"]
     before = snapshot(alice.capsules)
-    assert not list((alice.base / "queue").glob("*.json"))
+    requests = alice.base / "requests"
+    queue = LocalQueue(accounts, actor)
+    assert queue.jobs(expanded=True) == {"jobs": []}
+    expected = {"jobs": []}
+    if damaged:
+        bad = requests / sha256(b"unrelated").hexdigest() / "queue.json"
+        bad.parent.mkdir(parents=True)
+        bad.write_bytes(b"{}")
+        expected["unavailable_count"] = 1
+    assert queue.jobs(expanded=True) == expected
+    tickets = snapshot(requests)
     resume.set()
     done = observed.get(timeout=45)
     assert "output" in done, done
@@ -156,9 +168,9 @@ def test_canvas_opens_existing_direct_runs_without_resubmission(live_studio, tmp
         failure("not_found", alice.result, capsule, run)
         failure("resume_unavailable", alice.run, capsule, None, run)
     assert snapshot(alice.capsules) == before
-    assert not list((alice.base / "queue").glob("*.json"))
+    assert queue.jobs(expanded=True) == expected and snapshot(requests) == tickets
     plan = (alice.capsules / capsule / "plan.json").read_bytes()
     record_property("canvas_local_runs", json.dumps(dict(
-        **ids, **done, acceptance=False, draft_preserved=True, queue_empty=True,
+        **ids, **done, acceptance=False, draft_preserved=True, queue=expected, queue_unchanged=True,
         cross_account_isolation=True, retained_after_queue_refresh=True,
         result_sha256=record["result_sha256"], plan_sha256=sha256(plan).hexdigest())))

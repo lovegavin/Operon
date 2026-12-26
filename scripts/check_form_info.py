@@ -102,7 +102,7 @@ def check_writes(form, *, inherited=(), selected=()):
 def review_keywords(operators, definitions):
     """Index exact bindings. Only computation operators determine membership."""
     from operon import form_info_help
-    from operon.operator_help import _CSV_WRITERS, _TABLE_READERS
+    from operon.graphs.bindings import form_counts
 
     forward, reverse, formats = {}, {}, {}
     for op in operators:
@@ -114,7 +114,7 @@ def review_keywords(operators, definitions):
         has_form = "form" in (*op["inputs"].values(), *op["outputs"].values())
         if has_form != (uses is not None) or has_form and not any(uses.values()):
             raise ValueError(f"Check Form keyword review for {identity}")
-        if binding in _TABLE_READERS or binding in _CSV_WRITERS:
+        if 0 in form_counts(op).values():
             formats[identity] = {action: sorted(fields) for action, fields in uses.items()}
             continue
         forward[identity] = {}

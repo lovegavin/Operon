@@ -7,7 +7,8 @@ import stat
 from contextlib import contextmanager
 from pathlib import Path
 
-from .analysis import AnalysisError, Workspace, _MAX_EXCHANGE_RECORD, _RUN, _digest, _exchange_document, _id
+from .analysis import (AnalysisError, Workspace, _MAX_EXCHANGE_RECORD, _RUN, _digest, _exchange_document, _id,
+                       _static_chart)
 from .analysis_files import _lstat, _move_staged, _open, _pinned_directory, _regular, _stage, _write_staged
 from .bytecode import io_path
 from .capsules import exchange
@@ -57,16 +58,22 @@ def _artifacts(bundle, named, output=None):
     # Output keys in a graph and filenames supplied by a peer are never paths.
     types = ({'outputs.json': 'application/json'} if named else
              {'groups.json': 'application/json', 'chart.svg': 'image/svg+xml', 'report.txt': 'text/plain'})
-    if output is not None:
-        types = {'result.csv': 'text/csv'}
     files, summary = {}, {}
     try:
+        if output is not None:
+            allowed = {'result.csv': 'text/csv', 'result.svg': 'image/svg+xml', 'result.txt': 'text/plain'}
+            name, = bundle['files'].keys()
+            types = {name: allowed[name]}
+        elif not named and 'groups_source' in bundle:
+            del types['groups.json']
         if bundle.get('output') != output or (named and output is not None):
             raise ValueError
         if bundle['status'] != 'succeeded' or bundle['files'].keys() != types.keys():
             raise ValueError
         for name, media in types.items():
             files[name], summary[name] = _file(bundle['files'][name], media)
+            if media == 'image/svg+xml' and not _static_chart(bundle['files'][name]['content']):
+                raise ValueError
             if named and summary[name]['sha256'] != bundle['result_sha256']:
                 raise ValueError
     except (AttributeError, KeyError, TypeError, ValueError):
@@ -242,7 +249,7 @@ def save_capsule_export(bundle, directory, *, protected):
             raise ValueError
         for name, media in types.items():
             files[name], summary[name] = _file(bundle['files'][name], media)
-        plan, (graph, _, operators), _ = Workspace._incoming_plan(files[exchange.NAME])
+        plan, (graph, _, operators), _ = Workspace._incoming_plan(files[exchange.NAME], inspect_only=True)
         capsule = plan['capsule_id']
         if bundle['capsule_id'] != capsule or bundle['revision'] != _digest(graph):
             raise ValueError

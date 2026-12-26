@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..graphs.bindings import form_counts
 from .manifest import (
     LIBRARY_MANIFEST_FILE,
     SEMVER_RE,
@@ -704,6 +705,7 @@ def _operator_rows(entry):
             "library_id": entry["name"],
             "library_version": entry["version"],
             "operator_id": operator["id"],
+            "form_counts": form_counts(operator),
             "title": operator["title"],
             "entry": operator["entry"],
             "parameters": operator["parameters"],

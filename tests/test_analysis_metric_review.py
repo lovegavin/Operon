@@ -26,10 +26,10 @@ def _graph(column):
         "graph_id": "department_means",
         "inputs": {"csv": {"type": "text", "file": "departments.csv"}},
         "nodes": [
-            {"id": "grouped", "operator": {"library_id": "tables", "library_version": "1.1.0", "operator_id": "table.group"},
+            {"id": "grouped", "operator": {"library_id": "tables", "library_version": "1.2.0", "operator_id": "table.group"},
              "inputs": {"csv": "input.csv"}, "params": {"group": "部门", "value": column}},
-            {"id": "chart", "operator": {"library_id": "tables", "library_version": "1.1.0", "operator_id": "chart.bar"},
-             "inputs": {"groups": "grouped.groups"}, "params": {}},
+            {"id": "chart", "operator": {"library_id": "tables", "library_version": "1.2.0", "operator_id": "chart.bar"},
+             "inputs": {"groups": "grouped.form"}, "params": {}},
         ],
         "outputs": {"figure": "chart.svg"},
     }
@@ -70,7 +70,12 @@ def test_archived_steps_distinguish_metrics_with_identical_final_charts(analysts
         assert graph == _graph(column) and _sha(_json(graph)) == record["revision"]
         for node, step in zip(graph["nodes"], record["steps"], strict=True):
             assert (step["id"], step["operator"], step["status"]) == (node["id"], node["operator"], "succeeded")
-            assert step["outputs_sha256"] == _sha(_json(step["outputs"]))
+            for port, value in step["outputs"].items():
+                assert step["port_sha256"][port] == _sha(_json(value))
+            if step["id"] == "chart":
+                assert step["outputs_sha256"] == _sha(_json(step["outputs"]))
+            else:
+                assert set(step["port_sha256"]) == {"groups", "form"}
         grouping, chart = record["steps"]
         assert grouping["outputs"] == {"groups": _expected(column)}
         svg = chart["outputs"]["svg"]

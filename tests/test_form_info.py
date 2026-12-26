@@ -1,6 +1,7 @@
 """Review official producers against docs/protocol/form-info.md outside the runtime."""
 
 from copy import deepcopy
+from pathlib import Path
 import json
 import re
 
@@ -173,7 +174,7 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
         keys = [set(re.findall(r"(?<![A-Za-z_])info\.([a-z_]+)", text)) for text in help_info.values()]
         assert keys[0] == keys[1] and "missing_code" in keys[0] and keys[0] <= terms.keys()
         coverage[name] = dict(library=library, version=release, keys=sorted(keys[0]))
-    assert len(coverage) == 19
+    assert len(coverage) == len(listing["operators"]) == 24
     assert set().union(*(row["keys"] for row in coverage.values())) == terms.keys()
     for word in ("total", "spot", "transform", "normal_score"):
         hits = analysis.discover(data=workspace.data, query="info." + word)
@@ -185,14 +186,21 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
 def test_official_uses_are_exactly_the_current_table(record_property):
     result = official_review()
     forward, reverse = result["by_operator"], result["by_keyword"]
-    assert len(forward) == 21 and sum(map(bool, forward.values())) == 17
+    assert len(forward) == 17 and all(any(entry.values()) for entry in forward.values())
     assert reverse.keys() == _form_info.catalog().keys()
     for name, entries in reverse.items():
         assert entries == {identity: [action for action, fields in actions.items() if name in fields]
                            for identity, actions in forward.items() if any(name in fields for fields in actions.values())}
     seed = "operon-seed@" + LIBRARY["version"] + ":operon-seed."
     formats = result["readers_and_writers"]
-    assert formats.keys() == {seed + "read_table", seed + "to_csv"}
+    tables = "tables@" + analysis.table_library()["library_version"] + ":"
+    reference = "operon-spatial@" + spatial.LIBRARY["version"] + ":spatial.read_reference"
+    assert formats.keys() == {seed + "read_table", seed + "to_csv", reference,
+                              tables + "table.group", tables + "table.m49_region",
+                              tables + "chart.bar", tables + "report.summary"}
+    assert formats[reference]["writes"] == ["encoders", "missing_code", "spot"]
+    assert not formats.keys() & forward.keys()
+    assert not formats.keys() & set().union(*(set(entries) for entries in reverse.values()))
     assert formats[seed + "read_table"]["writes"] == ["missing_code", "representation"]
     assert not formats.keys() & reverse["representation"].keys()
     assert formats[seed + "to_csv"]["depends"] == ["missing_code"]
@@ -267,7 +275,7 @@ def test_integer_like_transforms_are_not_source_counts(workspace, tmp_path, name
                   operator=dict(library_id=spatial.LIBRARY["name"], library_version=spatial.LIBRARY["version"],
                                 operator_id="spatial.normalize"))]
     graph = dict(graph_id="source_counts", inputs={"raw": {"type": "text", "file": "input.csv"}},
-                 nodes=nodes, outputs={"depth": "depth.form"})
+                 nodes=nodes, outputs={})
     revision = workspace.save(json.dumps(graph))["revision"]
     cap = workspace.build(revision, json.dumps(inputs))["capsule_id"]
     with pytest.raises(analysis.AnalysisError, match="info.transform") as failure:
@@ -295,7 +303,7 @@ def _plan(workspace):
         _node("to_csv", "scale_features.form"),
     ]
     graph = dict(graph_id="updates", inputs={"table": {"file": "in.csv", "type": "text"}},
-                 nodes=nodes, outputs={"csv": "to_csv.csv", "matrix": "transpose.form"})
+                 nodes=nodes, outputs={"csv": "to_csv.csv"})
     revision = workspace.save(json.dumps(graph))["revision"]
     text = "id,x,y\n001,1,0\n002,,4\n003,4,3\n004,7,2\n"
     cap = workspace.build(revision, json.dumps({"table": text}))["capsule_id"]
@@ -306,7 +314,7 @@ def _plan(workspace):
 
 def test_frozen_producers_replace_only_applicable_fields(workspace, record_property):
     cap, (graph, _, operators) = _plan(workspace)
-    run = workspace.run(cap)
+    run = workspace.run(cap, retain_forms=True)
     assert run["status"] == "succeeded"
     interpreter.verify_record(run, graph, operators)
     expected = {
@@ -345,10 +353,13 @@ def test_every_declared_form_output_is_checked_in_a_frozen_run(workspace, tmp_pa
     declared = {identity(operator, port) for operator in listing["operators"]
                 for port, kind in operator["outputs"].items() if kind == "form"}
 
-    def spatial_node(name, source, params, **ports):
-        ref = dict(library_id=spatial.LIBRARY["name"], library_version=spatial.LIBRARY["version"],
-                   operator_id="spatial." + name)
-        return dict(id=name, operator=ref, params=params, inputs=dict(form=source, **ports))
+    refs = {op["operator_id"]: {key: op[key] for key in ("library_id", "library_version", "operator_id")}
+            for op in listing["operators"]}
+
+    def spatial_node(name, source=None, params=None, **ports):
+        if source is not None:
+            ports["form"] = source
+        return dict(id=name, operator=refs["spatial." + name], params=params or {}, inputs=ports)
 
     # The unregistered user columns must stay aligned, including a case-distinct name.
     fields = "id,Method,spot,row,col,x,y,total"
@@ -360,29 +371,53 @@ def test_every_declared_form_output_is_checked_in_a_frozen_run(workspace, tmp_pa
         "005,E,s4,1,11,24,4,100,0,8",
     ]
     text = "\n".join([fields + ",a,b", *rows]) + "\n"
-    nodes = [
+    shared = [
         _node("read_table", "input.table", format="csv_header", info_columns=fields, representation="counts"),
-        _node("impute", "read_table.form", dim="sample", method="mean"),
         _node("missing", "read_table.form", threshold=0, dim="sample"),
-        _node("log_transform", "missing.form"),
         _node("rank_transform", "missing.form", method="dense", normal_score=False),
-        _node("winsorize", "rank_transform.form", lower=2, upper=80),
-        _node("scale_features", "winsorize.form"),
-        _node("transpose", "scale_features.form"),
-        *(_node(name, "rank_transform.form") for name in ("robust_scale", "min_max_scale", "softmax", "zscore")),
-        spatial_node("neighbors", "missing.form", {}),
+        spatial_node("neighbors", "missing.form"),
         spatial_node("normalize", "missing.form", {"target": 100}),
         spatial_node("smooth", "normalize.form", {"rounds": 1}, graph="neighbors.graph"),
         spatial_node("partition", "smooth.form", {"clusters": 2, "iterations": 100, "seed": 42}),
     ]
-    graph = dict(graph_id="all_form_outputs", inputs={"table": {"file": "in.csv", "type": "text"}},
-                 nodes=nodes, outputs={"groups": "partition.assignments", "filled": "impute.form"})
-    revision = workspace.save(json.dumps(graph))["revision"]
-    cap = workspace.build(revision, json.dumps({"table": text}))["capsule_id"]
-    documents = {op["operator_id"]: op["documentation"]["markdown"]
-                 for op in workspace.preview(cap, expanded=True)["operators"]}
-    run = workspace.run(cap)
-    assert run["status"] == "succeeded"
+    numeric = [
+        *shared,
+        _node("describe", "read_table.form"),
+        _node("impute", "read_table.form", dim="sample", method="mean"),
+        _node("log_transform", "missing.form"),
+        _node("winsorize", "rank_transform.form", lower=2, upper=80),
+        _node("scale_features", "winsorize.form"),
+        _node("transpose", "scale_features.form"),
+    ]
+    regional = [
+        *shared,
+        *(_node(name, "rank_transform.form") for name in ("robust_scale", "min_max_scale", "softmax", "zscore")),
+        spatial_node("read_reference", text="input.reference"),
+        spatial_node("agreement", assignments="partition.assignments", reference="read_reference.form"),
+        dict(id="groups", operator=refs["table.group"], params={"group": "region", "value": "v"},
+             inputs={"csv": "input.groups"}),
+        dict(id="regions", operator=refs["table.m49_region"], params={"column": "region", "value": "v"},
+             inputs={"csv": "input.groups"}),
+    ]
+    raw = {"table": text, "reference": "spot,label\ns0,A\ns1,A\ns3,B\ns4,\n",
+           "groups": "region,v\n002,1\n142,3\n002,5\n"}
+    analysis.blob_store.add_asset(workspace.data, str(Path(__file__).resolve().parents[1]
+                                                       / "assets/tables/m49-regions.csv"))
+    runs, documents, steps = [], {}, {}
+    for title, nodes, data in (("numeric", numeric, {"table": text}), ("regional", regional, raw)):
+        inputs = {k: {"file": k + ".csv", "type": "text"} for k in data}
+        graph = dict(graph_id=title, inputs=inputs, nodes=nodes, outputs={})
+        revision = workspace.save(json.dumps(graph))["revision"]
+        cap = workspace.build(revision, json.dumps(data))["capsule_id"]
+        for op in workspace.preview(cap, expanded=True)["operators"]:
+            note = op["documentation"]["markdown"]
+            assert documents.setdefault(op["operator_id"], note) == note
+        run = workspace.run(cap, retain_forms=True)
+        assert run["status"] == "succeeded" and run["result"] == {}
+        assert run == workspace.result(cap, run["run_id"])
+        runs.append(dict(capsule=cap, run=run["run_id"], revision=revision))
+        for step in run["steps"]:
+            assert steps.setdefault(step["id"], step) == step
     expected = {
         "read_table": {"representation": "counts"}, "missing": {"representation": "counts"},
         "impute": {"representation": "impute"}, "log_transform": {"representation": "log_transform"},
@@ -392,11 +427,14 @@ def test_every_declared_form_output_is_checked_in_a_frozen_run(workspace, tmp_pa
         "robust_scale": {"transform": "robust_scale"}, "min_max_scale": {"transform": "min_max_scale"},
         "softmax": {"transform": "softmax"}, "zscore": {"transform": "zscore"},
         "normalize": {"transform": "spatial.normalize"}, "smooth": {"transform": "spatial.smooth"},
-        "partition": {},
+        "partition": {}, "neighbors": {}, "describe": {}, "groups": {}, "regions": {},
+        "read_reference": {"encoders": {"feature": {"label": {"A": 0, "B": 1}}}},
+        "agreement": {"encoders": {"feature": {"label": {"A": 0, "B": 1}}}},
     }
+    assert len(declared) == 21
     values = [row.split(",") for row in rows]
     observed = {}
-    for step in run["steps"]:
+    for step in steps.values():
         name = step["id"]
         for port, form in step["outputs"].items():
             binding = identity(step["operator"], port)
@@ -405,9 +443,20 @@ def test_every_declared_form_output_is_checked_in_a_frozen_run(workspace, tmp_pa
             check_writes(form, selected=["id", "Method"])
             kept = values if name in ("read_table", "impute") else values[:2] + values[3:]
             annotations = {key: [row[i] for row in kept] for i, key in enumerate(fields.split(","))}
-            if name == "partition":
+            if name in ("partition", "agreement"):
                 annotations = {"spot": annotations["spot"], "x": [10, 13, 20, 24], "y": [2, 2, 4, 4]}
-            assert form["axis_info"] == {"sample": list(annotations)}
+            elif name == "neighbors":
+                annotations = {key: annotations[key] for key in ("spot", "row", "col")}
+            elif name == "read_reference":
+                annotations = {"spot": annotations["spot"]}
+                assert form["data"] == [[0], [0], [1], [None]]
+            elif name in ("groups", "regions", "describe"):
+                annotations = {}
+                if name != "describe":
+                    labels = ["002", "142"] if name == "groups" else ["Africa", "Asia"]
+                    assert form["labels"]["sample"] == dict(zip(labels, range(2)))
+                    assert form["data"] == [[2, 6, 3], [1, 3, 3]]
+            assert form["axis_info"] == ({"sample": list(annotations)} if annotations else {})
             assert form["info"] == {"missing_code": None, **annotations, **expected[name]}
             note = documents[step["operator"]["operator_id"]]
             excerpt = {line.split("`")[1] for line in note.splitlines() if line.startswith("| `")}
@@ -417,6 +466,5 @@ def test_every_declared_form_output_is_checked_in_a_frozen_run(workspace, tmp_pa
                                      outputs_sha256=step["outputs_sha256"])
     assert observed.keys() == declared
     assert {row["node"] for row in observed.values()} == expected.keys()
-    assert run == workspace.result(cap, run["run_id"])
     record_property("checked_form_outputs", json.dumps(dict(
-        acceptance=False, capsule=cap, run=run["run_id"], declared=len(declared), checked=list(observed.values()))))
+        acceptance=False, runs=runs, declared=len(declared), checked=list(observed.values()))))

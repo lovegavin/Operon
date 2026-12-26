@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from operon import entry, mcp_server
+from operon import analysis, entry, mcp_server
 from operon.accounts import Accounts
 from src.web.v0 import create_app
 
@@ -89,27 +89,29 @@ def analysts(tmp_path):
 
 def test_search_and_describe_file_operator_across_surfaces(analysts):
     alice, _ = analysts
-    criteria = dict(query="地区代码", library_id="tables", operator_id="table.m49_region", library_version="1.1.0")
+    criteria = dict(query="地区代码", library_id="tables", operator_id="table.m49_region", library_version="1.2.0")
     expected = alice.cli("discover", **criteria)
     op, = expected["operators"]
     assert op["operator_id"] == criteria["operator_id"] and op["environment"] == ["m49_regions"]
+    assert op["inputs"] == {"csv": "text"} and op["outputs"] == {"form": "form", "groups": "json"}
+    assert expected["operator_descriptions"][0]["form_counts"] == {"inputs": 0, "outputs": 1}
     assert expected["example"]["graph"]["nodes"][0]["operator"]["operator_id"] == op["operator_id"]
     for read in (alice.http, alice.mcp):
         assert read("discover", **criteria) == expected
         assert read("discover", query="--group")["operators"] == []
         assert read("discover", library_version="2.0")["example"] is None
     for read in (alice.cli, alice.http, alice.mcp):
-        assert read("discover", query="tables@1.1.0 m49-regions.csv C6DDCD90") == expected
+        assert read("discover", query="tables@1.2.0 m49-regions.csv C6DDCD90") == expected
     assert alice.cli("list") == {"graphs": [], "capsules": []}
 
 
 def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path, record_property):
     from operon.libraries import install_library
-    from scripts.build_official_library import build
+    from scripts.build_official_library import LIBRARY, build
 
     alice, _ = analysts
     install_library(tmp_path / "data", build(tmp_path / "dist"))
-    criteria = dict(library_id="operon-seed", library_version="2.4.1", operator_id="operon-seed.read_table")
+    criteria = dict(library_id="operon-seed", library_version=LIBRARY["version"], operator_id="operon-seed.read_table")
     listing = alice.mcp("discover", **criteria)
     assert listing == alice.http("discover", **criteria) == alice.cli("discover", **criteria)
     writer = alice.cli("discover", operator_id="operon-seed.to_csv")
@@ -121,11 +123,11 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
     assert writer["operators"][0]["inputs"] == {"form": "form"}
     assert writer["operators"][0]["outputs"] == {"csv": "text"}
     for read in (alice.cli, alice.http, alice.mcp):
-        assert read("discover", query="operon-seed@2.4.1 无表头 CSV_NO_HEADER") == listing
+        assert read("discover", query=f"operon-seed@{LIBRARY['version']} 无表头 CSV_NO_HEADER") == listing
         for word in ("读取器", "reader"):
-            assert read("discover", query=word) == listing
+            assert read("discover", query=word, library_id="operon-seed") == listing
         for word in ("写出器", "CSV writer"):
-            assert read("discover", query=word) == writer
+            assert read("discover", query=word, library_id="operon-seed") == writer
     description, = listing["operator_descriptions"]
     fields = description["parameter_help"]
     assert [choice["value"] for choice in fields["representation"]["choices"]] == ["counts"]
@@ -141,27 +143,45 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
     assert "representation" not in graph["nodes"][0]["params"]
     revision = alice.mcp("save", graph=json.dumps(graph))["revision"]
     cap = alice.cli("build", revision=revision, inputs=json.dumps(example["inputs"]))["capsule_id"]
-    form = alice.http("run", capsule=cap)["result"]["measurements"]
+    assert graph["outputs"] == {}
+    ordinary = alice.http("run", capsule=cap)
+    audited = alice.cli("run", capsule=cap, retain_forms=True)
+    assert ordinary["result"] == audited["result"] == {}
+    assert ordinary["result_sha256"] == audited["result_sha256"] == analysis._digest({})
+    first, = ordinary["steps"]
+    complete, = audited["steps"]
+    assert first == dict(complete, outputs={})
+    form = complete["outputs"]["form"]
+    assert first["port_sha256"] == {"form": analysis._digest(form)}
+    assert first["outputs_sha256"] == analysis._digest(complete["outputs"])
     assert form["info"]["batch"] == ["001", "1", "001"] and form["data"] == [[2], [4], [6]]
 
-    graph["nodes"].extend([
+    graph["nodes"].append(
         dict(id="write", operator={**criteria, "operator_id": "operon-seed.to_csv"},
-             inputs={"form": "reader.form"}, params={}),
-        dict(id="summarize", operator=dict(library_id="tables", library_version="1.1.0",
-                                           operator_id="table.group"),
-             inputs={"csv": "write.csv"}, params={"group": "batch", "value": "value"}),
-    ])
-    graph["outputs"]["groups"] = "summarize.groups"
+             inputs={"form": "reader.form"}, params={}))
+    graph["outputs"]["table"] = "write.csv"
+    connected = dict(graph, nodes=[*graph["nodes"], dict(
+        id="summarize", operator=dict(library_id="tables", library_version="1.2.0", operator_id="table.group"),
+        inputs={"csv": "write.csv"}, params={"group": "batch", "value": "value"})])
+    for read in (alice.cli, alice.http, alice.mcp):
+        read("save", graph=json.dumps(connected), error="invalid_graph")
     revision = alice.http("save", graph=json.dumps(graph))["revision"]
     cap = alice.mcp("build", revision=revision, inputs=json.dumps({"source": "001,2\n1,8\n001,4\n"}))["capsule_id"]
-    result = alice.cli("run", capsule=cap)
-    assert result["result"]["groups"] == [
+    written = alice.cli("run", capsule=cap)
+    output = alice.http("export", capsule=cap, run=written["run_id"], output="table")["files"]["result.csv"]
+    assert output["content"] == written["result"]["table"] == "value,batch\r\n2.0,001\r\n8.0,1\r\n4.0,001\r\n"
+    # The downloaded file becomes a new raw input in its own capsule.
+    result = alice.mcp("group", csv=output["content"], group="batch", value="value")
+    assert result["capsule_id"] != cap and result["result"].keys() == {"chart", "report"}
+    groups = result["steps"][0]["outputs"]["groups"]
+    assert groups == [
         {"group": "001", "count": 2, "sum": 6, "mean": 3},
         {"group": "1", "count": 1, "sum": 8, "mean": 8},
     ]
-    assert result["steps"] == alice.http("run", capsule=cap)["steps"]
+    assert result["steps"] == alice.http("run", capsule=result["capsule_id"])["steps"]
     record_property("group_identity", json.dumps(dict(capsule=cap, revision=revision,
-                    groups=result["result"]["groups"], result_sha256=result["result_sha256"])))
+                    writer_sha256=output["sha256"], grouped_capsule=result["capsule_id"],
+                    groups=groups, result_sha256=result["result_sha256"])))
 
 
 def test_long_ids_and_exact_count_exports_across_surfaces(analysts, tmp_path, record_property):
@@ -173,7 +193,7 @@ def test_long_ids_and_exact_count_exports_across_surfaces(analysts, tmp_path, re
 
     alice, _ = analysts
     installed = install_library(tmp_path / "data", build(tmp_path / "dist"))
-    assert installed["version"] == "2.4.1"
+    assert installed["version"] == "2.5.0"
     long_id = "0" * 131072 + '甲,"乙'
     quoted = '"' + long_id.replace('"', '""') + '"'
     ids = ["001", "1", long_id]
@@ -186,20 +206,20 @@ def test_long_ids_and_exact_count_exports_across_surfaces(analysts, tmp_path, re
     counts = dict(_node("read_table", "input.raw", **params, representation="counts"), id="confirmed")
     graph = dict(graph_id="exact_exports", inputs={"raw": {"type": "text", "file": "values.csv"}},
                  nodes=[ordinary, counts, _node("to_csv", "read_table.form")],
-                 outputs={"counts": "confirmed.form", "table": "to_csv.csv"})
+                 outputs={"table": "to_csv.csv"})
     revision = alice.cli("save", graph=json.dumps(graph))["revision"]
     capsule = alice.http("build", revision=revision, inputs=json.dumps({"raw": raw}))["capsule_id"]
     uninstall_library(tmp_path / "data", installed["name"], installed["version"])
     records = []
     for read in (alice.cli, alice.http, alice.mcp):
-        record = read("run", capsule=capsule)
+        record = read("run", capsule=capsule, retain_forms=True)
         assert record["status"] == "succeeded" and record["revision"] == revision
+        assert record["retain_forms"] is True and record["result"].keys() == {"table"}
         steps = {step["id"]: step["outputs"] for step in record["steps"]}
         plain = steps["read_table"]["form"]
         assert "representation" not in plain["info"] and type(plain["data"][0][0]) is float
         assert plain["info"]["id"] == ids and plain["data"] == [[v] for v in values]
-        confirmed = record["result"]["counts"]
-        assert confirmed == steps["confirmed"]["form"]
+        confirmed = steps["confirmed"]["form"]
         assert confirmed["info"] == dict(id=ids, missing_code=None, representation="counts")
         assert confirmed["data"] == [[v] for v in values] and all(type(x) is int for x, in confirmed["data"])
         location = dict(capsule=capsule, run=record["run_id"])
@@ -210,8 +230,12 @@ def test_long_ids_and_exact_count_exports_across_surfaces(analysts, tmp_path, re
         body = output["content"].encode()
         assert output["sha256"] == record["result_sha256"] == sha256(body).hexdigest()
         # Comparing Python numbers alone would equate certain rounded floats with these integers.
-        exact = json.loads(body, parse_float=str, parse_int=str)
-        assert exact["counts"]["data"] == [[str(v)] for v in values]
+        frozen = alice.cli("export-capsule", **location)["files"]["record.json"]["content"]
+        assert json.loads(frozen)["record"] == record
+        exact = json.loads(frozen, parse_float=str, parse_int=str)["record"]
+        confirmed_step, = [s for s in exact["steps"] if s["id"] == "confirmed"]
+        assert confirmed_step["outputs"]["form"]["data"] == [[str(v)] for v in values]
+        assert "counts" not in exact["result"]
         assert json.loads(body) == record["result"]
         records.append(record)
     assert len({r["run_id"] for r in records}) == 3
@@ -237,7 +261,7 @@ def test_source_confirmation_is_frozen_and_checked_on_all_surfaces(analysts, tmp
                                           operator_id="spatial.normalize"),
                  inputs={"form": "read_table.form"}, params={"target": 100})
     graph = dict(graph_id="claims", inputs={"raw": {"type": "text", "file": "counts.tsv"}},
-                 nodes=[reader, depth], outputs={"matrix": "depth.form"})
+                 nodes=[reader, depth], outputs={})
     raw = json.dumps({"raw": "001\t10\t2\t4\n1\t20\t7\t3\n"})
     plans = []
     for confirmed in (False, True):
@@ -260,18 +284,20 @@ def test_source_confirmation_is_frozen_and_checked_on_all_surfaces(analysts, tmp
         assert failed["revision"] == unknown[0] and "result" not in failed
         assert "representation" not in failed["steps"][0]["outputs"]["form"]["info"]
         rejected.append(detail["run_id"])
-        record = client("run", capsule=confirmed[1])
+        record = client("run", capsule=confirmed[1], retain_forms=True)
         assert record["status"] == "succeeded" and record["revision"] == confirmed[0]
+        assert record["result"] == {} and record["retain_forms"] is True
         assert record["steps"][0]["outputs"]["form"]["info"]["representation"] == "counts"
-        assert record["result"]["matrix"]["info"] == dict(missing_code=None, id=["001", "1"],
-                                                           total=["10", "20"], transform="spatial.normalize")
+        assert record["steps"][1]["outputs"]["form"]["info"] == dict(
+            missing_code=None, id=["001", "1"], total=["10", "20"], transform="spatial.normalize")
         computed.append(record)
     assert len(set(rejected + [row["run_id"] for row in computed])) == 6
     assert all(row["steps"] == computed[0]["steps"] for row in computed)
     assert len({row["result_sha256"] for row in computed}) == 1
     record_property("source_confirmation", json.dumps(dict(
         plans=plans, clients=["cli", "http", "mcp"], rejected=rejected,
-        succeeded=[row["run_id"] for row in computed], result=computed[0]["result_sha256"])))
+        succeeded=[row["run_id"] for row in computed], result=computed[0]["result_sha256"],
+        normalized=computed[0]["steps"][1]["port_sha256"]["form"])))
 
 
 def test_transform_chain_and_failed_imputation_across_surfaces(analysts, tmp_path, record_property):
@@ -303,29 +329,38 @@ def test_transform_chain_and_failed_imputation_across_surfaces(analysts, tmp_pat
                         _node("min_max_scale", "impute.form", dim="sample"),
                         _node("softmax", "min_max_scale.form"),
                         _node("to_csv", "softmax.form")],
-                 outputs={"csv": "to_csv.csv", "summary": "impute.summary"})
+                 outputs={"csv": "to_csv.csv"})
     for submit in clients:
         submit("save", graph=json.dumps(graph), error="invalid_graph")
     graph["nodes"][1]["params"]["method"] = "mean"
+    invalid = dict(graph, outputs=dict(graph["outputs"], summary="impute.summary"))
+    for submit in clients:
+        submit("save", graph=json.dumps(invalid), error="invalid_graph")
     saved = alice.mcp("save", graph=json.dumps(graph))
     revision = saved["revision"]
     raw = "001\t1\t3\n1\t\t2\n007\t5\t1\n"
     cap = alice.http("build", revision=revision, inputs=json.dumps({"raw": raw}))["capsule_id"]
     empty = alice.cli("build", revision=revision, inputs=json.dumps({"raw": "001\t\t\n1\t\t\n"}))["capsule_id"]
     uninstall_library(tmp_path / "data", LIBRARY["name"], LIBRARY["version"])
-    runs = [submit("run", capsule=cap) for submit in clients]
+    runs = [submit("run", capsule=cap, retain_forms=True) for submit in clients]
     first = runs[0]
     assert len({run["run_id"] for run in runs}) == 3
     assert all(run["steps"] == first["steps"] and run["result"] == first["result"] for run in runs)
     assert [step["operator"] for step in first["steps"]] == [node["operator"] for node in graph["nodes"]]
-    assert first["result"]["summary"]["n_imputed"] == 1
+    assert first["steps"][1]["outputs"]["summary"]["n_imputed"] == 1
     assert first["steps"][1]["outputs"]["form"]["data"] == [[1, 3], [3, 2], [5, 1]]
     assert first["steps"][2]["outputs"]["form"]["data"] == [[0, 1], [.5, .5], [1, 0]]
     assert first["steps"][2]["outputs"]["form"]["info"]["transform"] == "min_max_scale"
     assert first["steps"][3]["outputs"]["form"]["info"]["transform"] == "softmax"
     expected = ("x,y,id\r\n0.2689414322376251,0.7310585975646973,001\r\n"
                 "0.5,0.5,1\r\n0.7310585975646973,0.2689414322376251,007\r\n")
-    assert first["result"]["csv"] == expected
+    ordinary = alice.http("run", capsule=cap)
+    assert ordinary["result"] == first["result"] == {"csv": expected}
+    assert ordinary["result_sha256"] == first["result_sha256"] == analysis._digest(first["result"])
+    assert ordinary["steps"] == [
+        dict(step, outputs={k: v for k, v in step["outputs"].items() if k != "form"})
+        for step in first["steps"]
+    ]
     failure = alice.mcp("run", capsule=empty, error="step_failed")["details"]
     assert failure["failed_step"] == "impute"
     failed = dict(capsule=empty, run=failure["run_id"])
@@ -338,13 +373,12 @@ def test_transform_chain_and_failed_imputation_across_surfaces(analysts, tmp_pat
         assert record["checkpoint"]["completed"] == 1
     record_property("transform_surfaces", json.dumps(dict(
         acceptance=False, capsule=cap, revision=revision, runs=[run["run_id"] for run in runs],
-        result_sha256=first["result_sha256"], csv_sha256=out["files"]["result.csv"]["sha256"],
+        ordinary=ordinary["run_id"], result_sha256=first["result_sha256"],
+        csv_sha256=out["files"]["result.csv"]["sha256"],
         failed=failed, stopped_at=failure["failed_step"])))
 
 
 def test_missing_asset_admin_supply_and_same_capsule_recovery(analysts, tmp_path, monkeypatch):
-    from operon import analysis
-
     alice, bob = analysts
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
     admin = Analyst(tmp_path, accounts, alice.client, "curator", role="admin")
@@ -392,12 +426,15 @@ def test_missing_asset_admin_supply_and_same_capsule_recovery(analysts, tmp_path
     assert file["verified"] and file["error"] is None
     success = alice.mcp("run", capsule=capsule)
     assert success["run_id"] != failed["run_id"]
-    assert success["result"]["groups"] == [
+    assert success["result"].keys() == {"chart", "report"}
+    assert success["steps"][0]["outputs"]["groups"] == [
         {"group": "Africa", "sum": 2, "mean": 2, "count": 1},
         {"group": "Asia", "sum": 11, "mean": 5.5, "count": 2},
     ]
     lookup = dict(capsule=capsule, run=success["run_id"])
-    assert alice.cli("export", **lookup) == alice.http("export", **lookup)
+    bundle = alice.cli("export", **lookup)
+    assert bundle == alice.http("export", **lookup) == alice.mcp("export", **lookup)
+    assert bundle["groups_source"] == "regions.groups" and bundle["files"].keys() == {"chart.svg", "report.txt"}
     assert alice.mcp("result", capsule=capsule, run=failed["run_id"], error="environment_failed")["details"] == failed
     for read in (alice.cli, alice.http, alice.mcp):
         record = read("result", capsule=capsule, run=failed["run_id"], include_failed=True)["record"]
@@ -427,7 +464,7 @@ def test_discover_edit_freeze_run_and_reopen_across_surfaces(analysts):
         "table.group", "chart.bar", "report.summary",
     }
     graph = discovery["example"]["graph"]
-    assert set(graph["outputs"]) == {"groups", "chart", "report"}
+    assert graph["outputs"] == {"chart": "chart.svg", "report": "summary.report"}
     group = next(n for n in graph["nodes"] if n["operator"]["operator_id"] == "table.group")
     assert group["params"] == {"group": "group", "value": "value"}
     first = alice.http("save", graph=json.dumps(graph))
@@ -448,16 +485,23 @@ def test_discover_edit_freeze_run_and_reopen_across_surfaces(analysts):
     assert run["capsule_id"] == capsule and run["status"] == "succeeded"
     assert re.fullmatch("run_[0-9a-f]{32}", run["run_id"])
     result = run["result"]
-    assert result["groups"] == [
+    assert result.keys() == {"chart", "report"} and run["result_sha256"] == analysis._digest(result)
+    grouped, chart_step, report_step = run["steps"]
+    assert grouped["outputs"].keys() == {"groups"}
+    assert grouped["outputs"]["groups"] == [
         {"group": "A&B", "count": 2, "sum": 10, "mean": 5},
         {"group": "东", "count": 1, "sum": -4, "mean": -4},
     ]
+    assert grouped["port_sha256"]["groups"] == analysis._digest(grouped["outputs"]["groups"])
+    assert chart_step["outputs"] == {"svg": result["chart"]}
+    assert report_step["outputs"] == {"report": result["report"]}
     chart = ElementTree.fromstring(result["chart"])
     assert chart.tag == "{http://www.w3.org/2000/svg}svg"
     assert {"A&B", "东"} <= set(chart.itertext())
     assert '"A&B"' in result["report"] and '"东"' in result["report"]
     again = alice.cli("run", capsule=capsule)
     assert again["run_id"] != run["run_id"] and again["result"] == result
+    assert again["steps"] == run["steps"] and again["result_sha256"] == run["result_sha256"]
     for read, record in ((alice.mcp, run), (alice.cli, again)):
         opened = read("result", capsule=capsule, run=record["run_id"])
         assert opened["run_id"] == record["run_id"]
@@ -492,7 +536,7 @@ def test_invalid_graph_and_failed_runs_remain_errors_across_surfaces(analysts):
     graph = alice.http("discover")["example"]["graph"]
     revision = alice.cli("save", graph=json.dumps(graph))["revision"]
     chart = next(n for n in graph["nodes"] if n["operator"]["operator_id"] == "chart.bar")
-    chart["inputs"]["groups"] = "input.csv"  # Text is not the group records port.
+    chart["inputs"]["groups"] = "input.csv"  # The writer requires a Form.
     alice.mcp("save", graph=json.dumps(graph), error="invalid_graph")
     inputs = json.dumps({"csv": "group,value\nA,1\nB,oops\n"})
     capsule = alice.cli("build", revision=revision, inputs=inputs)["capsule_id"]
@@ -511,13 +555,13 @@ def test_invalid_graph_and_failed_runs_remain_errors_across_surfaces(analysts):
 
 
 def test_failed_step_inspection_is_explicit_private_and_verified(analysts, tmp_path, record_property):
-    from operon import analysis
-
     alice, bob = analysts
     graph = alice.http("discover")["example"]["graph"]
     group = next(node for node in graph["nodes"] if node["operator"]["operator_id"] == "table.group")
     graph["nodes"].insert(1, {**group, "id": "invalid", "params": {"group": "group", "value": "cost"}})
-    graph["outputs"]["costs"] = "invalid.groups"
+    report = next(node for node in graph["nodes"] if node["operator"]["operator_id"] == "report.summary")
+    graph["nodes"].append(dict(report, id="cost_report", inputs={"groups": "invalid.form"}))
+    graph["outputs"]["costs"] = "cost_report.report"
     inputs = json.dumps({"csv": "group,value,cost\nA,2,1\nA,4,wrong\n"})
     revision = alice.cli("save", graph=json.dumps(graph))["revision"]
     capsule = alice.mcp("build", revision=revision, inputs=inputs)["capsule_id"]
@@ -532,7 +576,16 @@ def test_failed_step_inspection_is_explicit_private_and_verified(analysts, tmp_p
     visible["checkpoint"] = {"completed": 1, "total": len(graph["nodes"]), "remote": False}
     first, last = visible["steps"]
     assert first["status"] == "succeeded" and first["id"] == group["id"]
-    assert first["outputs"] == {"groups": [{"group": "A", "count": 2, "sum": 6, "mean": 3}]}
+    assert first["outputs"] == {
+        "groups": [{"group": "A", "count": 2, "sum": 6.0, "mean": 3.0}],
+        "form": {
+            "dims": ["sample", "feature"],
+            "labels": {"sample": {"A": 0}, "feature": {"count": 0, "sum": 1, "mean": 2}},
+            "info": {"missing_code": None}, "axis_info": {}, "data": [[2, 6.0, 3.0]],
+        },
+    }
+    assert first["port_sha256"] == {k: analysis._digest(v) for k, v in first["outputs"].items()}
+    assert first["outputs_sha256"] == analysis._digest(first["outputs"])
     assert last["status"] == "failed" and last["id"] == "invalid" and "outputs" not in last
     assert visible["status"] == "failed" and visible["error"]["code"] == "step_failed"
 
@@ -565,11 +618,15 @@ def test_failed_step_inspection_is_explicit_private_and_verified(analysts, tmp_p
     assert path.read_bytes() == original
 
     # Neither a changed checkpoint nor fabricated outputs beyond it can be exposed.
+    other_inputs = json.dumps({"csv": "group,value,cost\nA,200,1\nA,400,2\n"})
+    alternate = alice.cli("build", revision=revision, inputs=other_inputs)["capsule_id"]
+    replacement = alice.cli("run", capsule=alternate, retain_forms=True)["steps"][0]
+    assert replacement["outputs_sha256"] != first["outputs_sha256"]
     for index in (0, 1):
         changed = json.loads(original)["record"]
         step = changed["steps"][index]
-        step["outputs"] = {"groups": [{"group": "A", "count": 2, "sum": 600, "mean": 300}]}
-        step["outputs_sha256"] = analysis._digest(step["outputs"])
+        for key in ("outputs", "outputs_sha256", "port_sha256"):
+            step[key] = replacement[key]
         path.write_bytes(analysis._encode({"record": changed, "sha256": analysis._digest(changed)}))
         for read in (alice.cli, alice.http, alice.mcp):
             error = read("result", **lookup, include_failed=True, error="integrity_error")
@@ -590,12 +647,11 @@ def test_group_uses_only_explicit_inputs_and_keeps_real_failures(analysts):
     bob.cli("result", **lookup, error="not_found")
     args = dict(csv="--group,--value\nA,-4\nA,8", group="--group", value="--value")
     for surface in (alice.http, alice.mcp):
-        assert surface("group", **args)["result"]["groups"] == [{"group": "A", "count": 2, "sum": 4, "mean": 2}]
+        grouped = surface("group", **args)["steps"][0]
+        assert grouped["outputs"] == {"groups": [{"group": "A", "count": 2, "sum": 4, "mean": 2}]}
 
 
 def test_history_matches_verified_column_pairs_without_opening_other_runs(analysts, monkeypatch):
-    from operon import analysis
-
     alice, bob = analysts
     args = dict(group="门店", value="收入")
     raw = "门店,收入,支出\n西店,12,3\n"

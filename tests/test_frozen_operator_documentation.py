@@ -25,7 +25,7 @@ def _build(workspace):
              _node("describe", "other.form")]
     graph = dict(graph_id="notes", nodes=nodes,
                  inputs={k: dict(type="text", file=k + ".csv") for k in "ab"},
-                 outputs={"csv": "to_csv.csv", "stats": "describe.summary"})
+                 outputs={"csv": "to_csv.csv"})
     raw = {"a": "001,3,8\n002,4,6\n", "b": 'spot,"batch,name",n\nprivate-spot,A,3\n'}
     revision = workspace.save(json.dumps(graph))["revision"]
     cap = workspace.build(revision, json.dumps(raw))["capsule_id"]
@@ -186,10 +186,9 @@ def test_original_annotations_round_trip_without_becoming_keywords(workspace, re
     raw = "001,甲,广州,未统计,7\n1,乙,北京,未统计,8\n"
     nodes = [_node("read_table", "input.raw", format="csv_no_header", info_columns=fields,
                    column_names=fields + ",value"),
-             _node("to_csv", "read_table.form"),
-             dict(_node("read_table", "to_csv.csv", format="csv_header", info_columns=fields), id="reread")]
+             _node("to_csv", "read_table.form")]
     graph = dict(graph_id="roundtrip", nodes=nodes, inputs={"raw": dict(file="data.csv", type="text")},
-                 outputs={"restored": "reread.form"})
+                 outputs={"written": "to_csv.csv"})
     revision = workspace.save(json.dumps(graph))["revision"]
     cap = workspace.build(revision, json.dumps({"raw": raw}))["capsule_id"]
     plan = json.loads((workspace.capsules / cap / "plan.json").read_bytes())
@@ -198,14 +197,20 @@ def test_original_annotations_round_trip_without_becoming_keywords(workspace, re
     assert not _form_info.catalog().keys() & {"处理组", "采集地点", "标识"}
     for note in notes.values():
         assert not any(field in note["markdown"] for field in ("处理组", "采集地点", "广州", "未统计", "`total`"))
-    run = workspace.run(cap)
-    restored = run["result"]["restored"]
+    run = workspace.run(cap, retain_forms=True)
+    reread = dict(graph_id="reread", nodes=[_node("read_table", "input.raw", format="csv_header", info_columns=fields)],
+                  inputs=graph["inputs"], outputs={})
+    again = workspace.save(json.dumps(reread))["revision"]
+    other = workspace.build(again, json.dumps({"raw": run["result"]["written"]}))["capsule_id"]
+    readback = workspace.run(other, retain_forms=True)
+    assert readback["result"] == {} and cap != other
+    restored = readback["steps"][0]["outputs"]["form"]
     assert restored == run["steps"][0]["outputs"]["form"]
     assert restored["info"] == {"missing_code": None, "标识": ["001", "1"], "处理组": ["甲", "乙"],
                                 "采集地点": ["广州", "北京"], "total": ["未统计", "未统计"]}
     record_property("format_only_columns", json.dumps(dict(
         capsule=cap, run=run["run_id"], info=restored["info"], result_sha256=run["result_sha256"],
-        documents=len(notes)), ensure_ascii=False))
+        documents=len(notes), reread_capsule=other, reread_run=readback["run_id"]), ensure_ascii=False))
 
 
 def test_changed_source_cannot_claim_reviewed_operator_help(workspace):

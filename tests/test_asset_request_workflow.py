@@ -68,14 +68,15 @@ def _check_implementation(plan, record, envelope):
     assert manifest == plan["manifest"]
     assert record["capsule_id"] == plan["capsule_id"] == "cap_" + _sha(_json(manifest).encode())
     assert record["revision"] == manifest["graph.json"]
-    assert set(record) == {"capsule_id", "revision", "run_id", "status", "steps", "result", "result_sha256"}
+    assert set(record) == {"capsule_id", "revision", "run_id", "status", "steps", "result", "result_sha256", "file_sha256"}
+    assert record["file_sha256"] == {key: _sha(value.encode()) for key, value in record["result"].items()}
     assert envelope == dict(record=record, sha256=_sha(_json(record).encode()))
     for key, raw in INPUTS.items():
         assert files[f"inputs/{_sha(key.encode())}.txt"] == raw
     graph = json.loads(files["graph.json"])
     for node, step in zip(graph["nodes"], record["steps"], strict=True):
         assert set(step) == {"id", "operator", "status", "outputs", "outputs_sha256", "source_sha256",
-                             "metadata_sha256"}
+                             "metadata_sha256", "port_sha256"}
         operator = node["operator"]
         assert (step["id"], step["operator"]) == (node["id"], operator)
         assert set(operator) == {"library_id", "library_version", "operator_id"}
@@ -83,6 +84,9 @@ def _check_implementation(plan, record, envelope):
         directory = "operators/" + _sha(_json(key).encode())
         metadata = json.loads(files[directory + "/operator.json"])
         assert {field: metadata[field] for field in operator} == operator
+        assert step["port_sha256"].keys() == metadata["outputs"].keys()
+        assert step["outputs"].keys() == {k for k, v in metadata["outputs"].items() if v != "form"}
+        assert all(_sha(_json(value).encode()) == step["port_sha256"][k] for k, value in step["outputs"].items())
         assert step["metadata_sha256"] == manifest[directory + "/operator.json"]
         assert step["source_sha256"] == manifest[directory + "/operator.py"]
     return graph
@@ -93,9 +97,10 @@ def _check_outputs(record):
     values = record["result"]
     assert _sha(RAW) == DIGEST
     regions = {row["code"]: row["region"] for row in csv.DictReader(io.StringIO(RAW.decode()))}
-    header, *sales = csv.reader(io.StringIO(INPUTS["sales"].lstrip("\ufeff")))
+    _, *sales = csv.reader(io.StringIO(INPUTS["sales"].lstrip("\ufeff")))
     resolved = [[regions[code], value] for code, value in sales]
-    assert list(csv.reader(io.StringIO(values["resolved"]))) == [header, *resolved]
+    logs = {s["id"]: s["outputs"]["groups"] for s in record["steps"] if "groups" in s["outputs"]}
+    assert logs.keys() == {"regions", "cost_total"}
     _, *costs = csv.reader(io.StringIO(INPUTS["costs"]))
     ns = "{http://www.w3.org/2000/svg}"
     charts = {}
@@ -105,7 +110,8 @@ def _check_outputs(record):
             grouped.setdefault(label, []).append(int(value))
         expected = [dict(group=label, count=len(nums), sum=sum(nums), mean=sum(nums) / len(nums))
                     for label, nums in sorted(grouped.items())]
-        assert values[branch + "_rows"] == expected
+        observations = logs["regions" if branch == "sales" else "cost_total"]
+        assert observations == expected
         maximum = max(row["mean"] for row in expected)
         svg, report = values[branch + "_figure"], values[branch + "_summary"]
         chart = ElementTree.fromstring(svg)
@@ -125,7 +131,7 @@ def _check_outputs(record):
             lines.append(f'"{label}"：有效值 {count} 个，合计 {total:g}，均值 {mean:g}。')
         assert report == "\n".join(lines) + "\n"
         charts[branch] = dict(svg_sha256=_sha(svg.encode()), report_sha256=_sha(report.encode()),
-                              widths=widths, rows=values[branch + "_rows"])
+                              widths=widths, rows=observations)
     return charts
 
 
@@ -137,7 +143,7 @@ def test_https_missing_assets_admin_approval_then_explicit_new_run(analysts, ser
     sender = RemoteAdapter(tmp_path, tmp_path / "data", actor="alice")
     sender.login("lab", "Worker-Test-12345", "worker")
     accounts.set_compute_grant("worker", pin, granted=True, actor="chief")
-    _limits(accounts, pin, runs=2, steps=7)
+    _limits(accounts, pin, runs=2, steps=6)
     revision = alice.mcp("save", graph=_json(_graph()))["revision"]
     capsule = alice.cli("build", revision=revision, inputs=_json(INPUTS))["capsule_id"]
     local, = (tmp_path / "data/analysis").glob(f"*/capsules/{capsule}")
@@ -201,7 +207,7 @@ def test_https_missing_assets_admin_approval_then_explicit_new_run(analysts, ser
     charts = _check_outputs(result)
     _verify(result, alice.mcp("export", **ids, format="json"))
     after = alice.http("review", **preview)["quota"]["usage"]
-    assert after == dict(before, accepted_runs=2, recorded_steps=7)
+    assert after == dict(before, accepted_runs=2, recorded_steps=6)
     success = (replica / "runs" / (second + ".json")).read_bytes()
     envelope = json.loads(success)
     graph = _check_implementation(plan, result, envelope)

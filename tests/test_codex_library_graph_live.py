@@ -24,8 +24,15 @@ from test_supplied_library_live import _execute, approved_supply
 
 ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = "tables"
-RELEASE = "1.1.0"
+RELEASE = "1.2.0"
 OPERATOR_IDS = ("table.m49_region", "table.group", "chart.bar", "report.summary")
+
+
+REGION_IDS = ("table.m49_region", "chart.bar", "report.summary")
+
+
+def _region_catalog(catalog):
+    return {key: value for key, value in catalog.items() if key[2] in REGION_IDS}
 
 
 def _ref(identifier):
@@ -33,7 +40,7 @@ def _ref(identifier):
 
 
 def _references():
-    return {f"{LIBRARY}@{RELEASE}:{identifier}": _ref(identifier) for identifier in OPERATOR_IDS}
+    return {f"{LIBRARY}@{RELEASE}:{identifier}": _ref(identifier) for identifier in REGION_IDS}
 
 
 def _assert_discovery(found, catalog):
@@ -49,7 +56,7 @@ def _region_graph(found):
     ref = _ref("table.m49_region")
     assert {key: found["operators"][0][key] for key in ref} == ref
     graph = found["example"]["graph"]
-    assert [node["operator"] for node in graph["nodes"]] == [_ref(op) for op in OPERATOR_IDS]
+    assert [node["operator"] for node in graph["nodes"]] == [_ref(op) for op in REGION_IDS]
     return graph
 
 
@@ -110,7 +117,7 @@ def test_tables_fixture_is_a_single_offline_release(tmp_path, monkeypatch, recor
     capsule = workspace.build(revision, json.dumps(inputs))["capsule_id"]
     path = workspace.capsules / capsule / "plan.json"
     before = path.read_bytes()
-    assert frozen.verify(json.loads(before), check_operators=interpreter.check_trusted) == (graph, inputs, catalog)
+    assert frozen.verify(json.loads(before), check_operators=interpreter.check_trusted) == (graph, inputs, _region_catalog(catalog))
     uninstall_library(data, LIBRARY, RELEASE)
     assert analysis.discover(data=data)["operators"] == []
     with pytest.raises(analysis.AnalysisError) as missing:
@@ -167,8 +174,8 @@ def test_codex_exports_writer_output_after_uninstall(tmp_path, record_property):
             _change(app, "uninstall", identity["library_id"], identity["library_version"])
             assert not _payload(call("discover"))["operators"]
             _rejected(call("build", **args), "build_failed")
-            record = _payload(call("run", capsule=cap))
-            assert record["result"]["measurements"]["info"]["batch"] == ["001", "1", "001"]
+            record = _payload(call("run", capsule=cap, retain_forms=True))
+            assert record["steps"][0]["outputs"]["form"]["info"]["batch"] == ["001", "1", "001"]
             assert record["steps"][-1]["operator"] == identity
             cli("mcp-token", "revoke", key)
         config, key = _select(cli, admin, "@results")
@@ -176,7 +183,7 @@ def test_codex_exports_writer_output_after_uninstall(tmp_path, record_property):
             schema = tools["analysis__export"]["inputSchema"]
             assert "output" in schema["properties"] and set(schema["required"]) == {"capsule", "run"}
             ids = dict(capsule=cap, run=record["run_id"])
-            _rejected(call("export", **ids, output="measurements"), "unsupported_export")
+            _rejected(call("export", **ids, output="measurements"), "invalid_argument")
             _rejected(call("export", **ids, output="csv_file", format="json"), "invalid_argument")
             bundle = _payload(call("export", **ids, output="csv_file"))
             assert bundle == _execute(alice, "analysis.export", **ids, output="csv_file")
@@ -228,8 +235,7 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
             assert found == cli("analysis", "discover") == _execute(alice, "analysis.discover")
             _assert_discovery(found, catalog)
             graph = _region_graph(_payload(call("discover", **_ref("table.m49_region"))))
-            graph["nodes"][0]["params"] = {"column": "区域"}
-            graph["nodes"][1]["params"] = {"group": "区域", "value": "净额"}
+            graph["nodes"][0]["params"] = {"column": "区域", "value": "净额"}
             raw = {"csv": "区域,净额,备注\n142,8,合成明细\n002,-2,合成明细\n142,5,合成明细\n"}
             saved = _payload(call("save", graph=json.dumps(graph), create_only=True))
             revision = saved["revision"]
@@ -242,7 +248,7 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
             plan, = (data / "analysis").glob("*/capsules/" + capsule + "/plan.json")
             before = plan.read_bytes()
             assert frozen.verify(json.loads(before), check_operators=interpreter.check_trusted) == (
-                saved["graph"], raw, catalog)
+                saved["graph"], raw, _region_catalog(catalog))
             for name in packages:
                 _change(app, "uninstall", name, RELEASE)
             assert _payload(call("discover")) == empty
@@ -291,7 +297,7 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
             assert first["revision"] == revision and first["status"] == "succeeded"
             assert [s["operator"] for s in first["steps"]] == [n["operator"] for n in saved["graph"]["nodes"]]
             assert all(s["status"] == "succeeded" and s["outputs"] for s in first["steps"])
-            assert first["result"]["groups"] == [
+            assert first["steps"][0]["outputs"]["groups"] == [
                 {"group": "Africa", "count": 1, "sum": -2, "mean": -2},
                 {"group": "Asia", "count": 2, "sum": 13, "mean": 6.5},
             ]
@@ -319,8 +325,8 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
             assert _payload(call("export", capsule=capsule, run=again["run_id"])) == {
                 **bundle, "run_id": again["run_id"]}
             files = bundle["files"]
-            assert set(files) == {"groups.json", "chart.svg", "report.txt"}
-            assert json.loads(files["groups.json"]["content"]) == first["result"]["groups"]
+            assert set(files) == {"chart.svg", "report.txt"}
+            assert bundle["groups_source"] == "regions.groups"
             assert files["chart.svg"]["content"] == first["result"]["chart"]
             assert files["report.txt"]["content"] == first["result"]["report"]
             for item in files.values():

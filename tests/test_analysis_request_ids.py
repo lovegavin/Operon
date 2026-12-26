@@ -28,7 +28,8 @@ def test_read_original_run_after_library_removal_without_resetting_the_current_g
     alice, bob = analysts
     original = alice.http("group", **ARGS)
     capsule = original["capsule_id"]
-    assert original["result"]["groups"][0]["sum"] == 43
+    assert original["result"].keys() == {"chart", "report"}
+    assert original["steps"][0]["outputs"]["groups"][0]["sum"] == 43
     edited = alice.cli("show", revision=original["revision"])["graph"]
     edited["name"] = "另一个修订"
     newer = alice.cli("save", graph=json.dumps(edited), base_revision=original["revision"])
@@ -48,6 +49,7 @@ def test_read_original_run_after_library_removal_without_resetting_the_current_g
     second = alice.mcp("run", **retry)
     assert second["run_id"] != original["run_id"]
     assert second["result"] == original["result"]
+    assert second["steps"] == original["steps"]
     assert alice.http("run", **retry) == alice.cli("run", **retry) == second
     assert len(alice.http("list")["capsules"][0]["runs"]) == 2
 

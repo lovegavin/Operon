@@ -55,6 +55,10 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     field(name).click();
     await wait(name, () => true);
   }
+  function downloadResults() {
+    check(!field("download-groups").hasAttribute("href") && !field("groups-log").hidden, "groups in the log");
+    for (const kind of ["chart", "report"]) field("download-" + kind).click();
+  }
   async function login() {
     await wait("login", () => document.readyState === "complete" && el("login-view") && !el("login-view").hidden);
     el("login-account").value = account;
@@ -139,7 +143,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     await click("run");
     check(!field("result").hidden && field("result-capsule").textContent === next &&
           field("result-revision").textContent === revision, "new result");
-    for (const kind of ["groups", "chart", "report"]) field("download-" + kind).click();
+    downloadResults();
     return {old, rows:rows(), capsule:next, run:field("result-run").textContent};
   }
   if (phase === "precision") {
@@ -185,7 +189,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     check(field("step-operator").textContent === "chart.bar" && field("step-output").value === "svg" &&
           svg === await (await fetch(field("chart").src)).text() &&
           svg === await (await fetch(field("step-chart").src)).text(), "different chart sources");
-    for (const kind of ["groups", "chart", "report"]) field("download-" + kind).click();
+    downloadResults();
     return {...ids, rows, messages, report, first, step, svg};
   }
   if (["connect", "access", "recheck"].includes(phase)) {
@@ -349,7 +353,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     check(!field("result").hidden && field("run-id").value === run, "missing historical result");
     await field("chart").decode();
     const rows = Array.from(field("rows").rows, row => Array.from(row.cells, cell => cell.textContent));
-    for (const kind of ["groups", "chart", "report"]) field("download-" + kind).click();
+    downloadResults();
     return {rows, capsule:field("capsule").value, run:field("run-id").value};
   }
   if (phase === "signout") {
@@ -357,7 +361,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     el("logout").click();
     await wait("sign out", () => !el("login-view").hidden);
     check(!field("capsule").value && !field("report").textContent && !el("whoami").textContent &&
-      !field("download-groups").hasAttribute("href"), "remote download retained after logout");
+      !["groups","chart","report"].some(kind => field("download-" + kind).hasAttribute("href")), "remote download retained after logout");
     check(!field("chart-notes")?.textContent, "retained chart notes");
     return {signedOut:true};
   }
@@ -447,13 +451,13 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     matches.dispatchEvent(new Event("change", {bubbles:true}));
     check(field("capsule").value === capsule && field("run-id").value === run, "wrong historical run");
     await click("lookup");
-    for (const kind of ["groups", "chart", "report"]) field("download-" + kind).click();
+    downloadResults();
   } else if (phase === "relogin") {
     el("profile-menu-toggle").click();
     el("logout").click();
     await wait("sign out", () => !el("login-view").hidden);
     check(!el("whoami").textContent && !field("capsule").value && !field("report").textContent &&
-      !field("saved").options.length && !field("download-groups").hasAttribute("href"), "history retained after logout");
+      !field("saved").options.length && !["groups","chart","report"].some(kind => field("download-" + kind).hasAttribute("href")), "history retained after logout");
     await login();
     await wait("history after login", historyReady);
     input("capsule", capsule);

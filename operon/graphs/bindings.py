@@ -93,8 +93,40 @@ def validate_files(entries: list) -> None:
         identifiers.add(entry["id"])
 
 
+def form_counts(metadata: dict) -> dict[str, int]:
+    """Named ports define exact counts, including zero (docs/protocol/operator.md)."""
+    return {side: sum(kind == "form" for kind in metadata[side].values()) for side in ("inputs", "outputs")}
+
+
+def writer_outputs(graph: dict, declarations: dict[OperatorKey, dict]) -> dict[str, str]:
+    """Use node.port for an unnamed result. An alias is never a filesystem path."""
+    files = dict(graph["outputs"])
+    named = set(files.values())
+    for node in graph["nodes"]:
+        spec = declarations[_identity(node["operator"])]
+        for port, kind in spec["outputs"].items():
+            ref = f"{node['id']}.{port}"
+            if kind == "text" and ref not in named:
+                files[ref] = ref
+    return files
+
+
 def validate_declaration(metadata: dict) -> None:
-    """Reject incomplete declarations and requirements this executor cannot honor."""
+    validate_structure(metadata)
+    counts = form_counts(metadata)
+    inputs = set(metadata["inputs"].values())
+    files = "text" in metadata["outputs"].values()
+    if counts["inputs"] == 0:
+        if inputs != {"text"} or not counts["outputs"] or files:
+            raise ValueError("A reader requires raw file inputs and Form outputs")
+    elif inputs != {"form"}:
+        raise ValueError("Only Form inputs are allowed after a reader")
+    elif bool(counts["outputs"]) == files:
+        raise ValueError("Expected Form outputs for computation or file outputs for a writer")
+
+
+def validate_structure(metadata: dict) -> None:
+    """Structural checks also apply to asset inventories and read-only historical records."""
     _fields(metadata, "declaration", {*_IDENTITY_FIELDS, "inputs", "outputs", "parameters",
                                       "environment", "assets"}, {"python_runtime"})
     _, _, name = _identity(metadata)
@@ -153,7 +185,7 @@ def _source(value, where: str) -> tuple[str, str]:
     return owner, port
 
 
-def normalize(graph: dict, declarations: dict[OperatorKey, dict]) -> dict:
+def normalize(graph: dict, declarations: dict[OperatorKey, dict], *, history=False) -> dict:
     """Return an independent graph ordered by dependency level, then by node ID."""
     _fields(graph, "graph", {"graph_id", "inputs", "nodes", "outputs"}, {"name"})
     _identifier(graph["graph_id"], "graph_id")
@@ -185,7 +217,7 @@ def normalize(graph: dict, declarations: dict[OperatorKey, dict]) -> dict:
             raise ValueError(f"{node}: unavailable operator {key}")
         declaration = declarations[key]
         if key not in checked:
-            validate_declaration(declaration)
+            (validate_structure if history else validate_declaration)(declaration)
             if _identity(declaration) != key:
                 raise ValueError(f"{node}: operator declaration does not match {key}")
             checked.add(key)
@@ -208,6 +240,8 @@ def normalize(graph: dict, declarations: dict[OperatorKey, dict]) -> dict:
             elif owner in bound and output in bound[owner]["outputs"]:
                 dependencies.add(owner)
                 kind = bound[owner]["outputs"][output]
+                if not history and kind != "form":
+                    raise ValueError(f"{node}.{port}: only Form outputs can feed another operator")
             else:
                 raise ValueError(f"{node}.{port}: unknown source {source}")
             if kind != bound[node]["inputs"][port]:
@@ -217,13 +251,13 @@ def normalize(graph: dict, declarations: dict[OperatorKey, dict]) -> dict:
         raise ValueError(f"unused raw inputs: {sorted(unused)}")
 
     outputs = _mapping(graph["outputs"], "graph.outputs")
-    if not outputs:
-        raise ValueError("graph.outputs: expected at least one final output")
     for label, source in outputs.items():
         _identifier(label, "graph.outputs")
         owner, port = _source(source, f"graph.outputs.{label}")
         if owner not in bound or port not in bound[owner]["outputs"]:
             raise ValueError(f"graph.outputs.{label}: unknown node output {source}")
+        if not history and bound[owner]["outputs"][port] != "text":
+            raise ValueError(f"graph.outputs.{label}: only writer files can be named as results")
 
     try:
         sorter.prepare()

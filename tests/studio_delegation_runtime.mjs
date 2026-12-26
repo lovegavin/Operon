@@ -19,7 +19,7 @@ class Element {
   }
   setAttribute() {} removeAttribute() {} hasAttribute() { return false; }
   firstElementChild = {textContent:""};
-  previousSibling = {}; files = [];
+  previousSibling = {}; previousElementSibling = {}; files = [];
   insertAdjacentHTML() {}
   closest() { return this; }
   querySelector() { return new Element(); }
@@ -32,7 +32,7 @@ function el(name) {
   return elements.get(name);
 }
 const field = name => el("#analysis-" + name);
-for (const name of ["group","value"]) field(name).nextElementSibling = new Element();
+for (const name of ["group","value","retain-forms"]) field(name).nextElementSibling = new Element();
 const questions = [], calls = [];
 let language = "en", confirm = false, reply;
 const context = vm.createContext({
@@ -61,7 +61,7 @@ const profile = {...target, target:"lab", channel:"https", logged_in:true, ident
   session_expires_at:expires, accounts:{worker:{expires_at:expires}},
   service_address:"https://lab.example/", transport_supported:true};
 const plan = {capsule_id:capsule, revision:"d".repeat(64), plan_bytes:5200, input_bytes:7,
-  inputs:[{id:"csv", bytes:7}], operators:[{library_id:"tables",library_version:"1.1.0",operator_id:"table.group"}], target:null, sent:false, cost:null};
+  inputs:[{id:"csv", bytes:7}], operators:[{library_id:"tables",library_version:"1.2.0",operator_id:"table.group"}], target:null, sent:false, cost:null};
 const diagnostics = {...plan, target, quota:null, signed_in:true, compute_granted:true, analysis_submission:false};
 const quota = {limits:{max_plan_bytes:5400,max_runs:7,max_running:2,step_budget:12},
   usage:{stored_plan_bytes:0,accepted_runs:4,running:1,queued:0,reserved_steps:3,recorded_steps:4,interrupted_steps:1}};
@@ -362,7 +362,7 @@ const failedRun = {status:"failed",capsule_id:capsule,run_id:run,revision:plan.r
 const failed = (remote,completed = 2,change = {}) => () => ({ok:false,error:{code:"step_failed",message:"check inputs",
   detail:{...failedRun,failed_step:"sales_total",checkpoint:{completed,total:3,remote},...change}}});
 const resumed = {...offer,resume_from:run,reused_steps:2,steps:1};
-const progress = {completed:2,total:3,reused:2,current:3,operator:{library_id:"tables",library_version:"1.1.0",operator_id:"chart.bar"}};
+const progress = {completed:2,total:3,reused:2,current:3,operator:{library_id:"tables",library_version:"1.2.0",operator_id:"chart.bar"}};
 const activeReceipt = {...receipt,run_id:secondRun,state:"started",progress,collected:false};
 const done = {...activeReceipt,state:"succeeded",collected:true,progress:undefined};
 const offline = () => ({ok:false,error:{code:"remote_unreachable"}});

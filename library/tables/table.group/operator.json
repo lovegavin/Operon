@@ -1,9 +1,9 @@
 {
   "library_id": "tables",
-  "library_version": "1.1.0",
+  "library_version": "1.2.0",
   "operator_id": "table.group",
   "inputs": {"csv": "text"},
-  "outputs": {"groups": "json"},
+  "outputs": {"form": "form", "groups": "json"},
   "parameters": {
     "group": {"type": "string", "required": true},
     "value": {"type": "string", "required": true}

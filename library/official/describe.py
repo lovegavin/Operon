@@ -6,7 +6,7 @@ from sys import float_info
 
 
 PARAMETERS = {}
-OUTPUTS = {"summary": "json"}
+OUTPUTS = {"form": "form", "summary": "json"}
 
 
 def _number(value):
@@ -86,5 +86,10 @@ def run(inputs, params):
         "n_valid": len(values),
         "n_missing": len(rows) * len(rows[0]) - len(values),
     }
-    return {"summary": {"shape": [len(rows), len(rows[0])], "dims": dims, "labels": form["labels"],
-                        "info": form.get("info", {}), "axis_info": form.get("axis_info", {}), "global": stats}}
+    # A one-row matrix can feed any compatible downstream operator, including a CSV writer.
+    result = {"dims": ["sample", "feature"], "labels": {"sample": {"global": 0},
+              "feature": {key: i for i, key in enumerate(stats)}}, "data": [list(stats.values())],
+              "info": {"missing_code": None}, "axis_info": {}}
+    return {"form": result, "summary": {"shape": [len(rows), len(rows[0])], "dims": dims, "labels": form["labels"],
+                                       "info": form.get("info", {}), "axis_info": form.get("axis_info", {}),
+                                       "global": stats}}

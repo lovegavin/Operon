@@ -216,7 +216,7 @@ def test_recover_first_delegation_receipt_after_source_restart(
             assert final["quota"]["usage"] == dict(stored_plan_bytes=len(frozen), accepted_runs=1,
                 running=0, queued=0, reserved_steps=0, recorded_steps=3, interrupted_steps=0)
         record = cli("analysis", "result", "--capsule", capsule, "--run", run)
-        assert record["result"]["groups"] == [{"group": "杭州", "count": 2, "sum": 44, "mean": 22}]
+        assert record["steps"][0]["outputs"]["groups"] == [{"group": "杭州", "count": 2, "sum": 44, "mean": 22}]
 
     assert executed == [step["operator"]["operator_id"] for step in record["steps"]]
     assert len(executed) == 3 and all(step["status"] == "succeeded" for step in record["steps"])

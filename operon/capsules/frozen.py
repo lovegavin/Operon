@@ -7,7 +7,7 @@ import hashlib
 import json
 
 from operon.graphs.bindings import (
-    OperatorKey, _identity as operator_key, normalize, operator_ref, reference_key, validate_declaration,
+    OperatorKey, _identity as operator_key, normalize, operator_ref, reference_key, validate_structure, form_counts,
 )
 
 from . import documentation
@@ -102,12 +102,12 @@ def _read_source(directory: str, files: dict[str, str]) -> str | SourceTree:
     return SourceTree(entry, {entry: text, **{n: files[f"{directory}/modules/{n}"] for n in modules}})
 
 
-def _graph_files(graph: dict, operators: _Operators) -> tuple[dict, dict[str, str], _Operators]:
+def _graph_files(graph: dict, operators: _Operators, *, history=False) -> tuple[dict, dict[str, str], _Operators]:
     if type(operators) is not dict:
         raise ValueError("expected an operator mapping")
     declarations = {key: pair[0] for key, pair in operators.items()
                     if type(pair) is tuple and len(pair) == 2}
-    graph = normalize(graph, declarations)
+    graph = normalize(graph, declarations, history=history)
     files = {"graph.json": _json(graph)}
     selected = {key: operators[key] for key in _references(graph)}
     for key, (metadata, source) in selected.items():
@@ -194,7 +194,7 @@ def asset_declarations(plan: dict):
     graph = _object(files["graph.json"])
     for key in _references(graph):
         metadata = _object(files[f"{_operator_dir(key)}/operator.json"])
-        validate_declaration(metadata)
+        validate_structure(metadata)
         if operator_key(metadata) != key:
             raise ValueError("asset declaration does not match graph operator")
         yield metadata["assets"]
@@ -220,14 +220,27 @@ def describe_verified(plan: dict, graph: dict, operators: _Operators) -> dict:
         if isinstance(source, SourceTree):
             sources.extend({"name": name, **inventory[f"{directory}/modules/{name}"]}
                            for name in sorted(source.files) if name != entry)
-        item = {**operator_ref(key), "metadata": metadata,
+        item = {**operator_ref(key), "metadata": metadata, "form_counts": form_counts(metadata),
                 "metadata_file": inventory[f"{directory}/operator.json"], "source_files": sources}
         description = f"{directory}/operator.md"
         if description in files:
             item["documentation"] = {**inventory[description], "markdown": files[description]}
         implementations.append(item)
-    return {"graph": graph, "inputs": inputs, "operators": implementations,
-            "asset_plan": json.loads(files[ASSET_PLAN]), "files": list(inventory.values())}
+    result = {"graph": graph, "inputs": inputs, "operators": implementations, "files": list(inventory.values())}
+    if ASSET_PLAN in files:
+        result["asset_plan"] = json.loads(files[ASSET_PLAN])
+    return result
+
+
+def historical(plan, graph, operators):
+    """An inspected graph may be readable without satisfying current admission."""
+    if ASSET_PLAN not in plan["files"]:
+        return True
+    try:
+        normalize(graph, {key: pair[0] for key, pair in operators.items()})
+    except ValueError:
+        return True
+    return False
 
 
 def inspect_archive(plan: dict, *, check_operators=None) -> tuple[dict, dict[str, str], _Operators]:
@@ -238,7 +251,13 @@ def inspect_archive(plan: dict, *, check_operators=None) -> tuple[dict, dict[str
     return _verify_contents(files, check_operators, archived=True)
 
 
-def _verify_contents(files, check_operators, *, archived):
+def inspect_history(plan: dict, *, check_operators=None):
+    """Read previously stored bytes only. This does not grant execution or import."""
+    files = _verified_files(plan)
+    return _verify_contents(files, check_operators, archived=ASSET_PLAN not in files, history=True)
+
+
+def _verify_contents(files, check_operators, *, archived, history=False):
     # Look up only derived paths. Rebuild to reject extras, aliases and non-normal graph order.
     try:
         graph = _object(files["graph.json"])
@@ -253,7 +272,7 @@ def _verify_contents(files, check_operators, *, archived):
     # A receiving root can reject unknown sources before parsing them as Python.
     if check_operators is not None:
         check_operators(operators)
-    graph, expected, _ = _graph_files(graph, operators)
+    graph, expected, _ = _graph_files(graph, operators, history=history or archived)
     # Historical plans with no descriptions retain their original identity.
     documents = {key: files[path] for key in operators
                  if (path := f"{_operator_dir(key)}/operator.md") in files}

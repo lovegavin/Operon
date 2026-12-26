@@ -31,7 +31,7 @@ def _graph(kind):
                        _node("min_max_scale", "impute.form", dim="sample"),
                        _node("softmax", "min_max_scale.form", dim="feature"),
                        _node("to_csv", "softmax.form")],
-                outputs={"scores": "softmax.form", "scores_csv": "to_csv.csv"})
+                outputs={"scores_csv": "to_csv.csv"})
 
 
 def _probability(a, b):
@@ -64,12 +64,12 @@ def _check(app, record, plan, platform, dest):
         assert form["info"]["id"] == ["001", "1", "009"] and form["info"]["note"] == ["甲,乙", "B", "C"]
     rows = zip(probabilities, ['001,"甲,乙"', "1,B", "009,C"], strict=True)
     text = "x,y,id,note\r\n" + "".join(f"{x},{y},{tail}\r\n" for (x, y), tail in rows)
-    assert writer == {"csv": text} and record["result"] == {"scores": scores["form"], "scores_csv": text}
+    assert writer == {"csv": text} and record["result"] == {"scores_csv": text}
     assert record["result_sha256"] == _digest(record["result"])
     bundle = analysis_cli(app, "export", "--capsule", record["capsule_id"], "--run", record["run_id"],
                           "--output", "scores_csv", "--output-dir", str(dest))
     data = (dest / "result.csv").read_bytes()
-    assert data == text.encode()
+    assert data == text.encode() and record["file_sha256"] == {"scores_csv": sha256(data).hexdigest()}
     assert bundle["files"] == {"result.csv": dict(bytes=len(data), sha256=sha256(data).hexdigest(),
                                                   media_type="text/csv")}
     return data
@@ -87,7 +87,7 @@ def _produce(app, wheel, platform, dest):
         built = analysis_cli(app, "build", "--revision", revision, "--inputs-stdin",
                              stdin=json.dumps({"table": raw}, ensure_ascii=False).encode())
         cap = built["capsule_id"]
-        record = analysis_cli(app, "run", "--capsule", cap)
+        record = analysis_cli(app, "run", "--capsule", cap, "--retain-forms")
         for step in record["steps"]:
             assert [step["metadata_sha256"], step["source_sha256"]] == pins["operators"][step["operator"]["operator_id"]]
         files = export_cli(app, cap, revision, record)
@@ -151,7 +151,7 @@ def test_replay_transform_capsule_without_libraries(tmp_path, record_property):
         assert analysis_cli(app, "discover")["operators"] == []
         replay, report = replay_cli(app, original, plan, files["record.json"], capsule_file=peer / exchange.NAME)
         assert {item["name"]: item["match"] for item in report["comparison"]["outputs"]} == {
-            "scores": True, "scores_csv": True}
+            "scores_csv": True}
         assert _check(app, replay, plan, platform, tmp_path / "result") == files["result.csv"]
         assert (peer / exchange.NAME).read_bytes() == files[exchange.NAME]
         assert analysis_cli(app, "discover")["operators"] == []

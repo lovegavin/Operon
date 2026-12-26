@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 from operon import analysis
-from test_table_observations import DATA, OPERATORS, REFERENCE, ROOT, SOURCES, SVG, _install_regions, _sha
+from test_table_observations import DATA, OPERATORS, REFERENCE, ROOT, SOURCES, SVG, _check_form, _install_regions, _sha
 
 
 LIMITS = {"pandas_sum": 1e-12, "pandas_mean": 1e-12, "exact_ulp": 1,
@@ -147,31 +147,43 @@ def test_table_reference_contrasts(tmp_path, monkeypatch, request, source, group
     capsule = workspace.build(revision, json.dumps({"csv": text}))["capsule_id"]
     if source == "forest":
         _install_regions(workspace, capsule)
-    record = workspace.run(capsule)
+    record = workspace.run(capsule, retain_forms=True)
     assert record["status"] == "succeeded"
     assert [step["id"] for step in record["steps"]] == [node["id"] for node in graph["nodes"]]
     for step in record["steps"]:
-        assert step["operator"] == {"library_id": "tables", "library_version": "1.1.0",
+        assert step["operator"] == {"library_id": "tables", "library_version": "1.2.0",
                                     "operator_id": OPERATORS[step["id"]]}
     result = record["result"]
+    assert result.keys() == {"chart", "report"}
+    assert record["file_sha256"] == {k: _sha(text.encode()) for k, text in result.items()}
+    reader = record["steps"][0]
+    assert reader["id"] == ("regions" if source == "forest" else "grouped")
+    _check_form(reader["outputs"])
+    observed = reader["outputs"]["groups"]
+    assert reader["port_sha256"] == {key: analysis._digest(value) for key, value in reader["outputs"].items()}
     evidence = dict(source=source, url=spec["url"], doi=spec.get("doi"), sha256=spec["sha256"],
                     reference_sha256=_sha(REFERENCE), limits=LIMITS, acceptance=False,
                     input_sha256=_sha(text.encode()), transformation=f"{field} - {offset}", group=group,
                     rows=rows, units=spec["units"], pandas=pd.__version__, matplotlib=matplotlib.__version__,
-                    expected=stats.reset_index(names="group").to_dict("records"), actual=result["groups"],
+                    expected=stats.reset_index(names="group").to_dict("records"), actual=observed, ports=reader["port_sha256"],
                     capsule=capsule, run=record["run_id"], result_sha256=record["result_sha256"],
-                    report=result["report"], chart=result["chart"],
+                    report=result["report"], chart=result["chart"], file_sha256=record["file_sha256"],
                     steps=[{k: step[k] for k in ("operator", "source_sha256", "metadata_sha256", "outputs_sha256")}
                            for step in record["steps"]])
     if source == "forest":
-        csv = record["steps"][0]["outputs"]["csv"]
-        received = pd.read_csv(StringIO(csv), dtype=str, keep_default_na=False)
-        pd.testing.assert_frame_equal(received, expected)
+        plan = json.loads((workspace.capsules / capsule / "plan.json").read_bytes())
+        frozen, = [v for k, v in plan["files"].items() if k.startswith("inputs/")]
+        assert frozen == text
+        received = pd.read_csv(StringIO(frozen), dtype=str, keep_default_na=False)
+        pd.testing.assert_frame_equal(received, df)
         asset = ROOT / "assets/tables/m49-regions.csv"
+        labels = pd.read_csv(asset, dtype=str).set_index("code")["region"]
+        received["region"] = received.region.map(labels)
+        pd.testing.assert_frame_equal(received, expected)
         evidence.update(m49=spec["m49_url"], m49_page_sha256=spec["m49_page_sha256"],
                         region_asset_sha256=_sha(asset.read_bytes()), matched_rows=len(received),
                         missing={"HKG": "142", "MAC": "142"}, original_zeros=["GIB", "MCO", "NRU"])
-    evidence["max_errors"] = _check_groups(result["groups"], stats, exact)
+    evidence["max_errors"] = _check_groups(observed, stats, exact)
     evidence["max_errors"]["bar_pixels"] = _check_bars(result["chart"], stats)
     _check_report(result["report"], stats)
     request.node.user_properties.append(("table_reference", json.dumps(evidence, allow_nan=False)))

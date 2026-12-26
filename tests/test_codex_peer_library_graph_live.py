@@ -13,7 +13,7 @@ from operon import analysis
 from operon.capsules import frozen
 from test_codex_asset_plan_live import _detail
 from test_codex_library_graph_live import (
-    LIBRARY, RELEASE, _assert_discovery, _ref, _references, _region_graph, _rejected, _wheels,
+    LIBRARY, RELEASE, _assert_discovery, _ref, _references, _region_catalog, _region_graph, _rejected, _wheels,
 )
 from test_codex_mcp_live import _codex, _payload, native_client
 from test_codex_portable_peer_live import BUNDLE, HOST, SHA, Peer, _login, _prepare_file
@@ -108,8 +108,8 @@ def _snapshot(peer, expected, *runs):
 def _exports(directory, exported, result):
     assert exported["result_sha256"] == analysis._digest(result)
     files = exported["files"]
-    assert set(files) == {"groups.json", "chart.svg", "report.txt"}
-    assert json.loads(files["groups.json"]["content"]) == result["groups"]
+    assert set(files) == {"chart.svg", "report.txt"}
+    assert exported["groups_source"] == "regions.groups"
     assert files["chart.svg"]["content"] == result["chart"] and files["report.txt"]["content"] == result["report"]
     directory.mkdir()
     digests = {}
@@ -168,7 +168,7 @@ def test_codex_peer_freezes_wheels_and_runs_without_catalog(tmp_path, record_pro
                 assert revision != later["revision"]
                 build = {"revision": revision, "inputs": json.dumps(raw)}
                 built = _payload(call("build", **build))
-                expected = frozen.freeze(saved["graph"], raw, catalog)
+                expected = frozen.freeze(saved["graph"], raw, _region_catalog(catalog))
                 capsule = expected["capsule_id"]
                 assert built == {"revision": revision, "capsule_id": capsule}
                 for name, item in packages.items():
@@ -218,9 +218,9 @@ def test_codex_peer_freezes_wheels_and_runs_without_catalog(tmp_path, record_pro
             first = _payload(call("run", capsule=capsule, request_id="first"))
             assert first["revision"] == revision and first["status"] == "succeeded"
             assert [s["operator"] for s in first["steps"]] == [n["operator"] for n in saved["graph"]["nodes"]]
-            assert all(s["status"] == "succeeded" and s["outputs_sha256"] == analysis._digest(s["outputs"])
-                       for s in first["steps"])
-            assert first["result"]["groups"] == [
+            assert all(s["status"] == "succeeded" and s["port_sha256"][k] == analysis._digest(v)
+                       for s in first["steps"] for k, v in s["outputs"].items())
+            assert first["steps"][0]["outputs"]["groups"] == [
                 {"group": "Africa", "count": 1, "sum": -3, "mean": -3},
                 {"group": "Asia", "count": 2, "sum": 11, "mean": 5.5},
             ]

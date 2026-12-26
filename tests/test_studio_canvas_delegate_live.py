@@ -68,9 +68,9 @@ DRIVER = r"""
   edit(fieldOf('[data-connection="csv"]'), 'input.csv1');
   edit(fieldOf('[data-param="group"]'), 'species');
   edit(fieldOf('[data-param="value"]'), 'sepal_length');
-  edit(fieldOf('[data-final="groups"]'), 'groups');
+  check(!fieldOf('[data-final="groups"]'), 'groups are not a file');
   press(operator('report.summary'));
-  edit(fieldOf('[data-connection="groups"]'), 'n1.groups');
+  edit(fieldOf('[data-connection="groups"]'), 'n1.form');
   edit(fieldOf('[data-final="report"]'), 'report');
   press(c('save'));
   await wait('revision saved', () => canUse(c('check')));
@@ -194,7 +194,7 @@ def test_canvas_verifies_then_delegates_and_collects_iris(
         path = local.parents[1] / 'outgoing' / (run + '.progress')
         progress = json.loads(path.read_bytes())['progress']
         assert progress == dict(completed=1, total=2, current=2, reused=0, operator=dict(
-            library_id='tables', library_version='1.1.0', operator_id='report.summary'))
+            library_id='tables', library_version='1.2.0', operator_id='report.summary'))
         assert receiver.calls.count('submit') == 1 and 'status' in receiver.calls and 'fetch' not in receiver.calls
         assert not list((local / 'runs').glob('*.json'))
     finally:
@@ -215,7 +215,8 @@ def test_canvas_verifies_then_delegates_and_collects_iris(
     assert hashlib.sha256(done['result'].encode()).hexdigest() == record['result_sha256']
     assert json.loads(done['result']) == record['result']
     assert done['steps'] == [dict(id=s['id'], outputs=s['outputs']) for s in record['steps']]
-    groups = record['result']['groups']
+    assert record['result'].keys() == {'report'}
+    groups = record['steps'][0]['outputs']['groups']
     assert [row['group'] for row in groups] == IRIS['groups']
     assert [row['count'] for row in groups] == IRIS['counts']
     assert [row['sum'] for row in groups] == [float(v) for v in IRIS['sums']['sepal_length']]

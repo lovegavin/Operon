@@ -18,7 +18,7 @@ def sample(tmp_path_factory):
     capsule = workspace.build(revision, json.dumps(example["inputs"]))["capsule_id"]
     directory = workspace.capsules / capsule
     plan = frozen.verify(json.loads((directory / "plan.json").read_bytes()))
-    run = workspace.run(capsule)["run_id"]
+    run = workspace.run(capsule, retain_forms=True)["run_id"]
     record = json.loads((directory / "runs" / (run + ".json")).read_bytes())["record"]
     assert record["status"] == "succeeded"
     return plan, record
@@ -89,6 +89,10 @@ def test_check_stored_success_without_replay_or_library(sample, monkeypatch):
     lambda r: r["steps"][0]["outputs"].update(groups=float("nan")),
     lambda r: r["steps"][0]["outputs"].update(groups=object()),
     lambda r: r.update(result_sha256="0" * 64),
+    lambda r: r.pop("file_sha256"),
+    lambda r: r["file_sha256"].pop("chart"),
+    lambda r: r["file_sha256"].update(report=analysis._digest(r["result"]["report"])),
+    lambda r: r["file_sha256"].update(extra="0" * 64),
 ])
 def test_reject_inconsistent_success(sample, change):
     (graph, _, operators), stored = sample
@@ -113,8 +117,8 @@ def test_reject_wrong_ports_even_with_matching_digests(sample, outputs):
 
 @pytest.mark.parametrize("change", [
     lambda result: result.update(chart=result["report"]),
-    lambda result: result.pop("groups"),
-    lambda result: result["groups"][1].update(count=True),  # True == 1 in Python only.
+    lambda result: result.pop("report"),
+    lambda result: result.update(groups=[{"count": True}]),
 ])
 def test_reject_rehashed_result_not_wired_to_steps(sample, change):
     (graph, _, operators), stored = sample
@@ -221,12 +225,20 @@ def test_export_rejects_invalid_files_even_with_consistent_digests(sample, tmp_p
     capsule, run = record["capsule_id"], record["run_id"]
     directory = workspace.capsules / capsule
     analysis._publish(directory / "plan.json", frozen.freeze(graph, inputs, operators))
-    change(record["result"])
+    reader = record["steps"][0]
+    edited = {**record["result"], "groups": reader["outputs"]["groups"]}
+    change(edited)
+    reader["outputs"]["groups"] = edited.pop("groups")
+    reader["port_sha256"]["groups"] = analysis._digest(reader["outputs"]["groups"])
+    reader["outputs_sha256"] = analysis._digest(reader["outputs"])
+    record["result"] = edited
+    record["file_sha256"] = interpreter._file_digests(edited)
     for name, ref in graph["outputs"].items():
         owner, port = ref.split(".")
         step = next(step for step in record["steps"] if step["id"] == owner)
         step["outputs"][port] = record["result"][name]
         step["outputs_sha256"] = analysis._digest(step["outputs"])
+        step["port_sha256"][port] = analysis._digest(step["outputs"][port])
     record["result_sha256"] = analysis._digest(record["result"])
     analysis._publish(directory / "runs" / (run + ".json"), {"record": record, "sha256": analysis._digest(record)})
     assert workspace.result(capsule, run) == record
@@ -240,7 +252,7 @@ def test_export_rejects_mixed_group_sources(tmp_path):
     example = analysis.discover()["example"]
     graph = example["graph"]
     graph["nodes"].append({**graph["nodes"][0], "id": "second"})
-    graph["nodes"][1]["inputs"]["groups"] = "second.groups"
+    graph["nodes"][1]["inputs"]["groups"] = "second.form"
     revision = workspace.save(json.dumps(graph))["revision"]
     capsule = workspace.build(revision, json.dumps(example["inputs"]))["capsule_id"]
     run = workspace.run(capsule)["run_id"]

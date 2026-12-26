@@ -52,7 +52,7 @@ CANVAS = DRIVER + EDIT + r"""
   edit(param('column_names'), 'id,x');
   edit(param('columns'), 'x');
   edit(param('info_columns'), 'id');
-  edit(output('form'), 'input_form');
+  check(!output('form'), 'intermediate stays in the audit log');
   op('operon-seed.to_csv').click();
   edit(port('form'), 'n1.form', 'change');
   edit(output('csv'), 'written');
@@ -60,6 +60,8 @@ CANVAS = DRIVER + EDIT + r"""
   async function runWriter() {
     await perform('build');
     await wait('submit', () => enabled(c('confirm-submit')));
+    check(!c('retain-forms').checked, 'fresh audit choice');
+    c('retain-forms').click();
     c('confirm-submit').click();
     const card = () => q('#canvas-output-cards [data-output="written"]');
     await wait('writer output', () => enabled(card()));
@@ -104,9 +106,11 @@ def test_canvas_edit_preserves_quoted_ids_and_previous_run(official_library, liv
         assert raw == _frozen(tmp_path, record['capsule_id'], 'csv1')
         result = record['result']
         assert json.loads(obs['full']) == result
-        assert result['input_form']['info']['id'] == ids
+        assert record['retain_forms'] and result.keys() == {'written'}
+        form = record['steps'][0]['outputs']['form']
+        assert form['info']['id'] == ids
         values = [1, 2, 3, 4, last]
-        assert result['input_form']['data'] == [[x] for x in values]
+        assert form['data'] == [[x] for x in values]
         assert obs['cells'] == [['x', 'id'], *[[f'{x}.0', label] for x, label in zip(values, ids)]]
         assert obs['written'] == result['written'] == (
             'x,id\r\n1.0,"A\rB"\r\n2.0,"A\nB"\r\n3.0,"A\r\nB"\r\n4.0,001\r\n' + f'{last}.0,1\r\n')
@@ -148,15 +152,16 @@ GROUPS = DRIVER + r"""
   edit(port('csv'), 'input.csv1', 'change');
   edit(param('group'), 'id');
   edit(param('value'), 'x');
-  edit(output('groups'), 'rows');
+  check(!output('groups'), 'groups are in the step log');
   op('chart.bar').click();
-  edit(port('groups'), 'n1.groups', 'change');
+  edit(port('groups'), 'n1.form', 'change');
   edit(output('svg'), 'bars');
   const saved = await saveGraph();
   await perform('build');
   await wait('submit', () => enabled(c('confirm-submit')));
   c('confirm-submit').click();
-  const card = key => q('#canvas-output-cards [data-output="' + key + '"]');
+  const card = key => key === 'rows' ? q('#canvas-log-cards [data-source="n1.groups"]') :
+    q('#canvas-output-cards [data-output="' + key + '"]');
   await wait('results', () => enabled(card('rows')) && enabled(card('bars')));
   const means = [...card('rows').querySelectorAll('.canvas-output-groups [title]')].map(el =>
     [el.textContent, el.title]);
@@ -180,7 +185,8 @@ def test_canvas_group_cards_keep_exact_sums_means_and_scale(live_studio, tmp_pat
     assert version == seen['version']
     high = 2**53 + (2 if version == '1.0.2' else 1)
     values = [2**53, high, -(2**53 + 2)]
-    rows = record['result']['rows']
+    assert record['result'].keys() == {'bars'}
+    rows = record['steps'][0]['outputs']['groups']
     assert rows == [dict(group=key, count=1, sum=x, mean=x) for key, x in zip(['001', '1', '００１'], values)]
     assert json.loads(seen['full']) == record['result'] and json.loads(seen['json']) == rows
     means = [str(row['mean']) for row in rows]
@@ -217,7 +223,7 @@ def test_group_page_edit_and_chart_notes_preserve_values(live_studio, tmp_path, 
     path, = (tmp_path / 'data/analysis').glob('*/capsules/*/runs/*.json')
     record = json.loads(path.read_bytes())['record']
     assert seen['run'] == record['run_id']
-    row = record['result']['groups'][0]
+    row = record['steps'][0]['outputs']['groups'][0]
     assert row == dict(group='001', count=1, sum=2**53, mean=2**53)
     assert seen['rows'] == [['001', '1', str(row['sum']), str(row['mean'])], ['1', '1', '1', '1'], ['００１', '1', '3', '3']]
     chart = ElementTree.fromstring(record['result']['chart'])

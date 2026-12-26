@@ -59,10 +59,12 @@ def test_cli_enqueue_stdio_cancel_disconnect_http_finish_and_export(live_root, m
             ids = dict(capsule=capsule, run=run)
             result = await call("result", **ids)
             assert result == cli("result", **ids) == api("result", **ids)
-            assert result["result"]["groups"][0]["sum"] == 10
+            assert result["result"].keys() == {"chart", "report"}
+            assert result["steps"][0]["outputs"]["groups"][0]["sum"] == 10
             exported = await call("export", **ids)
             assert exported == api("export", **ids) == cli("export", **ids)
-            assert set(exported["files"]) == {"chart.svg", "report.txt", "groups.json"}
+            assert exported["groups_source"] == "grouped.groups"
+            assert set(exported["files"]) == {"chart.svg", "report.txt"}
             assert await call("cancel", run=run) == status
 
     asyncio.run(asyncio.wait_for(journey(), timeout=90))

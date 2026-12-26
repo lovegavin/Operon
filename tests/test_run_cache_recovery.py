@@ -187,7 +187,7 @@ def test_abrupt_exit_after_mounting_read_only_file(local, mode, monkeypatch, rec
         assert stored(ws, capsule, run)['steps'] == []
     new_id = queue.submit(capsule, 'new')['run_id']
     assert new_id != run and work_once(accounts) and not work_once(accounts)
-    assert [r['group'] for r in ws.result(capsule, new_id)['result']['groups']] == ['Africa', 'Asia']
+    assert [r['group'] for r in ws.result(capsule, new_id)['steps'][0]['outputs']['groups']] == ['Africa', 'Asia']
     assert snapshot(ws.data / 'assets') == installed
     assert all(snapshot(ws.capsules / capsule)[k] == item for k, item in frozen.items())
     record_property('cache_recovery', json.dumps(dict(mode=mode, old=run, new=new_id,

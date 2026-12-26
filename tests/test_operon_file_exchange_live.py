@@ -136,7 +136,7 @@ def test_export_operon_after_uninstall(tmp_path, record_property):
             _change(app, "uninstall", installed["name"], installed["version"])
             assert not both("discover")["operators"]
             _rejected(call("build", **args), "build_failed")
-            record = _payload(call("run", capsule=cap))
+            record = _payload(call("run", capsule=cap, retain_forms=True))
             assert record["capsule_id"] == cap and record["revision"] == saved["revision"]
             _validate(plan, record)
             _check_steps(record, pins["operators"])
@@ -214,7 +214,7 @@ def test_import_operon_on_other_os_without_library(tmp_path, record_property):
             assert both("list") == dict(graphs=[], capsules=[dict(saved, runs=[])])
             path, = data.glob("*/capsules/" + cap + "/plan.json")
             assert path.read_bytes() == plan
-            fresh = _payload(call("run", capsule=cap))
+            fresh = _payload(call("run", capsule=cap, retain_forms=True))
             assert fresh["run_id"] != source["run"] and fresh["revision"] == revision
             _validate(plan, fresh)
             ids = dict(capsule=cap, run=fresh["run_id"])

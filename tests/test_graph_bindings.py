@@ -11,7 +11,7 @@ from operon.graphs.bindings import normalize, validate_declaration
 def catalog():
     read = {
         "library_id": "prices", "library_version": "1.0.0", "operator_id": "table.read", "inputs": {"csv": "text"},
-        "outputs": {"rows": "json", "header": "text"},
+        "outputs": {"rows": "form", "header": "json"},
         "parameters": {"limit": {"type": "integer", "required": True},
                        "title": {"type": "string", "required": False},
                        "ratio": {"type": "number", "required": False},
@@ -19,8 +19,8 @@ def catalog():
         "assets": [], "environment": [],
     }
     merge = {
-        "library_id": "prices", "library_version": "2.0.0", "operator_id": "table.merge", "inputs": {"left": "json", "right": "json"},
-        "outputs": {"rows": "json"}, "parameters": {}, "assets": [], "environment": [],
+        "library_id": "prices", "library_version": "2.0.0", "operator_id": "table.merge", "inputs": {"left": "form", "right": "form"},
+        "outputs": {"rows": "form"}, "parameters": {}, "assets": [], "environment": [],
     }
     return {(item["library_id"], item["library_version"], item["operator_id"]): item for item in (read, merge)}
 
@@ -39,7 +39,7 @@ def graph():
              "inputs": {"left": "b.rows", "right": "c.rows"}, "params": {}},
             reader("c"), reader("b"), reader("z"),
         ],
-        "outputs": {"merged": "a.rows", "headers": "z.header"},
+        "outputs": {},
     }
 
 
@@ -143,7 +143,8 @@ def test_raw_input_requires_portable_basename(graph, catalog, filename):
 
 
 @pytest.mark.parametrize("change", [
-    {"graph_id": "../x"}, {"name": " "}, {"nodes": []}, {"nodes": {}}, {"outputs": {}},
+    {"graph_id": "../x"}, {"name": " "}, {"nodes": []}, {"nodes": {}}, {"outputs": []},
+    {"outputs": {"merged": "a.rows"}}, {"outputs": {"headers": "z.header"}},
     {"outputs": {"summary": "input.data"}}, {"outputs": {"summary": "a.unknown"}},
     {"outputs": {"bad.label": "a.rows"}}, {"outputs": {"summary": "missing.rows"}},
     {"inputs": {"data": {"type": "json", "file": "file.json"}}},
@@ -182,7 +183,8 @@ def test_unused_raw_input(graph, catalog):
 
 @pytest.mark.parametrize("upstream", ["b", "c"])
 def test_self_and_multi_node_cycles(graph, catalog, upstream):
-    graph["nodes"][2]["inputs"]["csv"] = f"{upstream}.header"
-    graph["nodes"][1]["inputs"]["csv"] = "b.header"
+    for node in graph["nodes"][1:3]:
+        node.update(operator=graph["nodes"][0]["operator"], params={},
+                    inputs={"left": "z.rows", "right": f"{upstream}.rows" if node["id"] == "b" else "b.rows"})
     with pytest.raises(ValueError, match="cycle"):
         normalize(graph, catalog)

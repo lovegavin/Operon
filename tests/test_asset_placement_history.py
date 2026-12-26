@@ -88,7 +88,7 @@ def test_local_store_owns_links_for_both_frozen_layouts(actors, tmp_path, monkey
         assert inspection.verify(ws.data, **approval, authorize=lambda: access)["verified_count"] == 1
         assert saved_path.read_bytes() == edited_bytes
         record = ws.run(cap)
-        assert record["status"] == "succeeded" and len(record["steps"]) == 4
+        assert record["status"] == "succeeded" and len(record["steps"]) == 3
         receipts.append(dict(capsule=cap, historical=cap == prior, plan_ref=approval, run=record["run_id"],
                              result_sha256=record["result_sha256"], installed=supply["bytes_installed"]))
     assert receipts[0]["result_sha256"] == receipts[1]["result_sha256"]

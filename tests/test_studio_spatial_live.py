@@ -40,6 +40,7 @@ def check_run(path, item, frozen):
     assert item["cards"] == doc["outputs"]
     assert item["result_sha256"] == record["result_sha256"] == sha256(analysis._encode(record["result"])).hexdigest()
     assert item["steps"] == [step["id"] for step in record["steps"]]
+    assert record["file_sha256"] == {name: sha256(text.encode()).hexdigest() for name, text in record["result"].items()}
     for step, node in zip(record["steps"], doc["nodes"], strict=True):
         assert step["status"] == "succeeded" and not step.get("reused")
         assert step["id"] == node["id"] and step["operator"] == node["operator"]
@@ -48,7 +49,8 @@ def check_run(path, item, frozen):
         owner, field = ref.split(".")
         step, = [s for s in record["steps"] if s["id"] == owner]
         assert record["result"][name] == step["outputs"][field]
-    metrics = record["result"]["metrics"]
+    assert record["retain_forms"] is True and job["retain_forms"] is True
+    metrics = next(s for s in record["steps"] if s["id"] == "evaluate")["outputs"]["summary"]
     assert [metrics[k] for k in ("total", "evaluated", "unlabeled")] == [3639, 3611, 28]
     return record, record_file
 
@@ -91,7 +93,7 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
         assert app.call("analysis", "list") == {"graphs": [], "capsules": []}
         catalog = app.call("analysis", "discover")
         entries = catalog["operators"]
-        expected_sizes = {"operon-seed": 14, "operon-spatial": 5}
+        expected_sizes = {"operon-seed": 14, "operon-spatial": 6}
         if tables or not portable:
             expected_sizes["tables"] = 4
         ids = [item["library_id"] for item in entries]
@@ -118,7 +120,8 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
                         author=spec if entry == "blank" else None, writer=writer,
                         name=TITLE, files={key: str(path) for key, path in paths.items()})
 
-    assert ui["roles"] == {"reader": 1, "compute": len(entries) - 2, "writer": 1}
+    assert ui["roles"] == {"reader": 2 + 2 * ("tables" in expected_sizes), "compute": 17,
+                           "writer": 1 + 2 * ("tables" in expected_sizes)}
     first, replay = ui["first"], ui["replay"]
     revision_file, = (app.root / "data/analysis").glob(f"*/graphs/{revision}.json")
     path, = (app.root / "data/analysis").glob("*/capsules/*/plan.json")
@@ -146,11 +149,12 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     archive = tmp_path / "Downloads" / filename
     assert exchange.unpack(archive.read_bytes()) == path.read_bytes()
     downloads = {filename: archive, old_path.name: old_path, new_path.name: new_path}
+    checked = check_public_rows(raw, original)
+    assert checked["points_sha256"] == "933a961bc7c9fde4fceea0cf836aee85649444d1c1dfb5f266b30e574c892e18"
+    metrics = next(s for s in original["steps"] if s["id"] == "evaluate")["outputs"]["summary"]
+    assert metrics["ari"] == pytest.approx(0.3099148566994326, abs=1e-14, rel=0)
+    assert set(original["result"]) == ({"domains_csv"} if writer else set())
     if writer:
-        check_public_rows(raw, original)
-        assert set(original["result"]) == {"domains", "comparison", "metrics", "domains_csv"}
-        prior = {k: v for k, v in original["result"].items() if k != "domains_csv"}
-        assert analysis._digest(prior) == "d370ea163f6aec1cb6a7399bbb749f7c643eb1f787967b82868f5b4a01eb72f1"
         app.login("alice", app.analyst)
         try:
             target = tmp_path / "cli"
@@ -181,14 +185,14 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     if entry == "blank":
         assert [shot["file"].split("-", 1)[1] for shot in shots[:3]] == ["workspace.png", "counts.png", "reference.png"]
         assert [s["nodes"] for s in shots[:3]] == [[], ["input.counts"], ["input.counts", "input.reference"]]
-        assert [s["operator"] for s in shots[3:10]] == [n["operator"] for n in spec["nodes"]]
-        assert [s["edges"] for s in shots[:11]] == [0, 0, 0, 1, 2, 3, 4, 6, 7, 9, 9]
-        assert [s["nodes"][-1] for s in shots[3:10]] == [n["id"] for n in spec["nodes"]]
-        assert all(not s["revision"] for s in shots[:11])
-    saved_at = 11 if entry == "blank" else 4
+        assert [s["operator"] for s in shots[3:11]] == [n["operator"] for n in spec["nodes"]]
+        assert [s["edges"] for s in shots[:12]] == [0, 0, 0, 1, 2, 3, 4, 5, 7, 8, 10, 10]
+        assert [s["nodes"][-1] for s in shots[3:11]] == [n["id"] for n in spec["nodes"]]
+        assert all(not s["revision"] for s in shots[:12])
+    saved_at = 12 if entry == "blank" else 4
     assert len(shots) == saved_at + 18 + int(writer)
     assert shots[saved_at]["saved"] == revision
-    assert shots[saved_at]["edges"] == 9 + int(writer) and len(shots[saved_at]["nodes"]) == step_count + 2
+    assert shots[saved_at]["edges"] == 10 + int(writer) and len(shots[saved_at]["nodes"]) == step_count + 2
     assert all(earlier["elapsed_ms"] < later["elapsed_ms"] for earlier, later in zip(shots, shots[1:]))
     for index, shot in enumerate(shots, 1):
         image = frames / shot["file"]
@@ -232,8 +236,8 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     proof = dict(acceptance=False, entry=entry, package=app.proof, build=build, studio_assets=assets,
                  supplied_wheels=bool(external),
                  wheels=libs, installed=expected_sizes, revision=revision, input_sha256=INPUT_DIGEST,
-                 reader=reader,
-                 metrics=original["result"]["metrics"],
+                 reader=reader, file_sha256=original["file_sha256"],
+                 metrics=metrics, checked=checked,
                  revision_sha256=digest(revision_file), plan_sha256=digest(path),
                  files={name: digest(p) for name, p in downloads.items()},
                  elapsed_seconds=round(time.monotonic() - started, 3), **ui)

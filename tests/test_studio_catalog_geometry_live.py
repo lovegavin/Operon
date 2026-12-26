@@ -64,7 +64,7 @@ GEOMETRY = r"""/* canvas */
 def test_canvas_catalog_titles_and_counts_fit(official_library, live_studio, record_property):
     listing, _ = official_library
     index = listing['official_catalog']
-    totals = [1, len(listing['operators']) - 2, 1]
+    totals = [3, len(listing['operators']) - 6, 3]
     reference = [len(index['operators']), len(index['readers'])]
     labels = {'zh': ['读取器', '算子', '写出器'], 'en': ['Readers', 'Operators', 'Writers']}
     original = {'zh': ['原库算子', '原库读取器'], 'en': ['Operators', 'Readers']}
@@ -279,9 +279,9 @@ def test_installed_parameters_match_canvas_choices_and_fit(official_library, liv
             if name == 'read_table':
                 assert '001' in fields['info_columns']['help'] and 'id,batch' in fields['info_columns']['help']
                 exact = '大整数' if locale == 'zh' else 'large integers'
-                exact_reader = wheel['version'] in ('2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0', '2.4.1')
+                exact_reader = wheel['version'] in ('2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0', '2.4.1', '2.5.0')
                 assert (exact in fields['columns']['help']) == exact_reader
-                assert ('representation' in fields) == (wheel['version'] in ('2.4.0', '2.4.1'))
+                assert ('representation' in fields) == (wheel['version'] in ('2.4.0', '2.4.1', '2.5.0'))
                 if 'representation' in fields:
                     assert params['representation'] == {'type': 'string', 'required': False}
                     expected_label = '确认是原始计数' if locale == 'zh' else 'Confirmed source counts'
@@ -344,7 +344,7 @@ READER = r"""/* canvas */
   edit(paramControl('format'), 'csv_no_header');
   edit(paramControl('column_names'), 'spot,total,gene');
   edit(paramControl('info_columns'), 'spot,total');
-  edit(q('[data-final="form"]'), 'matrix');
+  check(!q('[data-final="form"]'), 'Form has no file alias');
   const picker = () => paramControl('representation');
   const observed = {ordinary:await store(), picker:!!picker()};
   if (observed.picker) {
@@ -386,7 +386,7 @@ def test_reader_requires_explicit_counts_confirmation(official_library, live_stu
     seen = observations.get(timeout=60)
     assert 'ordinary' in seen, seen
     graphs = {p.stem: json.loads(p.read_bytes()) for p in (tmp_path / 'data/analysis').glob('*/graphs/*.json')}
-    assert seen['picker'] == (wheel['version'] in ('2.4.0', '2.4.1'))
+    assert seen['picker'] == (wheel['version'] in ('2.4.0', '2.4.1', '2.5.0'))
     expected = {'format': 'csv_no_header', 'column_names': 'spot,total,gene', 'info_columns': 'spot,total'}
     graph = graphs[seen['ordinary']]
     reader, = graph['nodes']
@@ -483,9 +483,9 @@ def test_form_info_descriptions_and_search(form_catalog, live_studio, official_l
         **seen, seed=official_library[1]['sha256'], spatial=spatial, **_studio_source(url)), ensure_ascii=False))
     assert seen['details'] == {key(d): d.get('form_info', {}) for d in listing['operator_descriptions']}
     assert all(v for k, v in seen['details'].items() if k.startswith('operon-spatial@'))
-    assert all(not v for k, v in seen['details'].items() if k.startswith('tables@'))
+    assert all(v for k, v in seen['details'].items() if k.startswith('tables@1.2.0:'))
     version = official_library[1]['version']
-    documented = version in ('2.3.2', '2.3.3', '2.4.0', '2.4.1')
+    documented = version in ('2.3.2', '2.3.3', '2.4.0', '2.4.1', '2.5.0')
     assert all(bool(v) == documented for k, v in seen['details'].items() if k.startswith('operon-seed@'))
     assert seen['found']['canvas'] == seen['found']['operator']
     for word, rows in seen['found']['operator'].items():
@@ -493,6 +493,6 @@ def test_form_info_descriptions_and_search(form_catalog, live_studio, official_l
         assert rows == sorted(key(op) for op in matches['operators'])
         if word.startswith('info.transform='):
             op = word.split('=')[1]
-            assert rows == ([f'operon-seed@{version}:operon-seed.{op}'] if version in ('2.3.3', '2.4.0', '2.4.1') else [])
+            assert rows == ([f'operon-seed@{version}:operon-seed.{op}'] if version in ('2.3.3', '2.4.0', '2.4.1', '2.5.0') else [])
         else:
             assert rows, word

@@ -38,8 +38,8 @@ def operator(request):
         if name == "missing":
             form["data"][1][0] = None
         if name == "smooth":
-            inputs["graph"] = dict(spots=info["spot"], row=info["row"], col=info["col"],
-                                   neighbors=[[1], [0, 2], [1]])
+            neighbors = runpy.run_path(str(spatial.SOURCES / "neighbors.py"))["run"]
+            inputs["graph"] = neighbors({"form": form}, {})["graph"]
         before = deepcopy(inputs)
         result = run(inputs, PARAMS.get(name, {}))["form"]
         assert inputs == before

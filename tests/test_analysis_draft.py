@@ -36,7 +36,7 @@ def test_draft_never_changes_a_current_revision(analysts, tmp_path):
         for graph in (original, edit):
             error = submit('draft', graph=_json(graph), error='revision_conflict')
             _check_conflict(error, manual)
-        submit('draft', graph=_json(dict(original, graph_id='no_finals', outputs={})), error='invalid_graph')
+        submit('draft', graph=_json(dict(original, graph_id='log_as_file', outputs={'result': 'cost_total.groups'})), error='invalid_graph')
     for opt in ({'create_only': False}, {'base_revision': manual['revision']}):
         reply = mcp_server.dispatch_tool(tmp_path, key, 'analysis.draft', dict(opt, graph=_json(original)))
         assert reply['error']['code'] == 'invalid_arguments'
@@ -78,7 +78,7 @@ def test_draft_over_https_checks_and_packages_without_running(gateway, tmp_path,
             rev = draft['revision']
             assert await call('show', revision=rev) == draft
             check = await call('check', revision=rev)
-            assert check['valid'] and not check['inputs_checked'] and check['node_count'] == 7
+            assert check['valid'] and not check['inputs_checked'] and check['node_count'] == 6
             built = await call('build', revision=rev, inputs=_json(INPUTS))
         async with connect(config, verify) as (_, call):
             assert await call('show', revision=rev) == draft

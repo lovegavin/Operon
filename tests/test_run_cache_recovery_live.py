@@ -37,7 +37,7 @@ RUN_CHECK = QUEUE_DRIVER + r"""
   await requireState(second, 'succeeded');
   await openRun(second);
   const output = await result();
-  for (const kind of ['groups','chart','report']) field('download-' + kind).click();
+  for (const kind of ['chart','report']) field('download-' + kind).click();
   await observe({downloading:true});
   await openRun(first);
   check(field('result').hidden && !field('download-chart').hasAttribute('href'),

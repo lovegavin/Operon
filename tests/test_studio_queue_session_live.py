@@ -14,7 +14,8 @@ REVOKED = READY + r"""
   await wait('one completed local job', () => rows().length === 1 &&
     state(selected()) === 'succeeded' && visible(detail('rerun')));
   const run = selected(), displayed = await read(run);
-  check(displayed.steps.length === 2 && JSON.parse(displayed.content).sales[0].sum === 12 &&
+  check(displayed.steps.length === 2 && displayed.steps[0].outputs.groups[0].sum === 12 &&
+    Object.keys(JSON.parse(displayed.content)).join() === 'chart' &&
     activeRow(run) && visible(get('reload-jobs')), 'selected result and refresh available');
   await observe({lease:'selected', run, steps:displayed.steps.length});
 
@@ -57,7 +58,7 @@ def test_queue_refresh_after_server_revocation_clears_selected_result(live_studi
     status = queue.status(run)
     assert status['state'] == 'succeeded' and status['capsule_id'] == capsule
     result = queue.workspace.result(capsule, run)
-    assert result['result']['sales'][0]['sum'] == 12 and len(result['steps']) == selected['steps']
+    assert result['steps'][0]['outputs']['groups'][0]['sum'] == 12 and len(result['steps']) == selected['steps']
     assert accounts._revoke_sessions('alice') == 1
     resume.set()
     after = observed.get(timeout=40)

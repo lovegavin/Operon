@@ -62,6 +62,7 @@ def _intermediate_difference(app, comparison, reference):
     row = step["outputs"]["groups"][0]
     row["sum"] += 1
     row["mean"] = row["sum"] / row["count"]
+    step["port_sha256"]["groups"] = _digest(step["outputs"]["groups"])
     step["outputs_sha256"] = _digest(step["outputs"])
     assert step["outputs_sha256"] != previous
     external = _json({"record": record, "sha256": _digest(record)}).encode()
@@ -148,7 +149,7 @@ def replay_cli(app, original, plan, reference, *, capsule_file=None):
     assert analysis_cli(app, "list") == dict(graphs=[], capsules=sorted(expected, key=lambda row: row["capsule_id"]))
     assert analysis_cli(app, "jobs", "--expanded") == {"jobs": []}
     assert export_cli(app, capsule, revision) == {"plan.json": plan}
-    replay = analysis_cli(app, "run", *location)
+    replay = analysis_cli(app, "run", *location, *(["--retain-forms"] if original.get("retain_forms") else []))
     run = replay["run_id"]
     assert replay["status"] == "succeeded" and analysis_cli(app, "result", *location, "--run", run) == replay
     comparison = compare_cli(app, replay, original, reference)
@@ -178,14 +179,14 @@ def test_cli_handoff_of_iris_plan_and_separate_reference(tmp_path, monkeypatch, 
     try:
         graph = _graph()
         # This intermediate feeds both chart and report, but is not itself a final output.
-        del graph["outputs"]["sepal_length_groups"]
+        assert "sepal_length_groups" not in graph["outputs"]
         saved = analysis_cli(source, "save", "--graph-stdin", stdin=_json(graph).encode())
         revision = saved["revision"]
         built = analysis_cli(source, "build", "--revision", revision, "--inputs-stdin",
                              stdin=_json({"iris": csv}).encode())
         capsule = built["capsule_id"]
         plan = export_cli(source, capsule, revision)["plan.json"]
-        original = analysis_cli(source, "run", "--capsule", capsule)
+        original = analysis_cli(source, "run", "--capsule", capsule, "--retain-forms")
         steps = {s["id"]: s["outputs"] for s in original["steps"]}
         for field, values in observations.items():
             expected = _expected(values)

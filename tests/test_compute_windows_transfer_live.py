@@ -93,13 +93,13 @@ def _windows_sender(root, origin, pin, ca, password):
     record = plan.parent / "runs" / (run + ".json")
     assert json.loads(record.read_bytes())["record"] == result
     assert result["status"] == "succeeded" and result["revision"] == revision
-    assert [(row["group"], row["mean"]) for row in result["result"]["groups"]] == [("北", 4), ("南", 9)]
+    assert [(row["group"], row["mean"]) for row in result["steps"][0]["outputs"]["groups"]] == [("北", 4), ("南", 9)]
     folder = root / "导出"
     bundle = cli("analysis", "export", *ids, "--output-dir", str(folder))
     assert bundle["result_sha256"] == result["result_sha256"] and _digest(plan) == original
-    digests = {name: _digest(folder / name) for name in ("groups.json", "chart.svg", "report.txt")}
+    digests = {name: _digest(folder / name) for name in ("chart.svg", "report.txt")}
     assert digests == {name: item["sha256"] for name, item in bundle["files"].items()}
-    assert json.loads((folder / "groups.json").read_bytes()) == result["result"]["groups"]
+    assert not (folder / "groups.json").exists() and bundle["groups_source"] == "grouped.groups"
     for name, field in (("chart.svg", "chart"), ("report.txt", "report")):
         assert (folder / name).read_bytes() == result["result"][field].encode("utf-8")
     assert cli("logout")["logged_out"] and not (root / "data/root/session.json").exists()

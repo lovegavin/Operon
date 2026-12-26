@@ -100,7 +100,7 @@ def test_selected_revision_must_be_open_and_result_keeps_its_own_revision(live_s
     revision, capsule, run = seen['expected']
     record = user.result(capsule, run)
     assert revision == record['revision'] == seen['original'] != seen['latest']
-    assert record['result']['groups'][0]['sum'] == 12
+    assert record['steps'][0]['outputs']['groups'][0]['sum'] == 12
     assert user.list()['capsules'] == [{'revision': revision, 'capsule_id': capsule, 'runs': [run]}]
     record_property('grouped_identity', json.dumps(seen))
 

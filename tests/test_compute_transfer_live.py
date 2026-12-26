@@ -79,7 +79,7 @@ def _limits(accounts, pin, *, runs=2, steps=7):
                                 binding=accounts.compute_binding("worker", pin), limits=limits)
 
 
-def test_review_missing_asset_then_seven_steps_and_exact_receipts(analysts, service, tmp_path, record_property):
+def test_review_missing_asset_then_six_steps_and_exact_receipts(analysts, service, tmp_path, record_property):
     alice, bob = analysts
     remote, pin, wire = service
     dest = dict(target="lab", expected_root_id=pin, expected_account="worker")
@@ -104,16 +104,16 @@ def test_review_missing_asset_then_seven_steps_and_exact_receipts(analysts, serv
     remote.set_compute_grant("worker", pin, granted=True, actor="chief")
     access = alice.mcp("review", **preview)
     assert access["compute_granted"] and not access["analysis_submission"] and access["cost"] is None
-    _limits(remote, pin, steps=6)
+    _limits(remote, pin, steps=5)
     short = alice.http("review", **preview)
     assert not short["analysis_submission"] and "confirmation" not in short
-    _limits(remote, pin, steps=8)
+    _limits(remote, pin, steps=7)
     prior = alice.cli("review", **preview)
     assert prior["analysis_submission"] and not prior["sent"] and prior["cost"] == 0
-    _limits(remote, pin)
+    _limits(remote, pin, steps=6)
     alice.http("delegate", **preview, confirmation=prior["confirmation"], request_id="one", error="confirmation_required")
     current = alice.mcp("review", **preview)
-    assert current["steps"] == 7 and current["confirmation"] != prior["confirmation"]
+    assert current["steps"] == 6 and current["confirmation"] != prior["confirmation"]
     assert current["analysis_submission"] and "binding" not in _json(current)
     assert all(method in ("root.info", "auth.login", "compute.access") for method, _ in wire)
     assert not (remote.data_root / "incoming").exists()
@@ -155,7 +155,7 @@ def test_review_missing_asset_then_seven_steps_and_exact_receipts(analysts, serv
     _check_branches(record)
     _verify(record, alice.mcp("export", **ids, format="json"))
     usage = alice.cli("review", **preview)["quota"]["usage"]
-    assert usage == dict(accepted_runs=2, running=0, queued=0, recorded_steps=7, interrupted_steps=0,
+    assert usage == dict(accepted_runs=2, running=0, queued=0, recorded_steps=6, interrupted_steps=0,
                          reserved_steps=0, stored_plan_bytes=len(original))
     remote.set_compute_grant("worker", pin, granted=False, actor="chief")
     alice.http("collect", **dest, run=second, error="permission_denied")

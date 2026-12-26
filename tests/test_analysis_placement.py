@@ -42,6 +42,7 @@ class Scheduler:
     identity = 'roomy'
     inventory_error = False
     fail_at = None
+    truncate_at = None
     poll = None
 
     def __init__(self, monkeypatch):
@@ -84,7 +85,11 @@ class Scheduler:
         if self.fail_at == len(self.steps):
             return subprocess.CompletedProcess(argv, 1, stderr=b'private scheduler diagnostics')
         kwargs['env']['SLURMD_NODENAME'] = self.identity
-        return self.launch(worker, **kwargs)
+        result = self.launch(worker, **kwargs)
+        if self.truncate_at == len(self.steps):
+            assert result.returncode == 0 and json.loads(result.stdout)['outputs']
+            result.stdout = result.stdout.rstrip()[:-1]
+        return result
 
 
 def test_long_windows_process_path_preserves_worker_directory(tmp_path, monkeypatch, record_property):
@@ -139,7 +144,8 @@ def test_queue_pins_best_ready_node_and_never_redispatches(local, monkeypatch):
     assert queue.status(run) == queue.submit(capsule, 'first') == final
     assert queue.jobs() == {'jobs': [final]}
     assert not work_once(queue.accounts) and scheduler.snapshots == 1
-    assert record['result']['groups'] and path.read_bytes() == before
+    assert record['result'].keys() == {'chart', 'report'} and path.read_bytes() == before
+    assert record['steps'][0]['outputs']['groups'] and 'form' not in record['steps'][0]['outputs']
     assert not list((ws.base / 'cache').iterdir())
 
 
@@ -163,7 +169,7 @@ def test_dispatch_probes_beyond_the_public_node_limit(local, monkeypatch, record
     assert ws.result(capsule, run)['compute_node'] == 'roomy'
 
 
-@pytest.mark.parametrize('case', ['unavailable', 'inventory', 'wrong_node', 'lost'])
+@pytest.mark.parametrize('case', ['unavailable', 'inventory', 'wrong_node', 'lost', 'truncated'])
 def test_no_host_retry_on_dispatch_failure(local, monkeypatch, case):
     queue, ws, capsule = local
     scheduler = Scheduler(monkeypatch)
@@ -173,6 +179,8 @@ def test_no_host_retry_on_dispatch_failure(local, monkeypatch, case):
         scheduler.inventory_error = True
     elif case == 'wrong_node':
         scheduler.identity = 'other'
+    elif case == 'truncated':
+        scheduler.truncate_at = 2
     else:
         scheduler.fail_at = 2
     with pytest.raises(AnalysisError) as caught:
@@ -186,10 +194,31 @@ def test_no_host_retry_on_dispatch_failure(local, monkeypatch, case):
     assert scheduler.snapshots == 1
     actual = analysis._read(ws.capsules / capsule / 'runs' / (run + '.json'))['record']
     assert actual['status'] == 'failed' and 'result' not in actual
-    assert len(actual['steps']) == int(case == 'lost')
-    assert scheduler.steps == ['roomy'] * {'wrong_node': 1, 'lost': 2}.get(case, 0)
+    completed = int(case in ('lost', 'truncated'))
+    assert len(actual['steps']) == completed
+    assert scheduler.steps == ['roomy'] * {'wrong_node': 1, 'lost': 2, 'truncated': 2}.get(case, 0)
     assert not list((ws.base / 'cache').iterdir())
-    if case == 'lost':
+    shown = ws.result(capsule, run, include_failed=True)['record']
+    graph, _, operators = ws._verified(capsule)
+    if scheduler.steps:
+        node = graph['nodes'][completed]
+        attempt = shown['interrupted_step']
+        assert attempt == actual['interrupted_step'] == interpreter.interrupted_step(node)
+        assert attempt['operator'] == node['operator'] and attempt['status'] == 'interrupted'
+        assert 'outputs' not in attempt and 'port_sha256' not in attempt
+        missing = dict(actual)
+        del missing['interrupted_step']
+        with pytest.raises(ValueError, match='missing interrupted step'):
+            interpreter.verify_record(missing, graph, operators)
+        for field in ('source_sha256', 'metadata_sha256', 'id', 'operator', 'status'):
+            with pytest.raises(ValueError):
+                interpreter.verify_record(dict(actual, interrupted_step={**attempt, field: 'changed'}), graph, operators)
+    else:
+        assert 'interrupted_step' not in shown and 'interrupted_step' not in actual
+        with pytest.raises(ValueError):
+            interpreter.verify_record(dict(actual, interrupted_step=interpreter.interrupted_step(graph['nodes'][0])),
+                                      graph, operators)
+    if completed:
         assert actual['checkpoint_count'] == 1
         scheduler.fail_at = None
         assert ws.run(capsule, resume_from=run)['reused_steps'] == 1

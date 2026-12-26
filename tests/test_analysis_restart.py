@@ -63,12 +63,16 @@ def test_new_owner_offline_replay_and_integrity(tmp_path):
     assert len(ids) == 3
     for record in records:
         assert record["status"] == "succeeded" and record["revision"] == revision
-        assert record["result"]["groups"] == [
+        assert record["result"].keys() == {"chart", "report"}
+        assert record["steps"][0]["outputs"].keys() == {"groups"}
+        assert record["steps"][0]["outputs"]["groups"] == [
             {"group": "红,一", "count": 1, "sum": -7, "mean": -7},
             {"group": "蓝", "count": 2, "sum": 10, "mean": 5},
         ]
         assert cli("analysis", "result", "--capsule", capsule, "--run", record["run_id"]) == record
     exported = cli("analysis", "export", "--capsule", capsule, "--run", records[0]["run_id"])
+    assert exported["groups_source"] == "grouped.groups"
+    assert exported["files"].keys() == {"chart.svg", "report.txt"}
     assert exported["files"]["report.txt"]["content"] == records[0]["result"]["report"]
     assert set(cli("analysis", "list")["capsules"][0]["runs"]) == ids
     assert not list((plan.parents[2] / "cache").iterdir())

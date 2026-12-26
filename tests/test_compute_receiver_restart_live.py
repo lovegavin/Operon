@@ -230,7 +230,7 @@ def test_resume_after_https_receiver_restart(restart_case, tmp_path, record_prop
         assert control.poll(30) and control.recv() == pause
         busy = alice.cli("collect", run=old, **dest)
         assert busy["state"] == "started" and not busy["collected"]
-        current = (dict(library_id="tables", library_version="1.1.0", operator_id=expected[count])
+        current = (dict(library_id="tables", library_version="1.2.0", operator_id=expected[count])
                    if remaining else None)
         assert busy["progress"] == dict(completed=count, total=3, current=count + 1 if remaining else None,
                                          operator=current, reused=0)
@@ -272,7 +272,12 @@ def test_resume_after_https_receiver_restart(restart_case, tmp_path, record_prop
     result = alice.cli("result", capsule=capsule, run=run)
     assert result == json.loads(current)["record"] and result["status"] == "succeeded"
     assert result["resume_from"] == old and result["resume_sha256"] == parent["sha256"]
-    assert result["reused_steps"] == count and result["steps"][:count] == record["steps"]
+    assert result["reused_steps"] == count
+    for step, prior in zip(result["steps"][:count], record["steps"], strict=True):
+        retained = {port: value for port, value in prior["outputs"].items() if port != "form"}
+        assert step == dict(prior, outputs=retained)
+    if remaining:
+        assert record["steps"][0]["outputs"]["form"]["data"] == [[2, 4, 2], [1, 4, 4]]
     assert usage == dict(accepted_runs=2, running=0, queued=0, stored_plan_bytes=len(frozen), reserved_steps=0,
                          recorded_steps=remaining, interrupted_steps=3)
     assert not list((incoming / "cache").glob("*")) and not list((incoming / "running").glob("*.progress"))

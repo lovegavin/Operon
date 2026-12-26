@@ -81,12 +81,26 @@ def test_release_and_portable_outputs_feed_a_clean_install_without_manual_restag
     assert installed["verified"] is True
     subprocess.run([manager, "remove"], cwd=tmp_path, capture_output=True, timeout=40, check=True)
     run = _cli(root, "analysis", "run", "--capsule", capsule)
-    assert [item["group"] for item in run["result"]["groups"]] == ["Africa", "Asia"]
+    assert run["result"].keys() == {"chart", "report"}
+    reader = run["steps"][0]
+    assert reader["id"] == "regions" and reader["port_sha256"].keys() == {"form", "groups"}
+    assert reader["outputs"] == {"groups": [
+        {"group": "Africa", "count": 2, "sum": 4, "mean": 2},
+        {"group": "Asia", "count": 1, "sum": 4, "mean": 4}]}
+    exported = _cli(root, "analysis", "export", "--capsule", capsule, "--run", run["run_id"])
+    assert exported["groups_source"] == "regions.groups"
+    assert exported["files"].keys() == {"chart.svg", "report.txt"}
+    assert run["file_sha256"] == {"chart": exported["files"]["chart.svg"]["sha256"],
+                                   "report": exported["files"]["report.txt"]["sha256"]}
+    for name, key in (("chart.svg", "chart"), ("report.txt", "report")):
+        assert exported["files"][name]["content"] == run["result"][key]
+        assert exported["files"][name]["sha256"] == hashlib.sha256(run["result"][key].encode()).hexdigest()
     assert plan.read_bytes() == frozen
     record_property("separate_installer_inputs", json.dumps({
         **report, "revision": saved["revision"], "capsule": capsule, "plan_sha256": hashlib.sha256(frozen).hexdigest(),
         "staged_only_verified": staged["verified"], "linked_verified": installed["verified"],
         "run_without_wheel": run["run_id"],
+        "reader_ports": reader["port_sha256"], "exports": {k: v["sha256"] for k, v in exported["files"].items()},
         "result_sha256": run["result_sha256"],
     }))
 

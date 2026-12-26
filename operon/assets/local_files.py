@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import stat
 
-from ..graphs.bindings import _filename, _identity, operator_ref, reference_key, validate_declaration, validate_files
+from ..graphs.bindings import _filename, _identity, operator_ref, reference_key, validate_structure, validate_files
 from . import blob_store, requirements as requirement_lib, resolver
 from .canonical import canonical_bytes
 from .errors import AssetError
@@ -26,7 +26,7 @@ def requirements(operators: dict) -> dict:
     """Collect declarations from the approved catalog or verified frozen operators."""
     entries = {}
     for key, (metadata, _) in operators.items():
-        validate_declaration(metadata)
+        validate_structure(metadata)
         if _identity(metadata) != key:
             raise AssetError("asset_requirements_invalid", "Operator identity differs from its file declaration")
         for entry in metadata["assets"]:

@@ -16,7 +16,7 @@ from test_studio_canvas_capsule_live import SETUP
 from test_studio_canvas_exchange_live import FILES
 
 
-def _checkpoint_choices(request):
+def _checkpoint_choices(request, *, missing=False):
     root = request.getfixturevalue("tmp_path")
     cli = _studio_cli(root, "alice")
     try:
@@ -35,10 +35,13 @@ def _checkpoint_choices(request):
         record = ws.result(capsule, failed, include_failed=True)["record"]
         assert calls == [step["operator"]["operator_id"] for step in full["steps"][:count + 1]]
         assert record["checkpoint"] == dict(completed=count, total=3, remote=False)
-        assert record["steps"][:count] == full["steps"][:count]
+        for actual, expected in zip(record["steps"][:count], full["steps"][:count], strict=True):
+            assert expected == dict(actual, outputs={k: v for k, v in actual["outputs"].items() if k != "form"})
+        assert "form" in record["steps"][0]["outputs"] and "form" not in full["steps"][0]["outputs"]
         sources.append(failed)
     ids = dict(capsule=capsule, success=full["run_id"], shorter=sources[0], longer=sources[1])
-    return SETUP + FILES + "\n  const ids = " + json.dumps(ids) + ";\n" + CHOOSE
+    scenario = SETUP + FILES + "\n  const ids = " + json.dumps(ids) + ";\n" + CHOOSE
+    return scenario + (REJECT if missing else CONFIRM)
 
 
 CHOOSE = r"""
@@ -94,6 +97,10 @@ CHOOSE = r"""
   await wait('cancelled without a job', () => !dialog.open && visible(c('open-capsule')));
   const chosen = await previewSource(shorter);
   await observe({lease:'reviewed', cancelled, chosen, summaries});
+"""
+
+
+CONFIRM = r"""
   press('confirm-submit');
   await wait('new successful run', () => !dialog.open && receipt.dataset.state === 'succeeded' &&
     !expected.has(receipt.dataset.run) && visible(c('rerun')) && c('outputs'));
@@ -156,3 +163,87 @@ def test_canvas_resumes_only_the_confirmed_history_row(live_studio, monkeypatch,
     record_property("canvas_resume_choice", json.dumps(dict(
         **ids, **reviews, **done, acceptance=False, executed=executed, reused_steps=record["reused_steps"],
         result_sha256=record["result_sha256"], unchanged_sha256=hashes)))
+
+
+def _missing_source(request):
+    return _checkpoint_choices(request, missing=True)
+
+
+REJECT = r"""
+  const original = win.fetch;
+  const errors = [];
+  win.fetch = async (url, init) => {
+    const response = await original.call(win, url, init);
+    if (url === '/api/execute' && JSON.parse(init.body).command === 'analysis.submit')
+      errors.push((await response.clone().json()).error?.code);
+    return response;
+  };
+  press('confirm-submit');
+  await wait('checkpoint rejected before admission', () => !dialog.open &&
+    receipt.dataset.state === 'rejected' && visible(c('close-job')));
+  const message = receipt.innerText, count = c('job-count').textContent;
+  check(receipt.dataset.run === '' && receipt.dataset.capsule === capsule &&
+    /未受理|Not accepted/.test(message) && /断点已失效|Checkpoint unavailable/.test(message) &&
+    /未复用|Nothing reused/.test(message) && message.includes(shorter) && !message.includes(longer),
+    'explain the rejected source without inventing a run');
+  check(!c('job-list').childElementCount && count.match(/\d+/g)?.join() === '0,0' &&
+    !['outputs','resume','refresh','rerun','retry-remote','cancel-job'].some(id => c(id)),
+    'no pending entry, outputs or retry after rejection');
+  press('close-job');
+  check(!receipt.dataset.state && !receipt.textContent.trim() && doc.activeElement === c('open-capsule'),
+    'return to the history control');
+  press('open-capsule');
+  await wait('same capsule', () => view('browse') && choices().length === 1 &&
+    choices()[0].dataset.frozen === capsule);
+  const history = c('available-plans').querySelector('details');
+  history.querySelector('summary').click();
+  const other = () => history.querySelector('[data-capsule-run="' + longer + '"]');
+  await wait('other checkpoint still available', () => visible(other()) && other().dataset.checkpoint === '2');
+  check(history.querySelectorAll('[data-capsule-run]').length === 2 && !history.innerText.includes(shorter) &&
+    other().innerText.includes('2 / 3') && !c('confirm-submit'), 'no substitute selected');
+  other().click();
+  await wait('inspect the alternative explicitly', () => !dialog.open && receipt.dataset.run === longer &&
+    visible(c('resume')) && c('progress').value === 2);
+  check(calls('submit').length === 1 && !['delegate','run','status'].some(verb => calls(verb).length),
+    'no automatic retry, fallback or polling');
+  await observe({message,count,errors,submission:calls('submit')[0].args,alternative:receipt.dataset.run});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [_missing_source], indirect=True, ids=["source-disappears"])
+def test_canvas_does_not_switch_checkpoints_on_rejection(live_studio, monkeypatch, tmp_path, record_property):
+    events, proceed, accounts, _ = live_studio
+    ids = events.get(timeout=45)
+    assert ids.pop("lease", None) == "before", ids
+    actor, = accounts.list(only="alice")
+    queue = LocalQueue(accounts, actor)
+    ws, capsule = queue.workspace, ids["capsule"]
+    directory = ws.capsules / capsule
+    before = snapshot(directory)
+    proceed.set()
+    reviews = events.get(timeout=45)
+    assert reviews.pop("lease", None) == "reviewed", reviews
+    assert snapshot(directory) == before and queue.jobs() == {"jobs": []}
+
+    # The browser has reviewed the shorter checkpoint. Make only that record
+    # temporarily unavailable before it submits the confirmed request.
+    source = directory / "runs" / (ids["shorter"] + ".json")
+    held = tmp_path / "held-source.json"
+    calls = _fail_at(monkeypatch, 100)
+    source.rename(held)
+    try:
+        other = ws.result(capsule, ids["longer"], include_failed=True)["record"]
+        assert other["checkpoint"] == dict(completed=2, total=3, remote=False)
+        proceed.set()
+        done = events.get(timeout=45)
+        assert done.get("errors") == ["resume_unavailable"], done
+        assert done["submission"]["capsule"] == capsule and done["submission"]["resume_from"] == ids["shorter"]
+        assert done["alternative"] == ids["longer"]
+        assert not source.exists() and not calls and queue.jobs(expanded=True) == {"jobs": []}
+        assert not list((ws.base / "queue").glob("*.json"))
+    finally:
+        held.rename(source)
+    assert snapshot(directory) == before
+    record_property("canvas_resume_rejected", json.dumps(dict(
+        **ids, **reviews, **done, acceptance=False, executed=calls, admitted_runs=0,
+        unchanged_sha256={path.as_posix(): sha256(content).hexdigest() for path, (_, content) in before.items()})))

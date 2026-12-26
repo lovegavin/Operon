@@ -53,9 +53,9 @@ def test_graph_digest_is_recomputed_and_tamper_is_rejected_before_build(workspac
 @pytest.mark.parametrize("binding", [
     {"name": "table.group"},
     {"name": "table.group", "version": "1.0.1"},
-    {"operator_id": "table.group", "library_version": "1.1.0"},
+    {"operator_id": "table.group", "library_version": "1.2.0"},
     {"operator_id": "table.group", "library_id": "tables"},
-    {"operator_id": "table.group", "library_id": "tables", "library_version": "1.1.0", "version": "1.1.0"},
+    {"operator_id": "table.group", "library_id": "tables", "library_version": "1.2.0", "version": "1.2.0"},
     {"name": "table.group", "version": "latest"},
     {"name": "table.group", "version": "1.0.0", "library": "tables"},
     {"name": "table.group", "version": "1.0.1", "library": "tables"},
@@ -104,7 +104,7 @@ def test_changed_parameters_get_their_own_revision_and_freeze_only_the_selected_
                                   for node in saved_graph["nodes"]}
         result = workspace.run(capsule)
         assert result["revision"] == selected["revision"]
-        assert result["result"]["groups"][0]["sum"] == expected
+        assert result["steps"][0]["outputs"]["groups"][0]["sum"] == expected
         assert path.read_bytes() == before
     assert len(capsules) == 2
     assert workspace.show(first["revision"]) == first
@@ -112,8 +112,8 @@ def test_changed_parameters_get_their_own_revision_and_freeze_only_the_selected_
 
 @pytest.mark.parametrize(("node", "field", "selection"), [
     ("regions", "column", ""), ("regions", "column", " \t　"),
-    ("grouped", "group", ""), ("grouped", "value", "\n "),
-    ("grouped", "value", " 地区 "),
+    ("regions", "value", ""), ("regions", "value", "\n "),
+    ("regions", "value", " 地区 "),
 ])
 def test_unusable_table_columns_do_not_save_or_replace_the_current_graph(workspace, node, field, selection):
     document = analysis._region_graph("地区", "销售")
@@ -151,7 +151,7 @@ def test_existing_unusable_selection_remains_editable_and_keeps_the_actual_failu
     corrected = save(workspace, edited, base_revision=revision)
     assert corrected["graph"] == edited and workspace.show(revision)["graph"] == document
     current = workspace.build(corrected["revision"], json.dumps(raw))
-    assert workspace.run(current["capsule_id"])["result"]["groups"][0]["sum"] == 6
+    assert workspace.run(current["capsule_id"])["steps"][0]["outputs"]["groups"][0]["sum"] == 6
     with pytest.raises(analysis.AnalysisError) as history:
         workspace.result(capsule, run)
     assert history.value.code == "step_failed" and history.value.details == old.value.details
@@ -168,7 +168,7 @@ def test_group_column_missing_only_in_the_input_is_still_a_step_failure(workspac
 
 def test_unapproved_source_with_same_identity_does_not_inherit_column_rules(workspace, monkeypatch):
     catalog = dict(analysis._catalog())
-    key = "tables", "1.1.0", "table.group"
+    key = "tables", "1.2.0", "table.group"
     meta, _ = catalog[key]
     catalog[key] = (meta, "def run(inputs, params):\n    return {'groups': []}\n")
     monkeypatch.setattr(analysis, "_graph_catalog", lambda *args, **kwargs: catalog)

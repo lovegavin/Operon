@@ -112,7 +112,7 @@ def test_no_implicit_mcp_grant_and_no_inline_inputs_on_any_bridge(tmp_path, monk
         pytest.fail("No saved profile or transport should be used")
 
     monkeypatch.setattr(root_remote.RemoteAdapter, "get", forbidden)
-    key = accounts.issue_mcp_key("alice", scope="workspace.build,workspace.inspect,workspace.save")["key"]
+    key = accounts.issue_mcp_key("alice", scope="workspace.build,workspace.inspect,workspace.save,workspace.submit")["key"]
     token = accounts.issue_local_session("alice", source="local", channel="cli")["token"]
     with TestClient(create_app(tmp_path)) as client:
         for command, fields, code in [
@@ -121,6 +121,8 @@ def test_no_implicit_mcp_grant_and_no_inline_inputs_on_any_bridge(tmp_path, monk
             ("save", {"graph": '{"graph_id":"a","csv":"private"}'}, "invalid_graph"),
             ("build", {"revision": "0" * 64, "files": PRIVATE}, None),
             ("save", {"graph": "{}", "create_only": 1}, None),
+            *(("submit", {"capsule": "cap_" + "0" * 64, "request_id": "one", "retain_forms": value}, None)
+              for value in (0, 1, "true", "false", None, [], {})),
         ]:
             args = {**TARGET, **fields}
             result = mcp_server.dispatch_tool(tmp_path, key, "workspace." + command, args)
@@ -133,6 +135,37 @@ def test_no_implicit_mcp_grant_and_no_inline_inputs_on_any_bridge(tmp_path, monk
             assert PRIVATE not in response.text
     for path in (tmp_path / "data").rglob("*.json"):
         assert PRIVATE.encode() not in path.read_bytes()
+
+
+def test_submit_omits_disabled_audit_and_requires_exact_peer_confirmation(tmp_path, monkeypatch):
+    adapter = root_remote.RemoteAdapter(tmp_path, tmp_path / "data", actor="alice")
+    profile = {"name": "lab", "channel": "ssh", "root_id": PIN, "account": "worker"}
+    monkeypatch.setattr(adapter, "get", lambda name: profile)
+    monkeypatch.setattr(adapter, "_session_for", lambda view: "synthetic-test-session")
+    monkeypatch.setattr(adapter, "_verify_destination", lambda *args, **kwargs: None)
+    args = {"capsule": "cap_" + "0" * 64, "request_id": "once"}
+    receipt = {"capsule_id": args["capsule"], "run_id": "run_" + "f" * 32, "state": "queued"}
+    sent = []
+
+    def exchange(view, method, params, wait):
+        assert method == "workspace.submit"
+        sent.append(params["arguments"])
+        return {"root_id": PIN, "account": "worker", "data": dict(receipt)}
+
+    monkeypatch.setattr(adapter, "_exchange", exchange)
+    audit = dict(args, retain_forms=True)
+    off = dict(args, retain_forms=False)
+    assert adapter.workspace("lab", "submit", args, **DEST) == receipt
+    assert adapter.workspace("lab", "submit", off, **DEST) == receipt
+    assert off["retain_forms"] is False and sent == [args, args]
+    with pytest.raises(root_remote.RemoteError) as caught:
+        adapter.workspace("lab", "submit", audit, **DEST)
+    assert caught.value.code == "remote_protocol_error" and sent[-1] == audit
+    receipt["retain_forms"] = True
+    assert adapter.workspace("lab", "submit", audit, **DEST) == receipt
+    with pytest.raises(root_remote.RemoteError) as caught:
+        adapter.workspace("lab", "submit", off, **DEST)
+    assert caught.value.code == "remote_protocol_error" and sent[-1] == args
 
 
 def test_no_generic_dispatch_or_browser_and_loopback_fallback(tmp_path, monkeypatch):

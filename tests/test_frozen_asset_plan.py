@@ -54,7 +54,7 @@ def _sales(root, ws, url="https://example.invalid", *, separate=True, union=Fals
             "inputs": {"csv": "input.csv"}}
     graph = {"graph_id": "count", "inputs": {"csv": {"file": "private.csv", "type": "text"}},
              "nodes": [dict(node, id=key) for key in ("first", "again")],
-             "outputs": {"count": "first.rows"}}
+             "outputs": {}}
     path = _build(ws, graph)
     assert _build(ws, graph) == path
     uninstall_library(ws.data, NAME, VERSION)
@@ -122,7 +122,7 @@ def test_exact_empty_plan_and_m49_link(actors):
         path = _build(ws, graph)
         original = json.loads(path.read_bytes())
         body = json.loads(original["files"][FILE])
-        assert len(body["entries"]) == n and len(body["operators"]) == 3 + n
+        assert len(body["entries"]) == n and len(body["operators"]) == len(graph["nodes"]) == 3
         assert frozen.freeze(*frozen.verify(original)) == original
         if n:
             entry, = body["entries"]
@@ -240,7 +240,7 @@ def test_archived_without_plan_remains_read_only_and_accounted(actors, pair, mon
     archive = ws.capsules / cap
     (archive / "runs").mkdir(parents=True)
     (archive / "plan.json").write_bytes(analysis._encode(old))
-    record = dict(result, capsule_id=cap)
+    record = dict(result, capsule_id=cap, run_id="run_" + "1" * 32)
     run = record["run_id"]
     (archive / "runs" / (run + ".json")).write_bytes(analysis._encode(
         dict(record=record, sha256=analysis._digest(record))))

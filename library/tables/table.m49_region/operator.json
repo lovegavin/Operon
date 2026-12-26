@@ -1,11 +1,12 @@
 {
   "library_id": "tables",
-  "library_version": "1.1.0",
+  "library_version": "1.2.0",
   "operator_id": "table.m49_region",
   "inputs": {"csv": "text"},
-  "outputs": {"csv": "text"},
+  "outputs": {"form": "form", "groups": "json"},
   "parameters": {
-    "column": {"type": "string", "required": true}
+    "column": {"type": "string", "required": true},
+    "value": {"type": "string", "required": true}
   },
   "environment": ["m49_regions"],
   "assets": [

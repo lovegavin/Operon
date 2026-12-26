@@ -148,6 +148,15 @@ export async function runSpatial(send, inputs) {
     return comparison;
   }
 
+  async function audit() {
+    const selector = "#canvas-retain-forms";
+    if (!await page(s => document.querySelector(s)?.matches(":enabled:not(:checked)"), selector))
+      throw Error("A new run must start with audit disabled");
+    await click(selector);
+    await wait("audit selected", () => document.querySelector("#canvas-retain-forms").checked &&
+      document.querySelector("#canvas-confirm-submit")?.matches(":enabled"));
+  }
+
   const downloads = join(inputs.profile, "..", inputs.exchange === "run" ? "exports" : "Downloads");
   await send("Browser.setDownloadBehavior", {behavior:"allow", downloadPath:downloads});
   if (inputs.exchange === "import") {
@@ -162,8 +171,9 @@ export async function runSpatial(send, inputs) {
     return {frames};
   }
   if (inputs.exchange === "run") {
+    await audit();
     await click("#canvas-confirm-submit");
-    const received = await wait("independent run", complete, "", 4);
+    const received = await wait("independent run", complete, "", 1);
     await capture("results");
     await click('#canvas-output-cards [data-output="domains_csv"]');
     await wait("CSV preview", () => document.querySelector('#canvas-downloads [download="result.csv"]')?.href &&
@@ -172,7 +182,7 @@ export async function runSpatial(send, inputs) {
     await capture("csv");
     await click("#canvas-close-review");
     await download(received, true);
-    const comparison = await compare(inputs.original, inputs.reference, received, 4);
+    const comparison = await compare(inputs.original, inputs.reference, received, 1);
     return {received, comparison, frames};
   }
 
@@ -246,7 +256,7 @@ export async function runSpatial(send, inputs) {
     await click(load);
     await wait("saved graph", (revision, name, count) => document.querySelector("#canvas-revision").textContent === revision &&
       document.querySelector("#canvas-name").value === name && !document.querySelector("#page-canvas").inert &&
-      document.querySelectorAll(".workflow-node").length === count, inputs.revision, inputs.name, inputs.writer ? 10 : 9);
+      document.querySelectorAll(".workflow-node").length === count, inputs.revision, inputs.name, inputs.writer ? 11 : 10);
   }
   await click("#canvas-zoom-fit");
   // Arrange through the same drag handles and Fit button available to a researcher.
@@ -256,7 +266,7 @@ export async function runSpatial(send, inputs) {
     return {width:rect.width, height:rect.height};
   }, node("input.counts"));
   const layout = [
-    ["input.reference", 2, 2], ["lattice", 1, 1], ["evaluate", 3, 2],
+    ["input.reference", 0, 2], ["labels", 1, 2], ["lattice", 1, 1], ["evaluate", 3, 2],
     ["domains", 3, 1], ["smooth", 2, 1], ["scale", 3, 0], ["depth", 2, 0], ["matrix", 1, 0]
   ];
   if (inputs.writer) layout.unshift(["write", 4, 1]);
@@ -320,6 +330,7 @@ export async function runSpatial(send, inputs) {
     return dialog.innerText.match(/cap_[0-9a-f]{64}/)?.[0];
   };
   const capsule = await wait("local preview", preview, inputs.revision);
+  await audit();
   await capture("preview", {capsule, target:"local"});
   const operators = ".canvas-review-content > details:nth-of-type(3) > summary";
   await click(operators);
@@ -347,6 +358,19 @@ export async function runSpatial(send, inputs) {
     const cards = Array.from(card.querySelectorAll("#canvas-output-cards [data-output]"),
       el => [el.dataset.output, el.dataset.source]);
     if (cards.length !== count) return;
+    const log = card.querySelector("#canvas-log-json");
+    if (!log) return;
+    const logCharacters = log.textContent.length;
+    const collapsed = !log.closest("details").open;
+    if (logCharacters <= 65536 || !collapsed || !log.closest("details").querySelector("summary").getClientRects().length)
+      throw Error("Full audit log must be collapsed but available on demand");
+    const record = JSON.parse(log.textContent);
+    if (record.run_id !== run || !record.retain_forms || card.querySelector("#canvas-run-retention").dataset.audit !== "true")
+      throw Error("Expected a complete audit log for this run");
+    if (Boolean(card.querySelector("#canvas-outputs")) !== Boolean(count))
+      throw Error("Unexpected file result panel");
+    if (!card.querySelector('#canvas-log-cards [data-source="evaluate.summary"]'))
+      throw Error("Missing agreement summary in the computation log");
     const steps = [], rendered = {};
     const hash = async value => {
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
@@ -356,20 +380,21 @@ export async function runSpatial(send, inputs) {
       steps.push(el.dataset.step);
       rendered[el.dataset.step] = await hash(el.querySelector("pre").textContent);
     }
-    return {run, capsule, cards:Object.fromEntries(cards), steps, rendered,
-      result_sha256:await hash(card.querySelector("#canvas-outputs").textContent),
+    return {run, capsule, cards:Object.fromEntries(cards), steps, rendered, logCharacters, collapsed,
+      result_sha256:await hash(card.querySelector("#canvas-outputs")?.textContent ?? JSON.stringify(record.result)),
       receipt:JSON.parse(card.querySelector("details pre").textContent)};
   }
 
-  const outputCount = inputs.writer ? 4 : 3;
+  const outputCount = inputs.writer ? 1 : 0;
   const first = await wait("initial run", complete, "", outputCount);
   await click("#canvas-zoom-fit");
   await capture("results");
 
-  for (const key of ["comparison", "domains", "metrics"]) {
-    await click('#canvas-output-cards [data-output="' + key + '"]');
+  const logs = {comparison:"evaluate.comparison", domains:"domains.assignments", metrics:"evaluate.summary"};
+  for (const [key, source] of Object.entries(logs)) {
+    await click('#canvas-log-cards [data-source="' + source + '"]');
     await wait("open output", () => document.querySelector("#canvas-output-view")?.checkVisibility());
-    const output = await page(name => {
+    const output = await page((name, source) => {
       const host = document.querySelector("#canvas-output-view");
       const view = host.querySelector(".spatial-view");
       if (!view?.checkVisibility()) throw Error("Missing spatial view: " + name);
@@ -385,7 +410,9 @@ export async function runSpatial(send, inputs) {
         if (new Set(new Uint32Array(pixels.buffer)).size < 2) throw Error("Blank panel " + name);
         return {width,height, spots:Number(canvas.dataset.spots), label:canvas.getAttribute("aria-label")};
       });
-      const raw = JSON.parse(document.querySelector("#canvas-outputs").textContent)[name];
+      const [owner, port] = source.split(".");
+      const log = JSON.parse(document.querySelector("#canvas-log-json").textContent);
+      const raw = log.steps.find(step => step.id === owner).outputs[port];
       if (name === "metrics") {
         const cells = [...view.querySelectorAll("tbody tr")].map(row =>
           [...row.querySelectorAll("td")].map(cell => Number(cell.innerText.replaceAll(",", ""))));
@@ -394,8 +421,8 @@ export async function runSpatial(send, inputs) {
       }
       if (JSON.stringify(JSON.parse(host.querySelector("pre").textContent)) !== JSON.stringify(raw))
         throw Error("Rendered output mismatch: " + name);
-      return {name, plots};
-    }, key);
+      return {name, source, plots};
+    }, key, source);
     await capture(key, {output});
     await click("#canvas-close-review");
   }
@@ -472,6 +499,7 @@ export async function runSpatial(send, inputs) {
   const original = join(downloads, first.run + ".json");
   await click("#canvas-rerun");
   if (await wait("recompute preview", preview, inputs.revision) !== capsule) throw Error("Capsule changed");
+  await audit();
   await capture("recompute-preview", {target:"local"});
   await click("#canvas-confirm-submit");
   const replay = await wait("replay", complete, first.run, outputCount);

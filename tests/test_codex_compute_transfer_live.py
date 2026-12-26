@@ -158,7 +158,8 @@ def test_codex_delegates_one_plan_and_collects_after_reconnecting(
     assert local_record.name == peer_record.name == run + ".json"
     assert local_record.read_bytes() == peer_record.read_bytes()
     assert not (incoming / "cache" / run).exists() and not (peer / "data/analysis").exists()
-    steps = [{k: step[k] for k in ("id", "operator", "status", "source_sha256", "metadata_sha256", "outputs_sha256")}
+    steps = [{k: step[k] for k in ("id", "operator", "status", "source_sha256", "metadata_sha256",
+                                   "outputs_sha256", "port_sha256")}
              for step in result["steps"]]
     record_property("codex_compute_transfer", json.dumps(dict(
         scope=SCOPE, root=root_fingerprint(tmp_path), peer=pin, capsule=cap, revision=rev, run=run,

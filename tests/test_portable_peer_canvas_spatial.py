@@ -1,4 +1,4 @@
-"""One Studio tab on two portable roots, using docs/protocol/capsule-run.md."""
+"""One Studio tab on two roots, using docs/protocol/capsule-run.md."""
 
 from hashlib import sha256
 import json
@@ -15,7 +15,7 @@ import pytest
 from operon.analysis import _digest
 from test_codex_https_portable_transfer_live import _execute
 from test_codex_portable_peer_live import _browser
-from test_portable_https_spatial import RESULT_SHA256, _pair, _reference, _verify_run
+from test_portable_https_spatial import _pair, _reference, _verify_run
 from test_studio_analysis_live import studio_chrome
 from test_studio_spatial_live import check_run
 
@@ -38,8 +38,13 @@ def _commands(trace, root, capsule):
 def _verify_trace(ui, root, cap, first, replay):
     pending = list(_commands(ui["trace"], root, cap))
     for run in (first, replay):
-        assert pending.pop(0)["command"] == "analysis.review"
-        assert pending.pop(0)["command"] == "analysis.delegate"
+        if run == replay:
+            # Selecting the previous peer triggers a new default preview, before enabling full audit.
+            initial = pending.pop(0)
+            assert initial["command"] == "analysis.review" and "retain_forms" not in initial
+        review, submit = pending.pop(0), pending.pop(0)
+        assert review["command"] == "analysis.review" and submit["command"] == "analysis.delegate"
+        assert review["retain_forms"] is submit["retain_forms"] is True
         polls = []
         while pending and pending[0]["command"] == "analysis.collect":
             row = pending.pop(0)
@@ -63,11 +68,11 @@ def _validate_frames(folder, frames, peer, cap, first, replay, reference):
         if index in (3, 10):
             assert shot["view"] == "preview" and shot["target"] == "lab" and peer in shot["summary"]
         if index in (6, 11):
-            assert shot["state"] == "started" and 0 < shot["progress"] < shot["total"] == 7
+            assert shot["state"] == "started" and 0 < shot["progress"] < shot["total"] == len(reference["steps"])
             step = reference["steps"][shot["progress"]]
             assert step["operator"]["operator_id"] in shot["operator"]
         if index in (7, 8, 9, 10, 12, 13, 15):
-            assert shot["state"] == "succeeded" and shot["progress"] == shot["total"] == 7
+            assert shot["state"] == "succeeded" and shot["progress"] == shot["total"] == len(reference["steps"])
         if index >= 5 and index != 14:
             assert shot["capsule"] == cap and shot["run"] == (replay if 11 <= index <= 13 else first)
         if index >= 12:
@@ -82,25 +87,44 @@ def _validate_frames(folder, frames, peer, cap, first, replay, reference):
 @pytest.mark.skipif(sys.platform != "linux" or not os.getenv("OPERON_TEST_PEER_FRAMES"),
                     reason="Requires Linux archive, Studio spatial exports and a new frame directory")
 def test_portable_peer_canvas_spatial(studio_chrome, record_property):
-    started = time.monotonic()
     exports = Path(os.environ["OPERON_TEST_SPATIAL_DIR"]).resolve()
     output = Path(os.environ["OPERON_TEST_PEER_FRAMES"]).resolve()
+    _peer_canvas(studio_chrome, record_property, exports, output, portable=True)
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not os.getenv("OPERON_TEST_SOURCE_SPATIAL_DIR"),
+                    reason="Requires Linux source Studio downloads")
+def test_source_peer_canvas_spatial(studio_chrome, record_property, tmp_path, monkeypatch):
+    monkeypatch.delenv("OPERON_TEST_INITIATOR_ARCHIVE", raising=False)
+    monkeypatch.delenv("OPERON_TEST_INITIATOR_SHA256", raising=False)
+    exports = Path(os.environ["OPERON_TEST_SOURCE_SPATIAL_DIR"]).resolve()
+    _peer_canvas(studio_chrome, record_property, exports, tmp_path / "frames", portable=False)
+
+
+def _peer_canvas(studio_chrome, record_property, exports, output, *, portable):
+    started = time.monotonic()
     assert not output.exists()
     studio, plan, reference = _reference(exports)
-    assert studio["package"]["archive_sha256"] == os.environ["OPERON_TEST_INITIATOR_SHA256"]
-    cap = reference["capsule_id"]
+    if portable:
+        assert studio["package"]["archive_sha256"] == os.environ["OPERON_TEST_INITIATOR_SHA256"]
+    else:
+        assert studio["package"]["mode"] == "source"
+    cap, steps = reference["capsule_id"], len(reference["steps"])
     with TemporaryDirectory(prefix="peer-canvas-") as scratch:
         folder = Path(scratch)
         frames = folder / "frames"
         frames.mkdir()
-        with _pair(folder, studio["build"], record_property) as (source, peer, web, roots, limits):
+        with _pair(folder, studio["build"], record_property, steps=steps, portable=portable) as pair:
+            source, peer, web, roots, limits = pair
             pin = roots["peer"]
             receiver = peer.root / "data/incoming"
-            context = dict(directory=str(frames), peer=pin, capsule=cap, revision=reference["revision"])
+            context = dict(directory=str(frames), peer=pin, capsule=cap, revision=reference["revision"],
+                           steps=steps, files=len(reference["result"]))
             with _browser(web, folder, studio_chrome, loopback_cert=source.root / "data/tls/server.pem") as browser:
                 preview = browser("canvas-peer-spatial", **context, password=source.analyst,
                                   plan=str(exports / (cap + ".operon")))
-                assert [r["command"] for r in _commands(preview["trace"], pin, cap)] == ["analysis.review"]
+                review, = _commands(preview["trace"], pin, cap)
+                assert review["command"] == "analysis.review" and review["retain_forms"] is True
                 actions = [r["command"] for r in preview["trace"]]
                 assert actions.count("analysis.inspect-capsule") == actions.count("analysis.import-capsule") == 1
                 local, = (source.root / "data/analysis").iterdir()
@@ -140,7 +164,7 @@ def test_portable_peer_canvas_spatial(studio_chrome, record_property):
             assert all(j["visible"] and j["display"] in j["label"] for j in visible)
             assert refresh["restored"] == [{k: j[k] for k in ("run", "state", "submitted", "display", "visible")} for j in visible]
             assert refresh["after"] > refresh["before"]
-            assert refresh["replay"] == {"run": replay, "result_sha256": RESULT_SHA256}
+            assert refresh["replay"] == {"run": replay, "result_sha256": reference["result_sha256"]}
             after = [entry["command"] for entry in ui["trace"][refresh["offset"]:]]
             assert "analysis.jobs" in after and after.count("analysis.result") == 2
             assert {"analysis.submit","analysis.delegate","analysis.collect","analysis.run","analysis.review"}.isdisjoint(after)
@@ -165,7 +189,7 @@ def test_portable_peer_canvas_spatial(studio_chrome, record_property):
                 assert frame["progress"] == p["completed"] and frame["total"] == p["total"]
                 assert any(e["state"] == "started" and e["completed"] == p["completed"] and
                            e.get("current") == p["current"] for e in events)
-                assert p["reused"] == 0 and 0 < p["completed"] < p["total"] == 7
+                assert p["reused"] == 0 and 0 < p["completed"] < p["total"] == len(reference["steps"])
                 assert p["current"] == p["completed"] + 1 and p["operator"] == record["steps"][p["completed"]]["operator"]
             compared = ui["replay"]["verified"]["comparison"]
             expected = {("step", s["id"]): s["outputs_sha256"] for s in compared["steps"]}
@@ -176,14 +200,15 @@ def test_portable_peer_canvas_spatial(studio_chrome, record_property):
             assert not expected
             quota = source.call("remote", "check", "lab")["quota"]
             assert quota["limits"] == limits and quota["usage"] == dict(accepted_runs=2, queued=0, running=0,
-                recorded_steps=14, interrupted_steps=0, reserved_steps=0, stored_plan_bytes=len(plan))
+                recorded_steps=2 * steps, interrupted_steps=0, reserved_steps=0, stored_plan_bytes=len(plan))
         shutil.copytree(frames, output)
     assert not Path(scratch).exists()
     evidence = dict(acceptance=False, transport="HTTPS loopback", build=studio["build"], roots=roots,
-                    archive_sha256=source.proof["archive_sha256"], plan_sha256=sha256(plan).hexdigest(),
-                    result_sha256=RESULT_SHA256,
+                    mode=source.proof["mode"], archive_sha256=source.proof.get("archive_sha256"),
+                    plan_sha256=sha256(plan).hexdigest(),
+                    result_sha256=reference["result_sha256"],
                     review_only=preview["trace"], no_submission_on_review=True, quota=quota, cleaned=True,
                     elapsed_seconds=round(time.monotonic() - started, 3), **ui)
-    record_property("portable_peer_canvas_spatial", json.dumps(evidence, ensure_ascii=False))
+    record_property(source.proof["mode"] + "_peer_canvas_spatial", json.dumps(evidence, ensure_ascii=False))
     with (output / "peer-studio.json").open("x", encoding="utf-8") as file:
         json.dump(evidence, file, ensure_ascii=False, indent=2)

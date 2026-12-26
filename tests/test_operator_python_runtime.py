@@ -99,7 +99,7 @@ def _freeze(tmp_path, monkeypatch, versions, payloads, *, extra_import=None):
     graph = dict(graph_id="rates", inputs={"value": {"type": "text", "file": "value.txt"}},
                  nodes=[dict(id="read", operator=first, params={}, inputs={"raw": "input.value"}),
                         dict(id="adjust", operator=second, params={}, inputs={"form": "read.form"})],
-                 outputs={"value": "adjust.form", "first": "read.version", "second": "adjust.version"})
+                 outputs={})
     ws = analysis.Workspace(tmp_path / "runtime", _ACCOUNT)
     with monkeypatch.context() as patch:
         operators = analysis._catalog()
@@ -139,12 +139,13 @@ def test_adjacent_runtime_assets(tmp_path, monkeypatch, record_property, wrong):
     index = (ws.data / "assets/store.json").read_bytes()
     runs = []
     for _ in range(2):
-        current = ws.run(cap)
-        result = current["result"]
+        current = ws.run(cap, retain_forms=True)
+        assert current["result"] == {}
+        result = current["steps"][1]["outputs"]["form"]
         assert current["status"] == "succeeded" and not current.get("reused_steps")
-        assert (result["first"], result["second"]) == ("3.10/1.0.0", "3.12/2.0.0")
+        assert tuple(step["outputs"]["version"] for step in current["steps"]) == ("3.10/1.0.0", "3.12/2.0.0")
         assert current["steps"][0]["outputs"]["form"]["data"] == [[6]]
-        assert result["value"]["data"] == [[18]] and result["value"]["info"]["id"] == ["001"]
+        assert result["data"] == [[18]] and result["info"]["id"] == ["001"]
         assert not list((ws.base / "cache").iterdir())
         assert not list(ws.base.parent.glob(".rt-*"))
         assert plan.read_bytes() == original and (ws.data / "assets/store.json").read_bytes() == index
@@ -266,9 +267,9 @@ def test_adjacent_runtime_assets_on_selected_node(tmp_path, monkeypatch, record_
     monkeypatch.setattr(nodes.shutil, "which", lambda name: "/mock/" + name)
     monkeypatch.setattr(subprocess, "run", dispatch)
     if ready:
-        record = ws.run(cap)
+        record = ws.run(cap, retain_forms=True)
         assert record["compute_node"] == "complete" and starts == ["complete", "complete"]
-        assert record["result"]["value"]["data"] == [[18]]
+        assert record["result"] == {} and record["steps"][1]["outputs"]["form"]["data"] == [[18]]
         assert [s["outputs"]["version"] for s in record["steps"]] == ["3.10/1.0.0", "3.12/2.0.0"]
     else:
         with pytest.raises(analysis.AnalysisError, match="No eligible compute node") as error:

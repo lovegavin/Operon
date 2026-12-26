@@ -4,10 +4,14 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+from zipfile import ZipFile
 
 import httpx
 import pytest
 
+from operon.capsules import interpreter
+from operon.libraries import LibraryError, read_library_wheel
+from operon.libraries.manifest import operator_declaration
 from operon.libraries.package import canonical_json_bytes
 from scripts.build_official_library import inspect_wheel
 from test_codex_library_graph_live import _application, _change
@@ -20,6 +24,7 @@ from test_supplied_library_live import _execute
 LIBRARY = "operon-seed"
 READER = "operon-seed.read_table"
 WHEELS = {
+    "2.5.0": "5cb061b18a3cb95a1cee9eaeaed124262fe86f5eaa03d5bb2ebaa28e273e93e2",
     "2.0.3": "b761f3ecbfca2d977f09dcd6f586c5fbd60d5a3105d530eeb5864a409abbfbbf",
     "2.1.0": "923873eee08787d4c4094212512aeaf4793c87092c2a2858fbd56ca519380978",
     "2.2.0": "f8f1df8b13fdb2836a30b3fdcf408be8a0642f041b919436dbbcbb489d25760d",
@@ -63,7 +68,7 @@ def _inventory(app, web, operator, analysis, versions, pins):
     for meta in result["operators"]:
         assert "kind" not in meta and "category" not in meta
         assert meta["inputs"] == {"text": "text"} and meta["outputs"] == {"form": "form"}
-        if meta["library_version"] in ("2.4.0", "2.4.1"):
+        if meta["library_version"] in ("2.4.0", "2.4.1", "2.5.0"):
             assert meta["parameters"]["representation"] == {"type": "string", "required": False}
         else:
             assert "representation" not in meta["parameters"]
@@ -79,21 +84,39 @@ def _inventory(app, web, operator, analysis, versions, pins):
 @pytest.mark.skipif(not all(os.getenv(key) for key in (
     "OPERON_TEST_INITIATOR_ARCHIVE", "OPERON_PREVIOUS_SEED", "OPERON_SEED_210")),
     reason="Requires a portable archive and both prior seed releases")
-def test_live_reader_versions_with_same_operator_id(tmp_path, record_property):
+def test_current_reader_and_read_only_historical_identities(tmp_path, record_property):
     archive = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"])
     wheels = {"2.0.3": Path(os.environ["OPERON_PREVIOUS_SEED"]), "2.1.0": Path(os.environ["OPERON_SEED_210"])}
-    candidates = {version: archive.parent / f"operon_library-operon-seed-{version}-py3-none-any.whl"
-                  for version in WHEELS if version not in wheels}
-    current = max(version for version, path in candidates.items() if path.is_file())
-    for version, path in candidates.items():
-        if version <= current:
+    current = "2.5.0"
+    for version in WHEELS:
+        if version not in wheels:
+            path = archive.parent / f"operon_library-operon-seed-{version}-py3-none-any.whl"
             wheels[version] = path if path.is_file() else Path(os.environ["OPERON_SEED_" + version.replace(".", "")])
     digests = {version: sha256(path.read_bytes()).hexdigest() for version, path in wheels.items()}
-    assert digests == {version: WHEELS[version] for version in wheels}
-    operators = {version: inspect_wheel(path)["operators"] for version, path in wheels.items()}
+    assert digests == WHEELS
+    operators = {current: inspect_wheel(wheels[current])["operators"]}
+    for version, path in wheels.items():
+        if version == current:
+            continue
+        with pytest.raises(LibraryError) as denied:
+            read_library_wheel(path)
+        assert denied.value.code == "library_manifest_invalid"
+        # Read the original payload without installing a library with non-Form connections.
+        prefix = "operon_library/operon-seed/"
+        with ZipFile(path) as archive_file:
+            manifest = json.loads(archive_file.read(prefix + "library.json"))
+            entries = {}
+            for row in manifest["operators"]:
+                meta = operator_declaration(row, manifest["library"])
+                source = archive_file.read(prefix + row["entry"].rsplit(".", 1)[0] + ".py")
+                key = (LIBRARY, version, row["id"])
+                interpreter.check_trusted({key: (meta, source.decode())}, history=True)
+                entries[key[2]] = [sha256(canonical_json_bytes(meta)).hexdigest(), sha256(source).hexdigest()]
+            operators[version] = entries
+        assert sha256(path.read_bytes()).hexdigest() == WHEELS[version]
     pins = {version: entries[READER] for version, entries in operators.items()}
     assert len({metadata for metadata, _ in pins.values()}) == len(wheels)
-    # Releases with identical reader source must remain independently selectable.
+    # Identical reader sources still have distinct versioned declarations.
     assert pins["2.1.0"][1] == pins["2.2.0"][1] and pins["2.1.0"][0] != pins["2.2.0"][0]
     if "2.3.0" in pins:
         assert pins["2.3.0"][1] != pins["2.2.0"][1]
@@ -128,26 +151,11 @@ def test_live_reader_versions_with_same_operator_id(tmp_path, record_property):
                         LIBRARY, version, WHEELS[version])
 
                 observe("initial", [])
-                for version in ("2.2.0", "2.0.3", "2.1.0"):
-                    install(version)
-                observe("coexisting", ["2.0.3", "2.1.0", "2.2.0"])
-                stages = {"2.3.0": ("four_versions", "coexisting"), "2.3.1": ("five_versions", "four_versions"),
-                          "2.3.2": ("six_versions", "five_versions"), "2.3.3": ("seven_versions", "six_versions"),
-                          "2.4.0": ("eight_versions", "seven_versions"),
-                          "2.4.1": ("nine_versions", "eight_versions")}
-                for version, (event, _) in stages.items():
-                    if version in wheels:
-                        install(version)
-                        observe(event, [v for v in wheels if v <= version])
-                for version, (_, previous) in reversed(stages.items()):
-                    if version in wheels:
-                        _change(app, "uninstall", LIBRARY, version)
-                        observe("removed_" + version, [v for v in wheels if v < version])
-                        assert observations["removed_" + version] == observations[previous]
-                for version, remaining in [("2.1.0", ["2.0.3", "2.2.0"]), ("2.2.0", ["2.0.3"]), ("2.0.3", [])]:
-                    _change(app, "uninstall", LIBRARY, version)
-                    observe("removed_" + version, remaining)
-                assert observations["initial"] == observations["removed_2.0.3"]
+                install(current)
+                observe("current", [current])
+                _change(app, "uninstall", LIBRARY, current)
+                observe("removed", [])
+                assert observations["initial"] == observations["removed"]
         finally:
             app.call("mcp-token", "revoke", key)
         assert owner.post("/mcp", headers=config["headers"], json={}).status_code == 401

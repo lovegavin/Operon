@@ -81,8 +81,10 @@ def test_cli_stdin_http_upload_and_inspected_two_input_build(live_root):
     assert plan == api("build-files", revision=revision, files=files)
     assert plan == api("build", revision=revision, inputs=_json({"income": SALES, "expense": other}))
     record = cli("run", capsule=plan["capsule_id"])
-    assert record["result"]["inflows"] == [{"group": "杭州", "count": 2, "sum": 9, "mean": 4.5}]
-    assert sum(row["sum"] for row in record["result"]["outflows"]) == 5
+    assert record["result"] == {}
+    logs = {step["id"]: step["outputs"]["groups"] for step in record["steps"]}
+    assert logs["income"] == [{"group": "杭州", "count": 2, "sum": 9, "mean": 4.5}]
+    assert sum(row["sum"] for row in logs["expense"]) == 5
     assert MARK not in str(record)
     for path in accounts.data_root.rglob("*"):
         if path.is_file() and path.name not in ("plan.json", "销售.CSV"):

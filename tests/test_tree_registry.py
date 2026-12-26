@@ -194,3 +194,26 @@ def test_legacy_v2_record_still_reads(tmp_path):
     registry = TreeRegistry(tmp_path)
     registry.add("6.0.0", "b" * 64, "legacy-uuid", tree_fp=tree_fp, installed_at=stamp)
     assert registry.tree(tree_fp)["installed_at"] == stamp
+
+
+def test_simultaneous_first_root_identity_and_legacy_location(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from operon.root_state import read_data_root_id
+    from operon.tree_registry import data_root_id
+
+    data = tmp_path / "data"
+    gate = Barrier(12)
+
+    def initialize(index):
+        gate.wait(timeout=15)
+        return root_id(tmp_path) if index % 2 else data_root_id(data)
+
+    assert read_data_root_id(data) is None and not data.exists()
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        identities = set(pool.map(initialize, range(12)))
+    assert identities == {read_data_root_id(data)} and len(identities.pop()) == 64
+    old = tmp_path / "old"
+    (old / "root").mkdir(parents=True)
+    (old / "root" / "root_id").write_text("original", encoding="utf-8")
+    assert read_data_root_id(old / "data") == root_id(old) == "original"

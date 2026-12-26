@@ -12,7 +12,7 @@ import pytest
 from operon import analysis, analysis_files, analysis_queue
 from operon.accounts import Accounts
 from operon.analysis import AnalysisError, Workspace
-from operon.libraries import build_library_wheel, install_library, uninstall_library
+from operon.libraries import LibraryError, build_library_wheel, install_library
 from operon.workspace_actions import perform, validate, validate_result
 
 
@@ -58,7 +58,7 @@ def _build(accounts, graph=None):
     return _call(accounts, 'build', revision=saved['revision'], files={'csv': metadata})['capsule_id']
 
 
-def test_whole_journey_uses_only_destination_files_and_exports_the_three_grouped_artifacts(local, monkeypatch):
+def test_whole_journey_uses_only_destination_files_and_exports_writer_files_and_log(local, monkeypatch):
     accounts, ws, source = local
     assert _call(accounts, 'files') == {'directories': ['11 月'], 'files': []}
     listed = _call(accounts, 'files', path='11 月')
@@ -107,9 +107,8 @@ def test_whole_journey_uses_only_destination_files_and_exports_the_three_grouped
     assert {g['revision'] for g in history['graphs'] if g['current']} == {current['revision']}
     assert history['capsules'] == [{'capsule_id': capsule, 'revision': revision, 'runs': [run]}]
     result = _call(reopened, 'export', capsule=capsule, run=run)
-    assert result == ws.export(capsule, run)
-    assert set(result['files']) == {'groups.json', 'chart.svg', 'report.txt'}
-    groups = json.loads(result['files']['groups.json']['content'])
+    _verify_group_log(ws, capsule, run, result)
+    groups = result['group_log']['groups']
     assert {g['group']: (g['count'], g['sum'], g['mean']) for g in groups} == {'苹果': (2, 6, 3), '梨': (1, 1, 1)}
     for artifact in result['files'].values():
         content = artifact['content'].encode()
@@ -120,10 +119,105 @@ def test_whole_journey_uses_only_destination_files_and_exports_the_three_grouped
     assert plan.read_bytes() == before and not list((ws.base / 'cache').iterdir())
 
 
+def _verify_group_log(ws, capsule, run, result):
+    assert result['groups_source'] == 'grouped.groups'
+    assert set(result['files']) == {'chart.svg', 'report.txt'}
+    step = next(step for step in ws.result(capsule, run)['steps'] if step['id'] == 'grouped')
+    assert result == dict(ws.export(capsule, run),
+                          group_log={'groups': step['outputs']['groups'], 'sha256': step['port_sha256']['groups']})
+
+
+def test_audited_local_job_does_not_hide_ssh_history_or_disclose_forms(local):
+    accounts, ws, _ = local
+    capsule = _build(accounts)
+    queue = analysis_queue.LocalQueue(accounts, accounts._peer_account('alice'))
+    job = queue.submit(capsule, 'audit', retain_forms=True)
+    assert job['retain_forms'] is True
+    for state in ('queued', 'succeeded'):
+        if state == 'succeeded':
+            assert analysis_queue.work_once(accounts)
+        history = _call(accounts, 'list')
+        assert history['jobs'] == [dict(job, state=state)]
+        assert 'axis_info' not in json.dumps(history)
+    bundle = _call(accounts, 'export', capsule=capsule, run=job['run_id'])
+    _verify_group_log(ws, capsule, job['run_id'], bundle)
+    assert 'form' in ws.result(capsule, job['run_id'])['steps'][0]['outputs']
+    assert 'axis_info' not in json.dumps(bundle)
+
+
+def test_ssh_audit_is_bound_to_one_request_and_never_changes_the_plan_or_default_record(local, record_property):
+    accounts, ws, _ = local
+    capsule = _build(accounts)
+    plan = ws.capsules / capsule / 'plan.json'
+    frozen = plan.read_bytes(), plan.stat().st_mtime_ns
+    ordinary = _call(accounts, 'submit', capsule=capsule, request_id='default', retain_forms=False)
+    assert 'retain_forms' not in ordinary
+    assert _call(accounts, 'submit', capsule=capsule, request_id='default') == ordinary
+    _denied('request_conflict', _call, accounts, 'submit', capsule=capsule, request_id='default', retain_forms=True)
+    assert analysis_queue.work_once(accounts)
+    first = ws.result(capsule, ordinary['run_id'])
+    original = plan.parent / 'runs' / (ordinary['run_id'] + '.json')
+    before = original.read_bytes(), original.stat().st_mtime_ns
+    assert 'retain_forms' not in first and first['steps'][0]['outputs'].keys() == {'groups'}
+    args = dict(capsule=capsule, request_id='audit', retain_forms=True)
+    job = _call(accounts, 'submit', **args)
+    assert job == dict(capsule_id=capsule, run_id=job['run_id'], state='queued', retain_forms=True)
+    reopened = Accounts(accounts.data_root, accounts.secrets_root)
+    assert _call(reopened, 'submit', **args) == _call(reopened, 'status', run=job['run_id']) == job
+    _denied('request_conflict', _call, reopened, 'submit', capsule=capsule, request_id='audit')
+    assert analysis_queue.work_once(reopened)
+    done = dict(job, state='succeeded')
+    assert _call(accounts, 'status', run=job['run_id']) == _call(accounts, 'submit', **args) == done
+    _denied('request_conflict', _call, accounts, 'submit', capsule=capsule, request_id='audit', retain_forms=False)
+    assert _call(accounts, 'list')['jobs'] == [dict(ordinary, state='succeeded'), done]
+    assert not analysis_queue.work_once(accounts)
+    record = ws.result(capsule, job['run_id'])
+    assert record['retain_forms'] is True and record['file_sha256'] == first['file_sha256']
+    step = record['steps'][0]
+    assert step['outputs'].keys() == {'form', 'groups'}
+    assert step['port_sha256']['form'] == analysis._digest(step['outputs']['form'])
+    bundle = _call(accounts, 'export', capsule=capsule, run=job['run_id'])
+    _verify_group_log(ws, capsule, job['run_id'], bundle)
+    assert 'axis_info' not in json.dumps(bundle)
+    assert (original.read_bytes(), original.stat().st_mtime_ns) == before
+    assert (plan.read_bytes(), plan.stat().st_mtime_ns) == frozen
+    cancelled = _call(accounts, 'submit', **dict(args, request_id='stop'))
+    assert _call(accounts, 'cancel', run=cancelled['run_id']) == dict(cancelled, state='cancelled')
+    assert ws.result(capsule, cancelled['run_id'], include_failed=True)['record']['retain_forms'] is True
+    record_property('ssh_audit', json.dumps(dict(default=ordinary, audit=done, retained=step['port_sha256']['form'],
+                                                  file_sha256=record['file_sha256'], plan=hashlib.sha256(frozen[0]).hexdigest())))
+
+
+def test_ssh_receipts_reject_flag_mismatch_noncanonical_booleans_and_extra_progress_fields():
+    args = {'capsule': CAPSULE, 'request_id': 'one'}
+    plain = {'capsule_id': CAPSULE, 'run_id': RUN, 'state': 'started'}
+    audit = dict(plain, retain_forms=True)
+    _denied('integrity_error', validate_result, 'submit', args, audit)
+    _denied('integrity_error', validate_result, 'submit', dict(args, retain_forms=True), plain)
+    for value in (None, 'true', 'false', 0, 1, False, {}):
+        _denied('integrity_error', validate_result, 'status', {'run': RUN}, dict(plain, retain_forms=value))
+    operator = _graph()['nodes'][1]['operator']
+    progress = dict(completed=1, total=3, reused=0, current=2, operator=operator)
+    live = dict(audit, progress=progress)
+    assert validate_result('status', {'run': RUN}, live) is None
+    assert validate_result('status', {'run': RUN}, dict(live, state='cancel_requested',
+                           progress=dict(progress, current=None, operator=None, reused=1))) is None
+    for change in ({'completed': True}, {'total': 17}, {'reused': 2}, {'current': True}, {'current': 3},
+                   {'current': None}, {'operator': None}, {'operator': dict(operator, source=PRIVATE)},
+                   {'operator': {'operator_id': 'x'}}, {'outputs': {'form': PRIVATE}}):
+        _denied('integrity_error', validate_result, 'status', {'run': RUN}, dict(live, progress=dict(progress, **change)))
+    for state in ('queued', 'succeeded', 'failed', 'cancelled'):
+        _denied('integrity_error', validate_result, 'status', {'run': RUN}, dict(live, state=state))
+    _denied('integrity_error', validate_result, 'submit', dict(args, retain_forms=True), live)
+    _denied('integrity_error', validate_result, 'cancel', {'run': RUN}, live)
+    _denied('integrity_error', validate_result, 'list', {}, {'graphs': [], 'capsules': [], 'jobs': [live]})
+
+
 def test_cancel_failure_and_non_grouped_output_never_disclose_steps_or_row_text(local):
     accounts, ws, source = local
     graph = _graph()
-    graph['outputs'] = {'other': 'grouped.groups'}
+    graph['nodes'].pop()
+    del graph['outputs']['report']
     capsule = _build(accounts, graph)
     job = _call(accounts, 'submit', capsule=capsule, request_id='one')
     assert analysis_queue.work_once(accounts)
@@ -202,6 +296,10 @@ def test_recheck_account_before_releasing_files(local, event, monkeypatch):
     ('inspect', {'path': '//host/x.csv'}), ('inspect', {'path': 'private.txt'}),
     ('inspect', {}), ('inspect', {'path': None}), ('list', {'path': PATH}),
     ('submit', {'capsule': CAPSULE, 'request_id': 'a/b'}), ('submit', {'capsule': CAPSULE}),
+    *(('submit', {'capsule': CAPSULE, 'request_id': 'ok', 'retain_forms': value})
+      for value in (0, 1, 'true', 'false', None, [], {})),
+    ('status', {'run': RUN, 'retain_forms': True}), ('cancel', {'run': RUN, 'retain_forms': True}),
+    ('export', {'capsule': CAPSULE, 'run': RUN, 'retain_forms': True}),
     ('cancel', {'run': '../' + RUN}), ('status', {'run': RUN, 'account': 'bob'}),
     ('export', {'capsule': CAPSULE, 'run': RUN, 'format': 'json'}),
     ('export', {'capsule': CAPSULE, 'run': RUN, 'path': PATH}),
@@ -260,7 +358,7 @@ def test_save_requires_exact_table_bindings_on_both_sides(local):
     graph = _graph()
     node = next(row for row in graph['nodes'] if row['id'] == 'grouped')
     ref = node['operator']
-    assert ref == {'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': 'table.group'}
+    assert ref == {'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'table.group'}
     for invalid in [
         {'name': ref['operator_id'], 'version': ref['library_version']},
         *({k: v for k, v in ref.items() if k != missing} for missing in ref),
@@ -293,6 +391,8 @@ def test_preflight_preserves_exact_older_table_bindings_without_substitution(loc
     for graph in [_graph(), analysis._region_graph('类别', '金额')]:
         for node in graph['nodes']:
             node['operator']['library_version'] = '1.0.2'
+        if graph['nodes'][0]['operator']['operator_id'] == 'table.m49_region':
+            del graph['nodes'][0]['params']['value']
         args = {'graph': json.dumps(graph)}
         assert validate('save', args) is None
         _denied('invalid_graph', _call, accounts, 'save', **args)
@@ -324,13 +424,11 @@ def _checked_export(local, graph, record_property):
     cap = _build(accounts, graph)
     frozen = ws._verified(cap)[0]
     assert {n['id']: n['operator'] for n in frozen['nodes']} == {n['id']: n['operator'] for n in graph['nodes']}
-    if any(n['operator']['library_version'] == '1.0.2' for n in graph['nodes']):
-        uninstall_library(ws.data, 'tables', '1.0.2')
     run = _call(accounts, 'submit', capsule=cap, request_id='frozen')['run_id']
     assert analysis_queue.work_once(accounts)
     args = {'capsule': cap, 'run': run}
     bundle = _call(accounts, 'export', **args)
-    assert bundle == ws.export(cap, run)
+    _verify_group_log(ws, cap, run, bundle)
     assert validate_result('export', args, bundle) is None
     record = ws.result(cap, run)
     assert [s['operator'] for s in record['steps']] == [n['operator'] for n in frozen['nodes']]
@@ -339,14 +437,103 @@ def _checked_export(local, graph, record_property):
     return args, bundle
 
 
+@pytest.mark.parametrize('outputs,names,aliases', [
+    ({'sales': 'chart.svg', 'copy': 'chart.svg'},
+     {'chart': 'copy', 'report': 'summary.report'}, {'chart': ['sales']}),
+    ({'y': 'summary.report', 'report': 'summary.report', 'chart': 'chart.svg', 'z': 'chart.svg'},
+     None, {'chart': ['z'], 'report': ['y']}),
+])
+def test_grouped_writer_aliases_are_bound_to_the_frozen_ports(local, record_property, outputs, names, aliases):
+    graph = dict(_graph(), outputs=outputs)
+    args, bundle = _checked_export(local, graph, record_property)
+    assert bundle.get('writer_names') == names and ('writer_names' in bundle) == (names is not None)
+    assert bundle['writer_aliases'] == aliases
+    files = bundle['files']
+    bindings = dict(outputs)
+    if 'summary.report' not in outputs.values():
+        bindings['summary.report'] = 'summary.report'
+    expected = {name: files['chart.svg' if ref == 'chart.svg' else 'report.txt']['content']
+                for name, ref in bindings.items()}
+    assert bundle['result_sha256'] == analysis._digest(expected)
+    assert local[1].result(**args)['result'] == expected
+    assert PRIVATE not in json.dumps(bundle) and 'axis_info' not in json.dumps(bundle)
+
+
+def test_peer_rejects_extra_or_inconsistent_writer_labels(local, monkeypatch, record_property):
+    accounts, ws, _ = local
+    graph = dict(_graph(), outputs={'a': 'chart.svg', 'b': 'chart.svg', 'c': 'chart.svg',
+                                    'd': 'summary.report', 'e': 'summary.report'})
+    args, bundle = _checked_export(local, graph, record_property)
+    assert bundle['writer_names'] == {'chart': 'a', 'report': 'd'}
+    assert bundle['writer_aliases'] == {'chart': ['b', 'c'], 'report': ['e']}
+
+    def reject(**updates):
+        _denied('integrity_error', validate_result, 'export', args, dict(bundle, **updates))
+
+    for aliases in (None, [], {}, {'chart': 'b'}, {'chart': []}, {'chart': [None]}, {'groups': ['other']},
+                    {'chart': ['a', 'b', 'c'], 'report': ['e']}, {'chart': ['c', 'b'], 'report': ['e']},
+                    {'chart': ['b', 'b', 'c'], 'report': ['e']}, {'chart': ['b', 'c'], 'report': ['d', 'e']},
+                    {'chart': ['b', 'c', 'e'], 'report': ['e']}, {'chart': ['b', 'c'], 'report': ['e', 'x.csv']},
+                    {'chart': ['b', 'c'], 'report': ['e', 'wrong/path']}, {'chart': ['b', 'c']},
+                    {'chart': ['b', 'e'], 'report': ['c']}):
+        reject(writer_aliases=aliases)
+    reject(writer_names={'chart': 'a', 'report': 'a'})
+    reject(writer_names={'chart': 'a', 'report': 'd', 'other': PRIVATE})
+    reject(writer_aliases={**bundle['writer_aliases'], 'other': PRIVATE})
+    reject(files={**bundle['files'], 'copy.svg': bundle['files']['chart.svg']})
+    reject(result_sha256=REVISION)
+    chart, report = (bundle['files'][name]['content'] for name in ('chart.svg', 'report.txt'))
+    reject(result_sha256=analysis._digest({'a': chart, 'd': report}))
+    for left, right in [('chart.report', 'summary.report'), ('chart.svg', 'summary.svg'),
+                        ('grouped.svg', 'summary.report'), ('input.svg', 'summary.report'),
+                        ('chart.svg', 'chart.report')]:
+        altered = dict(bundle, writer_names={'chart': left, 'report': right},
+                       result_sha256=analysis._digest({left: chart, right: report}))
+        del altered['writer_aliases']
+        _denied('integrity_error', validate_result, 'export', args, altered)
+    reject(writer_names={'chart': 'chart.svg', 'report': 'd'}, writer_aliases={'chart': ['z']},
+           result_sha256=analysis._digest({'chart.svg': chart, 'd': report, 'z': chart}))
+
+    # A self-consistent relabeling cannot replace the destination's graph or original digest.
+    renamed = dict(bundle, writer_aliases={'chart': ['b', 'z'], 'report': ['e']},
+                   result_sha256=analysis._digest({'a': chart, 'b': chart, 'z': chart, 'd': report, 'e': report}))
+    frozen = ws._verified(args['capsule'])[0]
+    _denied('integrity_error', validate_result, 'export', args, renamed, _frozen_graph=frozen)
+    del renamed['group_log']
+    monkeypatch.setattr(Workspace, 'export', lambda *a: renamed)
+    _denied('integrity_error', _call, accounts, 'export', **args)
+
+
+@pytest.mark.parametrize('writer,named', [('chart', True), ('chart', False), ('summary', True), ('summary', False)])
+def test_distinct_writers_with_identical_content_are_not_aliases(local, writer, named):
+    accounts, ws, _ = local
+    graph = _graph()
+    original = next(node for node in graph['nodes'] if node['id'] == writer)
+    graph['nodes'].append(dict(original, id='other'))
+    port, label = ('svg', 'chart') if writer == 'chart' else ('report', 'report')
+    graph['outputs']['copy'] = writer + '.' + port
+    if named:
+        graph['outputs']['extra'] = 'other.' + port
+    cap = _build(accounts, graph)
+    record = ws.run(cap)
+    run = record['run_id']
+    other = 'extra' if named else 'other.' + port
+    assert record['result'][label] == record['result']['copy'] == record['result'][other]
+    assert ws.list()['graphs'][0]['output_count'] == 3
+    _denied('unsupported_export', ws.export, cap, run)
+    _denied('unsupported_export', _call, accounts, 'export', capsule=cap, run=run)
+
+
 def _changed_artifact(result, name, content):
     changed = deepcopy(result)
     files = changed['files']
     data = content.encode()
     files[name].update(content=content, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
-    changed['result_sha256'] = analysis._digest({'groups': json.loads(files['groups.json']['content']),
-                                                'chart': files['chart.svg']['content'],
-                                                'report': files['report.txt']['content']})
+    names = result.get('writer_names', {'chart': 'chart', 'report': 'report'})
+    outputs = {names['chart']: files['chart.svg']['content'], names['report']: files['report.txt']['content']}
+    if 'groups.json' in files:
+        outputs['groups'] = json.loads(files['groups.json']['content'])
+    changed['result_sha256'] = analysis._digest(outputs)
     return changed
 
 
@@ -386,7 +573,7 @@ def test_exporting_root_checks_whole_artifact_against_its_bound_writer(local, mo
     if file == 'chart.svg':
         rounded = rounded.replace('860', '850')
     forged = _changed_artifact(bundle, file, rounded)
-    assert validate_result('export', args, forged) is None
+    _denied('integrity_error', validate_result, 'export', args, forged)
     monkeypatch.setattr(Workspace, 'export', lambda *a: forged)
     _denied('integrity_error', _call, accounts, 'export', **args)
 
@@ -398,25 +585,24 @@ def test_exporting_root_checks_whole_artifact_against_its_bound_writer(local, mo
     ('1.1.0', '1.0.2', '1.1.0'), ('1.1.0', '1.1.0', '1.0.2'),
     ('1.1.0', '1.0.2', '1.0.2'),
 ])
-def test_frozen_table_export_uses_each_selected_binding(local, tmp_path, record_property, releases):
-    _, ws, source = local
-    _install_previous_tables(ws, tmp_path / 'previous')
-    source.write_bytes(('类别,金额\n A,9007199254740993\nB,9007199254740991\n'
-                        'abcdefghijkx,1\nabcdefghijky,2\n').encode())
-    args, bundle = _checked_export(local, _with_releases(*releases), record_property)
-    files = bundle['files']
-    first = json.loads(files['groups.json']['content'])[0]
-    legacy = releases[0] == '1.0.2'
-    assert first['group'] == ('A' if legacy else ' A')
-    assert first['mean'] == (9007199254740992.0 if legacy else 9007199254740993)
-    assert type(first['mean']) is (float if legacy else int)
-    for name, release in zip(('chart.svg', 'report.txt'), releases[1:], strict=True):
-        content = files[name]['content']
-        old, exact = '9.00719925474e+15', '9007199254740991'
-        expected, other = (old, exact) if release == '1.0.2' else (exact, old)
-        assert expected in content
-        forged = _changed_artifact(bundle, name, content.replace(expected, other, 1))
-        _denied('integrity_error', validate_result, 'export', args, forged)
+def test_previous_table_bindings_cannot_create_new_json_connections(local, tmp_path, record_property, releases):
+    accounts, ws, _ = local
+    from test_tables_102_replay import _pins
+    from pathlib import Path
+    source = Path(os.environ['OPERON_TEST_TABLES_102_WHEEL'])
+    original = _pins(source)
+    with pytest.raises(LibraryError):
+        _install_previous_tables(ws, tmp_path / 'previous')
+    graph = _with_releases(*releases)
+    for writer in graph['nodes'][1:]:
+        writer['inputs']['groups'] = 'grouped.groups'
+    graph['outputs']['groups'] = 'grouped.groups'
+    args = {'graph': json.dumps(graph)}
+    assert validate('save', args) is None
+    _denied('invalid_graph', _call, accounts, 'save', **args)
+    assert ws.list() == {'capsules': [], 'graphs': []}
+    assert _pins(source) == original
+    record_property('rejected_bindings', json.dumps(dict(releases=releases, original=original)))
 
 
 def test_untrusted_error_codes_details_and_messages_do_not_cross_the_boundary(local, monkeypatch):
@@ -459,8 +645,10 @@ def test_multiple_inputs_require_their_own_inspected_bindings(local):
     assert ws._verified(capsule)[1] == {'csv': CSV.decode(), 'costs': other.read_bytes().decode()}
     run = _call(accounts, 'submit', capsule=capsule, request_id='combined')['run_id']
     assert analysis_queue.work_once(accounts)
-    files = _call(accounts, 'export', capsule=capsule, run=run)['files']
-    rows = json.loads(files['groups.json']['content'])
+    bundle = _call(accounts, 'export', capsule=capsule, run=run)
+    _verify_group_log(ws, capsule, run, bundle)
+    files = bundle['files']
+    rows = bundle['group_log']['groups']
     assert {row['group']: row['sum'] for row in rows} == {'苹果': 6, '梨': 1}
     assert 'costs' not in json.dumps(files) and PRIVATE not in json.dumps(files)
 
@@ -601,9 +789,13 @@ def test_an_internally_checksummed_but_non_grouped_export_is_rejected(local):
     assert analysis_queue.work_once(accounts)
     args = {'capsule': capsule, 'run': run}
     result = _call(accounts, 'export', **args)
+    groups = result['group_log']['groups']
+    for bad in ([], [{'raw': PRIVATE}], [dict(row, sum=12, mean=12 / row['count']) for row in groups]):
+        forged = dict(result, group_log=dict(groups=bad, sha256=analysis._digest(bad)))
+        _denied('integrity_error', validate_result, 'export', args, forged)
+    for bad in (dict(groups=groups, sha256=REVISION), dict(result['group_log'], form=PRIVATE)):
+        _denied('integrity_error', validate_result, 'export', args, dict(result, group_log=bad))
     for name, content in [
-        ('groups.json', json.dumps([{'raw': PRIVATE}])),
-        ('groups.json', '[]'),
         ('chart.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>'),
         ('chart.svg', '<svg xmlns="http://www.w3.org/2000/svg"><text>not grouped</text></svg>'),
         ('report.txt', 'field,value\nprivate,123\n'),

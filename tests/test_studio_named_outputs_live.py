@@ -110,7 +110,7 @@ DRIVER = r"""
     check(reads.length === 2 && reads[0].code === 'unsupported_export' && !('format' in reads[0].args) &&
       reads[1].code === 'ok' && reads[1].args.format === 'json' &&
       reads.every(r => r.args.capsule === capsule && r.args.run === run), 'read-only fallback for this run');
-    check(names.options.length === 7 && names.selectedIndex === 0 && value.textContent &&
+    check(names.options.length === 4 && names.selectedIndex === 0 && value.textContent &&
       link.download === 'outputs.json' && link.href.startsWith('blob:'), 'first output selected');
     return run;
   }
@@ -133,7 +133,7 @@ ROUND_TRIP = DRIVER + r"""
     names.value = key;
     names.dispatchEvent(new Event('change', {bubbles:true}));
     check(names.selectedOptions[0].text === key && value.childElementCount === 0, 'inert output ' + key);
-    displayed[key] = key.endsWith('_rows') ? JSON.parse(value.textContent) : value.textContent;
+    displayed[key] = value.textContent;
     if (key.endsWith('_figure')) {
       check(preview && !preview.hidden && !source.hidden && !source.open && source.contains(value) &&
             !value.checkVisibility(), 'preview named chart before source ' + key);
@@ -376,20 +376,20 @@ def test_named_outputs_reject_mismatched_files_and_failed_runs(named_run, tmp_pa
             assert view['lang'] == lang and view['visible'] and view['lookup'] and view['sameRun'] and view['noFiles']
             text, zh = view['text'], lang == 'zh'
             assert "CSV line 4: expected a number in '收入'" in text
-            assert ('失败节点 · sales_total' if zh else 'Failed node · sales_total') in text
+            assert ('失败节点 · regions' if zh else 'Failed node · regions') in text
             assert ('本次运行的图修订 · ' if zh else 'Run revision · ') + initial['revision'] in text
             assert ('修改数据或连线后，请重新打包胶囊。' if zh else
                     'Build a new capsule after changing the data or connections.') in text
             if stage == 'submitted':
                 assert view['noCheckpoint'] and not view['canResume']
             else:
-                assert view['canResume'] and failed['failed'] in view['note'] and '4/7' in view['note']
+                assert view['canResume'] and failed['failed'] in view['note'] and '1/6' in view['note']
                 assert ('可从头运行或从已核验的断点继续。' if zh else 'Start over or resume from the verified checkpoint.') in text
                 assert ('续算仍使用原图和原数据。' if zh else 'Resuming uses the original graph and inputs.') in text
     assert recovery.get('simulatedRevision') == '0' * 64, recovery
     rejected = recovery['rejected']
     assert rejected['sameRun'] and rejected['noFiles'] and rejected['noCheckpoint'] and not rejected['canResume']
-    assert 'sales_total' not in rejected['text'] and recovery['simulatedRevision'] not in rejected['text']
+    assert 'regions' not in rejected['text'] and recovery['simulatedRevision'] not in rejected['text']
     assert recovery['afterFault'] == 2 and recovery['reads'] == failed['reads'] * 3
     assert recovery['restored'] == failed['lookup']['en'] and recovery['cleared']
 
@@ -412,9 +412,20 @@ STEP_LOOKUP = DRIVER + r"""
     else if (mismatch === 'plain') {
       const chart = data.result.steps.find(item => item.id === 'sales_chart');
       chart.outputs = {svg:'<svg>not a chart</svg>', other:chart.outputs.svg};
-      data.result.steps.find(item => item.id === 'cost_report').outputs = {svg:chart.outputs.other};
+      const report = data.result.steps.find(item => item.id === 'cost_report');
+      report.outputs = {svg:chart.outputs.other};
+      const hash = async value => {
+        const encoded = new TextEncoder().encode(JSON.stringify(value));
+        const bytes = new Uint8Array(await win.crypto.subtle.digest('SHA-256', encoded));
+        return Array.from(bytes, byte => byte.toString(16).padStart(2,'0')).join('');
+      };
+      for (const step of [chart, report]) {
+        step.port_sha256 = {};
+        for (const [port, value] of Object.entries(step.outputs)) step.port_sha256[port] = await hash(value);
+        step.outputs_sha256 = await hash(Object.fromEntries(Object.entries(step.outputs).sort()));
+      }
     }
-    else if (mismatch === 'output') data.result.result.resolved = 'changed';
+    else if (mismatch === 'output') data.result.result.sales_summary = 'changed';
     else if (mismatch === 'duplicate') data.result.steps[1].id = data.result.steps[0].id;
     else if (mismatch === 'incomplete') delete data.result.steps[1].outputs_sha256;
     else if (mismatch) data.result[mismatch] = 'invalid';
@@ -432,11 +443,11 @@ STEP_LOOKUP = DRIVER + r"""
     ['value','operator','version','outputs-sha256','source-sha256','metadata-sha256'].every(
       key => !field('step-' + key).textContent);
   await open();
-  check(!detail.hidden && options('step').length === 7 && requests.length === 1, 'one on-demand lookup');
+  check(!detail.hidden && options('step').length === 6 && requests.length === 1, 'one on-demand lookup');
   const shown = [];
   for (const id of options('step')) {
     pick('step', id);
-    const outputs = {};
+    const outputs = {}, port_sha256 = {};
     for (const port of options('step-output')) {
       pick('step-output', port);
       const text = field('step-value').textContent;
@@ -456,17 +467,21 @@ STEP_LOOKUP = DRIVER + r"""
         check(source.hidden && !source.open && !preview.hasAttribute('src') && field('step-value').getClientRects().length,
               'show text again');
       }
-      outputs[port] = port === 'groups' ? JSON.parse(text) : text;
+      const hash = field('step-port-digest').textContent;
+      check(/^SHA-256 [a-f0-9]{64}$/.test(hash), 'verified port digest');
+      port_sha256[port] = hash.slice(8);
+      if (port === 'form') check(/未保留|not retained/.test(text), 'dropped intermediate');
+      else outputs[port] = port === 'groups' ? JSON.parse(text) : text;
     }
     const [library_id, library_version] = field('step-version').textContent.split('@');
-    const item = {id, outputs, operator:{library_id, library_version, operator_id:field('step-operator').textContent}};
+    const item = {id, outputs, port_sha256, operator:{library_id, library_version, operator_id:field('step-operator').textContent}};
     for (const key of ['outputs', 'source', 'metadata']) item[key + '_sha256'] = field('step-' + key + '-sha256').textContent;
     shown.push(item);
   }
   pick('step','regions');
   for (const [locale,label] of [['en','Hide steps'],['zh','收起步骤']]) {
     language(locale);
-    check(load.textContent === label && field('step-value').textContent.includes('Africa,3'), 'language change');
+    check(load.textContent === label && JSON.parse(field('step-value').textContent)[0].group === 'Africa', 'language change');
   }
   check(requests.length === 1 && link.href === prior, 'local selection only');
   load.click();
@@ -607,7 +622,7 @@ HISTORY_DRIVER = r"""
 
 
 NAMED_HISTORY = HISTORY_DRIVER + r"""
-  for (const [group, value, step] of [['门店','支出','cost_total'], ['地区','收入','sales_total']]) {
+  for (const [group, value, step] of [['门店','支出','cost_total'], ['地区','收入','regions']]) {
     const start = commands.length;
     input('group', group);
     input('value', value);
@@ -651,7 +666,7 @@ NAMED_HISTORY = HISTORY_DRIVER + r"""
       'first visible step for ' + step);
     guide([step]);
     check(picker.value === step && field('step-value').textContent === firstGroups, 'focus survives translation');
-    change(picker, step === 'cost_total' ? 'sales_total' : 'cost_total');
+    change(picker, step === 'cost_total' ? 'regions' : 'cost_total');
     check(picker.value !== step && field('step-value').textContent !== firstGroups, 'inspect other branch');
     change(field('step'), step);
     check(field('step').value === step && field('step-value').getClientRects().length &&
@@ -685,7 +700,7 @@ def test_studio_matches_named_run_by_both_column_pairs(named_run, record_propert
     assert seen['submissions'] == []
     assert seen['searches'] == [
         {'group': '门店', 'value': '支出', 'matched_steps': ['cost_total']},
-        {'group': '地区', 'value': '收入', 'matched_steps': ['sales_total']},
+        {'group': '地区', 'value': '收入', 'matched_steps': ['regions']},
     ]
     capsule, run, revision = initial['capsule_id'], initial['run_id'], initial['revision']
     steps = {item['id']: item['outputs'] for item in initial['steps']}
@@ -773,8 +788,8 @@ def test_studio_same_column_history_shows_only_explicit_group_choices(live_studi
     graph = {'graph_id': 'same_columns', 'inputs': {k: {'file': k + '.csv', 'type': 'text'} for k in inputs},
              'nodes': [_node('branch_a', 'table.group', {'csv': 'input.x'}, group='部门', value='实收'),
                        _node('branch_z', 'table.group', {'csv': 'input.y'}, group='部门', value='实收'),
-                       _node('c1', 'chart.bar', {'groups': 'branch_z.groups'}),
-                       _node('c2', 'chart.bar', {'groups': 'branch_a.groups'})],
+                       _node('c1', 'chart.bar', {'groups': 'branch_z.form'}),
+                       _node('c2', 'chart.bar', {'groups': 'branch_a.form'})],
              'outputs': {'one': 'c1.svg', 'two': 'c2.svg'}}
     revision = ws.save(_json(graph))['revision']
     capsule = ws.build(revision, _json(inputs))['capsule_id']
@@ -805,7 +820,9 @@ GROUPED_FOCUS = HISTORY_DRIVER + r"""
   const blocked = field('open-match').disabled;
   await click('lookup');
   const shown = await result(), files = {};
-  const links = ['groups','chart','report'].map(key => field('download-' + key));
+  check(!field('download-groups').hasAttribute('href') && field('groups-log').innerText.includes('z.groups'),
+    'verified group source');
+  const links = ['chart','report'].map(key => field('download-' + key));
   const urls = links.map(el => el.href);
   const capture = () => ({id:field('step').value, port:field('step-output').value,
     visible:!!field('step-value').getClientRects().length,
@@ -833,8 +850,8 @@ GROUPED_FOCUS = HISTORY_DRIVER + r"""
   }
   await observe({identity:identity(), searches, unselected, blocked, before, commands, first, manual, collapsed,
     reopened, guidance, table:shown.rows, files, retained:links.every((el,i) => el.href === urls[i]) &&
-      field('named').hidden && field('chart').src === urls[1] && !!field('chart').naturalWidth &&
-      shown.report === await (await win.fetch(urls[2])).text()});
+      field('named').hidden && field('chart').src === urls[0] && !!field('chart').naturalWidth &&
+      shown.report === await (await win.fetch(urls[1])).text()});
 """
 
 
@@ -855,8 +872,8 @@ def test_studio_grouped_history_focuses_the_source_of_the_export(live_studio, re
     assert 'first' in seen, seen
     record_property('studio_grouped_focus', _json(dict(seen, result_sha256=record['result_sha256'])))
     assert seen['identity'] == [revision, capsule, record['run_id']] and ws.list() == history
-    assert seen['unselected'] and seen['before'] == ['analysis.list', 'analysis.export']
-    assert seen['commands'] == seen['before'] + ['analysis.result', 'analysis.result']
+    assert seen['unselected'] and seen['before'] == ['analysis.list', 'analysis.export', 'analysis.result']
+    assert seen['commands'] == seen['before'] + ['analysis.result']
     assert seen['table'] == [['A', '2', '8', '4']] and seen['retained']
     files = ws.export(capsule, record['run_id'])['files']
     assert seen['files'] == {name: item['sha256'] for name, item in files.items()}
@@ -873,7 +890,9 @@ GROUPED_DIRECT = HISTORY_DRIVER + r"""
   input('run-id', options('runs')[0]);
   await click('lookup');
   const shown = await result(), files = {}, before = [...commands];
-  const links = ['groups','chart','report'].map(k => field('download-' + k));
+  check(!field('download-groups').hasAttribute('href') && field('groups-log').innerText.includes('z.groups'),
+    'verified group source');
+  const links = ['chart','report'].map(k => field('download-' + k));
   const urls = links.map(el => el.href), picker = field('step');
   const capture = () => ({
     id:picker.value, port:field('step-output').value, operator:field('step-operator').textContent,
@@ -907,8 +926,8 @@ GROUPED_DIRECT = HISTORY_DRIVER + r"""
   }
   await observe({identity:identity(), searches, before, commands, first, manual, collapsed, reopened,
     table:shown.rows, files, retained:links.every((el,i) => el.href === urls[i]) &&
-      field('named').hidden && field('chart').src === urls[1] && !!field('chart').naturalWidth &&
-      shown.report === await (await win.fetch(urls[2])).text()});
+      field('named').hidden && field('chart').src === urls[0] && !!field('chart').naturalWidth &&
+      shown.report === await (await win.fetch(urls[1])).text()});
 """
 
 
@@ -931,7 +950,7 @@ def test_studio_direct_lookup_does_not_assume_the_first_group_is_the_source(live
     record_property('studio_grouped_direct', _json(dict(
         seen, outputs=graph['outputs'], result_sha256=record['result_sha256'], history_unchanged=unchanged)))
     assert seen['identity'] == [revision, capsule, record['run_id']] and unchanged
-    assert not seen['searches'] and seen['before'] == ['analysis.export']
+    assert not seen['searches'] and seen['before'] == ['analysis.export', 'analysis.result']
     assert seen['commands'] == ['analysis.export', 'analysis.result', 'analysis.result']
     assert seen['table'] == [['A', '2', '8', '4']] and seen['retained'] and seen['collapsed']
     files = ws.export(capsule, record['run_id'])['files']
@@ -943,7 +962,8 @@ def test_studio_direct_lookup_does_not_assume_the_first_group_is_the_source(live
         assert picked['visible'] and picked['preview'] and picked['outputs_sha256'] == steps[key]['outputs_sha256']
         assert json.loads(picked['value']) == steps[key]['outputs']['groups'] == [
             dict(group='A', count=count, sum=total, mean=4)]
-    assert record['result']['groups'] == steps['z']['outputs']['groups']
+    assert ws.export(capsule, record['run_id'])['groups_source'] == 'z.groups'
+    assert record['result'].keys() == {'chart', 'report'}
     for panel in (seen['first'], seen['reopened']):
         assert panel['steps'] == list(steps)
         assert not any(panel['initial'][key] for key in ('id', 'port', 'operator', 'preview', 'value', 'outputs_sha256'))

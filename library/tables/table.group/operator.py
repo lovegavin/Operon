@@ -1,4 +1,4 @@
-"""Group CSV values. Blank measurements are missing, never zero."""
+"""Read grouped CSV into a Form with literal sample labels (docs/protocol/operator.md)."""
 
 import csv
 from decimal import Context, Decimal, DecimalException, Inexact, InvalidOperation, Overflow
@@ -64,10 +64,15 @@ def run(inputs, params) -> dict:
 
     if not buckets:
         raise ValueError('CSV contains no non-blank measurements')
-    groups = []
+    groups, samples, data = [], {}, []
     for key, (count, subtotal) in sorted(buckets.items()):
         n, d = subtotal.as_integer_ratio()
         total = _result(n, d, 'sum')
         mean = _result(n, d * count, 'mean')
+        samples[key] = len(data)
+        data.append([count, total, mean])
         groups.append({'group': key, 'count': count, 'sum': total, 'mean': mean})
-    return {'groups': groups}
+    form = {'dims': ['sample', 'feature'], 'data': data,
+            'labels': {'sample': samples, 'feature': {'count': 0, 'sum': 1, 'mean': 2}},
+            'info': {'missing_code': None}, 'axis_info': {}}
+    return {'form': form, 'groups': groups}

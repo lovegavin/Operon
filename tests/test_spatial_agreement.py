@@ -12,8 +12,14 @@ import runpy
 import pytest
 
 
-MODULE = runpy.run_path(str(Path(__file__).resolve().parents[1] / "library/spatial/agreement.py"))
+SPATIAL = Path(__file__).resolve().parents[1] / "library/spatial"
+MODULE = runpy.run_path(str(SPATIAL / "agreement.py"))
+READER = runpy.run_path(str(SPATIAL / "read_reference.py"))
 run = MODULE["run"]
+
+
+def _read(text):
+    return READER["run"]({"text": text}, {})["form"]
 
 
 def _inputs(clusters, truth):
@@ -27,7 +33,7 @@ def _inputs(clusters, truth):
     writer = csv.writer(reference)
     writer.writerow(["spot", "label"])
     writer.writerows(reversed(list(zip(ids, truth, strict=True))))
-    return {"assignments": form, "reference": reference.getvalue()}
+    return {"assignments": form, "reference": _read("\ufeff" + reference.getvalue())}
 
 
 def _partitions(n):
@@ -74,16 +80,17 @@ def test_every_pair_of_partitions_through_five_points(record_property):
 
 def test_labels_follow_ids_and_ignore_unlabeled_points():
     inputs = _inputs([1, 0, 0, 2, 1], ["z", "α,b", "", None, "z"])
-    inputs["reference"] = "\ufeff" + inputs["reference"]
     before = deepcopy(inputs)
     summary = dict(total=5, evaluated=3, unlabeled=2, ari=1.0, labels=["z", "α,b"],
                    contingency=[[0, 1], [2, 0], [0, 0]], matched=3, mapping=[1, 0, None])
-    points = [[f"p{i}", i, 10_000_000, c, t] for i, (c, t) in enumerate(
-        [(1, 0), (0, 1), (0, None), (2, None), (1, 0)])]
+    form = inputs["assignments"]
+    expected = dict(dims=form["dims"], data=[[1, 0], [0, 1], [0, None], [2, None], [1, 0]],
+                    labels=dict(sample=form["labels"]["sample"], feature={"cluster": 0, "label": 1}),
+                    info=dict(form["info"], encoders={"feature": {"label": {"z": 0, "α,b": 1}}}),
+                    axis_info=form["axis_info"])
     result = run(inputs, {})
-    assert inputs == before
-    assert json.loads(json.dumps(result, allow_nan=False)) == {
-        "summary": summary, "comparison": {**summary, "points": points}}
+    assert inputs == before and inputs["reference"]["info"]["spot"] == list(reversed(form["info"]["spot"]))
+    assert json.loads(json.dumps(result, allow_nan=False)) == {"summary": summary, "comparison": expected}
 
 
 def test_color_assignment_is_global_and_independent_of_ari():
@@ -119,7 +126,7 @@ def test_large_partition_matches_sklearn(record_property):
 ])
 def test_reference_must_match_exactly(text):
     with pytest.raises(ValueError):
-        run({**_inputs([0, 1], ["a", "b"]), "reference": text}, {})
+        run({**_inputs([0, 1], ["a", "b"]), "reference": _read(text)}, {})
 
 
 @pytest.mark.parametrize("path,bad", [
@@ -141,12 +148,36 @@ def test_wrong_form_or_value_rejected(path, bad):
         run(inputs, {})
 
 
+@pytest.mark.parametrize("path,bad", [
+    (("dims",), ["feature", "sample"]), (("axis_info",), {}), (("labels", "feature"), {"label": False}),
+    (("info", "spot"), ["p1", "p1"]), (("info", "spot"), ["p1", "other"]), (("info", "missing_code"), -1),
+    (("info", "encoders"), {}), (("info", "encoders", "feature", "label"), {"a": 0, "b": 0}),
+    (("info", "encoders", "feature", "label"), {"a": False, "b": 1}),
+    (("data",), [[1], [True]]), (("data",), [[1], [0.0]]), (("data",), [[0], [2]]),
+    (("data",), [[1], [1]]), (("data",), [[None], [None]]),
+])
+def test_reference_form_must_match_encoding_and_ids(path, bad):
+    inputs = _inputs([0, 1], ["a", "b"])
+    obj = inputs["reference"]
+    for key in path[:-1]:
+        obj = obj[key]
+    obj[path[-1]] = bad
+    with pytest.raises(ValueError):
+        run(inputs, {})
+
+
 def test_size_and_contract_limits():
-    assert MODULE["INPUTS"] == {"assignments": "form", "reference": "text"}
-    assert MODULE["PARAMETERS"] == {} and MODULE["OUTPUTS"] == {"summary": "json", "comparison": "json"}
-    for inputs in (_inputs(range(11), ["a"] * 11), _inputs([0] * 11, range(11)),
-                   _inputs([0] * 10_001, ["a"] * 10_001), {}, {**_inputs([0], ["a"]), "extra": 0}):
+    assert READER["INPUTS"] == {"text": "text"} and READER["OUTPUTS"] == {"form": "form"}
+    assert MODULE["INPUTS"] == {"assignments": "form", "reference": "form"}
+    assert MODULE["PARAMETERS"] == {} and MODULE["OUTPUTS"] == {"summary": "json", "comparison": "form"}
+    for inputs in (_inputs(range(11), ["a"] * 11), {}, {**_inputs([0], ["a"]), "extra": 0},
+                   {**_inputs([0], ["a"]), "reference": "spot,label\np0,a\n"}):
         with pytest.raises(ValueError):
             run(inputs, {})
+    for n, truth in [(11, range(11)), (10_001, ["a"] * 10_001)]:
+        with pytest.raises(ValueError):
+            _inputs([0] * n, truth)
     with pytest.raises(ValueError):
         run(_inputs([0], ["a"]), {"extra": 0})
+    with pytest.raises(ValueError):
+        READER["run"]({"text": "spot,label\np0,a\n"}, {"extra": 0})

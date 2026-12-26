@@ -37,6 +37,31 @@ async def _draft(root, key):
             return draft, sorted(tools)
 
 
+async def _continue(root, key, capsule, run, first, expected):
+    config = StdioServerParameters(command=sys.executable, cwd=str(SOURCE),
+                                   args=['-B', '-m', 'operon.entry', '--root', str(root), 'mcp', 'serve'],
+                                   env={'OPERON_MCP_TOKEN': key, 'TMPDIR': str(root)})
+    async with stdio_client(config) as streams:
+        async with ClientSession(*streams) as session:
+            await session.initialize()
+            tools = {t.name for t in (await session.list_tools()).tools}
+            assert tools == {'analysis__result', 'analysis__show', 'analysis__save'}
+            log = await tool_json(session, 'analysis__result', capsule=capsule, run=run)
+            assert log == expected and 'retain_forms' not in log
+            step = log['steps'][0]
+            assert step['outputs'].keys() == {'groups'} and step['port_sha256'].keys() == {'groups', 'form'}
+            rows = step['outputs']['groups']
+            assert len(rows) == 3 and sum(row['count'] for row in rows) == 150
+            edited = log['revision']
+            graph = (await tool_json(session, 'analysis__show', revision=edited))['graph']
+            assert graph['graph_id'] == 'iris_review' and graph['nodes'][0]['params']['value'] == 'petal_length'
+            graph['nodes'][0]['params']['value'] = 'petal_width'
+            args = dict(graph=_json(graph), base_revision=first)
+            stale = await session.call_tool('analysis__save', args)
+            assert stale.isError and json.loads(stale.content[0].text)['error']['code'] == 'revision_conflict'
+            return await tool_json(session, 'analysis__save', graph=args['graph'], base_revision=edited)
+
+
 @pytest.fixture
 def iris(record_property):
     spec = json.loads((DATA / 'expected.json').read_bytes())['iris']
@@ -84,7 +109,13 @@ def _handoff(request):
   const steps = Array.from(canvas('steps').querySelectorAll('[data-step]'), step => ({
     id:step.dataset.step, outputs:JSON.parse(step.querySelector('pre').textContent)
   }));
-  await observe({run:receipt.dataset.run, outputs:JSON.parse(canvas('outputs').textContent), steps, trace});
+  await observe({lease:'computed', run:receipt.dataset.run, outputs:JSON.parse(canvas('outputs').textContent), steps, trace});
+  await revisions();
+  const newer = rows().map(r => r.dataset.canvasGraphLoad).filter(id => id !== first && id !== edited);
+  check(newer.length === 1, 'one new revision after MCP reconnect');
+  await open(newer[0], 'grouped', 'petal_width');
+  check(calls('submit').length === 1 && !calls('run').length, 'no implicit execution on handoff');
+  await observe({continued: version(), value: param().value});
 """
 
 
@@ -135,10 +166,31 @@ def test_mcp_draft_review_edit_and_submit(live_studio, other_client, iris, tmp_p
     assert api('show', revision=first) == draft
     _, expected = iris
     result = record['result']
-    _check_groups(result['groups'], expected['groups'])
+    groups = record['steps'][0]['outputs']['groups']
+    _check_groups(groups, expected['groups'])
+    assert result.keys() == {'chart', 'report'}
+    assert record['file_sha256'] == {key: sha256(text.encode()).hexdigest() for key, text in result.items()}
     assert _bars(result['chart']) == expected['svg']
     assert result['report'] == expected['report']
+    # A separate, limited MCP session reads the computation log and continues the same graph.
+    follow = accounts.issue_mcp_key('alice', scope='analysis.result,analysis.show,analysis.save')
+    try:
+        continued = asyncio.run(asyncio.wait_for(
+            _continue(tmp_path, follow['key'], capsule, seen['run'], first, record), timeout=30))
+    finally:
+        accounts.revoke_mcp_key(follow['key_id'])
+    resume.set()
+    returned = observations.get(timeout=35)
+    assert returned == {'continued': continued['revision'], 'value': 'petal_width'}
+    changed_again = deepcopy(changed)
+    changed_again['nodes'][0]['params']['value'] = 'petal_width'
+    assert continued['graph'] == changed_again and api('show', revision=edited)['graph'] == changed
+    assert {row['revision']: row['current'] for row in api('list')['graphs']} == {
+        first: False, edited: False, continued['revision']: True}
+    assert api('result', capsule=capsule, run=seen['run']) == record and len(api('jobs')['jobs']) == 1
     record_property('mcp_draft_handoff', _json(dict(
-        tools=tools, first=first, edited=edited, capsule=capsule, run=seen['run'], chain=chain,
-        jobs_at_handoff=len(before), jobs_at_preview=len(pending), groups=result['groups'],
-        outputs_sha256={key: sha256(_json(value).encode()).hexdigest() for key, value in result.items()})))
+        tools=tools, first=first, edited=edited, continued=continued['revision'], graph_id=changed['graph_id'],
+        rejected_stale_write=True, port_sha256=record['steps'][0]['port_sha256'],
+        capsule=capsule, run=seen['run'], chain=chain,
+        jobs_at_handoff=len(before), jobs_at_preview=len(pending), groups=groups,
+        file_sha256=record['file_sha256'])))

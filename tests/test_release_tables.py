@@ -81,7 +81,9 @@ def test_local_table_maintenance_and_frozen_replay(installed, wheels, tmp_path):
     assert len(_cli(root, "analysis", "discover")["operators"]) == 4
     original = _cli(root, "analysis", "group", "--csv-stdin", "--group", "门店", "--value", "收入",
                     stdin="门店,收入\n甲,3\n甲,7\n")
-    assert original["result"]["groups"] == [{"group": "甲", "count": 2, "sum": 10, "mean": 5}]
+    assert original["result"].keys() == {"chart", "report"}
+    assert original["steps"][0]["outputs"] == {"groups": [{"group": "甲", "count": 2, "sum": 10, "mean": 5}]}
+    assert original["steps"][0]["port_sha256"].keys() == {"form", "groups"}
     plan, = (data / "analysis").glob("*/capsules/*/plan.json")
     frozen = plan.read_bytes()
     state = _snapshot(data)
@@ -100,6 +102,9 @@ def test_local_table_maintenance_and_frozen_replay(installed, wheels, tmp_path):
     assert _cli(root, "analysis", "discover")["operators"] == []
     replay = _cli(root, "analysis", "run", "--capsule", original["capsule_id"])
     assert replay["result"] == original["result"] and replay["result_sha256"] == original["result_sha256"]
+    assert replay["steps"] == original["steps"]
+    assert replay["file_sha256"] == original["file_sha256"] == {
+        k: hashlib.sha256(v.encode()).hexdigest() for k, v in original["result"].items()}
     assert replay["run_id"] != original["run_id"] and plan.read_bytes() == frozen
     assert not tables.exists() and _snapshot(other) == before
 
@@ -111,11 +116,11 @@ def test_legacy_wheel_is_rejected_and_matching_release_preserves_frozen_group(in
                              ignore=shutil.ignore_patterns("table.group", "*.egg-info", "build", "dist", "__pycache__"))
     shutil.copytree(Path(__file__).parent / "fixtures/table_group_1_0_0", source / "table.group")
     project = source / "pyproject.toml"
-    project.write_bytes(project.read_bytes().replace(b'version = "1.1.0"', b'version = "1.0.0"'))
+    project.write_bytes(project.read_bytes().replace(b'version = "1.2.0"', b'version = "1.0.0"'))
     subprocess.run([sys.executable, "-B", "-m", "build", "--no-isolation", "--wheel"], cwd=source,
                    env={**os.environ, "PIP_NO_INDEX": "1"}, stdout=subprocess.DEVNULL, timeout=90, check=True)
     previous = source / "dist/operon_table_library-1.0.0-py3-none-any.whl"
-    assert previous.is_file() and current.name == "operon_table_library-1.1.0-py3-none-any.whl"
+    assert previous.is_file() and current.name == "operon_table_library-1.2.0-py3-none-any.whl"
     password = "Replay-Test-4198"
     install_server.create_admin(root, "alice", password)
     assert _cli(root, "login", "--user", "alice", "--password-stdin", stdin=password + "\n")["logged_in"]
@@ -140,14 +145,19 @@ def test_legacy_wheel_is_rejected_and_matching_release_preserves_frozen_group(in
     assert group("original") == first
     for run in (first, fresh):
         assert [s["operator"] for s in run["steps"]] == [
-            {"library_id": "tables", "library_version": "1.1.0", "operator_id": name}
+            {"library_id": "tables", "library_version": "1.2.0", "operator_id": name}
             for name in ("table.group", "chart.bar", "report.summary")]
-        assert run["result"]["groups"] == [dict(group="F", count=2, sum=1.0, mean=0.5)]
+        assert run["result"].keys() == {"chart", "report"}
+        assert run["steps"][0]["outputs"] == {"groups": [dict(group="F", count=2, sum=1.0, mean=0.5)]}
+        assert run["steps"][0]["port_sha256"].keys() == {"form", "groups"}
+        assert '"F"：有效值 2 个，合计 1，均值 0.5' in run["result"]["report"]
     assert first["revision"] == fresh["revision"] and fresh["capsule_id"] == capsule
     assert first["run_id"] != fresh["run_id"]
     _tables(root, "remove")
     replay = _cli(root, "analysis", "run", "--capsule", capsule)
     assert replay["steps"] == first["steps"] and replay["result"] == first["result"]
+    assert replay["file_sha256"] == first["file_sha256"] == fresh["file_sha256"] == {
+        k: hashlib.sha256(v.encode()).hexdigest() for k, v in first["result"].items()}
     assert replay["run_id"] not in (first["run_id"], fresh["run_id"])
     assert all(p.read_bytes() == content for p, content in frozen.items())
     plan = json.loads(frozen[path])

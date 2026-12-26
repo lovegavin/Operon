@@ -434,9 +434,12 @@ def test_cancel_before_start_and_between_steps(pair, monkeypatch):
     assert not list((peer.directory / 'cache').iterdir())
 
 
-def test_receiver_rechecks_resume_parent_quota_and_actual_reused_outputs(pair, monkeypatch):
+@pytest.mark.parametrize('retain_forms', [False, True])
+def test_receiver_rechecks_resume_parent_quota_and_actual_reused_outputs(pair, monkeypatch, retain_forms):
     out, peer, (request, plan) = pair
     capsule, parent = request['capsule_id'], request['run_id']
+    other = build(out.workspace, 'group,value\nA,1\nA,9\nB,-2\n')
+    different = out.workspace.run(other, retain_forms=retain_forms)
     calls = []
     execute = interpreter._run
 
@@ -462,14 +465,16 @@ def test_receiver_rechecks_resume_parent_quota_and_actual_reused_outputs(pair, m
     with pytest.raises(AnalysisError) as changed:
         out.prepare(capsule, dict(peer.target, binding='f' * 64), 'resume', resume_from=parent)
     assert changed.value.code == 'target_changed'
-    run = out.prepare(capsule, peer.target, 'resume', resume_from=parent)
-    assert run != parent and out.prepare(capsule, peer.target, 'resume', resume_from=parent) == run
+    run = out.prepare(capsule, peer.target, 'resume', resume_from=parent, retain_forms=retain_forms)
+    assert run != parent and out.prepare(capsule, peer.target, 'resume', resume_from=parent,
+                                        retain_forms=retain_forms) == run
     check('request_conflict', out.prepare, capsule, peer.target, 'resume')
     req, frozen_again = out.submission(run, peer.target)
     assert frozen_again == plan
     assert req['resume'] == dict(run_id=parent, count=1, sha256=reply['envelope']['sha256'])
     for reused in (0, 1):
-        invalid = dict(completed=0, total=3, current=1, operator={'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': 'table.group'}, reused=reused)
+        invalid = dict(completed=0, total=3, current=1, reused=reused,
+                       operator={'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'table.group'})
         check('integrity_error', out._observe, req, dict(req, state='started', progress=invalid))
     for fields, code in ((dict(count=True), 'invalid_argument'), (dict(count=2), 'resume_unavailable'),
                          (dict(sha256='f' * 64), 'resume_unavailable'), (dict(run_id=run), 'invalid_argument')):
@@ -494,19 +499,244 @@ def test_receiver_rechecks_resume_parent_quota_and_actual_reused_outputs(pair, m
     check('integrity_error', out.collect, run, peer.target, altered)
     altered = deepcopy(fetched)
     record = altered['envelope']['record']
-    record['steps'][0]['outputs']['groups'][0]['group'] = 'altered'
-    record['steps'][0]['outputs_sha256'] = analysis._digest(record['steps'][0]['outputs'])
-    record['result']['groups'] = record['steps'][0]['outputs']['groups']
-    record['result_sha256'] = analysis._digest(record['result'])
+    # Use complete, internally consistent outputs from a different real input.
+    assert different['revision'] == record['revision'] and different['capsule_id'] != capsule
+    assert different['steps'][0]['port_sha256']['form'] != record['steps'][0]['port_sha256']['form']
+    assert different['steps'][0]['outputs']['groups'] != record['steps'][0]['outputs']['groups']
+    for key in ('steps', 'result', 'result_sha256'):
+        record[key] = different[key]
+    graph, _, operators = frozen.verify(plan)
+    with pytest.raises(ValueError, match="file digest mismatch"):
+        interpreter.verify_record(record, graph, operators)
+    record['file_sha256'] = different['file_sha256']
     altered['envelope']['sha256'] = analysis._digest(record)
+    interpreter.verify_record(record, graph, operators)
     check('integrity_error', out.collect, run, peer.target, altered)
     assert not (out.workspace.capsules / capsule / 'runs' / (run + '.json')).exists()
     result = out.collect(run, peer.target, fetched)
     assert result['resume_from'] == parent and result['reused_steps'] == 1
     assert result['resume_sha256'] == reply['envelope']['sha256']
-    assert result['steps'][0] == reply['envelope']['record']['steps'][0]
+    prior = reply['envelope']['record']['steps'][0]
+    assert prior['outputs'].keys() == prior['port_sha256'].keys() == {'groups', 'form'}
+    assert prior['outputs_sha256'] == analysis._digest(prior['outputs'])
+    assert prior['port_sha256'] == {key: analysis._digest(v) for key, v in prior['outputs'].items()}
+    assert result['result'].keys() == {'chart', 'report'}
+    assert result['steps'][0] == (prior if retain_forms else dict(prior, outputs={'groups': prior['outputs']['groups']}))
     assert analysis._encode(peer.fetch(request)['envelope']) == original
     assert (out.workspace.capsules / capsule / 'runs' / (parent + '.json')).read_bytes() == original
+
+
+@pytest.mark.parametrize('defect', ['changed', 'missing', 'damaged', 'publication', 'after_claim', 'cancel'])
+def test_admitted_resume_losing_source_fails_once_before_execution(pair, monkeypatch, record_property, defect):
+    from operon import analysis_delegation as delegation
+
+    out, peer, (request, plan) = pair
+    capsule, parent = request['capsule_id'], request['run_id']
+    original = interpreter._run
+
+    def stop(*args):
+        outputs = original(*args)
+        assert peer.cancel(request)['state'] == 'cancel_requested'
+        return outputs
+
+    monkeypatch.setattr(interpreter, '_run', stop)
+    peer.submit(request, plan)
+    assert peer.execute(request)['state'] == 'cancelled'
+    check('cancelled', out.collect, parent, peer.target, peer.fetch(request))
+    audit = defect == 'publication'
+    child = out.prepare(capsule, peer.target, resume_from=parent, retain_forms=audit)
+    req = out.request(child, peer.target)
+    assert peer.submit(req, plan)['state'] == 'queued'
+    before = peer.usage()['usage']
+    assert before['reserved_steps'] == 2 and before['recorded_steps'] == 1
+    assert before['queued'] == 1 and before['accepted_runs'] == 2
+    directory = peer.directory / 'capsules' / capsule / 'runs'
+    source = directory / (parent + '.json')
+    path = directory / (child + '.json')
+    saved = source.read_bytes()
+    if defect == 'changed':
+        allocation = peer.usage()['limits']
+        peer.accounts.set_compute_limits('worker', 'root-b', actor='owner', binding=peer.target['binding'],
+                                         limits=dict(allocation, step_budget=2))
+        check('budget_exhausted', peer.execute, req)
+        assert peer.status(req)['state'] == 'queued' and not path.exists()
+        peer.accounts.set_compute_limits('worker', 'root-b', actor='owner', binding=peer.target['binding'],
+                                         limits=allocation)
+    if defect == 'missing':
+        source.unlink()
+    elif defect == 'damaged':
+        source.write_bytes(b'{}')
+    else:
+        obj = analysis._read(source)
+        obj['record']['error']['message'] = 'changed after admission'
+        obj['sha256'] = analysis._digest(obj['record'])
+        source.write_bytes(analysis._encode(obj))
+        assert peer.fetch(request)['envelope'] == obj and obj['sha256'] != req['resume']['sha256']
+        assert delegation.compute_usage(peer.accounts, 'root-b', 'worker')['usage'] == before
+    changed = source.read_bytes() if source.exists() else None
+    monkeypatch.setattr(interpreter, 'execute', lambda *a, **kw: pytest.fail('entered the interpreter'))
+    if defect == 'after_claim':
+        source.write_bytes(saved)
+        execute = peer._runs._execute
+
+        def change_again(*args, **kwargs):
+            source.write_bytes(changed)
+            return execute(*args, **kwargs)
+
+        monkeypatch.setattr(peer._runs, '_execute', change_again)
+    if defect == 'cancel':
+        destination = peer._runs._check_destination
+
+        def cancel_first(target, binding):
+            assert peer.cancel(req)['state'] == 'cancelled'
+            destination(target, binding)
+
+        monkeypatch.setattr(peer._runs, '_check_destination', cancel_first)
+    if defect == 'publication':
+        def deny(target, obj):
+            assert target == path
+            raise OSError('lost after claim')
+
+        with monkeypatch.context() as patch:
+            patch.setattr(delegation, '_publish', deny)
+            with pytest.raises(OSError, match='lost after claim'):
+                peer.dispatch(req)
+        assert not path.exists()
+        assert delegation.compute_usage(peer.accounts, 'root-b', 'worker')['usage'] == dict(
+            before, queued=0, reserved_steps=0)
+        peer = Inbox(peer.accounts, 'root-b', peer.session)
+    else:
+        peer.dispatch(req)
+    state = 'cancelled' if defect == 'cancel' else 'failed'
+    error = 'cancelled' if defect == 'cancel' else 'resume_unavailable'
+    assert peer.status(req)['state'] == state
+    reply = peer.fetch(req)
+    record = reply['envelope']['record']
+    assert record['error']['code'] == error and record['status'] == 'failed'
+    assert record.get('retain_forms', False) is audit
+    assert record['run_id'] == child and record['resume_from'] == parent
+    assert record['resume_sha256'] == req['resume']['sha256'] and record['reused_steps'] == 0
+    assert not record['steps'] and not {'result', 'checkpoint_sha256'} & record.keys()
+    assert not (peer.directory / 'cache' / child).exists()
+    check(error, out.collect, child, peer.target, reply)
+    check(error, out.workspace.export, capsule, child)
+    if defect == 'damaged':
+        check('usage_unavailable', delegation.compute_usage, peer.accounts, 'root-b', 'worker')
+        after = None
+    else:
+        after = peer.usage()['usage']
+        assert after == delegation.compute_usage(peer.accounts, 'root-b', 'worker')['usage']
+        assert after == dict(before, queued=0, reserved_steps=0,
+                             **({'interrupted_steps': 3, 'recorded_steps': 0} if defect == 'missing' else {}))
+    assert (source.read_bytes() if source.exists() else None) == changed
+    assert (out.workspace.capsules / capsule / 'runs' / source.name).read_bytes() == saved
+    source.write_bytes(saved)
+    assert peer.submit(req, plan)['state'] == peer.execute(req)['state'] == peer.cancel(req)['state'] == state
+    assert peer.fetch(req) == reply and path.read_bytes() == analysis._encode(reply['envelope'])
+    assert peer.usage()['usage'] == dict(before, queued=0, reserved_steps=0)
+    record_property('lost_source', json.dumps(dict(defect=defect, before=before, after=after,
+                                                  record=record, restored=peer.usage()['usage'])))
+
+
+@pytest.mark.parametrize('case', ['parent', 'old-parent', 'failed', 'succeeded', 'cancelled', 'interrupted'])
+def test_missing_published_record_never_becomes_an_interruption(pair, monkeypatch, record_property, case):
+    from operon.analysis_delegation import compute_usage
+
+    out, peer, (request, plan) = pair
+    cap, run = request['capsule_id'], request['run_id']
+    job = peer.directory / 'jobs' / run
+    path = peer.directory / 'capsules' / cap / 'runs' / (run + '.json')
+    assert peer.submit(request, plan)['state'] == 'queued'
+    if case == 'cancelled':
+        assert peer.cancel(request)['state'] == 'cancelled'
+    elif case == 'interrupted':
+        analysis._publish(job / 'claim.json', {'action': 'execute'})
+        assert peer.status(request)['state'] == 'failed'
+    else:
+        execute = interpreter._run
+
+        def fail_chart(env, op, inputs, params):
+            if case != 'succeeded' and op[0]['operator_id'] == 'chart.bar':
+                raise ValueError('chart failure')
+            return execute(env, op, inputs, params)
+
+        monkeypatch.setattr(interpreter, '_run', fail_chart)
+        peer.dispatch(request)
+    before = path.read_bytes()
+    obj = json.loads(before)
+    row = obj['record']
+    if case in ('parent', 'old-parent', 'failed'):
+        assert row['error']['code'] == 'step_failed' and row['checkpoint_count'] == 1
+    if case in ('parent', 'old-parent'):
+        check('step_failed', out.collect, run, peer.target, peer.fetch(request))
+        child = out.prepare(cap, peer.target, resume_from=run)
+        assert peer.submit(*out.submission(child, peer.target))['state'] == 'queued'
+        if case == 'old-parent':
+            # Older receivers stored only the claim and request in the job directory.
+            (job / 'published.json').unlink(missing_ok=True)
+    monkeypatch.setattr(interpreter, 'execute', lambda *a, **kw: pytest.fail('replayed run'))
+    saved = peer.directory / 'unavailable'
+    path.rename(saved)
+    peer = Inbox(peer.accounts, 'root-b', peer.session)
+    usage = peer.usage()['usage']
+    assert not path.exists() and usage == compute_usage(peer.accounts, 'root-b', 'worker')['usage']
+    assert usage['running'] == 0 and usage['interrupted_steps'] == (0 if case == 'cancelled' else 3)
+    for read in (peer.status, peer.fetch, peer.execute, peer.cancel):
+        check('integrity_error', read, request)
+        assert not path.exists() and saved.read_bytes() == before
+    check('integrity_error', peer.submit, request, plan)
+    assert not path.exists() and peer.usage()['usage'] == usage
+    saved.rename(path)
+    assert peer.fetch(request)['envelope'] == obj and path.read_bytes() == before
+    record_property('missing_publication', json.dumps(dict(
+        case=case, status=row['status'], error=row.get('error', {}).get('code'), steps=len(row['steps']),
+        checkpoint_count=row.get('checkpoint_count'), usage=usage, original_sha256=obj['sha256'],
+        restored_sha256=analysis._read(path)['sha256'], recreated=False)))
+
+
+def test_publish_receipt_failure_and_stale_stage_preserve_first_outcome(pair, monkeypatch, record_property):
+    from operon import analysis_delegation as delegation
+
+    _, peer, (request, plan) = pair
+    cap, run = request['capsule_id'], request['run_id']
+    job = peer.directory / 'jobs' / run
+    path = peer.directory / 'capsules' / cap / 'runs' / (run + '.json')
+    pending = peer._runs._staging(run)
+    receipt = job / 'published.json'
+    peer.submit(request, plan)
+    publish = delegation._publish
+
+    def interrupted(target, obj):
+        if target == receipt:
+            raise OSError('lost after result publication')
+        publish(target, obj)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(delegation, '_publish', interrupted)
+        with pytest.raises(OSError, match='lost after result publication'):
+            peer.dispatch(request)
+    before = path.read_bytes(), path.stat().st_mtime_ns
+    saved = pending.read_bytes()
+    assert not receipt.exists()
+    monkeypatch.setattr(interpreter, 'execute', lambda *a, **kw: pytest.fail('replayed run'))
+    peer = Inbox(peer.accounts, 'root-b', peer.session)
+    assert peer.fetch(request)['envelope'] == json.loads(before[0])
+    assert before == (path.read_bytes(), path.stat().st_mtime_ns)
+    assert not pending.exists() and analysis._read(receipt) == {'request_sha256': analysis._digest(request)}
+    # A leftover matching stage is not permission to republish a removed original.
+    pending.write_bytes(saved)
+    path.rename(peer.directory / 'unavailable')
+    for read in (peer.status, peer.fetch):
+        check('integrity_error', read, request)
+    assert peer.usage()['usage']['interrupted_steps'] == 3
+    assert not path.exists() and pending.read_bytes() == saved
+    receipt.write_bytes(analysis._encode({'request_sha256': '0' * 64}))
+    check('integrity_error', peer.status, request)
+    check('integrity_error', peer.usage)
+    assert not path.exists() and pending.read_bytes() == saved
+    record_property('publication_recovery', json.dumps(dict(
+        run=run, record_sha256=json.loads(before[0])['sha256'], original_unchanged=True,
+        stale_stage_republished=False, mismatched_receipt_accepted=False)))
 
 
 @pytest.mark.parametrize('early', ['cancelled', 'worker_interrupted'])
@@ -567,7 +797,7 @@ def test_checkpoint_progress_between_remote_steps(pair, monkeypatch, record_prop
     expected = []
     for done, current, operator in ((0, 1, 'table.group'), (1, None, None), (1, 2, 'chart.bar'),
                                     (2, None, None), (2, 3, 'report.summary'), (3, None, None)):
-        ref = None if operator is None else dict(library_id='tables', library_version='1.1.0', operator_id=operator)
+        ref = None if operator is None else dict(library_id='tables', library_version='1.2.0', operator_id=operator)
         value = dict(completed=done, total=3, current=current, operator=ref, reused=0)
         expected.append(dict(completed=done, running=current is not None, remote=value, local=value, stored=value))
     assert samples == expected
@@ -579,8 +809,10 @@ def test_late_progress_cannot_replace_newer_progress_or_a_collected_result(pair)
     out, peer, (request, plan) = pair
     run = request['run_id']
     path = out.directory / (run + '.progress')
-    first = dict(completed=0, total=3, current=1, operator={'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': 'table.group'}, reused=0)
-    next_step = dict(completed=1, total=3, current=2, operator={'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': 'chart.bar'}, reused=0)
+    first = dict(completed=0, total=3, current=1, reused=0,
+                 operator={'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'table.group'})
+    next_step = dict(completed=1, total=3, current=2, reused=0,
+                     operator={'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'chart.bar'})
     late = dict(request, state='started', progress=first)
     latest = dict(request, state='started', progress=next_step)
     gap = dict(latest, progress=dict(next_step, current=None, operator=None))
@@ -594,7 +826,7 @@ def test_late_progress_cannot_replace_newer_progress_or_a_collected_result(pair)
     for invalid in (dict(next_step, completed=True), dict(next_step, operator='unexpected'),
                     dict(next_step, operator=dict(next_step['operator'], library_id='other')),
                     dict(next_step, operator=dict(next_step['operator'], library_version='1.0.1')),
-                    dict(next_step, operator=dict(next_step['operator'], version='1.1.0')),
+                    dict(next_step, operator=dict(next_step['operator'], version='1.2.0')),
                     dict(first, current=None, operator=None), dict(next_step, completed=3, current=4),
                     dict(next_step, operator=''), dict(next_step, current=None), dict(next_step, operator=None),
                     dict(next_step, outputs={}), dict(next_step, current=1), dict(next_step, reused=1)):
@@ -741,7 +973,9 @@ def test_process_restart_after_lost_ack_and_result(pair, monkeypatch):
     invoke('fetch', req, drop=True)
     check('not_found', out.workspace.result, capsule, run)
     record = out.collect(run, peer.target, invoke('fetch', req))
-    assert record['result']['groups'] == [
+    assert record['result'].keys() == {'chart', 'report'}
+    assert record['steps'][0]['outputs'].keys() == {'groups'}
+    assert record['steps'][0]['outputs']['groups'] == [
         {'group': 'A', 'count': 2, 'sum': 8, 'mean': 4},
         {'group': 'B', 'count': 1, 'sum': -2, 'mean': -2},
     ]

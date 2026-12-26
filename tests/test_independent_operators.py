@@ -57,14 +57,15 @@ def test_each_frozen_operator_runs_with_only_its_own_source_and_declared_assets(
                          _node("impute", "read_table.form", method="median", dim="feature"),
                          _node("min_max_scale", "impute.form", dim="sample"),
                          _node("softmax", "min_max_scale.form")],
-                  outputs={"scores": "min_max_scale.form", "probabilities": "softmax.form"})
+                  outputs={})
     for name in ("describe", "log_transform", "missing", "rank_transform", "robust_scale",
                  "transpose", "winsorize", "zscore"):
         params = {"dim": "sample"} if name == "missing" else {}
         matrix["nodes"].append(_node(name, "impute.form", **params))
-        matrix["outputs"][name] = name + ".summary"
+    literal = analysis._group_graph("area", "value")
+    literal.update(nodes=literal["nodes"][:1], outputs={})
     cases = []
-    for document in (spec, analysis._region_graph("area", "value"), matrix):
+    for document in (spec, analysis._region_graph("area", "value"), matrix, literal):
         saved = ws.save(json.dumps(document))
         inputs = {name: raw[name] for name in document["inputs"]}
         cap = ws.build(saved["revision"], json.dumps(inputs))["capsule_id"]
@@ -80,14 +81,23 @@ def test_each_frozen_operator_runs_with_only_its_own_source_and_declared_assets(
     assert set(keys) == selected
     assert len(keys) == len(selected) + 1
     assert keys.count(_identity(matrix["nodes"][0]["operator"])) == 2
-    assert ws.result(cases[0][0], proofs[0]["run"])["result"]["metrics"]["ari"] == 1
-    assert ws.result(cases[1][0], proofs[1]["run"])["result"]["groups"] == [
+    spatial_run, regions, measures, codes = [
+        ws.result(cap, proof["run"]) for (cap, _), proof in zip(cases, proofs, strict=True)]
+    assert spatial_run["result"].keys() == {"domains_csv"}
+    metrics = next(s["outputs"]["summary"] for s in spatial_run["steps"] if s["id"] == "evaluate")
+    assert metrics["ari"] == 1 and metrics["evaluated"] == 3 and metrics["unlabeled"] == 1
+    assert regions["result"].keys() == {"chart", "report"}
+    assert regions["steps"][0]["outputs"]["groups"] == [
         {"group": "Africa", "count": 2, "sum": 4, "mean": 2},
         {"group": "Asia", "count": 1, "sum": 2, "mean": 2}]
-    measures = ws.result(cases[2][0], proofs[2]["run"])["result"]
-    assert measures["scores"]["data"] == [[0, 0], [0.5, 1], [1, 0.5]]
-    assert measures["probabilities"]["info"]["id"] == ["001", "1", "007"]
-    assert measures["probabilities"]["data"][0] == [0.5, 0.5]
+    assert codes["result"] == measures["result"] == {}
+    assert codes["steps"][0]["outputs"]["groups"] == [
+        {"group": "002", "count": 2, "sum": 4, "mean": 2},
+        {"group": "142", "count": 1, "sum": 2, "mean": 2}]
+    forms = {step["id"]: step["outputs"]["form"] for step in measures["steps"]}
+    assert forms["min_max_scale"]["data"] == [[0, 0], [0.5, 1], [1, 0.5]]
+    assert forms["softmax"]["info"]["id"] == ["001", "1", "007"]
+    assert forms["softmax"]["data"][0] == [0.5, 0.5]
     record_property("independent_sources", json.dumps(dict(
         installed_during_execution=False, acceptance=False, count=len(selected), steps=len(keys), capsules=proofs)))
 
@@ -97,7 +107,7 @@ def _verify_sources(ws, tmp_path, cap, raw):
     before = plan.read_bytes()
     ordered, inputs, operators = frozen.verify(json.loads(before))
     assert inputs == raw and len(operators) == len(ordered["nodes"])
-    actual = ws.run(cap)
+    actual = ws.run(cap, retain_forms=True)
     assert actual["status"] == "succeeded"
     assert not list((ws.base / "cache").iterdir())
 
@@ -122,6 +132,7 @@ def _verify_sources(ws, tmp_path, cap, raw):
         outputs = interpreter._run(env, (meta, source), args, node["params"])
         assert outputs.keys() == meta["outputs"].keys()
         assert outputs == step["outputs"] and analysis._digest(outputs) == step["outputs_sha256"]
+        assert step["port_sha256"] == {name: analysis._digest(value) for name, value in outputs.items()}
         evidence.append(dict(operator=node["operator"], source=step["source_sha256"], assets=mounts,
                              inputs=analysis._digest(args), outputs=step["outputs_sha256"]))
     assert plan.read_bytes() == before

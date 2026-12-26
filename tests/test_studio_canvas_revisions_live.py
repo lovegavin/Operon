@@ -104,7 +104,7 @@ DRIVER = r"""/* canvas */
 
 
 CONFLICT = DRIVER + r"""
-  check(counts(first) === '1|3 / 3|3', 'saved graph counts');
+  check(counts(first) === '1|3 / 3|2', 'saved graph counts');
   await open(first, 'grouped', '预算');
   node('input.csv').click();
   const csv = () => q('#canvas-inspector [data-input-text]');
@@ -317,8 +317,8 @@ def test_canvas_reconsider_latest_change_before_keeping_draft(other_client, reco
 
 
 LATE_READ = DRIVER + r"""
-  check(counts(first) === '2|7 / 7|7', 'seven-node graph counts');
-  await open(first, 'sales_total', '收入');
+  check(counts(first) === '2|6 / 6|4', 'six-node graph counts');
+  await open(first, 'regions', '收入');
   check(node('input.sales') && node('input.costs') && node('regions') && node('cost_report'), 'two-input graph');
   node('cost_total').click();
   check(param().value === '支出', 'independent branch');

@@ -60,8 +60,7 @@ def built(tmp_path_factory):
         if name in OPERATORS:
             validate_declaration(metadata)
             assert metadata["inputs"] == {"form": "form"}
-            expected = {"summary": "json"} if name == "describe" else {"form": "form", "summary": "json"}
-            assert metadata["outputs"] == expected
+            assert metadata["outputs"] == {"form": "form", "summary": "json"}
             assert files[entry] == (SOURCES / (name + ".py")).read_text(encoding="utf-8").encode()
             declarations[name] = metadata
     assert declarations.keys() == set(OPERATORS)
@@ -170,6 +169,12 @@ def _reference(name, params, form, result, x):
             assert summary[field] == form[field]
         expected = dict(_global(x), n_valid=np.isfinite(x).sum(), n_missing=np.isnan(x).sum())
         assert summary["global"] == pytest.approx(expected, rel=2e-15, abs=0)
+        features = {key: i for i, key in enumerate(expected)}
+        assert result["form"] == {
+            "dims": ["sample", "feature"], "labels": {"sample": {"global": 0}, "feature": features},
+            "info": {"missing_code": None}, "axis_info": {},
+            "data": [[summary["global"][key] for key in features]],
+        }
         return None
     if name == "missing":
         return _check_filter(form, result, x, params)
@@ -286,7 +291,7 @@ def test_standalone_iris(tmp_path, record_property, built, name, params, masked,
                          input=request, cwd=tmp_path, capture_output=True, timeout=10)
     assert run.returncode == 0, run.stderr.decode()
     result = json.loads(run.stdout)
-    assert set(result) == ({"summary"} if name == "describe" else {"form", "summary"})
+    assert set(result) == {"form", "summary"}
     proof = dict(mode="isolated_source", capsule_execution=False, acceptance=False, declaration=declaration,
                  source_sha256=pins["operators"][declaration["operator_id"]][1], wheel_sha256=pins["sha256"],
                  doi=spec["doi"], data_sha256=spec["sha256"],
@@ -659,27 +664,25 @@ def test_frozen_iris_statistics(tmp_path, record_property, built):
             "impute": {"method": "mean", "dim": "feature"}, "min_max_scale": {"dim": "sample"}}
     nodes = [dict(id="reader", operator=ref("read_table"), inputs={"text": "input.csv"},
                   params={"format": "csv_header", "info_columns": "species"})]
-    outputs = {}
     for name in OPERATORS:
         nodes.append(dict(id=name, operator=ref(name), inputs={"form": "reader.form"}, params=opts.get(name, {})))
-        outputs[name] = f"{name}.summary" if name == "describe" else f"{name}.form"
     graph = dict(graph_id="iris_stats", inputs={"csv": {"file": "iris.csv", "type": "text"}},
-                 nodes=nodes, outputs=outputs)
+                 nodes=nodes, outputs={})
     saved = ws.save(json.dumps(graph))
     cap = ws.build(saved["revision"], json.dumps({"csv": csv_text}))["capsule_id"]
     plan = ws.capsules / cap / "plan.json"
     plan_hash = sha256(plan.read_bytes()).hexdigest()
-    first = ws.run(cap, "installed")
+    first = ws.run(cap, "installed", retain_forms=True)
     assert first["status"] == "succeeded"
     uninstall_library(ws.data, LIBRARY["name"], LIBRARY["version"])
-    repeat = ws.run(cap, "replay")
+    repeat = ws.run(cap, "replay", retain_forms=True)
     assert first["run_id"] != repeat["run_id"]
     assert first["steps"] == repeat["steps"] and first["result"] == repeat["result"]
     assert first["result_sha256"] == repeat["result_sha256"]
     assert sha256(plan.read_bytes()).hexdigest() == plan_hash
     steps = {step["id"]: step for step in first["steps"]}
     assert steps["reader"]["outputs"] == {"form": form}
-    assert set(steps) == {"reader", *OPERATORS} and first["result"].keys() == outputs.keys()
+    assert set(steps) == {"reader", *OPERATORS} and first["result"] == {}
     metrics = {}
     for name in OPERATORS:
         step = steps[name]
@@ -687,9 +690,9 @@ def test_frozen_iris_statistics(tmp_path, record_property, built):
         hashes = [step["metadata_sha256"], step["source_sha256"]]
         assert hashes == pins["operators"][ref(name)["operator_id"]]
         result = step["outputs"]
-        if "form" in result:
-            check_writes(result["form"], selected=["species"])
-        assert first["result"][name] == result[outputs[name].split(".")[1]]
+        assert result.keys() == {"form", "summary"}
+        check_writes(result["form"], selected=["species"])
+        assert step["port_sha256"] == {k: analysis._digest(v) for k, v in result.items()}
         expected = _reference(name, opts.get(name, {}), form, result, np.array(form["data"], dtype=float))
         metrics[name] = {"outputs_sha256": step["outputs_sha256"]}
         if expected is not None:

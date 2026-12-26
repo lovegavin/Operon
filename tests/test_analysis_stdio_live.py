@@ -125,7 +125,8 @@ def test_stdio_reconnect_revision_handoff_and_live_revocation(live_root):
             assert run['status'] == 'succeeded' and run['revision'] == first
             assert run['capsule_id'] == capsule
             result = run['result']
-            assert result['groups'] == [
+            assert set(result) == {'chart', 'report'}
+            assert run['steps'][0]['outputs']['groups'] == [
                 {'group': '东,"一"', 'count': 2, 'sum': 10, 'mean': 5},
                 {'group': '北&西', 'count': 2, 'sum': -3, 'mean': -1.5},
             ]
@@ -149,7 +150,7 @@ def test_stdio_reconnect_revision_handoff_and_live_revocation(live_root):
         assert other != capsule
         spent = api('run', capsule=other)
         assert spent['status'] == 'succeeded' and spent['revision'] == second
-        assert spent['result']['groups'] == [
+        assert spent['steps'][0]['outputs']['groups'] == [
             {'group': '东,"一"', 'count': 3, 'sum': 9, 'mean': 3},
             {'group': '北&西', 'count': 1, 'sum': 3, 'mean': 3},
         ]
@@ -183,7 +184,7 @@ def test_single_call_group_and_reuse_across_clients(live_root):
             assert set(spec.inputSchema['required']) == set(args)
             record = await call('group', **args)
             assert record['status'] == 'succeeded'
-            assert record['result']['groups'] == [
+            assert record['steps'][0]['outputs']['groups'] == [
                 {'group': '东,"一"', 'count': 2, 'sum': 10, 'mean': 5},
                 {'group': '北&西', 'count': 2, 'sum': -3, 'mean': -1.5},
             ]
@@ -254,5 +255,5 @@ def test_csv_pipe_at_json_limit_with_large_rows(live_root):
     assert over.returncode and json.loads(over.stderr)['error']['code'] == 'invalid_inputs'
     assert api('list') == {'graphs': [], 'capsules': []}
     record = json.loads(subprocess.check_output(cmd, cwd=SOURCE, input=raw, timeout=20))
-    assert record['result']['groups'] == [{'group': '西', 'count': 1001, 'sum': 2002, 'mean': 2}]
+    assert record['steps'][0]['outputs']['groups'] == [{'group': '西', 'count': 1001, 'sum': 2002, 'mean': 2}]
     assert api('group', csv=raw.decode(), group='店', value='收入')['capsule_id'] == record['capsule_id']

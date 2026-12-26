@@ -40,11 +40,16 @@ def test_writer_export_selects_one_verified_final_port(analysts, tmp_path, recor
                         _node('scale_features', 'read_table.form', dim='sample'),
                         _node('to_csv', 'scale_features.form'),
                         {**_node('to_csv', 'read_table.form'), 'id': 'unscaled'}],
-                 outputs={'CON': 'to_csv.csv', 'raw': 'unscaled.csv', 'other': 'scale_features.form'})
+                 outputs={'CON': 'to_csv.csv'})
+    invalid = dict(graph, outputs=dict(graph['outputs'], other='scale_features.form'))
+    for submit in (alice.cli, alice.http, alice.mcp):
+        submit('save', graph=json.dumps(invalid), error='invalid_graph')
     revision = alice.mcp('save', graph=json.dumps(graph))['revision']
     inputs = json.dumps({'table': '001,2\n1,6\n"西,侧",\n'})
     capsule = alice.cli('build', revision=revision, inputs=inputs)['capsule_id']
     record = alice.http('run', capsule=capsule)
+    assert record['result'].keys() == {'CON', 'unscaled.csv'}
+    assert all('form' not in step['outputs'] for step in record['steps'])
     ids = _args(record)
     uninstall_library(tmp_path / 'data', LIBRARY['name'], LIBRARY['version'])
     expected = 'value,id\r\n-1.0,001\r\n1.0,1\r\n,"西,侧"\r\n'.encode()
@@ -56,9 +61,9 @@ def test_writer_export_selects_one_verified_final_port(analysts, tmp_path, recor
                           'sha256': hashlib.sha256(expected).hexdigest()}}}
     for read in (alice.http, alice.mcp, alice.cli):
         assert read('export', **ids, output='CON') == bundle
-        raw = read('export', **ids, output='raw')
+        raw = read('export', **ids, output='unscaled.csv')
         assert raw['files']['result.csv']['content'] == 'value,id\r\n2.0,001\r\n6.0,1\r\n,"西,侧"\r\n'
-        read('export', **ids, output='other', error='unsupported_export')
+        read('export', **ids, output='scale_features.form', error='invalid_argument')
         read('export', **ids, output='to_csv.csv', error='invalid_argument')
         read('export', **ids, output='CON', format='json', error='invalid_argument')
     bob.http('export', **ids, output='CON', error='not_found')
@@ -67,7 +72,7 @@ def test_writer_export_selects_one_verified_final_port(analysts, tmp_path, recor
     assert list(dest.iterdir()) == [dest / 'result.csv']
     hashes = verify_saved(saved, dest, bundle)
     assert alice.cli('export', **ids, output='CON', output_dir=str(dest)) == saved
-    alice.cli('export', **ids, output='raw', output_dir=str(dest), error='output_conflict')
+    alice.cli('export', **ids, output='unscaled.csv', output_dir=str(dest), error='output_conflict')
     assert (dest / 'result.csv').read_bytes() == expected
     assert snapshot(tmp_path / 'data/analysis') == before
     record_property('writer_delivery', json.dumps(dict(**ids, revision=revision, output='CON',
@@ -105,12 +110,17 @@ def test_save_verified_utf8_files_and_named_outputs_without_changing_history(ana
     for format_args in ({}, {'format': 'json'}):
         bundle = alice.http('export', **ids, **format_args)
         assert bundle == alice.mcp('export', **ids, **format_args) == alice.cli('export', **ids, **format_args)
+        if format_args:
+            assert bundle['files'].keys() == {'outputs.json'}
+        else:
+            assert bundle['groups_source'] == 'grouped.groups' and 'group_log' not in bundle
+            assert bundle['files'].keys() == {'chart.svg', 'report.txt'}
         summary = alice.cli('export', **ids, **format_args, output_dir=arg)
         verify_saved(summary, path, bundle)
         stamps = {p.name: (p.stat().st_ino, p.stat().st_mtime_ns) for p in io_path(path).iterdir()}
         assert alice.cli('export', **ids, **format_args, output_dir=arg) == summary
         assert {p.name: (p.stat().st_ino, p.stat().st_mtime_ns) for p in io_path(path).iterdir()} == stamps
-    assert set(stamps) == {'groups.json', 'report.txt', 'chart.svg', 'outputs.json'}
+    assert set(stamps) == {'report.txt', 'chart.svg', 'outputs.json'}
     assert json.loads(io_path(path / 'outputs.json').read_bytes()) == alice.cli('result', **ids)['result']
     assert snapshot(tmp_path / 'data/analysis') == before
 
@@ -258,15 +268,15 @@ def test_mid_save_error_rolls_back_only_this_invocations_own_files(analysts, tmp
         info = write(stream, temp, data)
         if len(writes) == 2 and case == 'flush':
             raise OSError('simulated flush failure')
-        if len(writes) == 3 and case == 'late-winner':
-            (directory / 'chart.svg').write_bytes(b'another user')
+        if len(writes) == 2 and case == 'late-winner':
+            (directory / 'report.txt').write_bytes(b'another user')
         return info
 
     from operon import analysis_files
     original = analysis_files._lstat
 
     def interrupt_read(path, parent):
-        if (case in ('replace-first', 'edit-first') and path.name == 'groups.json' and path.exists()
+        if (case in ('replace-first', 'edit-first') and path.name == 'chart.svg' and path.exists()
                 and path.read_bytes() != b'another user'):
             if case == 'edit-first':
                 path.write_bytes(b'another user')
@@ -280,10 +290,10 @@ def test_mid_save_error_rolls_back_only_this_invocations_own_files(analysts, tmp
     monkeypatch.setattr(analysis_export, '_write_staged', interrupt)
     expected = 'output_conflict' if case in ('late-winner', 'edit-first') else 'output_unavailable'
     alice.cli('export', **ids, output_dir=str(directory), error=expected)
-    assert len(writes) == (2 if case == 'flush' else 3)
+    assert len(writes) == 2
     expected_files = {'notes.csv': b'keep'}
     if case != 'flush':
-        expected_files['chart.svg' if case == 'late-winner' else 'groups.json'] = b'another user'
+        expected_files['report.txt' if case == 'late-winner' else 'chart.svg'] = b'another user'
     assert {p.name: p.read_bytes() for p in directory.iterdir()} == expected_files
 
 
@@ -315,7 +325,7 @@ def test_concurrent_different_exports_never_mix_sets(analysts, tmp_path):
     assert {p.name for p in directory.iterdir()} == set(winner[1]['files'])
 
 
-@pytest.mark.parametrize('name', ['groups.json', 'chart.svg', 'report.txt'])
+@pytest.mark.parametrize('name', ['chart.svg', 'report.txt'])
 def test_partial_matching_set_is_never_mixed_with_other_files(analysts, tmp_path, name):
     alice, _ = analysts
     ids = _make(alice)
@@ -385,7 +395,7 @@ def test_concurrent_cli_processes_save_one_whole_export(analysts, tmp_path):
             assert not out and json.loads(error)['error']['code'] == 'output_conflict'
     (receipt, winner), = done
     verify_saved(receipt, dest, alice.cli('export', **winner))
-    assert {p.name for p in dest.iterdir()} == {'chart.svg', 'groups.json', 'report.txt'}
+    assert {p.name for p in dest.iterdir()} == {'chart.svg', 'report.txt'}
 
 
 # Stop after a real exclusive publication and before CLI output. The process
@@ -410,16 +420,23 @@ def pause(path, fd):
 write, link = analysis_export._write_staged, os.link
 def flushed(stream, temp, data):
     info = write(stream, temp, data)
-    if stage == 'flushed' and Path(temp).name.endswith('-groups.json.tmp'):
+    if stage == 'flushed' and Path(temp).name.endswith('-chart.svg.tmp'):
         stall()
     return info
 
 def linked(src, dst, **kwargs):
     link(src, dst, **kwargs)
-    if stage == 'linked' and dst == 'groups.json':
+    if stage == 'linked' and dst == 'chart.svg':
         stall()
 
+move = analysis_export._move_staged
+def moving(folder, parent, verify, temp, staged, name):
+    if stage == 'before-final' and name == 'report.txt':
+        stall()
+    return move(folder, parent, verify, temp, staged, name)
+
 analysis_files._lstat = pause
+analysis_export._move_staged = moving
 analysis_export._write_staged, os.link = flushed, linked
 sys.exit(entry.main(args))
 """
@@ -455,7 +472,13 @@ def resume_delivery(app, marker, directory, stage, args, reference):
     before = snapshot(directory)
     with _paused_export(marker, directory, stage, command, prefix=prefix, cwd=app.cwd, env=app.env):
         pass
-    names = ['outputs.json'] if stage == 'outputs.json' else ['groups.json', 'chart.svg', 'report.txt']
+    if stage == 'outputs.json':
+        names = ['outputs.json']
+    elif 'groups_source' in reference:
+        names = ['chart.svg', 'report.txt']
+    else:
+        names = ['groups.json', 'chart.svg', 'report.txt']
+    assert reference['files'].keys() == set(names)
     visible = names[:names.index(stage) + 1]
     saved = {p: row for p, row in snapshot(directory).items() if p.name in reference['files']}
     assert set(saved) == {Path(name) for name in visible}
@@ -486,7 +509,7 @@ def _crash_export(tmp_path, ids, directory, stage):
     return args
 
 
-@pytest.mark.parametrize('stage', ['groups.json', 'chart.svg', 'report.txt', 'outputs.json'])
+@pytest.mark.parametrize('stage', ['chart.svg', 'report.txt', 'outputs.json'])
 def test_interrupted_export_resumes_only_its_own_verified_bytes(analysts, tmp_path, stage, record_property):
     import subprocess
     import sys
@@ -504,7 +527,7 @@ def test_interrupted_export_resumes_only_its_own_verified_bytes(analysts, tmp_pa
     args = _crash_export(tmp_path, ids, folder, stage)
     unfinished = {k: v for k, v in snapshot(folder).items() if k.name in expected['files']}
     assert Path(stage) in unfinished
-    order = ('outputs.json',) if special else ('groups.json', 'chart.svg', 'report.txt')
+    order = ('outputs.json',) if special else ('chart.svg', 'report.txt')
     assert set(unfinished) == {Path(s) for s in order[:order.index(stage) + 1]}
     proc = subprocess.run([sys.executable, '-B', '-m', 'operon.entry', *args], capture_output=True, timeout=20)
     assert proc.returncode == 0, proc.stderr
@@ -531,9 +554,9 @@ def test_retry_after_a_flushed_staging_file_or_interrupted_link(analysts, tmp_pa
     _crash_export(tmp_path, ids, folder, stage)
     pending = list(folder.glob('.operon-*.tmp'))
     if stage == 'linked':
-        assert len(pending) == 3 and (folder / 'groups.json').stat().st_nlink == 2
+        assert len(pending) == 2 and (folder / 'chart.svg').stat().st_nlink == 2
     else:
-        assert len(pending) == 1 and not (folder / 'groups.json').exists()
+        assert len(pending) == 1 and not (folder / 'chart.svg').exists()
     verify_saved(alice.cli('export', **ids, output_dir=str(folder)), folder, expected)
     assert set(p.name for p in folder.iterdir()) == set(expected['files'])
 
@@ -547,7 +570,7 @@ def test_wrong_run_directory_or_modified_staging_never_adopted(analysts, tmp_pat
     ids = _make(alice)
     _login(tmp_path, 'alice', 'alice-Test-12345')
     folder = tmp_path / '恢复边界'
-    _crash_export(tmp_path, ids, folder, 'groups.json')
+    _crash_export(tmp_path, ids, folder, 'chart.svg')
     pending, = folder.glob('.operon-*-report.txt.tmp')
     foreign = tmp_path / 'foreign'
     foreign.mkdir()
@@ -556,11 +579,11 @@ def test_wrong_run_directory_or_modified_staging_never_adopted(analysts, tmp_pat
     elif case == 'moved':
         folder = shutil.copytree(folder, tmp_path / 'another')
     elif case == 'changed':
-        (folder / 'groups.json').write_bytes(b'manual')
+        (folder / 'chart.svg').write_bytes(b'manual')
     elif case == 'tampered':
         pending.write_bytes(b'!' + pending.read_bytes()[1:])
     elif case == 'foreign-link':
-        os.link(folder / 'groups.json', foreign / 'copy')
+        os.link(folder / 'chart.svg', foreign / 'copy')
     else:
         pending.rename(foreign / 'original')
         if case == 'link':
@@ -568,7 +591,7 @@ def test_wrong_run_directory_or_modified_staging_never_adopted(analysts, tmp_pat
     before, other = snapshot(folder), snapshot(foreign)
     alice.cli('export', **ids, output_dir=str(folder), error='output_conflict')
     assert snapshot(folder) == before and snapshot(foreign) == other
-    assert not (folder / 'chart.svg').exists()
+    assert not (folder / 'report.txt').exists()
 
 
 @pytest.mark.parametrize('case', ['truncated', 'different-run', 'copied'])
@@ -595,7 +618,7 @@ def test_first_stage_never_resumes_incomplete_bytes_or_another_delivery(analysts
     verify_saved(alice.cli('export', **ids, output_dir=str(fresh)), fresh, alice.cli('export', **ids))
 
 
-@pytest.mark.parametrize('stage', ['flushed', 'groups.json'])
+@pytest.mark.parametrize('stage', ['flushed', 'chart.svg'])
 def test_resume_remains_retryable_if_publication_fails_again(analysts, tmp_path, monkeypatch, stage):
     from test_root_targets_visibility import _login
 
@@ -625,7 +648,7 @@ def test_resume_remains_retryable_if_publication_fails_again(analysts, tmp_path,
     assert all(snapshot(folder)[name] == original[name] for name in original if name.name in expected['files'])
 
 
-@pytest.mark.parametrize('stage', ['flushed', 'groups.json'])
+@pytest.mark.parametrize('stage', ['flushed', 'chart.svg'])
 def test_other_client_cannot_take_the_live_writers_staging_files(analysts, tmp_path, stage):
     import sys
     from test_root_targets_visibility import _login
@@ -642,7 +665,7 @@ def test_other_client_cannot_take_the_live_writers_staging_files(analysts, tmp_p
         other = tmp_path / '另一目录'
         verify_saved(alice.cli('export', **ids, output_dir=str(other)), other, alice.cli('export', **ids))
     verify_saved(alice.cli('export', **ids, output_dir=str(folder)), folder, alice.cli('export', **ids))
-    assert set(p.name for p in folder.iterdir()) == {'groups.json', 'chart.svg', 'report.txt'}
+    assert set(p.name for p in folder.iterdir()) == {'chart.svg', 'report.txt'}
 
 
 def test_recheck_prior_staging_bytes_before_publication(analysts, tmp_path, monkeypatch):
@@ -665,7 +688,7 @@ def test_recheck_prior_staging_bytes_before_publication(analysts, tmp_path, monk
 
     monkeypatch.setattr(analysis_export, '_write_staged', edit)
     alice.cli('export', **ids, output_dir=str(folder), error='output_conflict')
-    assert first.read_bytes() == changed and not (folder / 'groups.json').exists()
+    assert first.read_bytes() == changed and not (folder / 'chart.svg').exists()
 
 
 def test_only_one_client_completes_recovery_after_another_interruption(analysts, tmp_path):
@@ -676,15 +699,15 @@ def test_only_one_client_completes_recovery_after_another_interruption(analysts,
     ids = _make(alice)
     _login(tmp_path, 'alice', 'alice-Test-12345')
     directory = tmp_path / '接手恢复'
-    args = _crash_export(tmp_path, ids, directory, 'groups.json')
-    first = snapshot(directory)[Path('groups.json')]
-    with _paused_export(tmp_path / 'resuming', directory, 'chart.svg', args, prefix=[sys.executable, '-B']):
+    args = _crash_export(tmp_path, ids, directory, 'chart.svg')
+    first = snapshot(directory)[Path('chart.svg')]
+    with _paused_export(tmp_path / 'resuming', directory, 'before-final', args, prefix=[sys.executable, '-B']):
         before = snapshot(directory)
         alice.cli('export', **ids, output_dir=str(directory), error='output_conflict')
         assert snapshot(directory) == before and not (directory / 'report.txt').exists()
     bundle = alice.cli('export', **ids)
     verify_saved(alice.cli('export', **ids, output_dir=str(directory)), directory, bundle)
-    assert snapshot(directory)[Path('groups.json')] == first
+    assert snapshot(directory)[Path('chart.svg')] == first
     assert set(p.name for p in directory.iterdir()) == set(bundle['files'])
 
 
@@ -697,7 +720,7 @@ def test_error_while_detaching_second_name_does_not_strand_a_partial_set(analyst
     unlink = os.unlink
 
     def fail_once(path, **kwargs):
-        if not events and str(path).endswith('-groups.json.tmp'):
+        if not events and str(path).endswith('-chart.svg.tmp'):
             events.append(True)
             raise OSError('temporary failure')
         unlink(path, **kwargs)

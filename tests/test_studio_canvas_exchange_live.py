@@ -69,8 +69,8 @@ PACKAGED_NOTES = CANVAS + r"""
   reader('input.csv1');
   op('operon-seed.to_csv').click();
   edit(port('form'), 'n1.form', 'change');
-  reader('n2.csv');
-  edit(output('form'), 'reread');
+  reader('input.csv1');
+  check(!Array.from(port('text').options).some(o => o.value === 'n2.csv'), 'no writer file as reader input');
   await saveGraph();
   await perform('build');
   await wait('local preview', () => enabled(c('confirm-submit')));
@@ -205,7 +205,6 @@ def test_studio_shows_only_packaged_operator_notes(official_library, live_studio
 
 
 EXCHANGE = SETUP + r"""
-  edit(inspector('[data-final="groups"]'), '');
   q('.workflow-node[data-node="input.csv1"]').click();
   edit(inspector('[data-input-text]'), """ + json.dumps(CSV) + r""");
 """ + CHART + BUILD + FILES + r"""
@@ -235,6 +234,7 @@ EXCHANGE = SETUP + r"""
   await wait('plan-only export', () => links().length === 1);
   const before = await download(capsule), url = links()[0].href;
   check(!calls('submit').length && !list().length, 'preparation does not submit');
+  press('retain-forms');
   press('confirm-submit');
   await wait('Alice result', ready);
   const first = receipt.dataset.run;
@@ -321,6 +321,7 @@ EXCHANGE = SETUP + r"""
   check([capsule, saved].every(id => dialog.innerText.includes(id)) && c('target').value === 'local' &&
     calls('submit').length === 1 && !list().length, 'still requires explicit confirmation');
   await observe({lease:'imported'});
+  press('retain-forms');
   press('confirm-submit');
   await wait('Bob independent execution', ready);
   const second = receipt.dataset.run, output = c('outputs').textContent;
@@ -351,7 +352,18 @@ EXCHANGE = SETUP + r"""
       const pre = row.querySelector('pre');
       check(visible(pre) && pre.innerText.includes(here) && pre.innerText.includes(there), 'both digests');
     }
-    return {flags, note:c('review-note').innerText, output:rows.at(-1).querySelector('summary').innerText};
+    const ports = [...c('comparison').querySelectorAll('[data-port-difference]')];
+    const note = c('review-note').innerText;
+    check(ports.length === (expected ? 0 : 1), 'only changed output ports');
+    if (!expected) {
+      check(/最终结果一致|Final results match/.test(note) &&
+        rows[0].querySelector('summary .changed-ports')?.innerText.includes('groups') &&
+        ports[0].dataset.portDifference === 'n1.groups' && ports[0].innerText.includes('n1.groups · json') &&
+        ports[0].innerText.includes(await digest(JSON.stringify(original.steps[0].outputs.groups))) &&
+        ports[0].innerText.includes(await digest(JSON.stringify(incoming.steps[0].outputs.groups))),
+        'name and digests for changed intermediate groups');
+    }
+    return {flags, note, ports:ports.map(p => p.dataset.portDifference), output:rows.at(-1).querySelector('summary').innerText};
   }
   press('compare-record');
   check(!c('transfer-file').accept.includes('.operon'), 'reference picker only accepts JSON');
@@ -365,6 +377,7 @@ EXCHANGE = SETUP + r"""
   // A different intermediate value, with consistent digests and unchanged final chart.
   const external = JSON.parse(reference), step = external.record.steps[0];
   step.outputs.groups[0].group = '南店';
+  step.port_sha256.groups = await digest(JSON.stringify(step.outputs.groups));
   step.outputs_sha256 = await digest(JSON.stringify(step.outputs));
   external.sha256 = await digest(JSON.stringify(external.record));
   press('compare-again');
@@ -555,6 +568,8 @@ def test_canvas_offline_exchange_preserves_draft_and_compares_steps(live_studio,
     second = done["second"]
     assert first != second and done["matched"]["flags"] == done["restored"]["flags"] == [True, True, True]
     assert done["changed"]["flags"] == [False, True, True]
+    assert done["changed"]["ports"] == ["n1.groups"]
+    assert done["matched"]["ports"] == done["restored"]["ports"] == []
     assert bob.list() == dict(graphs=[], capsules=[dict(saved, runs=[second])])
     assert alice.list()["capsules"] == [dict(saved, runs=[first])]
     assert (original / "runs" / (first + ".json")).read_bytes() == reference

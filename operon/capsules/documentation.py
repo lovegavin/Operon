@@ -37,6 +37,11 @@ def _ports(ports):
 
 
 def _usage(metadata, hints):
+    from ..graphs.bindings import form_counts
+
+    counts = form_counts(metadata)
+    yield f"- Form 输入 / Form inputs — {counts['inputs']}"
+    yield f"- Form 输出 / Form outputs — {counts['outputs']}"
     yield "- 输入 / Inputs — " + _ports(metadata["inputs"])
     yield "- 输出 / Outputs — " + _ports(metadata["outputs"])
     for name, spec in sorted(metadata["parameters"].items()):
@@ -63,15 +68,24 @@ def _annotations(params, catalog):
     return {field.strip() for field in fields if catalog.get(field.strip(), {}).get("axis") == "sample"}
 
 
-def _context(graph, actions, catalog):
-    """Follow semantic consumers back to the reader, then carry properties along each branch."""
+def _context(graph, operators, actions, catalog):
+    """Follow Form ports, including multiple inputs and outputs with arbitrary names."""
+    def ports(node, key, side):
+        for port, kind in operators[key][0][side].items():
+            if kind == "form":
+                yield node["inputs"][port] if side == "inputs" else node["id"] + "." + port
+
     required = {}
     for node in reversed(graph["nodes"]):
-        use = actions[reference_key(node["operator"])]
-        if not use or "form" not in node["inputs"]:
+        key = reference_key(node["operator"])
+        use = actions[key]
+        if not use:
             continue
-        source = node["inputs"]["form"]
-        required.setdefault(source, set()).update(use["depends"] | required.get(node["id"] + ".form", set()))
+        needed = use["depends"].copy()
+        for port in ports(node, key, "outputs"):
+            needed.update(required.get(port, set()) - use["writes"])
+        for source in ports(node, key, "inputs"):
+            required.setdefault(source, set()).update(needed)
 
     carried, uses = {}, {}
     for node in graph["nodes"]:
@@ -80,20 +94,21 @@ def _context(graph, actions, catalog):
         if not use:
             continue
         name = key[2]
-        port = node["id"] + ".form"
-        if name == "operon-seed.read_table":
-            keys = _annotations(node["params"], catalog) & required.get(port, set())
-        elif name in ("spatial.partition", "spatial.agreement", "spatial.neighbors"):
+        keys = set()
+        for source in ports(node, key, "inputs"):
+            keys.update(carried.get(source, ()))
+        if name in ("spatial.partition", "spatial.agreement", "spatial.neighbors"):
             keys = use["depends"]
-        else:
-            keys = carried.get(node["inputs"].get("form"), set())
-        uses.setdefault(key, set()).update(keys)
-        if name == "spatial.partition":
-            carried[node["id"] + ".assignments"] = use["writes"]
-        else:
-            carried[port] = (keys - use["removes"]) | use["writes"]
+        for port in ports(node, key, "outputs"):
+            if name == "operon-seed.read_table":
+                keys = _annotations(node["params"], catalog) & required.get(port, set())
+            if name in ("spatial.partition", "spatial.agreement", "spatial.neighbors", "operon-seed.describe"):
+                carried[port] = use["writes"].copy()
+            else:
+                carried[port] = (keys - use["removes"]) | use["writes"]
             if name == "operon-seed.read_table" and node["params"].get("representation") != "counts":
                 carried[port].discard("representation")
+        uses.setdefault(key, set()).update(keys)
     return uses
 
 
@@ -157,7 +172,7 @@ def build(graph, operators):
         if hasattr(_form_info, "retired"):
             catalog.update(_form_info.retired())
     actions = {key: form_info_help.usage(key) if help_text[1] else None for key, help_text in reviewed.items()}
-    context = _context(graph, actions, catalog)
+    context = _context(graph, operators, actions, catalog)
     return {key: _markdown(key, metadata, reviewed[key], actions[key], context.get(key, set()), catalog)
             for key, (metadata, _) in operators.items()}
 

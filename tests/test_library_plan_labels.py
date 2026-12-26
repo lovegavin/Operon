@@ -212,7 +212,7 @@ def test_manual_metadata_and_older_sources_do_not_claim_a_match(tmp_path, accoun
     older.write_text(json.dumps({**earlier, "source": expected["source"], "operators": expected["operators"]}),
                      encoding="utf-8")
     table = root_modules.handle({"module": "asset", "kind": "resolve", "save": True, "library": "tables",
-                                 "operators": "table.group", "version": "1.1.0"},
+                                 "operators": "table.group", "version": "1.2.0"},
                                 {"root": tmp_path, "data": data, "account": "alice", "role": "agent"})["plan"]
     result = _list(tmp_path)
     assert result["library_plans"] == [_label(expected)] and not result.get("plans_incomplete")

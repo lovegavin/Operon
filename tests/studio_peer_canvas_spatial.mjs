@@ -5,7 +5,7 @@ import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 
 export async function runPeerSpatial(send, socket, inputs) {
-  const {capsule, revision, peer, directory} = inputs;
+  const {capsule, revision, peer, directory, steps, files} = inputs;
   const frames = [], trace = [];
   await send("Emulation.setDeviceMetricsOverride", {width:1536, height:960, deviceScaleFactor:1.25, mobile:false});
   async function page(fn, ...args) {
@@ -28,7 +28,7 @@ export async function runPeerSpatial(send, socket, inputs) {
   const point = selector => page(s => {
     const el = document.querySelector(s);
     if (!el?.checkVisibility() || el.matches(":disabled") || el.closest("[inert]")) throw Error("Unavailable " + s);
-    el.scrollIntoView({block:"nearest"});
+    el.scrollIntoView({block:el.closest(".canvas-review-content") ? "center" : "nearest"});
     const box = el.getBoundingClientRect(), x = box.x + box.width/2, y = box.y + box.height/2;
     if (!el.contains(document.elementFromPoint(x,y))) throw Error("Obscured " + s);
     return {x,y};
@@ -109,8 +109,8 @@ export async function runPeerSpatial(send, socket, inputs) {
       const {command, args} = JSON.parse(params.request.postData);
       if (!/^[a-z][a-z0-9_.-]+$/.test(command)) return;
       if (["analysis.review","analysis.delegate","analysis.collect"].includes(command)) {
-        const {target, expected_root_id, expected_account, capsule, run} = args;
-        Object.assign(row, {target, expected_root_id, expected_account, capsule, run});
+        const {target, expected_root_id, expected_account, capsule, run, retain_forms} = args;
+        Object.assign(row, {target, expected_root_id, expected_account, capsule, run, retain_forms});
       }
       row.command = command;
     } catch { /* Leave the unidentified row for the verifier. */ }
@@ -125,22 +125,30 @@ export async function runPeerSpatial(send, socket, inputs) {
           document.querySelector("#canvas-confirm-submit")?.matches(":enabled");
       });
       if (inputs.plan) await shot("02-imported");
-      await edit("#canvas-target", "lab");
+    } else {
+      await wait("default peer preview", () => document.querySelector("#canvas-target")?.value === "lab" &&
+        document.querySelector("#canvas-confirm-submit")?.matches(":enabled"));
     }
-    await wait("verified peer", (cap, revision, root, previous) => {
+    const audit = "#canvas-retain-forms";
+    if (!await page(s => document.querySelector(s)?.matches(":enabled:not(:checked)"), audit))
+      throw Error("A new remote run must start with audit disabled");
+    await click(audit);
+    if (!attempt) await edit("#canvas-target", "lab");
+    await wait("verified peer", (cap, revision, root, previous, steps) => {
       const q = s => document.querySelector(s);
       const dialog = q("#canvas-review-dialog"), button = q("#canvas-confirm-submit");
       if (!dialog.open || dialog.dataset.view !== "preview" || !button?.matches(":enabled")) return;
       if (q("#canvas-target").value !== "lab" || !dialog.innerText.includes(cap) || !dialog.innerText.includes(revision))
         throw Error("Wrong capsule or execution root");
+      if (!q("#canvas-retain-forms").checked) throw Error("Audit not enabled");
       const text = q("#canvas-target-summary").innerText;
       if (![root, "alice", "https://127.0.0.1:", "已获计算授权", "未发送计划", "运行 " + previous + "/2",
-            (7*previous) + "/14"].every(value => text.includes(value))) throw Error("Wrong remote quota: " + text);
+            (steps*previous) + "/" + (2*steps)].every(value => text.includes(value))) throw Error("Wrong remote quota: " + text);
       if (document.querySelectorAll("#canvas-job-list [data-run]").length !== previous)
         throw Error("Review created a queue item");
       q("#canvas-target-summary").scrollIntoView({block:"nearest"});
       return true;
-    }, capsule, revision, peer, attempt);
+    }, capsule, revision, peer, attempt, steps);
   }
 
   await click("#canvas-open-capsule");
@@ -162,13 +170,20 @@ export async function runPeerSpatial(send, socket, inputs) {
   await click(saved);
   await review(0);
 
-  async function completed(previous) {
+  async function completed(previous, files) {
     const card = document.querySelector("#canvas-receipt");
     if (!card.dataset.run || card.dataset.run === previous || card.dataset.state !== "succeeded") return;
     const cards = Array.from(card.querySelectorAll("#canvas-output-cards [data-output]"),
       el => [el.dataset.output, el.dataset.source]);
-    if (cards.length !== 3) return;
-    const raw = card.querySelector("#canvas-outputs").textContent;
+    const log = card.querySelector("#canvas-log-json");
+    if (!log || cards.length !== files) return;
+    const record = JSON.parse(log.textContent);
+    if (!record.retain_forms || record.run_id !== card.dataset.run ||
+        !card.querySelector('#canvas-log-cards [data-source="evaluate.comparison"]'))
+      throw Error("Missing audit output");
+    if (Boolean(card.querySelector("#canvas-outputs")) !== Boolean(files))
+      throw Error("Unexpected file panel");
+    const raw = card.querySelector("#canvas-outputs")?.textContent ?? JSON.stringify(record.result);
     const sha = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw)));
     return {run:card.dataset.run, capsule:card.dataset.capsule, cards:Object.fromEntries(cards),
       receipt:JSON.parse(card.querySelector("details pre").textContent),
@@ -179,7 +194,7 @@ export async function runPeerSpatial(send, socket, inputs) {
   async function submit(previous = "") {
     // Watch the real receipt before submitting. Timestamp restoration and PNG
     // encoding can both run while the canvas is already showing a new step.
-    await page((old, cap, root) => {
+    await page((old, cap, root, steps) => {
       const card = document.querySelector("#canvas-receipt");
       const sample = window.peerReceiptProbe = {events:[]};
       const start = performance.now();
@@ -188,7 +203,7 @@ export async function runPeerSpatial(send, socket, inputs) {
         if (!id || id === old || sample.error) return;
         const state = card.dataset.state, bar = card.querySelector("progress");
         const fail = reason => { sample.error = reason; observer.disconnect(); };
-        if ((sample.id && id !== sample.id) || card.dataset.capsule !== cap || bar?.max !== 7)
+        if ((sample.id && id !== sample.id) || card.dataset.capsule !== cap || bar?.max !== steps)
           return fail("Receipt or graph changed");
         sample.id = id;
         const error = card.querySelector(".error-text");
@@ -196,7 +211,7 @@ export async function runPeerSpatial(send, socket, inputs) {
         if (!["queued","started","verifying","succeeded"].includes(state)) return fail("Unexpected " + state);
         if (state !== "succeeded" && card.querySelector("#canvas-outputs")) return fail("Results before success");
         const receipt = JSON.parse(card.querySelector("details pre").textContent);
-        if (receipt.target.root_id !== root || receipt.target.name !== "lab" || receipt.target.account !== "alice")
+        if (!receipt.retain_forms || receipt.target.root_id !== root || receipt.target.name !== "lab" || receipt.target.account !== "alice")
           return fail("Unexpected target");
         const p = receipt.progress;
         if (p?.current && (bar.value !== p.completed ||
@@ -209,7 +224,7 @@ export async function runPeerSpatial(send, socket, inputs) {
       });
       observer.observe(card, {childList:true});
       sample.stop = () => observer.disconnect();
-    }, previous, capsule, peer);
+    }, previous, capsule, peer, steps);
     await click("#canvas-confirm-submit");
     const run = await wait("new remote receipt", old => {
       const current = document.querySelector("#canvas-receipt").dataset.run;
@@ -239,7 +254,7 @@ export async function runPeerSpatial(send, socket, inputs) {
       if (probe.error) throw Error(probe.error);
       return probe.events;
     });
-    const done = await wait("completed output cards", completed, previous);
+    const done = await wait("completed output cards", completed, previous, files);
     if (done.run !== run) throw Error("Wrong completed task");
     await shot(previous ? "12-recomputed" : "07-results");
     return {...done, poll, events};
@@ -260,7 +275,7 @@ export async function runPeerSpatial(send, socket, inputs) {
     if (key === "matrix") await shot("08-step");
     await click(step + " summary");
   }
-  await click('#canvas-output-cards [data-output="comparison"]');
+  await click('#canvas-log-cards [data-source="evaluate.comparison"]');
   await wait("spatial result", () => {
     const plots = [...document.querySelectorAll("#canvas-output-view .spatial-view canvas")];
     return plots.length === 3 && plots.every(p => p.checkVisibility() && p.dataset.spots === "3639");
@@ -291,14 +306,14 @@ export async function runPeerSpatial(send, socket, inputs) {
   const replay = await submit(first.run);
   await click("#canvas-compare-record");
   await pick(original);
-  const comparison = await wait("remote comparison", (a,b,root) => {
+  const comparison = await wait("remote comparison", (a,b,root,count) => {
     const pane = document.querySelector('#canvas-comparison[data-match="true"]');
     if (!pane || ![a,b,root].every(id => pane.parentElement.innerText.includes(id))) return;
     const rows = [...pane.querySelectorAll('details[data-match="true"]')];
-    if (rows.length !== 10) throw Error("Incomplete record comparison");
+    if (rows.length !== count) throw Error("Incomplete record comparison");
     return rows.map(row => ({label:row.querySelector("summary").innerText,
       hashes:row.querySelector("pre").textContent.match(/[0-9a-f]{64}/g)}));
-  }, first.run, replay.run, peer);
+  }, first.run, replay.run, peer, steps + files);
   await shot("13-records");
   await click("#canvas-close-review");
   await click("#canvas-close-job");
@@ -325,11 +340,11 @@ export async function runPeerSpatial(send, socket, inputs) {
     return list;
   }, first.run, replay.run);
   await click('#canvas-job-list [data-run="' + replay.run + '"]');
-  const recalled = await wait("restored replay", completed, first.run);
+  const recalled = await wait("restored replay", completed, first.run, files);
   if (recalled.run !== replay.run || recalled.result_sha256 !== replay.result_sha256) throw Error("Wrong restored replay");
   refresh.replay = {run:recalled.run, result_sha256:recalled.result_sha256};
   await click('#canvas-job-list [data-run="' + first.run + '"]');
-  const reopened = await wait("original run details", completed, replay.run);
+  const reopened = await wait("original run details", completed, replay.run, files);
   if (reopened.run !== first.run || reopened.result_sha256 !== first.result_sha256) throw Error("Wrong queue selection");
   await shot("15-original");
   await click("#profile-menu-toggle");

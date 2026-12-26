@@ -200,7 +200,7 @@ def test_worker_can_be_cancelled_and_second_run_is_admitted_or_queued(studio, an
         release.set()
     _wait_for(api, first, "cancelled")
     _wait_for(api, second, "succeeded")
-    assert api("result", capsule=capsule, run=second)["result"]["groups"][0]["sum"] == 5
+    assert api("result", capsule=capsule, run=second)["steps"][0]["outputs"]["groups"][0]["sum"] == 5
     assert {item["run_id"]: item["state"] for item in api("jobs")["jobs"]} == {
         first: "cancelled", second: "succeeded"}
 
@@ -259,8 +259,11 @@ def test_real_worker_branch_result_preview_history_and_events(studio, analysts):
     assert record == api("result", capsule=capsule, run=record["run_id"])
     assert [step["id"] for step in record["steps"]] == ["grouped", "chart", "summary"]
     assert api("list")["capsules"][0]["runs"] == [record["run_id"]]
-    files = api("export", capsule=capsule, run=record["run_id"])["files"]
-    assert json.loads(files["groups.json"]["content"]) == record["result"]["groups"]
+    bundle = api("export", capsule=capsule, run=record["run_id"])
+    assert bundle["groups_source"] == "grouped.groups"
+    files = bundle["files"]
+    assert set(files) == {"chart.svg", "report.txt"} and set(record["result"]) == {"chart", "report"}
+    assert [row["sum"] for row in record["steps"][0]["outputs"]["groups"]] == [2, 4]
     assert files["chart.svg"]["content"] == record["result"]["chart"]
     assert files["report.txt"]["content"] == record["result"]["report"]
 

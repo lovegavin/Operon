@@ -136,6 +136,13 @@ def test_lost_cli_is_recovered_without_retry_or_step_replay(local, tmp_path, mon
         assert queue.jobs() == {'jobs': []}
         record = stored(ws, capsule, run)
         assert record['status'] == 'failed' and record['steps'] == [] and 'result' not in record
+        if stage == 'preparing':
+            assert 'interrupted_step' not in record
+        else:
+            first = record['interrupted_step']
+            assert first['id'] == 'grouped' and first['status'] == 'interrupted'
+            assert first['operator']['operator_id'] == 'table.group' and 'outputs' not in first
+            assert 'checkpoint_count' not in record
     assert not active.exists() and stray.read_bytes() == b'unknown'
     replay = ws.run(capsule, 'new')
     assert replay['status'] == 'succeeded' and replay['run_id'] != run
@@ -215,7 +222,11 @@ def test_killed_before_checkpoint_publication(local, tmp_path, monkeypatch, reco
         failure('resume_unavailable', ws.run, capsule, 'stale', run)
         resumed = reopened.run(capsule, 'resume', run)
         assert resumed['run_id'] != run and resumed['reused_steps'] == prefix
-        assert resumed['steps'][:prefix] == previous
+        step, = previous
+        assert step['outputs'].keys() == {'groups', 'form'}
+        assert step['port_sha256'] == {k: analysis._digest(v) for k, v in step['outputs'].items()}
+        assert step['outputs_sha256'] == analysis._digest(step['outputs'])
+        assert resumed['steps'][:prefix] == [dict(step, outputs={'groups': step['outputs']['groups']})]
         record_property('reopened_checkpoint', json.dumps(dict(parent=run, child=resumed['run_id'],
                         old_scope=ws._checkpoint_scope, scope=record['checkpoint_scope'],
                         reused=resumed['reused_steps'], checkpoint=record['checkpoint_sha256'],

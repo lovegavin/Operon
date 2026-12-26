@@ -297,7 +297,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
     """Build one root's app. Only an explicitly enabled root offers free execution."""
     accept_capsules = accept_capsules is True
     root_path = Path(root).expanduser().resolve() if root is not None else _default_root()
-    accounts = Accounts(data_dir(root_path), secrets_dir(root_path))
+    accounts = Accounts(data_dir(root_path), secrets_dir(root_path), execution_root=root_path)
 
     @asynccontextmanager
     async def lifespan(_app):

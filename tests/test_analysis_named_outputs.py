@@ -19,9 +19,18 @@ from test_codex_mcp_live import _codex, _payload, native_client
 SALES = '\ufeff地区,收入\r\n002,3\r\n142,8\r\n002,5\r\n'
 COSTS = '门店,支出\n南,2\n北,4\n南,6\n'
 INPUTS = {'sales': SALES, 'costs': COSTS}
-OUTPUTS = {'sales_rows': 'sales_total.groups', 'sales_figure': 'sales_chart.svg',
-           'sales_summary': 'sales_report.report', 'cost_rows': 'cost_total.groups',
-           'cost_figure': 'cost_chart.svg', 'cost_summary': 'cost_report.report', 'resolved': 'regions.csv'}
+OUTPUTS = {'sales_figure': 'sales_chart.svg', 'sales_summary': 'sales_report.report',
+           'cost_figure': 'cost_chart.svg', 'cost_summary': 'cost_report.report'}
+
+
+def _check_hashes(step):
+    for port, value in step['outputs'].items():
+        assert step['port_sha256'][port] == analysis._digest(value)
+    if step['outputs'].keys() == step['port_sha256'].keys():
+        assert step['outputs_sha256'] == analysis._digest(step['outputs'])
+    else:
+        assert step['port_sha256'].keys() - step['outputs'].keys() == {'form'}
+        assert len(bytes.fromhex(step['port_sha256']['form'])) == len(bytes.fromhex(step['outputs_sha256'])) == 32
 
 
 def _json(value):
@@ -29,23 +38,22 @@ def _json(value):
 
 
 def _node(name, operator, inputs, **params):
-    ref = {'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': operator}
+    ref = {'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': operator}
     return {'id': name, 'operator': ref, 'inputs': inputs, 'params': params}
 
 
 def _graph():
-    # Deliberate forward references, two branches, seven steps and four implementations.
+    # Deliberate forward references, two branches, six steps and four implementations.
     return {'graph_id': 'regional_and_store', 'name': '按大区收入和按店支出',
             'inputs': {'sales': {'file': '收入.csv', 'type': 'text'},
                        'costs': {'file': '成本.csv', 'type': 'text'}},
             'nodes': [
-                _node('sales_report', 'report.summary', {'groups': 'sales_total.groups'}),
-                _node('cost_chart', 'chart.bar', {'groups': 'cost_total.groups'}),
-                _node('sales_chart', 'chart.bar', {'groups': 'sales_total.groups'}),
-                _node('sales_total', 'table.group', {'csv': 'regions.csv'}, group='地区', value='收入'),
+                _node('sales_report', 'report.summary', {'groups': 'regions.form'}),
+                _node('cost_chart', 'chart.bar', {'groups': 'cost_total.form'}),
+                _node('sales_chart', 'chart.bar', {'groups': 'regions.form'}),
                 _node('cost_total', 'table.group', {'csv': 'input.costs'}, group='门店', value='支出'),
-                _node('regions', 'table.m49_region', {'csv': 'input.sales'}, column='地区'),
-                _node('cost_report', 'report.summary', {'groups': 'cost_total.groups'}),
+                _node('regions', 'table.m49_region', {'csv': 'input.sales'}, column='地区', value='收入'),
+                _node('cost_report', 'report.summary', {'groups': 'cost_total.form'}),
             ], 'outputs': dict(OUTPUTS)}
 
 
@@ -63,30 +71,30 @@ def _verify(record, bundle):
 def _check_branches(record):
     steps = {item['id']: item for item in record['steps']}
     assert list(steps) == ['cost_total', 'regions', 'cost_chart', 'cost_report',
-                           'sales_total', 'sales_chart', 'sales_report']
+                           'sales_chart', 'sales_report']
     for step in steps.values():
         assert step['status'] == 'succeeded'
-        assert hashlib.sha256(_json(step['outputs']).encode()).hexdigest() == step['outputs_sha256']
+        _check_hashes(step)
     result = record['result']
     assert result.keys() == OUTPUTS.keys()
     for name, ref in OUTPUTS.items():
         owner, port = ref.split('.')
         assert result[name] == steps[owner]['outputs'][port]
-    assert result['sales_rows'] == [{'count': 2, 'group': 'Africa', 'mean': 4, 'sum': 8},
+    assert steps['regions']['outputs']['groups'] == [{'count': 2, 'group': 'Africa', 'mean': 4, 'sum': 8},
                                     {'count': 1, 'group': 'Asia', 'mean': 8, 'sum': 8}]
-    assert result['cost_rows'] == [{'count': 1, 'group': '北', 'mean': 4, 'sum': 4},
+    assert steps['cost_total']['outputs']['groups'] == [{'count': 1, 'group': '北', 'mean': 4, 'sum': 4},
                                    {'count': 2, 'group': '南', 'mean': 4, 'sum': 8}]
-    assert result['resolved'] == '地区,收入\r\nAfrica,3\r\nAsia,8\r\nAfrica,5\r\n'
+    assert 'resolved' not in result
     for branch, label in [('sales', 'Africa'), ('cost', '南')]:
         assert label + ': 4' in set(ElementTree.fromstring(result[branch + '_figure']).itertext())
         assert label in result[branch + '_summary']
 
 
 @pytest.mark.parametrize('outputs', [
-    {'CON': 'grouped.groups', 'con': 'grouped.groups', 'summary': 'summary.report'},
+    {'CON': 'chart.svg', 'con': 'summary.report'},
     {'custom_name': 'chart.svg'},
-    {'data': 'grouped.groups', 'plot': 'chart.svg', 'narrative': 'summary.report'},
-    {'groups': 'grouped.groups', 'report': 'summary.report', 'chart': 'chart.svg'},
+    {},
+    {'report': 'summary.report', 'chart': 'chart.svg'},
 ])
 def test_only_final_bindings_are_exported_without_replay_or_library(tmp_path, monkeypatch, outputs):
     ws = analysis.Workspace(tmp_path, {'username': 'alice', 'created_at': 'test'})
@@ -101,15 +109,89 @@ def test_only_final_bindings_are_exported_without_replay_or_library(tmp_path, mo
     # Record verification loads both job indexes. Restore each module's reference after the test.
     for module in (analysis, analysis_delegation, analysis_queue):
         monkeypatch.setattr(module, '_create', lambda *a, **k: pytest.fail('unexpected write'))
-    assert record['result'].keys() == outputs.keys()
+    expected = outputs.keys() | ({'chart.svg', 'summary.report'} - set(outputs.values()))
+    assert record['result'].keys() == expected
     _verify(record, ws.export(capsule, run, format='json'))
-    if outputs.keys() == {'groups', 'chart', 'report'}:
-        assert ws.export(capsule, run)['files'].keys() == {'groups.json', 'chart.svg', 'report.txt'}
-    else:
-        with pytest.raises(analysis.AnalysisError) as error:
-            ws.export(capsule, run)
-        assert error.value.code == 'unsupported_export'
+    bundle = ws.export(capsule, run)
+    assert bundle['files'].keys() == {'chart.svg', 'report.txt'}
+    assert bundle['groups_source'] == 'grouped.groups'
     assert ws.list() == before
+
+
+@pytest.mark.parametrize('labels,names,aliases', [
+    ({'sales': 'chart.svg', 'copy': 'chart.svg'},
+     {'chart': 'copy', 'report': 'summary.report'}, {'chart': ['sales']}),
+    ({'report_2': 'summary.report', 'chart_2': 'chart.svg', 'chart': 'chart.svg', 'report': 'summary.report'},
+     None, {'chart': ['chart_2'], 'report': ['report_2']}),
+    ({'z': 'summary.report', 'a': 'summary.report', '0': 'summary.report'},
+     {'chart': 'chart.svg', 'report': '0'}, {'report': ['a', 'z']}),
+])
+def test_grouped_aliases_preserve_every_name_and_deliver_each_file_once(
+        analysts, tmp_path, record_property, labels, names, aliases):
+    alice, _ = analysts
+    graph = dict(analysis._group_graph('id', 'amount'), outputs=labels)
+    revision = alice.cli('save', graph=_json(graph))['revision']
+    assert alice.http('list')['graphs'][0]['output_count'] == 2
+    cap = alice.mcp('build', revision=revision, inputs=_json({'csv': 'id,amount\n001,2\n1,7\n'}))['capsule_id']
+    record = alice.http('run', capsule=cap)
+    ids = dict(capsule=cap, run=record['run_id'])
+    bindings = {**labels, **{ref: ref for ref in {'chart.svg', 'summary.report'} - set(labels.values())}}
+    writers = {step['id'] + '.' + port: body for step in record['steps'] for port, body in step['outputs'].items()}
+    expected = {label: writers[ref] for label, ref in bindings.items()}
+    digest = hashlib.sha256(_json(expected).encode()).hexdigest()
+    assert record['result'] == expected and digest == record['result_sha256']
+    assert alice.http('preview', capsule=cap, expanded=True)['writer_outputs'] == bindings
+    bundle = alice.cli('export', **ids)
+    assert bundle['writer_aliases'] == aliases and bundle['result_sha256'] == digest
+    assert bundle.get('writer_names') == names and ('writer_names' in bundle) == (names is not None)
+    assert set(bundle['files']) == {'chart.svg', 'report.txt'} and bundle['groups_source'] == 'grouped.groups'
+    for method in (alice.cli, alice.http, alice.mcp):
+        assert method('export', **ids) == bundle
+        _verify(record, method('export', **ids, format='json'))
+    dest = tmp_path / '分组结果'
+    delivery = alice.cli('export', **ids, output_dir=str(dest))
+    assert {f.name for f in dest.iterdir()} == set(bundle['files'])
+    for label, ref in bindings.items():
+        name, single = ('chart.svg', 'result.svg') if ref == 'chart.svg' else ('report.txt', 'result.txt')
+        assert (dest / name).read_bytes() == expected[label].encode()
+        assert delivery['files'][name]['sha256'] == record['file_sha256'][label] == bundle['files'][name]['sha256']
+        assert alice.mcp('export', **ids, output=label)['files'][single] == bundle['files'][name]
+    assert alice.http('result', **ids) == record and alice.cli('list')['graphs'][0]['output_count'] == 2
+    record_property('grouped_alias_delivery', _json(dict(
+        acceptance=False, bindings=bindings, delivery=delivery['files'], result_sha256=digest,
+        file_sha256=record['file_sha256'], aliases=aliases, interfaces=['cli', 'http', 'mcp'])))
+
+
+@pytest.mark.parametrize('named', [False, True])
+def test_grouped_aliases_cannot_hide_another_writer(tmp_path, named):
+    from operon.libraries import install_library
+    from operon.workspace_actions import perform
+    from scripts.build_official_library import build
+    from test_official_form_formats import _node as seed_node
+
+    accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
+    ws = analysis.Workspace(accounts.data_root, accounts.create('alice')['account'])
+    install_library(ws.data, build(tmp_path / 'wheels'))
+    graph = analysis._group_graph('id', 'v')
+    graph['nodes'].append(seed_node('to_csv', 'grouped.form'))
+    graph['outputs']['another_chart'] = 'chart.svg'
+    if named:
+        graph['outputs']['other'] = 'to_csv.csv'
+    revision = ws.save(_json(graph))['revision']
+    cap = ws.build(revision, _json({'csv': 'id,v\n001,2\n1,7\n'}))['capsule_id']
+    record = ws.run(cap)
+    run = record['run_id']
+    assert ws.list()['graphs'][0]['output_count'] == 3
+    _verify(record, ws.export(cap, run, format='json'))
+    csv = ws.export(cap, run, output='other' if named else 'to_csv.csv')['files']['result.csv']
+    assert csv['content'] == 'count,sum,mean\r\n1,2.0,2.0\r\n1,7.0,7.0\r\n'
+    with pytest.raises(analysis.AnalysisError) as error:
+        ws.export(cap, run)
+    assert error.value.code == 'unsupported_export'
+    with pytest.raises(analysis.AnalysisError) as error:
+        perform(accounts, 'alice', 'export', {'capsule': cap, 'run': run},
+                expected_generation=accounts.peer_generation('alice'))
+    assert error.value.code == 'unsupported_export'
 
 
 def test_format_and_mixed_groups_do_not_change_default_export_or_skip_verification(tmp_path):
@@ -117,7 +199,7 @@ def test_format_and_mixed_groups_do_not_change_default_export_or_skip_verificati
     example = analysis.discover()['example']
     graph = example['graph']
     graph['nodes'].append({**graph['nodes'][0], 'id': 'another'})
-    graph['nodes'][1]['inputs']['groups'] = 'another.groups'
+    graph['nodes'][1]['inputs']['groups'] = 'another.form'
     rev = ws.save(_json(graph))['revision']
     cap = ws.build(rev, _json(example['inputs']))['capsule_id']
     record = ws.run(cap)
@@ -181,19 +263,19 @@ def test_multiple_inputs_cross_client_failure_and_scoped_export(analysts, tmp_pa
 
     bad = alice.http('build', revision=revision, inputs=_json({**INPUTS, 'sales': SALES.replace('002,5', '002,x')}))
     failed = alice.cli('run', capsule=bad['capsule_id'], error='step_failed')['details']
-    assert failed['failed_step'] == 'sales_total'
+    assert failed['failed_step'] == 'regions'
     path, = (accounts.data_root / 'analysis').glob(
         '*/capsules/' + bad['capsule_id'] + '/runs/' + failed['run_id'] + '.json')
     prefix = json.loads(path.read_bytes())['record']
-    assert [step['id'] for step in prefix['steps']] == ['cost_total', 'regions', 'cost_chart', 'cost_report', 'sales_total']
+    assert [step['id'] for step in prefix['steps']] == ['cost_total', 'regions']
     assert 'result' not in prefix and prefix['steps'][-1]['status'] == 'failed'
     failure = alice.mcp('export', capsule=bad['capsule_id'], run=failed['run_id'], format='json', error='step_failed')
-    checkpoint = dict(completed=4, total=7, remote=False)
+    checkpoint = dict(completed=1, total=6, remote=False)
     assert failure['details'] == {**failed, 'checkpoint': checkpoint} and 'files' not in failure
     retry = alice.http('run', capsule=bad['capsule_id'], resume_from=failed['run_id'], error='step_failed')['detail']
-    assert retry['failed_step'] == 'sales_total' and retry['run_id'] != failed['run_id']
+    assert retry['failed_step'] == 'regions' and retry['run_id'] != failed['run_id']
     resumed = json.loads(path.with_name(retry['run_id'] + '.json').read_bytes())['record']
-    assert resumed['steps'] == prefix['steps'] and resumed['reused_steps'] == 4 and 'result' not in resumed
+    assert resumed['steps'] == prefix['steps'] and resumed['reused_steps'] == 1 and 'result' not in resumed
     assert resumed['resume_from'] == failed['run_id'] and json.loads(path.read_bytes())['record'] == prefix
 
 
@@ -263,7 +345,7 @@ def test_codex_named_outputs_from_two_inputs_and_read_only_reconnect(gateway, tm
         assert set(tools) == {'analysis__list', 'analysis__result', 'analysis__export'}
         assert _payload(call('list')) == history
         branch_matches = {}
-        for group, value, node in [('门店', '支出', 'cost_total'), ('地区', '收入', 'sales_total')]:
+        for group, value, node in [('门店', '支出', 'cost_total'), ('地区', '收入', 'regions')]:
             found = _payload(call('list', group=group, value=value))
             branch_matches[node] = found
             assert found == dict(group=group, value=value, matches=[
@@ -298,7 +380,8 @@ def test_codex_large_named_outputs_are_complete_json_and_not_individual_paths(ga
     names = ['east', 'west']
     graph = {'graph_id': 'both', 'inputs': {k: {'type': 'text', 'file': k + '.csv'} for k in names},
              'nodes': [_node(k, 'table.group', {'csv': 'input.' + k}, group='g', value='v') for k in names],
-             'outputs': {'CON': 'east.groups', 'con': 'west.groups'}}
+             'outputs': {'CON': 'east_write.report', 'con': 'west_write.report'}}
+    graph['nodes'].extend(_node(k + '_write', 'report.summary', {'groups': k + '.form'}) for k in names)
     csv = 'g,v\n' + ''.join(f'A{i},1\n' for i in range(3000))
     raw = _json({'east': csv + 'A1,2\n' * 11000, 'west': csv + 'A2,3\n' * 11000})
     assert len(raw.encode()) > 128 * 1024
@@ -310,7 +393,9 @@ def test_codex_large_named_outputs_are_complete_json_and_not_individual_paths(ga
         _verify(record, bundle)
         assert bundle['files']['outputs.json']['bytes'] > 256 * 1024
         for label, target, total in [('CON', 'A1', 22001), ('con', 'A2', 33001)]:
-            rows = record['result'][label]
+            name = 'east' if label == 'CON' else 'west'
+            rows = next(step for step in record['steps'] if step['id'] == name)['outputs']['groups']
+            assert len(record['result'][label].splitlines()) == 3002
             assert len(rows) == 3000 and next(row for row in rows if row['group'] == target)['sum'] == total
     cli('mcp-token', 'revoke', key)
 
@@ -321,12 +406,13 @@ def test_column_history_counts_each_run_once_and_only_follows_final_outputs(tmp_
         'graph_id': 'two_metrics',
         'inputs': {'csv': {'type': 'text', 'file': 'input.csv'}},
         'nodes': [
-            _node('draw', 'chart.bar', {'groups': 'first.groups'}),
+            _node('draw', 'chart.bar', {'groups': 'first.form'}),
+            _node('write', 'report.summary', {'groups': 'second.form'}),
             _node('second', 'table.group', {'csv': 'input.csv'}, group='部门', value='实收'),
             _node('unused', 'table.group', {'csv': 'input.csv'}, group='部门', value='预算'),
             _node('first', 'table.group', {'csv': 'input.csv'}, group=' 部门 ', value=' 实收 '),
         ],
-        'outputs': {'figure': 'draw.svg', 'alias': 'draw.svg', 'rows': 'second.groups'},
+        'outputs': {'figure': 'draw.svg', 'alias': 'draw.svg', 'text': 'write.report'},
     }
     rev = ws.save(_json(graph))['revision']
     cap = ws.build(rev, _json({'csv': '部门,实收,预算\nA,5,8\n'}))['capsule_id']
@@ -353,8 +439,8 @@ def test_codex_traces_a_selected_figure_to_its_frozen_input_with_identical_colum
         'nodes': [
             _node('a', 'table.group', {'csv': 'input.x'}, **columns),
             _node('z', 'table.group', {'csv': 'input.y'}, **columns),
-            _node('c1', 'chart.bar', {'groups': 'z.groups'}),
-            _node('c2', 'chart.bar', {'groups': 'a.groups'}),
+            _node('c1', 'chart.bar', {'groups': 'z.form'}),
+            _node('c2', 'chart.bar', {'groups': 'a.form'}),
         ],
     }
     runs, base = [], {}
@@ -379,7 +465,7 @@ def test_codex_traces_a_selected_figure_to_its_frozen_input_with_identical_colum
         assert set(tools) == {'analysis__list', 'analysis__result', 'analysis__show', 'analysis__export'}
         found = _payload(call('list', **columns))
         expected = [dict(capsule_id=r['capsule_id'], run_id=r['run_id'], revision=r['revision'],
-                         status='succeeded', matched_steps=[node]) for r, node in ((old, 'z'), (current, 'a'))]
+                         status='succeeded', matched_steps=['a', 'z']) for r in (old, current)]
         assert found == dict(columns, matches=sorted(expected, key=lambda row: row['capsule_id']))
         selected, = [row for row in found['matches'] if row['run_id'] == old['run_id']]
         ids = dict(capsule=selected['capsule_id'], run=selected['run_id'])
@@ -393,7 +479,7 @@ def test_codex_traces_a_selected_figure_to_its_frozen_input_with_identical_colum
         chart, port = frozen['outputs']['figure'].split('.')
         group, output = nodes[chart]['inputs']['groups'].split('.')
         source = nodes[group]['inputs']['csv'].removeprefix('input.')
-        assert selected['matched_steps'] == [group] == ['z'] and source == 'y'
+        assert selected['matched_steps'] == ['a', 'z'] and group == 'z' and output == 'form' and source == 'y'
         path, = (tmp_path / 'data/analysis').glob('*/capsules/' + ids['capsule'] + '/plan.json')
         files = json.loads(path.read_bytes())['files']
         assert json.loads(files['graph.json']) == frozen
@@ -402,16 +488,17 @@ def test_codex_traces_a_selected_figure_to_its_frozen_input_with_identical_colum
         for name in (group, chart):
             step = steps[name]
             assert step['status'] == 'succeeded' and step['operator'] == nodes[name]['operator']
-            assert step['outputs_sha256'] == hashlib.sha256(_json(step['outputs']).encode()).hexdigest()
-        assert steps[group]['outputs'][output] == [dict(group='A', count=2, sum=8, mean=4)]
+            _check_hashes(step)
+        assert steps[group]['outputs']['groups'] == [dict(group='A', count=2, sum=8, mean=4)]
         assert steps['a']['outputs']['groups'] == [dict(group='A', count=1, sum=4, mean=4)]
         svg = steps[chart]['outputs'][port]
         assert 'A: 4' in ElementTree.fromstring(svg).itertext()
         assert svg == steps['c2']['outputs']['svg']
-        assert record['result'] == {'figure': svg} == current['result']
+        assert record['result'] == {'figure': svg, 'c2.svg': svg}
+        assert current['result'] == {'figure': svg, 'c1.svg': svg}
         bundle = _payload(call('export', **ids, format='json'))
         _verify(record, bundle)
-        assert bundle['files'] == control['files']
+        assert bundle['files'] != control['files'] and record['result']['figure'] == current['result']['figure']
         assert _payload(call('list')) == history
     cli('mcp-token', 'revoke', key)
     record_property('native_branch_history', _json(dict(
@@ -425,13 +512,13 @@ def _grouped_focus_case():
     graph = {'graph_id': 'grouped_focus', 'inputs': {k: {'file': k + '.csv', 'type': 'text'} for k in inputs},
              'nodes': [_node('a', 'table.group', {'csv': 'input.x'}, group='部门', value='实收'),
                        _node('z', 'table.group', {'csv': 'input.y'}, group='部门', value='实收'),
-                       _node('c1', 'chart.bar', {'groups': 'z.groups'}),
-                       _node('r', 'report.summary', {'groups': 'z.groups'})],
-             'outputs': {'groups': 'z.groups', 'chart': 'c1.svg', 'report': 'r.report'}}
+                       _node('c1', 'chart.bar', {'groups': 'z.form'}),
+                       _node('r', 'report.summary', {'groups': 'z.form'})],
+             'outputs': {'chart': 'c1.svg', 'report': 'r.report'}}
     return graph, inputs
 
 
-def test_standard_export_points_to_the_group_feeding_all_three_files(analysts, record_property):
+def test_standard_export_points_to_the_group_feeding_both_files(analysts, record_property):
     alice, bob = analysts
     graph, inputs = _grouped_focus_case()
     revision = alice.http('save', graph=_json(graph))['revision']
@@ -452,10 +539,10 @@ def test_standard_export_points_to_the_group_feeding_all_three_files(analysts, r
     assert alice.cli('list') == history
     steps = {step['id']: step['outputs'] for step in record['steps']}
     assert steps['a']['groups'] == [dict(group='A', count=1, sum=4, mean=4)]
-    assert record['result']['groups'] == steps['z']['groups'] == [dict(group='A', count=2, sum=8, mean=4)]
+    assert 'groups' not in record['result'] and steps['z']['groups'] == [dict(group='A', count=2, sum=8, mean=4)]
     files = bundle['files']
-    assert set(files) == {'groups.json', 'chart.svg', 'report.txt'}
-    assert json.loads(files['groups.json']['content']) == steps['z']['groups']
+    assert set(files) == {'chart.svg', 'report.txt'}
+    assert bundle['groups_source'] == 'z.groups'
     assert files['chart.svg']['content'] == steps['c1']['svg']
     assert files['report.txt']['content'] == steps['r']['report']
     record_property('standard_group_history', _json(dict(
@@ -477,8 +564,8 @@ def test_codex_traces_crossed_named_figures_in_one_run(gateway, tmp_path, record
             'graph_id': 'two_figures', 'inputs': {'csv': {'type': 'text', 'file': '部门.csv'}},
             'nodes': [_node('g1', 'table.group', {'csv': 'input.csv'}, group='部门', value='实收'),
                       _node('g2', 'table.group', {'csv': 'input.csv'}, group='部门', value='预算'),
-                      _node('c1', 'chart.bar', {'groups': first + '.groups'}),
-                      _node('c2', 'chart.bar', {'groups': second + '.groups'})],
+                      _node('c1', 'chart.bar', {'groups': first + '.form'}),
+                      _node('c2', 'chart.bar', {'groups': second + '.form'})],
             'outputs': {'actual': 'c1.svg', 'budget': 'c2.svg'}}
 
     with httpx.Client(base_url=owner.base_url, trust_env=False, timeout=15) as web:
@@ -537,16 +624,16 @@ def test_codex_traces_crossed_named_figures_in_one_run(gateway, tmp_path, record
     assert list(steps) == list(nodes) and len(record['steps']) == len(nodes)
     for name, step in steps.items():
         assert step['status'] == 'succeeded' and step['operator'] == nodes[name]['operator']
-        assert step['outputs_sha256'] == _sha(_json(step['outputs']))
+        _check_hashes(step)
     assert record['result'].keys() == intended.keys()
     traced = {}
     for alias, ref in frozen['outputs'].items():
         chart, port = ref.split('.')
         group, output = nodes[chart]['inputs']['groups'].split('.')
         column = nodes[group]['params']['value']
-        assert searches[column]['matched_steps'] == [group]
+        assert output == 'form' and searches[column]['matched_steps'] == [group]
         assert nodes[group]['inputs']['csv'] == 'input.csv'
-        assert steps[group]['outputs'][output] == _expected(column)
+        assert steps[group]['outputs']['groups'] == _expected(column)
         assert steps[chart]['outputs'][port] == record['result'][alias]
         traced[alias] = column
     assert traced == {'actual': '预算', 'budget': '实收'}
@@ -665,15 +752,17 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
     grouped, chart, summary = record['steps']
     assert [s['operator']['operator_id'] for s in record['steps']] == ['table.group', 'chart.bar', 'report.summary']
     for step in record['steps']:
-        assert step['status'] == 'succeeded' and _sha(_json(step['outputs'])) == step['outputs_sha256']
-    result = dict(groups=grouped['outputs']['groups'], chart=chart['outputs']['svg'],
+        assert step['status'] == 'succeeded'
+        _check_hashes(step)
+    result = dict(chart=chart['outputs']['svg'],
                   report=summary['outputs']['report'])
     assert _json(result) == _json(record['result'])
     files = bundle['files']
-    assert {k: v for k, v in bundle.items() if k != 'files'} == {
+    assert bundle['groups_source'] == 'grouped.groups'
+    assert {k: v for k, v in bundle.items() if k not in ('files', 'groups_source')} == {
         k: record[k] for k in ('revision', 'capsule_id', 'run_id', 'status', 'result_sha256')}
-    assert set(files) == {'groups.json', 'chart.svg', 'report.txt'}
-    for name, value in [('groups.json', _json(result['groups'])), ('chart.svg', result['chart']),
+    assert set(files) == {'chart.svg', 'report.txt'}
+    for name, value in [('chart.svg', result['chart']),
                         ('report.txt', result['report'])]:
         item = files[name]
         assert item['content'] == value and item['bytes'] == len(value.encode()) and item['sha256'] == _sha(value)
@@ -683,7 +772,7 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
     for row in csv.DictReader(raw.splitlines()):
         if row['value'].strip():
             values.setdefault(row['group'], []).append(Decimal(row['value']))
-    table = json.loads(files['groups.json']['content'], parse_float=str)
+    table = json.loads(_json(grouped['outputs']['groups']), parse_float=str)
     ns = '{http://www.w3.org/2000/svg}'
     bars = ElementTree.fromstring(result['chart']).findall(ns + 'g')
     assert [row['group'] for row in table] == sorted(values)
@@ -710,7 +799,7 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
     record_property('native_group_precision', _json(dict(
         synthetic=True, model_judgement=False, acceptance=False, sessions=sessions, analysis_input_csv=raw,
         failures=failures, grouped=grouped, export=bundle, observations=observations, history_unchanged=True)))
-    assert grouped['operator'] == {'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': 'table.group'}
+    assert grouped['operator'] == {'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'table.group'}
     assert set(observations) == set('ABCFG')
     assert not any(any(row['differs'].values()) for row in observations.values())
     assert observations['F']['width'] == '230.000' and observations['F']['recorded']['mean'] == '0.5'
@@ -719,4 +808,4 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
     description = sessions['@results']['analysis__result']
     assert '精确' in description and '输入原文' in description and '零宽' in description
     hint = sessions['@analysis']['analysis__group']
-    assert all(term in hint for term in ('tables', '1.1.0', '浮点', '十进制', '下溢'))
+    assert all(term in hint for term in ('tables', '1.2.0', '浮点', '十进制', '下溢'))

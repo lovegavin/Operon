@@ -117,9 +117,11 @@ def test_missing_region_asset_recover_same_plan_after_library_removal_and_lost_r
     assert _call(accounts, 'status', run=run) == finished
     assert _call(reopened, 'submit', capsule=capsule, request_id='after-supply') == finished
     record = stored(ws, capsule, run)
-    assert [step['id'] for step in record['steps']] == ['regions', 'grouped', 'chart', 'summary']
-    assert PRIVATE in record['steps'][0]['outputs']['csv']
-    assert record['result']['groups'] == EXPECTED
+    assert [step['id'] for step in record['steps']] == ['regions', 'chart', 'summary']
+    region = record['steps'][0]
+    assert region['outputs'] == {'groups': EXPECTED}
+    assert region['port_sha256']['groups'] == analysis._digest(EXPECTED)
+    assert record['result'].keys() == {'chart', 'report'} and PRIVATE not in json.dumps(record)
     assert not list((ws.base / 'cache').iterdir())
 
     # A new run must verify assets again. Existing exports need no installed artifacts.
@@ -132,10 +134,10 @@ def test_missing_region_asset_recover_same_plan_after_library_removal_and_lost_r
     assert history['jobs'] == [failed, finished, {**damaged, 'state': 'failed'}]
     assert history['capsules'][0]['runs'] == sorted(job['run_id'] for job in history['jobs'])
     exported = _call(reopened, 'export', capsule=capsule, run=run)
-    assert exported == ws.export(capsule, run)
+    assert exported == dict(ws.export(capsule, run), group_log={'groups': EXPECTED, 'sha256': analysis._digest(EXPECTED)})
+    assert exported['groups_source'] == 'regions.groups' and exported['files'].keys() == {'chart.svg', 'report.txt'}
     assert exported['revision'] == record['revision']
-    for name, expected in [('groups.json', analysis._encode(EXPECTED).decode()),
-                           ('chart.svg', record['result']['chart']), ('report.txt', record['result']['report'])]:
+    for name, expected in [('chart.svg', record['result']['chart']), ('report.txt', record['result']['report'])]:
         item = exported['files'][name]
         assert item['content'] == expected and item['bytes'] == len(expected.encode())
         assert item['sha256'] == hashlib.sha256(expected.encode()).hexdigest()
@@ -147,7 +149,7 @@ def test_missing_region_asset_recover_same_plan_after_library_removal_and_lost_r
 
 
 @pytest.mark.parametrize('event', ['reset', 'disable'])
-def test_account_change_after_region_conversion_keeps_partial_csv_local(frozen_region, monkeypatch, event):
+def test_account_change_after_region_conversion_keeps_partial_form_local(frozen_region, monkeypatch, event):
     accounts, ws, capsule = frozen_region
     _supply_on_destination(accounts, ws, capsule)
     generation = accounts.peer_generation('alice')
@@ -157,7 +159,9 @@ def test_account_change_after_region_conversion_keeps_partial_csv_local(frozen_r
 
     def change_account(*args):
         outputs = original(*args)
-        assert PRIVATE in outputs['csv']
+        assert outputs.keys() == {'form', 'groups'} and outputs['groups'] == EXPECTED
+        assert outputs['form']['data'] == [[1, -2.0, -2.0], [2, 11.0, 5.5]]
+        assert PRIVATE not in json.dumps(outputs)
         getattr(accounts, event)('alice')
         return outputs
 
@@ -174,7 +178,11 @@ def test_account_change_after_region_conversion_keeps_partial_csv_local(frozen_r
     assert not work_once(accounts)
     record = stored(ws, capsule, run)
     step, = record['steps']
-    assert step['id'] == 'regions' and PRIVATE in step['outputs']['csv']
+    assert step['id'] == 'regions' and step['outputs']['groups'] == EXPECTED
+    assert step['outputs']['form']['data'] == [[1, -2.0, -2.0], [2, 11.0, 5.5]]
+    assert step['port_sha256'] == {k: analysis._digest(value) for k, value in step['outputs'].items()}
+    assert step['outputs_sha256'] == analysis._digest(step['outputs'])
+    assert PRIVATE not in json.dumps(record)
     assert 'result' not in record and not list((ws.base / 'cache').iterdir())
     _denied('cancelled', _call, accounts, 'export', capsule=capsule, run=run)
     assert PRIVATE not in json.dumps(_call(accounts, 'list'))
@@ -182,7 +190,8 @@ def test_account_change_after_region_conversion_keeps_partial_csv_local(frozen_r
     assert work_once(accounts) and not work_once(accounts)
     assert current['run_id'] != run
     bundle = _call(accounts, 'export', capsule=capsule, run=current['run_id'])
-    assert json.loads(bundle['files']['groups.json']['content']) == EXPECTED
+    assert bundle['groups_source'] == 'regions.groups' and bundle['files'].keys() == {'chart.svg', 'report.txt'}
+    assert bundle['group_log'] == {'groups': EXPECTED, 'sha256': analysis._digest(EXPECTED)}
     assert PRIVATE not in json.dumps(bundle)
 
 

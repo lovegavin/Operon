@@ -3,7 +3,7 @@
 
 INPUTS = {"form": "form"}
 PARAMETERS = {}
-OUTPUTS = {"graph": "json", "summary": "json"}
+OUTPUTS = {"graph": "form", "summary": "json"}
 
 
 def _index(value):
@@ -33,6 +33,11 @@ def run(inputs, params):
     adjacency = [sorted(index[p] for dr, dc in offsets if (p := (r + dr, c + dc)) in index)
                  for r, c in positions]
     degree = [len(row) for row in adjacency]
-    return {"graph": {"spots": ids, "row": info["row"], "col": info["col"], "neighbors": adjacency},
+    graph = {"dims": ["sample", "feature"],
+             "labels": {"sample": form["labels"]["sample"], "feature": {f"neighbor_{i+1}": i for i in range(6)}},
+             "data": [row + [None] * (6 - len(row)) for row in adjacency],
+             "info": {"spot": ids, "row": info["row"], "col": info["col"], "missing_code": None},
+             "axis_info": {"sample": ["spot", "row", "col"]}}
+    return {"graph": graph,
             "summary": {"spots": len(ids), "edges": sum(degree) // 2,
                         "isolated": degree.count(0), "degree_counts": [degree.count(i) for i in range(7)]}}

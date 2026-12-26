@@ -16,7 +16,6 @@ from test_studio_canvas_capsule_live import BUILD, CSV, SETUP, _digest, _termina
 
 
 SALES = '门店,金额,地区\n北店,7,142\n北店,5,002\n'
-REGIONS = '门店,金额,地区\r\n北店,7,Asia\r\n北店,5,Africa\r\n'
 
 # The first independent group has no asset requirements and must still wait for node two.
 RECOVER = SETUP.replace(json.dumps(CSV), json.dumps(SALES)) + r"""
@@ -25,7 +24,7 @@ RECOVER = SETUP.replace(json.dumps(CSV), json.dumps(SALES)) + r"""
   operator('table.m49_region').click();
   edit(inspector('[data-connection="csv"]'), 'input.csv1');
   edit(inspector('[data-param="column"]'), '地区');
-  edit(inspector('[data-final="csv"]'), 'resolved');
+  edit(inspector('[data-param="value"]'), '金额');
 """ + BUILD + r"""
   const frozenAsset = () => {
     const sections = [...dialog.querySelectorAll('pre')].map(el => JSON.parse(el.textContent));
@@ -73,10 +72,10 @@ RECOVER = SETUP.replace(json.dumps(CSV), json.dumps(SALES)) + r"""
     JSON.stringify(frozenAsset()) === JSON.stringify(asset) && calls('submit').length === 1, 'explicit rerun');
   press('confirm-submit');
   await wait('successful rerun', () => receipt.dataset.state === 'succeeded' && visible(c('rerun')));
-  const raw = c('outputs');
+  const raw = c('log-json');
   check(receipt.dataset.capsule === capsule && receipt.dataset.run !== failed &&
     c('progress').value === 2 && c('progress').max === 2 && !receipt.querySelector('.error-text') &&
-    !receipt.querySelector('.canvas-result-chart') && visible(raw) && raw.innerText.includes('Africa'),
+    !receipt.querySelector('.canvas-result-chart') && !c('outputs') && !c('output-cards') && visible(raw) && raw.innerText.includes('Africa'),
     'visible JSON without chart or stale error');
   const steps = [...c('steps').querySelectorAll('[data-step]')].map(el => {
     el.querySelector('summary').click();
@@ -152,12 +151,18 @@ def test_canvas_zero_steps_then_admin_supplies_and_user_reruns(live_studio, tmp_
     success = json.loads((runs / (done['run'] + '.json')).read_bytes())['record']
     assert (success['capsule_id'], success['revision'], success['run_id']) == (capsule, revision, done['run'])
     assert success['status'] == 'succeeded' and 'resume_from' not in success
-    assert json.loads(done['content']) == success['result'] == {
-        'sales': [{'group': '北店', 'count': 2, 'sum': 12, 'mean': 6}], 'resolved': REGIONS,
-    }
-    assert hashlib.sha256(done['content'].encode()).hexdigest() == success['result_sha256']
+    assert json.loads(done['content']) == success and success['result'] == {}
+    assert _digest({}) == success['result_sha256']
+    assert success['steps'][0]['outputs'] == {'groups': [{'group': '北店', 'count': 2, 'sum': 12, 'mean': 6}]}
+    assert sorted(success['steps'][1]['outputs']['groups'], key=lambda row: row['group']) == [
+        {'group': 'Africa', 'count': 1, 'sum': 5, 'mean': 5},
+        {'group': 'Asia', 'count': 1, 'sum': 7, 'mean': 7},
+    ]
     assert done['steps'] == [{'id': step['id'], 'outputs': step['outputs']} for step in success['steps']]
-    assert all(s['status'] == 'succeeded' and _digest(s['outputs']) == s['outputs_sha256'] for s in success['steps'])
+    for step in success['steps']:
+        assert step['status'] == 'succeeded' and step['outputs'].keys() == {'groups'}
+        assert step['port_sha256'].keys() == {'groups', 'form'}
+        assert _digest(step['outputs']['groups']) == step['port_sha256']['groups']
 
     def calls(verb):
         return [row['args'] for row in done['trace'] if row['command'] == 'analysis.' + verb]

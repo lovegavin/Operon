@@ -92,7 +92,7 @@ def _sha(data):
 
 def _verify_snapshot(plan, graph, csv, files, record):
     contents = plan['files']
-    assert len(contents) == 11
+    assert len(contents) == 12
     assert json.loads(contents['asset-plan.json'])['entries'][0]['id'] == 'm49_regions'
     assert plan['manifest'] == {path: _sha(text.encode()) for path, text in contents.items()}
     assert json.loads(contents['graph.json']) == graph
@@ -107,10 +107,10 @@ def _verify_snapshot(plan, graph, csv, files, record):
             source = contents[path.removesuffix('json') + 'py'].encode()
             assert source == (files / name / 'operator.py').read_bytes()
             declarations[name] = (_sha(text.encode()), _sha(source))
-    assert set(declarations) == BASE | {REGION}
+    assert set(declarations) == (BASE - {'table.group'}) | {REGION}
     assert [step['operator'] for step in record['steps']] == [node['operator'] for node in graph['nodes']]
     for step in record['steps']:
-        assert step['operator']['library_id'] == 'tables' and step['operator']['library_version'] == '1.1.0'
+        assert step['operator']['library_id'] == 'tables' and step['operator']['library_version'] == '1.2.0'
         assert (step['metadata_sha256'], step['source_sha256']) == declarations[step['operator']['operator_id']]
 
 
@@ -131,7 +131,7 @@ def test_selected_revision_survives_installed_library_changes_and_waiting_job(
     assert len(cli('discover')['operators']) == 4
     graph = cli('discover', '--operator-id', REGION)['example']['graph']
     first = cli('save', '--graph-stdin', stdin=json.dumps(graph))
-    next(node for node in graph['nodes'] if node['id'] == 'grouped')['params']['value'] = 'other'
+    next(node for node in graph['nodes'] if node['id'] == 'regions')['params']['value'] = 'other'
     last = cli('save', '--graph-stdin', '--base-revision', first['revision'], stdin=json.dumps(graph))
     assert first['revision'] != last['revision']
     csv = '\ufeffregion,value,other\r\n002,3,-8\r\n142,7,10\r\n002,1,2\r\n'
@@ -153,8 +153,8 @@ def test_selected_revision_survives_installed_library_changes_and_waiting_job(
     source.unlink()
     earlier = cli('run', '--capsule', old, '--request-id', 'earlier')
     current = cli('run', '--capsule', new, '--request-id', 'current')
-    assert [row['sum'] for row in earlier['result']['groups']] == [4, 7]
-    assert [row['sum'] for row in current['result']['groups']] == [-6, 10]
+    assert [row['sum'] for row in earlier['steps'][0]['outputs']['groups']] == [4, 7]
+    assert [row['sum'] for row in current['steps'][0]['outputs']['groups']] == [-6, 10]
     original = cli('export', '--capsule', old, '--run', earlier['run_id'])
     waiting = cli('submit', '--capsule', old, '--request-id', 'waiting')
     assert waiting['state'] == 'queued'

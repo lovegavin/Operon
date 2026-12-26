@@ -17,15 +17,15 @@ def plan():
     for name in ("table.group", "report.summary", "chart.bar"):
         folder = Path(__file__).resolve().parents[1] / "library" / "tables" / name
         metadata = json.loads((folder / "operator.json").read_bytes())
-        operators["tables", "1.1.0", name] = metadata, (folder / "operator.py").read_bytes().decode()
+        operators["tables", "1.2.0", name] = metadata, (folder / "operator.py").read_bytes().decode()
     graph = {
         "graph_id": "sales",
         "inputs": {"sales": {"type": "text", "file": "monthly.csv"}},
         "nodes": [
             {"id": "report", "operator": _table("report.summary"),
-             "params": {}, "inputs": {"groups": "totals.groups"}},
+             "params": {}, "inputs": {"groups": "totals.form"}},
             {"id": "plot", "operator": _table("chart.bar"),
-             "params": {}, "inputs": {"groups": "totals.groups"}},
+             "params": {}, "inputs": {"groups": "totals.form"}},
             {"id": "totals", "operator": _table("table.group"),
              "params": {"group": "store", "value": "price"}, "inputs": {"csv": "input.sales"}},
         ],
@@ -35,7 +35,7 @@ def plan():
 
 
 def _table(operator):
-    return {"library_id": "tables", "library_version": "1.1.0", "operator_id": operator}
+    return {"library_id": "tables", "library_version": "1.2.0", "operator_id": operator}
 
 
 def _digest(data):
@@ -73,20 +73,26 @@ def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path):
     groups = [{"group": "A", "count": 2, "sum": 6, "mean": 3},
               {"group": "B", "count": 1, "sum": 1, "mean": 1}]
     assert steps[0]["outputs"] == {"groups": groups}
+    form = calls[1][1]["inputs"]["groups"]
+    assert form == {"dims": ["sample", "feature"], "labels": {"sample": {"A": 0, "B": 1},
+                    "feature": {"count": 0, "sum": 1, "mean": 2}}, "data": [[2, 6, 3], [1, 1, 1]],
+                    "info": {"missing_code": None}, "axis_info": {}}
     assert calls[0][1]["inputs"] == {"csv": inputs["sales"]}
     assert calls[0][1]["params"] == graph["nodes"][2]["params"]
     for index, step in enumerate(steps):
         assert step["status"] == "succeeded"
         name = ("table.group", "chart.bar", "report.summary")[index]
         assert step["operator"] == _table(name)
-        metadata, source = operators["tables", "1.1.0", name]
+        metadata, source = operators["tables", "1.2.0", name]
         assert calls[index][1]["source"] == source
         if index:
-            assert calls[index][1]["inputs"] == {"groups": groups}
+            assert calls[index][1]["inputs"] == {"groups": form}
             assert calls[index][1]["params"] == {}
         assert step["source_sha256"] == hashlib.sha256(source.encode()).hexdigest()
         assert step["metadata_sha256"] == _digest(metadata)
-        assert step["outputs_sha256"] == _digest(step["outputs"])
+        full = step["outputs"] if index else {**step["outputs"], "form": form}
+        assert step["outputs_sha256"] == _digest(full)
+        assert step["port_sha256"] == {k: _digest(v) for k, v in full.items()}
     assert first["result"] == {"chart": steps[1]["outputs"]["svg"],
                                "summary": steps[2]["outputs"]["report"]}
     assert "<svg" in first["result"]["chart"] and '"A"' in first["result"]["summary"]
@@ -96,7 +102,7 @@ def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path):
 @pytest.mark.parametrize("change", ["metadata", "source", "identity", "library", "operator", "assets", "environment"])
 def test_reject_before_assembly(plan, change, tmp_path):
     _, _, operators = plan
-    key = ("tables", "1.1.0", "chart.bar")
+    key = ("tables", "1.2.0", "chart.bar")
     metadata, source = operators[key]
     if change == "metadata":
         metadata["outputs"]["svg"] = "json"

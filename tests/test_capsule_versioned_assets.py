@@ -39,7 +39,7 @@ def _frozen_versions(root, actor, *, assets=True):
     nodes = [node("new", "count", "3.0.0"), node("old", "count", "2.0.0"),
              node("repeat", "count", "3.0.0"), node("empty", "empty", "2.0.0")]
     graph = {"graph_id": "sales", "inputs": {"csv": {"file": "private.csv", "type": "text"}},
-             "nodes": nodes, "outputs": {n["id"]: n["id"] + ".rows" for n in nodes}}
+             "nodes": nodes, "outputs": {}}
     revision = ws.save(json.dumps(graph))["revision"]
     capsule = ws.build(revision, json.dumps({"csv": "private rows"}))["capsule_id"]
     for release in ("2.0.0", "3.0.0"):

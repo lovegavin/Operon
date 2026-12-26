@@ -151,7 +151,8 @@ def test_published_config_to_live_analysis_and_reconnect(gateway):
             built = await call("build", revision=saved["revision"], inputs=json.dumps(raw))
             capsule = built["capsule_id"]
             record = await call("run", capsule=capsule)
-            assert record["result"]["groups"] == [
+            assert record["result"].keys() == {"chart", "report"}
+            assert record["steps"][0]["outputs"]["groups"] == [
                 {"group": "北", "count": 2, "sum": 4, "mean": 2},
                 {"group": "南,区", "count": 1, "sum": 9, "mean": 9},
             ]
@@ -159,13 +160,15 @@ def test_published_config_to_live_analysis_and_reconnect(gateway):
             assert await call("result", capsule=capsule, run=record["run_id"]) == record
             bundle = await call("export", capsule=capsule, run=record["run_id"])
             assert bundle["result_sha256"] == record["result_sha256"]
-            assert json.loads(bundle["files"]["groups.json"]["content"]) == record["result"]["groups"]
+            assert bundle["groups_source"] == "grouped.groups"
+            assert bundle["files"].keys() == {"chart.svg", "report.txt"}
             assert bundle["files"]["chart.svg"]["content"] == record["result"]["chart"]
             assert bundle["files"]["report.txt"]["content"] == record["result"]["report"]
             assert (await call("list"))["capsules"][0]["runs"] == [record["run_id"]]
             quick = await call("group", csv=raw["csv"], group="地区", value="净额")
             assert quick["capsule_id"] == capsule and quick["revision"] == saved["revision"]
             assert quick["result"] == record["result"] and quick["run_id"] != record["run_id"]
+            assert quick["steps"] == record["steps"] and quick["result_sha256"] == record["result_sha256"]
 
     asyncio.run(asyncio.wait_for(journey(), timeout=30))
     own = admin.post("/api/execute", json={"command": "analysis.list", "args": {}})
@@ -190,7 +193,8 @@ def test_tls_studio_api_and_scoped_mcp_share_one_origin(gateway, tmp_path):
         async with connect(config, verify) as (session, call):
             assert len((await session.list_tools()).tools) == 5
             result = await call("group", csv="store,actual\nwest,5\nwest,8", group="store", value="actual")
-            assert result["result"]["groups"] == [{"group": "west", "count": 2, "sum": 13, "mean": 6.5}]
+            assert result["steps"][0]["outputs"]["groups"] == [
+                {"group": "west", "count": 2, "sum": 13, "mean": 6.5}]
         async with connect(config, verify) as (_, call):
             assert await call("result", capsule=result["capsule_id"], run=result["run_id"]) == result
 
@@ -269,7 +273,8 @@ def test_direct_tls_login_keeps_runs_at_the_host(gateway, tmp_path, tmp_path_fac
             assert peer.post("/api/execute", json=history).json()["result"]["capsules"] == []
             result = peer.post("/api/execute", json={"command": "analysis.group", "args": {
                 "csv": "门店,收入\n西,4\n西,8", "group": "门店", "value": "收入"}}).json()["result"]
-            assert result["result"]["groups"] == [{"group": "西", "count": 2, "sum": 12, "mean": 6}]
+            assert result["steps"][0]["outputs"]["groups"] == [
+                {"group": "西", "count": 2, "sum": 12, "mean": 6}]
             capsule, = peer.post("/api/execute", json=history).json()["result"]["capsules"]
             assert capsule["runs"] == [result["run_id"]]
             assert peer.post("/api/auth/logout").is_success

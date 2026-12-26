@@ -33,14 +33,14 @@ def _pipe(base, *args, data):
 
 def _dual_graph():
     def group(column):
-        return {"id": column, "operator": {"library_id": "tables", "library_version": "1.1.0", "operator_id": "table.group"},
+        return {"id": column, "operator": {"library_id": "tables", "library_version": "1.2.0", "operator_id": "table.group"},
                 "inputs": {"csv": "input." + column}, "params": {"group": "门店", "value": "金额"}}
 
     return {"graph_id": "accounts", "name": "分店收支",
             "inputs": {"income": {"type": "text", "file": "收入.csv"},
                        "expense": {"type": "text", "file": "支出.csv"}},
             "nodes": [group("expense"), group("income")],
-            "outputs": {"inflows": "income.groups", "outflows": "expense.groups"}}
+            "outputs": {}}
 
 
 def test_two_large_csvs_through_native_pipes_then_run_and_reconnect(live_root, record_property):
@@ -88,9 +88,10 @@ def test_two_large_csvs_through_native_pipes_then_run_and_reconnect(live_root, r
     files = json.loads(path.read_bytes())["files"]
     assert sorted(text for name, text in files.items() if name.startswith("inputs/")) == sorted(inputs.values())
     record = cli("run", capsule=capsule)
-    assert record["result"] == {
-        "inflows": [{"group": "西店", "count": 511, "sum": 3578, "mean": 3578 / 511}],
-        "outflows": [{"group": "北店", "count": 510, "sum": 1530, "mean": 3}],
+    assert record["result"] == {}
+    assert {step["id"]: step["outputs"]["groups"] for step in record["steps"]} == {
+        "income": [{"group": "西店", "count": 511, "sum": 3578, "mean": 3578 / 511}],
+        "expense": [{"group": "北店", "count": 510, "sum": 1530, "mean": 3}],
     }
     ids = {"capsule": capsule, "run": record["run_id"]}
     assert api("result", **ids) == record

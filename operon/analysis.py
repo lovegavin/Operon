@@ -29,7 +29,7 @@ from . import _form_info, operator_help
 from .operator_help import (_CSV_WRITERS, _DESCRIPTIONS, _MATRIX_RELEASES, _READER_DESCRIPTIONS,
                             _REGION, _TABLE_READERS, _TABLE_RELEASES, _TABLE_VERSION)
 from .capsules import exchange, frozen, interpreter
-from .graphs.bindings import _identifier, _identity, normalize, operator_ref
+from .graphs.bindings import _identifier, _identity, form_counts, normalize, operator_ref, writer_outputs
 from .nodes import placement_fields
 
 
@@ -330,8 +330,14 @@ def _valid_resume(source, run):
             and isinstance(source['sha256'], str) and _REVISION.fullmatch(source['sha256']))
 
 
-def _request_claim(key, signature, capsule, run, resume=None):
-    binding = {'key': key, 'signature': signature, 'capsule_id': capsule, 'run_id': run}
+def _retention(retain_forms):
+    if type(retain_forms) is not bool:
+        raise AnalysisError('invalid_argument', 'retain_forms must be a boolean')
+    return {'retain_forms': True} if retain_forms else {}
+
+
+def _request_claim(key, signature, capsule, run, resume=None, *, retain_forms=False):
+    binding = {'key': key, 'signature': signature, 'capsule_id': capsule, 'run_id': run, **_retention(retain_forms)}
     if resume is not None:
         binding['resume'] = resume
     return {**binding, 'sha256': _digest(binding)}
@@ -379,7 +385,7 @@ def _reader_example(reader):
                        'inputs': {'text': 'input.source'},
                        'params': {'format': 'csv_no_header', 'column_names': 'batch,value',
                                   'info_columns': 'batch', 'columns': 'value'}}],
-            'outputs': {'measurements': 'reader.form'},
+            'outputs': {},
         },
         'inputs': {'source': '001,2\n1,4\n001,6\n'},
     }
@@ -501,19 +507,20 @@ def _group_graph(group, value):
     return {'graph_id': 'grouped_csv', 'name': 'Grouped CSV',
              'inputs': {'csv': {'file': 'data.csv', 'type': 'text'}},
              'nodes': [node('grouped', 'table.group', {'csv': 'input.csv'}, group=group, value=value),
-                       node('chart', 'chart.bar', {'groups': 'grouped.groups'}),
-                       node('summary', 'report.summary', {'groups': 'grouped.groups'})],
-             'outputs': {'groups': 'grouped.groups', 'chart': 'chart.svg', 'report': 'summary.report'}}
+                       node('chart', 'chart.bar', {'groups': 'grouped.form'}),
+                       node('summary', 'report.summary', {'groups': 'grouped.form'})],
+             'outputs': {'chart': 'chart.svg', 'report': 'summary.report'}}
 
 
 def _region_graph(group, value):
     graph = _group_graph(group, value)
     graph.update(graph_id='grouped_m49_csv', name='Grouped CSV by UN M49 region')
-    graph['nodes'][0]['inputs']['csv'] = 'regions.csv'
-    graph['nodes'].insert(0, {
+    graph['nodes'][0] = {
         'id': 'regions', 'operator': operator_ref(_table_key(_REGION)),
-        'params': {'column': group}, 'inputs': {'csv': 'input.csv'},
-    })
+        'params': {'column': group, 'value': value}, 'inputs': {'csv': 'input.csv'},
+    }
+    for writer in graph['nodes'][1:]:
+        writer['inputs']['groups'] = 'regions.form'
     return graph
 
 
@@ -622,7 +629,7 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
         text = ' '.join(terms).casefold()
         if all(word in text for word in words):
             operators.append(meta)
-            entry = {**operator_ref(key), **description}
+            entry = {**operator_ref(key), **description, 'form_counts': form_counts(meta)}
             if info_help:
                 entry['form_info'] = info_help
             if hints:
@@ -742,21 +749,56 @@ def _valid_groups(rows, *, legacy=False):
     return True
 
 
-def _group_outputs(graph):
+def _group_sources(graph):
+    """Return verified grouping provenance and file names, including unnamed writer ports."""
     nodes = {node['id']: node for node in graph['nodes']}
-    outputs = graph['outputs']
-    expected = {'groups': ('table.group', 'groups'), 'chart': ('chart.bar', 'svg'),
-                'report': ('report.summary', 'report')}
-    if outputs.keys() != expected.keys():
-        return False
-    for name, (operator, port) in expected.items():
-        owner, output = outputs[name].split('.')
+    labels = dict(graph['outputs'])
+    for node in nodes.values():
+        lib, version, op = _identity(node['operator'])
+        if lib == 'tables' and version == _TABLE_VERSION and op in ('chart.bar', 'report.summary'):
+            ref = node['id'] + ('.svg' if op == 'chart.bar' else '.report')
+            if ref not in labels.values():
+                labels[ref] = ref
+    names, aliases, writers, sources = {}, {}, {}, set()
+    for label, ref in sorted(labels.items()):
+        owner, port = ref.split('.')
         node = nodes[owner]
-        if _identity(node['operator']) not in {('tables', v, operator) for v in _TABLE_RELEASES} or output != port:
-            return False
-        if name != 'groups' and node['inputs']['groups'] != outputs['groups']:
-            return False
-    return True
+        library, version, name = _identity(node['operator'])
+        if library != 'tables' or version not in _TABLE_RELEASES:
+            return None
+        if (name, port) == ('chart.bar', 'svg'):
+            role = 'chart'
+        elif (name, port) == ('report.summary', 'report'):
+            role = 'report'
+        elif (name, port) == ('table.group', 'groups') and version != _TABLE_VERSION:
+            role = 'groups'
+        else:
+            return None
+        # Names identify a writer port, never its contents (docs/protocol/graph.md).
+        if role in writers:
+            if writers[role] != ref:
+                return None
+            aliases.setdefault(role, []).append(label)
+            continue
+        writers[role] = ref
+        names[role] = label
+        sources.add(ref if role == 'groups' else node['inputs']['groups'])
+    if len(sources) != 1 or not {'chart', 'report'} <= names.keys():
+        return None
+    owner, port = sources.pop().split('.')
+    if owner not in nodes or not _table_group_node(nodes[owner]):
+        return None
+    if port == 'groups' and not aliases and names == {'groups': 'groups', 'chart': 'chart', 'report': 'report'}:
+        return owner, names, aliases
+    if port == 'form' and len(names) == 2:
+        if any(_identity(node['operator']) in _CSV_WRITERS for node in nodes.values()):
+            return None
+        return owner, names, aliases
+    return None
+
+
+def _group_outputs(graph):
+    return _group_sources(graph) is not None
 
 
 def _regular_file(path):
@@ -786,12 +828,13 @@ def _graph_marker(path):
 
 def _table_group_node(node):
     library, release, name = _identity(node['operator'])
-    return library == 'tables' and release in _TABLE_RELEASES and name == 'table.group'
+    return library == 'tables' and release in _TABLE_RELEASES and (
+        name == 'table.group' or (name == _REGION and release == _TABLE_VERSION))
 
 
-def _matching_groups(graph, group, value):
+def _matching_groups(graph, group, value, files):
     # The verified frozen graph is in dependency order (docs/protocol/graph.md).
-    needed = {ref.split('.')[0] for ref in graph['outputs'].values()}
+    needed = {ref.split('.')[0] for ref in files.values()}
     matches = []
     for node in reversed(graph['nodes']):
         if node['id'] not in needed:
@@ -799,7 +842,7 @@ def _matching_groups(graph, group, value):
         needed.update(ref.split('.')[0] for ref in node['inputs'].values())
         if _table_group_node(node):
             params = node['params']
-            if params['group'].strip() == group and params['value'].strip() == value:
+            if params.get('group', params.get('column')).strip() == group and params['value'].strip() == value:
                 matches.append(node['id'])
     return matches[::-1]
 
@@ -813,13 +856,21 @@ def _check_table_columns(graph, catalog):
                 or not _supported(key, catalog[key])):
             continue
         params = node['params']
-        if key[2] == _REGION:
+        if key[2] == _REGION and key[1] != _TABLE_VERSION:
             if not params['column'].strip():
                 raise ValueError(f"{node['id']}.params.column: expected an M49 region column")
         else:
-            group, value = params['group'].strip(), params['value'].strip()
+            group, value = params.get('group', params.get('column')).strip(), params['value'].strip()
             if not group or not value or group == value:
                 raise ValueError(f"{node['id']}.params: select distinct nonempty group and value columns")
+
+
+def _same_reused_step(step, prior):
+    # Both records already match the same frozen plan. A child may have consumed and
+    # released a live value. It cannot supply a value missing from its chosen parent.
+    return (step['outputs_sha256'] == prior['outputs_sha256']
+            and interpreter.port_digests(step) == interpreter.port_digests(prior)
+            and step['outputs'].keys() <= prior['outputs'].keys())
 
 
 class _RunStorage:
@@ -876,7 +927,7 @@ class _RunStorage:
             raise AnalysisError('integrity_error', 'Published and pending run records disagree')
         return obj
 
-    def _resume(self, capsule, resume_from, verified, *, scope=None, obj=None):
+    def _resume(self, capsule, resume_from, verified, *, scope=None, obj=None, retain_forms=False):
         """Resolve an explicit parent under its original account, before claiming work."""
         if resume_from is None:
             return None
@@ -896,10 +947,24 @@ class _RunStorage:
                 or record.get('checkpoint_scope') != (self._checkpoint_scope if scope is None else _digest(scope))):
             raise AnalysisError('resume_unavailable', 'No verified checkpoint for this execution account')
         self._verify_reuse(record, graph, operators, admission=True)
+        if retain_forms and any(step['outputs'].keys() != interpreter.port_digests(step).keys()
+                                for step in record['steps'][:record['checkpoint_count']]):
+            raise AnalysisError('resume_unavailable', 'Some earlier outputs were discarded. '
+                                'Start a new audit run from the raw inputs to retain every step.')
         return {'run_id': source, 'sha256': obj['sha256'], 'count': record['checkpoint_count']}
 
     def _verify_reuse(self, record, graph, operators, request=None, *, scope=None, admission=False):
         """Check the immediate source only. A known fresh request must have no source."""
+        if request is not None:
+            if ('checkpoint_scope' in request and 'checkpoint_scope' in record
+                    and request['checkpoint_scope'] != record['checkpoint_scope']):
+                raise AnalysisError('integrity_error', 'Run checkpoint belongs to a different execution root')
+            if request.get('retain_forms', False) is not record.get('retain_forms', False):
+                raise AnalysisError('integrity_error', 'Run retention does not match its request')
+            # A local ticket with an explicit retention choice always requires per-port digests.
+            if 'retain_forms' in request and any(step['status'] == 'succeeded' and 'port_sha256' not in step
+                                                 for step in record['steps']):
+                raise AnalysisError('integrity_error', 'Missing port digests for this run request')
         expected = request.get('resume') if request is not None else None
         if request is not None and (expected is None) != ('resume_from' not in record):
             raise AnalysisError('integrity_error', 'Run source does not match its request')
@@ -926,27 +991,29 @@ class _RunStorage:
                 or obj['sha256'] != record['resume_sha256']
                 or (expected is not None and available != expected['count'])
                 or count != min(len(record['steps']), available)
-                or _encode(record['steps'][:count]) != _encode(parent['steps'][:count])):
+                or any(not _same_reused_step(step, prior) for step, prior in
+                       zip(record['steps'][:count], parent['steps'][:count], strict=True))):
             raise AnalysisError('integrity_error', 'Reused steps differ from the selected run')
 
-    def _envelope(self, capsule, run, revision, outcome, resume=None):
-        record = dict(outcome, capsule_id=capsule, revision=revision, run_id=run)
+    def _envelope(self, capsule, run, revision, outcome, resume=None, *, retain_forms=False, checkpoint_count=None):
+        record = dict(outcome, capsule_id=capsule, revision=revision, run_id=run, **_retention(retain_forms))
         completed = len(record['steps'])
         if completed and record['steps'][-1]['status'] != 'succeeded':
             completed -= 1
         if resume:
             record.update(resume_from=resume['run_id'], resume_sha256=resume['sha256'],
                           reused_steps=min(completed, resume['count']))
-        if (completed and record['status'] == 'failed' and record['error']['code'] in
-                ('step_failed', 'step_timeout', 'worker_interrupted', 'cancelled', 'compute_node_unavailable')):
-            record.update(checkpoint_scope=self._checkpoint_scope, checkpoint_count=completed)
+        if (completed and record['status'] == 'failed'
+                and record['error']['code'] in interpreter._CHECKPOINT_FAILURES
+                and (record['error']['code'] != 'checkpoint_failed' or checkpoint_count)):
+            record.update(checkpoint_scope=self._checkpoint_scope, checkpoint_count=checkpoint_count or completed)
             record['checkpoint_sha256'] = interpreter.checkpoint_digest(record)
         return {'record': record, 'sha256': _digest(record)}
 
-    def _interruption(self, capsule, run, revision, steps, resume=None, *, placement=None):
+    def _interruption(self, capsule, run, revision, steps, resume=None, *, placement=None, retain_forms=False):
         error = {'code': 'worker_interrupted', 'message': 'Worker exited without a published result'}
         outcome = {'status': 'failed', 'steps': steps, 'error': error, **(placement or {})}
-        return self._envelope(capsule, run, revision, outcome, resume)
+        return self._envelope(capsule, run, revision, outcome, resume, retain_forms=retain_forms)
 
     def _snapshot(self, capsule, run, graph, operators, binding, request):
         try:
@@ -961,7 +1028,7 @@ class _RunStorage:
             raise AnalysisError('integrity_error', 'Damaged step checkpoint')
         record = Workspace._verify_record(capsule, run, graph, operators, obj)
         self._verify_reuse(record, graph, operators, request)
-        if (record.get('error', {}).get('code') != 'worker_interrupted'
+        if (record.get('error', {}).get('code') != 'worker_interrupted' or 'interrupted_step' in record
                 or (running and len(record['steps']) < request.get('resume', {}).get('count', 0))
                 or (record['steps'] and record.get('checkpoint_scope') != self._checkpoint_scope)
                 or (running and len(record['steps']) == len(graph['nodes']))):
@@ -984,9 +1051,19 @@ class _RunStorage:
 
     def _lost(self, capsule, run, graph, operators, binding, request):
         saved = self._snapshot(capsule, run, graph, operators, binding, request)
-        return saved[0] if saved else self._interruption(capsule, run, _digest(graph), [], request.get('resume'))
+        if saved is None:
+            return self._interruption(capsule, run, _digest(graph), [], request.get('resume'),
+                                      retain_forms=request.get('retain_forms', False))
+        obj, running = saved
+        if not running:
+            return obj
+        record = obj['record']
+        node = graph['nodes'][len(record['steps'])]
+        record['interrupted_step'] = interpreter.interrupted_step(node)
+        return {'record': record, 'sha256': _digest(record)}
 
-    def _execute(self, capsule, run, graph, raw, operators, cache, *, binding=None, resume=None, **options):
+    def _execute(self, capsule, run, graph, raw, operators, cache, *, binding=None, resume=None,
+                 retain_forms=False, **options):
         revision = _digest(graph)
         reuse = ()
         if resume is not None:
@@ -995,18 +1072,21 @@ class _RunStorage:
                 path = self.capsules / capsule / 'runs' / (source + '.json')
                 _local_paths(path.parent, path)
                 parent = self._published(path)
-                expected = self._resume(capsule, source, (graph, raw, operators), obj=parent)
+                expected = self._resume(capsule, source, (graph, raw, operators), obj=parent,
+                                        retain_forms=retain_forms)
                 if source == run or _encode(expected) != _encode(resume):
                     raise AnalysisError('resume_unavailable', 'Checkpoint changed after admission')
                 reuse = parent['record']['steps'][:resume['count']]
             except (OSError, AnalysisError):
                 error = {'code': 'resume_unavailable', 'message': 'Cannot verify prior checkpoint before execution'}
-                return self._envelope(capsule, run, revision, {'status': 'failed', 'steps': [], 'error': error}, resume)
+                return self._envelope(capsule, run, revision, {'status': 'failed', 'steps': [], 'error': error},
+                                      resume, retain_forms=retain_forms)
 
         placement = {}
 
         def checkpoint(steps, *, running):
-            obj = self._interruption(capsule, run, revision, steps, resume, placement=placement)
+            obj = self._interruption(capsule, run, revision, steps, resume, placement=placement,
+                                     retain_forms=retain_forms)
             saved = {'outcome': obj, 'running': running, 'sha256': _digest([binding, running, obj])}
             try:
                 _create(self._progress(run), saved, replace=True, draft=self._draft(run, binding))
@@ -1016,8 +1096,27 @@ class _RunStorage:
         if os.name == 'nt' and binding and any('python_runtime' in meta for meta, _ in operators.values()):
             options['runtime_cache'] = _runtime_cache(cache)
         result = interpreter.execute(graph, raw, operators, cache, reuse=reuse, on_placement=placement.update,
-                                     checkpoint=checkpoint if binding else None, **options)
-        return self._envelope(capsule, run, revision, result, resume)
+                                     checkpoint=checkpoint if binding else None, **_retention(retain_forms), **options)
+        checkpoint_count = None
+        if binding and result.get('error', {}).get('code') == 'checkpoint_failed':
+            # Trust only the durable prefix. The last attempted replacement
+            # may already have dropped Forms still live at that boundary.
+            request = {**_retention(retain_forms), **({'resume': resume} if resume else {})}
+            saved = self._snapshot(capsule, run, graph, operators, binding, request)
+            if saved and saved[0]['record']['steps']:
+                prefix = saved[0]['record']['steps']
+                checkpoint_count = len(prefix)
+                if (len(result['steps']) - checkpoint_count not in (0, 1)
+                        or any(not _same_reused_step(current, prior)
+                               for current, prior in zip(result['steps'], prefix))):
+                    raise AnalysisError('integrity_error', 'Checkpoint differs from the attempted prefix')
+                result['steps'][:checkpoint_count] = prefix
+                if not retain_forms and len(result['steps']) > checkpoint_count:
+                    last = result['steps'][-1]
+                    declared = operators[_identity(last['operator'])][0]['outputs']
+                    last['outputs'] = {k: v for k, v in last['outputs'].items() if declared[k] != 'form'}
+        return self._envelope(capsule, run, revision, result, resume, retain_forms=retain_forms,
+                              checkpoint_count=checkpoint_count)
 
     def _check_destination(self, result, binding):
         directory = result.parent
@@ -1057,7 +1156,7 @@ class _RunStorage:
 
 
 class Workspace(_RunStorage):
-    def __init__(self, data: Path, account: dict):
+    def __init__(self, data: Path, account: dict, *, root=None):
         # Bind the verified account incarnation, not a user-controlled path or a reusable name.
         if not account.get('username') or not account.get('created_at'):
             raise AnalysisError('not_logged_in', 'Verified account required')
@@ -1068,12 +1167,34 @@ class Workspace(_RunStorage):
         super().__init__(data / 'analysis' / _digest([account['username'], account['created_at']]))
         self.graphs = self.base / 'graphs'
         # Account names and even creation timestamps can coincide across different roots.
-        from .root_state import read_root_id
-        self._checkpoint_scope = _digest([os.path.normcase(str(data.resolve())), read_root_id(data.parent),
-                                          self.base.name])
+        self.root = Path(root).resolve() if root is not None else data.resolve().parent
+        self._checkpoint_scope = self._stored_scope()
 
-    def group(self, csv, group, value, request_id=None):
+    def _stored_scope(self):
+        from .root_state import read_data_root_id
+        return self._local_scope(read_data_root_id(self.data, root=self.root))
+
+    def _local_scope(self, identity):
+        directory = self.data.resolve()
+        binding = [os.path.normcase(str(directory)), identity, self.base.name]
+        # The default data path already identifies its installation. Detached storage
+        # can be shared by several installations on the same machine.
+        if directory != self.root / 'data':
+            binding.append(os.path.normcase(str(self.root)))
+        return _digest(binding)
+
+    def _ensure_checkpoint_scope(self, resume):
+        # Initialize before the first local execution, never as a side effect of inspection.
+        from .tree_registry import data_root_id
+        if resume is not None:
+            if self._stored_scope() != self._checkpoint_scope:
+                raise AnalysisError('resume_unavailable', 'Execution root changed since checkpoint verification')
+            return
+        self._checkpoint_scope = self._local_scope(data_root_id(self.data, root=self.root))
+
+    def group(self, csv, group, value, request_id=None, *, retain_forms=False):
         """Run the standard local graph with the supplied CSV, never sample data."""
+        _retention(retain_forms)
         group, value = group.strip(), value.strip()
         try:
             inputs = _encode({'csv': csv})
@@ -1095,8 +1216,8 @@ class Workspace(_RunStorage):
             return self.build(saved['revision'], inputs.decode('utf-8'), _require_approved=True)['capsule_id']
 
         if request_id is None:
-            return self.run(build())
-        return self._run_once(request_id, ['group', csv, group, value], build)
+            return self.run(build(), **_retention(retain_forms))
+        return self._run_once(request_id, ['group', csv, group, value], build, retain_forms=retain_forms)
 
     def _current_revision(self, graph_id):
         path = self.graphs / 'current' / _digest(graph_id)
@@ -1131,7 +1252,9 @@ class Workspace(_RunStorage):
         try:
             if isinstance(obj.get('nodes'), list) and len(obj['nodes']) > 16:
                 raise ValueError('At most 16 nodes per local analysis')
-            obj = normalize(obj, {k: meta for k, (meta, _) in catalog.items()})
+            declarations = {k: meta for k, (meta, _) in catalog.items()}
+            obj = normalize(obj, declarations)
+            unnamed = sorted(writer_outputs(obj, declarations).keys() - obj["outputs"].keys())
             _check_table_columns(obj, catalog)
         except ValueError as exc:
             raise AnalysisError('invalid_graph', str(exc)) from exc
@@ -1149,6 +1272,12 @@ class Workspace(_RunStorage):
                            if create_only else 'Open the current revision and review changes before saving')
                 raise AnalysisError('revision_conflict', message,
                                     {'graph_id': graph_id, 'base_revision': base_revision, 'current_revision': current})
+            # Preserve the exact unnamed file ports for history after library removal.
+            # This index never enters a graph, plan or execution decision.
+            if unnamed:
+                index = self.graphs / 'unnamed' / revision
+                _local_paths(index.parent, index)
+                _publish(index, {'ports': unnamed, 'sha256': _digest([revision, unnamed])})
             _publish(self.graphs / (revision + '.json'), obj)
             # A shortcut may freeze its own revision, but is not an edit of the user's current graph.
             if current != revision and not (_keep_current and current is not None):
@@ -1278,10 +1407,9 @@ class Workspace(_RunStorage):
             if not isinstance(plan, dict) or plan.get('capsule_id') != capsule:
                 raise ValueError('Unexpected capsule identity')
             # Static inspection of local plans cannot confer run admission (docs/protocol/capsule-run.md).
-            inspect = frozen.verify
-            if history and isinstance(plan.get('files'), dict) and frozen.ASSET_PLAN not in plan['files']:
-                inspect = frozen.inspect_archive
-            graph, raw, operators = inspect(plan, check_operators=None if review else interpreter.check_trusted)
+            inspect = frozen.inspect_history if history else frozen.verify
+            check = (lambda ops: interpreter.check_trusted(ops, history=True)) if history else interpreter.check_trusted
+            graph, raw, operators = inspect(plan, check_operators=None if review else check)
             if (len(graph['nodes']) > 16 or len(_encode(graph)) > _MAX_GRAPH
                     or len(_encode(raw)) > _MAX_INPUT):
                 raise ValueError('Analysis exceeds input or graph limits')
@@ -1295,9 +1423,9 @@ class Workspace(_RunStorage):
         try:
             _local_paths(directory.parent.parent, directory.parent, directory)
             plan = _read(directory / 'plan.json')
-            if not isinstance(plan.get('files'), dict) or frozen.ASSET_PLAN in plan['files']:
+            graph, _, operators = Workspace._verify_plan(directory.name, plan, history=True)
+            if not frozen.historical(plan, graph, operators):
                 return
-            Workspace._verify_plan(directory.name, plan, history=True)
         except AnalysisError:
             # Keep the normal failure/recovery rules for damaged current plans.
             return
@@ -1308,7 +1436,8 @@ class Workspace(_RunStorage):
         if not isinstance(expanded, bool):
             raise AnalysisError('invalid_argument', 'expanded must be a boolean')
         try:
-            plan, (graph, raw, operators) = self._plan(capsule, review=not require_approved)
+            plan, (graph, raw, operators) = self._plan(
+                capsule, review=not require_approved, history=not require_approved)
         except AnalysisError as exc:
             if exc.code != 'invalid_plan':
                 raise
@@ -1328,6 +1457,15 @@ class Workspace(_RunStorage):
             'excludes': ['run_results', 'asset_contents', 'environments', 'interpreter'],
             'sent': False, 'target': None, 'cost': None,
         }
+        if frozen.historical(plan, graph, operators):
+            result['run_supported'] = False
+            if frozen.ASSET_PLAN not in plan['files']:
+                result['includes'].remove('asset_plan')
+        elif expanded:
+            result['writer_outputs'] = writer_outputs(graph, {key: pair[0] for key, pair in operators.items()})
+            if interpreter.historical_bindings(graph, operators) and all(
+                    _supported(key, pair) for key, pair in operators.items()):
+                result['accepts_legacy_records'] = True
         if any(path.endswith('/operator.md') for path in plan['manifest']):
             result['includes'].append('operator_documentation')
         unsupported = [operator_ref(key) for key, pair in operators.items()
@@ -1339,7 +1477,7 @@ class Workspace(_RunStorage):
         return result
 
     @staticmethod
-    def _incoming_plan(text):
+    def _incoming_plan(text, *, inspect_only=False):
         try:
             if isinstance(text, str) and text.startswith(exchange.PREFIX):
                 text = exchange.decode(text[len(exchange.PREFIX):])
@@ -1349,15 +1487,19 @@ class Workspace(_RunStorage):
             plan = _exchange_document(text, _MAX_EXCHANGE_PLAN, 'invalid_plan')
             capsule = _id(_CAPSULE, plan.get('capsule_id'))
             # As for remote admission, check source approval before parsing supplied Python.
-            verified = Workspace._verify_plan(capsule, plan)
+            verified = Workspace._verify_plan(capsule, plan, history=inspect_only)
             graph, _, operators = verified
-            _check_table_columns(graph, operators)
+            if inspect_only and frozen.historical(plan, graph, operators):
+                if not interpreter.historical_bindings(graph, operators):
+                    raise ValueError('Invalid current plan')
+            else:
+                _check_table_columns(graph, operators)
             return plan, verified, original
         except (AnalysisError, ValueError, TypeError, KeyError, OverflowError, RecursionError) as exc:
             raise AnalysisError('invalid_plan', 'Cannot verify the frozen plan or its operator implementations') from exc
 
     def inspect_capsule(self, plan):
-        document, verified, _ = self._incoming_plan(plan)
+        document, verified, _ = self._incoming_plan(plan, inspect_only=True)
         return self._describe_plan(document, *verified, expanded=True)
 
     def import_capsule(self, plan, capsule):
@@ -1376,7 +1518,7 @@ class Workspace(_RunStorage):
         """Keep the optional reference record outside the immutable plan."""
         if format not in (None, 'operon'):
             raise AnalysisError('invalid_argument', 'Use operon for single-file capsule exchange')
-        plan, (graph, _, _) = self._plan(capsule)
+        plan, (graph, _, _) = self._plan(capsule, history=True)
         if format == 'operon':
             raw = _exchange_bytes(self.capsules / capsule, _encode(plan))
             if len(raw) > _MAX_EXCHANGE_PLAN:
@@ -1395,7 +1537,7 @@ class Workspace(_RunStorage):
     def compare(self, capsule, run, reference):
         """Compare verified output bytes. An external record is neither proof of origin nor a local checkpoint."""
         _, current = self._record(capsule, run)
-        graph, _, operators = self._verified(capsule)
+        plan, (graph, _, operators) = self._plan(capsule, history=True)
         try:
             obj = _exchange_document(reference, _MAX_EXCHANGE_RECORD, 'invalid_reference')
             previous = _id(_RUN, obj['record']['run_id'])
@@ -1404,17 +1546,46 @@ class Workspace(_RunStorage):
             original = self._verify_record(capsule, previous, graph, operators, obj)
         except (AnalysisError, ValueError, TypeError, KeyError, OverflowError, RecursionError) as exc:
             raise AnalysisError('invalid_reference', 'Expected a different successful run of this exact capsule') from exc
-        steps = []
+        steps, differences = [], []
         for actual, expected in zip(current['steps'], original['steps'], strict=True):
-            steps.append({'id': actual['id'], 'operator': actual['operator'],
-                          'match': _encode(actual['outputs']) == _encode(expected['outputs']),
+            ports, prior = interpreter.port_digests(actual), interpreter.port_digests(expected)
+            match = ports == prior
+            if match != (actual['outputs_sha256'] == expected['outputs_sha256']):
+                raise AnalysisError('invalid_reference', 'Inconsistent step and port digests')
+            if not match:
+                declared = operators[_identity(actual['operator'])][0]['outputs']
+                for port in sorted(declared):
+                    if ports[port] != prior[port]:
+                        differences.append({'source': actual['id'] + '.' + port, 'type': declared[port],
+                                            'sha256': ports[port], 'reference_sha256': prior[port]})
+            steps.append({'id': actual['id'], 'operator': actual['operator'], 'match': match,
                           'outputs_sha256': actual['outputs_sha256'],
                           'reference_sha256': expected['outputs_sha256']})
-        final = _encode(current['result']) == _encode(original['result'])
+        files = (graph['outputs'] if frozen.historical(plan, graph, operators)
+                 else writer_outputs(graph, {key: pair[0] for key, pair in operators.items()}))
+
+        def compared_files(record):
+            # Earlier records kept unnamed files in their complete step outputs.
+            # Compare those bytes without changing the stored result or its digest.
+            if record['result'].keys() == files.keys():
+                return record['result']
+            if 'file_sha256' in record or record['result'].keys() != graph['outputs'].keys():
+                raise AnalysisError('invalid_reference', 'Result ports differ from the verified run')
+            values = {step['id'] + '.' + port: value for step in record['steps']
+                      for port, value in step['outputs'].items()}
+            return {name: values[ref] for name, ref in files.items()}
+
+        left, right = compared_files(current), compared_files(original)
+        final = _encode(left) == _encode(right)
+        stored = {}
+        if left is not current['result']:
+            stored['stored_result_sha256'] = current['result_sha256']
+        if right is not original['result']:
+            stored['reference_stored_result_sha256'] = original['result_sha256']
         outputs = []
-        for name, port in graph['outputs'].items():
-            value = current['result'][name]
-            prior = original['result'][name]
+        for name, port in files.items():
+            value = left[name]
+            prior = right[name]
             outputs.append({'name': name, 'source': port, 'match': _encode(value) == _encode(prior),
                             'sha256': _digest(value), 'reference_sha256': _digest(prior)})
         return {'capsule_id': capsule, 'revision': current['revision'], 'run_id': run,
@@ -1423,8 +1594,9 @@ class Workspace(_RunStorage):
                 'reused_steps': current.get('reused_steps', 0),
                 'reference_reused_steps': original.get('reused_steps', 0),
                 'match': final and all(item['match'] for item in steps), 'steps': steps, 'outputs': outputs,
-                'result_match': final, 'result_sha256': current['result_sha256'],
-                'reference_result_sha256': original['result_sha256']}
+                'port_differences': differences,
+                'result_match': final, 'result_sha256': _digest(left),
+                'reference_result_sha256': _digest(right), **stored}
 
     def _request_directory(self, key):
         path = self.base / 'requests' / _id(_REVISION, key)
@@ -1440,7 +1612,9 @@ class Workspace(_RunStorage):
                 or not isinstance(run, str) or not _RUN.fullmatch(run)
                 or not isinstance(signature, str) or not _REVISION.fullmatch(signature)
                 or ('resume' in claim and not _valid_resume(claim['resume'], run))
-                or claim != _request_claim(job.name, signature, capsule, run, claim.get('resume'))):
+                or ('retain_forms' in claim and claim['retain_forms'] is not True)
+                or claim != _request_claim(job.name, signature, capsule, run, claim.get('resume'),
+                                           retain_forms=claim.get('retain_forms', False))):
             raise AnalysisError('integrity_error', 'Invalid analysis request binding')
         return claim
 
@@ -1482,9 +1656,11 @@ class Workspace(_RunStorage):
             if acquired and not (directory / (run + '.json')).exists():
                 (directory / lock).unlink(missing_ok=True)
 
-    def _marker(self, capsule, run, revision, claim, resume=None):
+    def _marker(self, capsule, run, revision, claim, resume=None, *, retain_forms=False, scope=None):
         binding = {'owner': self.base.name, 'capsule_id': capsule, 'run_id': run,
-                   'revision': revision, 'request': claim}
+                   'revision': revision, 'request': claim, **_retention(retain_forms)}
+        if scope is not None:
+            binding['checkpoint_scope'] = _id(_REVISION, scope)
         if resume is not None:
             binding['resume'] = resume
         return {**binding, 'sha256': _digest(binding)}
@@ -1497,7 +1673,12 @@ class Workspace(_RunStorage):
         if (marker != expected or not isinstance(revision, str) or not _REVISION.fullmatch(revision)
                 or ('resume' in binding and not _valid_resume(binding['resume'], run))
                 or (claim and claim.get('resume') != binding.get('resume'))
-                or binding != self._marker(capsule, run, revision, claim, binding.get('resume'))
+                or ('retain_forms' in binding and binding['retain_forms'] is not True)
+                or (claim and claim.get('retain_forms') is not binding.get('retain_forms'))
+                or ('checkpoint_scope' in binding and binding['checkpoint_scope'] != self._stored_scope())
+                or binding != self._marker(capsule, run, revision, claim, binding.get('resume'),
+                                           retain_forms=binding.get('retain_forms', False),
+                                           scope=binding.get('checkpoint_scope'))
                 or (claim and (claim['capsule_id'] != capsule or claim['run_id'] != run))):
             raise AnalysisError('integrity_error', 'Invalid running analysis binding')
         self._reject_archived(self.capsules / capsule)
@@ -1514,7 +1695,8 @@ class Workspace(_RunStorage):
                 graph, _, operators = self._verified(capsule)
                 obj = self._lost(capsule, run, graph, operators, binding['sha256'], binding)
             else:
-                obj = self._interruption(capsule, run, revision, [], binding.get('resume'))
+                obj = self._interruption(capsule, run, revision, [], binding.get('resume'),
+                                         retain_forms=binding.get('retain_forms', False))
             _publish(result, obj)
         self._retire_progress(run)
         marker.unlink()
@@ -1547,18 +1729,25 @@ class Workspace(_RunStorage):
                 continue
         return False
 
-    def _start_sync(self, capsule, run, verified, claim=None, resume=None):
+    def _start_sync(self, capsule, run, verified, claim=None, resume=None, *, retain_forms=False):
+        self._ensure_checkpoint_scope(resume)
         result, marker, cache = self._sync_paths(capsule, run, claim)
-        binding = self._marker(capsule, run, _digest(verified[0]), claim, resume)
+        binding = self._marker(capsule, run, _digest(verified[0]), claim, resume, retain_forms=retain_forms,
+                               scope=self._checkpoint_scope)
         self._check_destination(result, binding['sha256'])
         if marker.exists() or cache.exists():
             raise AnalysisError('integrity_error', 'Run identity already exists')
+        # Keep the original request addressable by run ID after the live marker is retired.
+        # This receipt carries no inputs, step data, results or resumption authority.
+        receipt = self.base / 'sync' / run
+        _local_paths(receipt.parent, receipt)
+        _publish(receipt, binding)
         if claim:
             _publish(self._request_directory(claim['key']) / 'claim.json', claim)
         _publish(marker, binding)
         environment = _run_cache(cache, binding['sha256'], fresh=True)
         obj = self._execute(capsule, run, *verified, environment, data=self.data,
-                            binding=binding['sha256'], resume=resume)
+                            binding=binding['sha256'], resume=resume, **_retention(retain_forms))
         pending = self._stage(cache, binding['sha256'], obj)
         _local_paths(self.base.parent, self.base, self.capsules, result.parent.parent, result.parent, result)
         _publish(result, obj)
@@ -1595,9 +1784,13 @@ class Workspace(_RunStorage):
                 claim = None
             yield key, signature, claim
 
-    def _run_once(self, request_id, arguments, prepare, resume_from=None):
+    def _run_once(self, request_id, arguments, prepare, resume_from=None, *, retain_forms=False):
+        if retain_forms:
+            arguments = [*arguments, _retention(retain_forms)]
         with self._locked_request(request_id, arguments) as (key, signature, claim):
             if claim:
+                if claim.get('retain_forms', False) is not retain_forms:
+                    raise AnalysisError('integrity_error', 'Request retention changed')
                 capsule, run = claim['capsule_id'], claim['run_id']
                 result, marker, _ = self._sync_paths(capsule, run, claim)
                 if marker.exists():
@@ -1605,39 +1798,38 @@ class Workspace(_RunStorage):
                 elif self._staging(run).exists():
                     raise AnalysisError('integrity_error', 'Missing running analysis binding')
                 elif not result.exists():
-                    graph, _, _ = self._verified(capsule)
-                    if self._progress(run).exists():
-                        raise AnalysisError('integrity_error', 'Missing running analysis binding')
-                    _publish(result, self._interruption(capsule, run, _digest(graph), [], claim.get('resume')))
+                    # A claim alone cannot distinguish a missing record from an interruption.
+                    raise AnalysisError('integrity_error', 'Missing run record and running analysis binding')
                 return self._record(capsule, run, request=claim)[1]
 
             capsule = prepare()
             verified = self._verified(capsule)
             run = 'run_' + uuid.uuid4().hex
-            resume = self._resume(capsule, resume_from, verified)
-            claim = _request_claim(key, signature, capsule, run, resume)
-            return self._outcome(self._start_sync(capsule, run, verified, claim, resume))
+            resume = self._resume(capsule, resume_from, verified, retain_forms=retain_forms)
+            claim = _request_claim(key, signature, capsule, run, resume, retain_forms=retain_forms)
+            return self._outcome(self._start_sync(capsule, run, verified, claim, resume, **_retention(retain_forms)))
 
-    def run(self, capsule, request_id=None, resume_from=None):
+    def run(self, capsule, request_id=None, resume_from=None, *, retain_forms=False):
+        _retention(retain_forms)
         if request_id is not None:
             arguments = ['run', capsule]
             if resume_from is not None:
                 arguments.append(_id(_RUN, resume_from))
-            return self._run_once(request_id, arguments, lambda: capsule, resume_from)
+            return self._run_once(request_id, arguments, lambda: capsule, resume_from, retain_forms=retain_forms)
         verified = self._verified(capsule)
-        resume = self._resume(capsule, resume_from, verified)
+        resume = self._resume(capsule, resume_from, verified, retain_forms=retain_forms)
         run = 'run_' + uuid.uuid4().hex
         with self._anonymous_lease(run, create=True) as acquired:
             if not acquired:
                 raise AnalysisError('request_in_progress', 'Run is active')
-            record = self._start_sync(capsule, run, verified, resume=resume)
+            record = self._start_sync(capsule, run, verified, resume=resume, **_retention(retain_forms))
         return self._outcome(record)
 
     @staticmethod
     def _outcome(record):
         if record['status'] == 'failed':
             details = {k: record[k] for k in ('status', 'run_id', 'capsule_id', 'revision')}
-            details.update(placement_fields(record))
+            details.update(placement_fields(record), **_retention(record.get('retain_forms', False)))
             details['failed_step'] = next((s['id'] for s in record['steps'] if s['status'] == 'failed'), None)
             if record['error'].get('reason') == 'asset_not_found':
                 details['reason'] = 'asset_not_found'
@@ -1651,32 +1843,50 @@ class Workspace(_RunStorage):
         # Query success and execution failure are distinct on HTTP and MCP.
         return {'record': record} if include_failed else record
 
-    def _checked_result(self, capsule, run, graph, operators, *, request=None):
+    def _checked_result(self, capsule, run, graph, operators, *, request=None, archived=False, history=False):
         """Check one published result against the already verified capsule."""
         path = self.capsules / capsule / 'runs' / (_id(_RUN, run) + '.json')
         _local_paths(path.parent)
         obj = self._published(path)
         record = self._verify_record(capsule, run, graph, operators, obj)
         missing = record.get('error', {}).get('reason') == 'asset_not_found'
-        if missing and request is None:
+        if request is not None:
+            binding = self._sync_request(record)
+            if binding is not None:
+                if binding['request'] != request:
+                    raise AnalysisError('integrity_error', 'Conflicting synchronous request')
+                request = binding
+        elif missing:
             request = self._indexed_request(record)
         self._verify_reuse(record, graph, operators, request)
         checkpoint = None
-        if request is None and 'checkpoint_sha256' in record:
+        if not archived and request is None and 'checkpoint_sha256' in record:
             scope = record['checkpoint_scope']
-            local = scope == self._checkpoint_scope
+            local = scope == self._checkpoint_scope == self._stored_scope()
             if local or self._remote_checkpoint(capsule, run, scope):
-                checkpoint = {'completed': record['checkpoint_count'], 'total': len(graph['nodes']),
-                              'remote': not local}
+                try:
+                    if 'resume_from' not in record:
+                        self._verify_reuse(record, graph, operators, admission=True)
+                except (AnalysisError, OSError):
+                    # A broken ticket disables reuse, but the original failure remains inspectable.
+                    if history:
+                        raise
+                else:
+                    checkpoint = {'completed': record['checkpoint_count'], 'total': len(graph['nodes']),
+                                  'remote': not local}
         return record, request, checkpoint
 
     def _record(self, capsule, run, *, request=None, include_failed=False):
         plan, (graph, _, operators) = self._plan(capsule, history=True)
-        record, request, checkpoint = self._checked_result(capsule, run, graph, operators, request=request)
+        record, request, checkpoint = self._checked_result(
+            capsule, run, graph, operators, request=request, archived=frozen.historical(plan, graph, operators))
         if include_failed and record['status'] == 'failed':
             # An explicit inspection is not a successful export or a resumption grant.
             fields = ('capsule_id', 'run_id', 'revision', 'status', 'steps', 'error')
             visible = {key: record[key] for key in fields}
+            visible.update(_retention(record.get('retain_forms', False)))
+            if 'interrupted_step' in record:
+                visible['interrupted_step'] = record['interrupted_step']
             if 'resume_from' in record:
                 visible.update(resume_from=record['resume_from'], reused_steps=record['reused_steps'])
             if checkpoint:
@@ -1694,15 +1904,50 @@ class Workspace(_RunStorage):
                 exc.details['checkpoint'] = checkpoint
             raise
 
-    def _indexed_request(self, record):
+    def _sync_request(self, record):
+        run = record['run_id']
+        path = self.base / 'sync' / run
+        _local_paths(path.parent, path)
+        if not path.exists():
+            return None
+        binding = _read(path)
+        claim = binding.get('request')
+        if claim is not None:
+            if not isinstance(claim, dict):
+                raise AnalysisError('integrity_error', 'Invalid synchronous request')
+            try:
+                original = self._claim(self._request_directory(claim.get('key')))
+            except AnalysisError as exc:
+                raise AnalysisError('integrity_error', 'Cannot verify synchronous request') from exc
+            if (claim != original or claim['run_id'] != run or claim['capsule_id'] != record['capsule_id']
+                    or claim.get('resume') != binding.get('resume')
+                    or claim.get('retain_forms') is not binding.get('retain_forms')):
+                raise AnalysisError('integrity_error', 'Synchronous request changed')
+        scope = binding.get('checkpoint_scope')
+        if (('resume' in binding and not _valid_resume(binding['resume'], run))
+                or ('checkpoint_scope' in binding and (not isinstance(scope, str) or not _REVISION.fullmatch(scope)))
+                or (scope is not None and record.get('checkpoint_scope', scope) != scope)
+                or binding != self._marker(record['capsule_id'], run, record['revision'], claim,
+                                           binding.get('resume'), retain_forms=record.get('retain_forms', False),
+                                           scope=scope)
+                or any(s['status'] == 'succeeded' and 'port_sha256' not in s for s in record['steps'])):
+            raise AnalysisError('integrity_error', 'Run does not match its synchronous request')
+        return binding
+
+    def _indexed_request(self, record, *, inspect_failure=False):
         from .analysis_delegation import Outbox
         from .analysis_queue import _queue_entry
 
         run = record['run_id']
         queue = self.base / 'queue' / (run + '.json')
         outgoing = self.base / 'outgoing' / (run + '.json')
-        _local_paths(queue.parent, queue, outgoing.parent, outgoing)
+        binding = self._sync_request(record)
+        if binding is not None:
+            if queue.exists() or outgoing.exists():
+                raise AnalysisError('integrity_error', 'Conflicting synchronous and background requests')
+            return binding
         try:
+            _local_paths(queue.parent, queue, outgoing.parent, outgoing)
             if queue.exists():
                 entry = _queue_entry(self, run)
                 if (outgoing.exists() or entry['capsule_id'] != record['capsule_id']
@@ -1710,15 +1955,25 @@ class Workspace(_RunStorage):
                     raise AnalysisError('integrity_error', 'Conflicting analysis job')
                 return entry
             if outgoing.exists():
-                return Outbox(self)._outgoing(run)
-        except AnalysisError as exc:
+                request = Outbox(self)._outgoing(run)
+                if request['capsule_id'] != record['capsule_id']:
+                    raise AnalysisError('integrity_error', 'Conflicting outgoing capsule')
+                return request
+        except (AnalysisError, OSError) as exc:
+            # A damaged background index may disable reuse without hiding the actual
+            # failure. A valid request must still match the record, even on cancellation.
+            if inspect_failure:
+                return None
             raise AnalysisError('integrity_error', 'Cannot verify the original run request') from exc
         return None
 
     def _verify_reuse(self, record, graph, operators, request=None, *, admission=False):
-        if request is None and (admission or record['status'] == 'succeeded' or 'resume_from' in record):
-            request = self._indexed_request(record)
-        scope = None
+        if request is None:
+            inspect = not admission and record['status'] == 'failed' and 'resume_from' not in record
+            request = self._indexed_request(record, inspect_failure=inspect)
+        # Inspect an existing child using its original receipt. Admission independently
+        # checks the requesting root against the selected checkpoint in _resume.
+        scope = request.get('checkpoint_scope') if request is not None else None
         if request is not None and 'target' in request:
             from .analysis_delegation import Outbox
 
@@ -1774,32 +2029,56 @@ class Workspace(_RunStorage):
             raise AnalysisError('invalid_argument', 'Use json for named outputs or omit format for grouped files')
         graph, record = self._record(capsule, run)
         result = record['result']
+        context = {}
         if output is not None:
-            # Resolve the final port in the verified plan. A graph name is never a filename.
-            source = graph['outputs'].get(output)
-            if source is None:
+            # Only immutable writer bindings select filenames and media types.
+            plan, (_, _, operators) = self._plan(capsule, history=True)
+            names = (graph['outputs'] if frozen.historical(plan, graph, operators)
+                     else writer_outputs(graph, {key: pair[0] for key, pair in operators.items()}))
+            if output not in names or output not in result:
                 raise AnalysisError('invalid_argument', 'Select a final graph output by its exact name')
-            owner, port = source.split('.')
+            owner, port = names[output].split('.')
             node = next(node for node in graph['nodes'] if node['id'] == owner)
-            if _identity(node['operator']) not in _CSV_WRITERS or port != 'csv':
-                raise AnalysisError('unsupported_export', 'Select a final CSV output of operon-seed.to_csv')
-            artifacts = [('result.csv', 'text/csv', result[output])]
+            key = _identity(node['operator'])
+            value = result[output]
+            if key in _CSV_WRITERS and port == 'csv':
+                artifacts = [('result.csv', 'text/csv', value)]
+            elif key == _table_key('chart.bar') and port == 'svg':
+                if not _static_chart(value):
+                    raise AnalysisError('integrity_error', 'Invalid static chart')
+                artifacts = [('result.svg', 'image/svg+xml', value)]
+            elif key == _table_key('report.summary') and port == 'report':
+                if not value.strip():
+                    raise AnalysisError('integrity_error', 'Invalid text report')
+                artifacts = [('result.txt', 'text/plain', value)]
+            else:
+                raise AnalysisError('unsupported_export', 'Select a CSV, SVG or text writer file')
         elif format == 'json':
-            # Graph output names are JSON keys, never filenames or hints to render active content.
             artifacts = [('outputs.json', 'application/json', _encode(result).decode('utf-8'))]
         else:
-            if not _group_outputs(graph):
-                raise AnalysisError('unsupported_export', 'Expected table, chart and report from the same grouping')
-            owner = graph['outputs']['groups'].split('.')[0]
-            release = next(node['operator']['library_version'] for node in graph['nodes'] if node['id'] == owner)
-            if (not _valid_groups(result['groups'], legacy=release == '1.0.2')
-                    or not _static_chart(result['chart']) or not result['report'].strip()):
+            group = _group_sources(graph)
+            if not group:
+                raise AnalysisError('unsupported_export', 'Expected chart and report from the same grouping')
+            owner, names, aliases = group
+            labels = set(names.values()) | {label for extra in aliases.values() for label in extra}
+            if labels != result.keys():
+                raise AnalysisError('unsupported_export', 'Expected only the grouped chart and report')
+            step = next(item for item in record['steps'] if item['id'] == owner)
+            release = step['operator']['library_version']
+            groups = step['outputs']['groups']
+            chart, report = result[names['chart']], result[names['report']]
+            if (not _valid_groups(groups, legacy=release == '1.0.2')
+                    or not _static_chart(chart) or not report.strip()):
                 raise AnalysisError('integrity_error', 'Invalid grouped table, static chart or report')
-            artifacts = [
-                ('groups.json', 'application/json', _encode(result['groups']).decode('utf-8')),
-                ('chart.svg', 'image/svg+xml', result['chart']),
-                ('report.txt', 'text/plain', result['report']),
-            ]
+            artifacts = [('chart.svg', 'image/svg+xml', chart), ('report.txt', 'text/plain', report)]
+            if 'groups' in names:
+                artifacts.insert(0, ('groups.json', 'application/json', _encode(groups).decode('utf-8')))
+            else:
+                context['groups_source'] = owner + '.groups'
+                if names != {'chart': 'chart', 'report': 'report'}:
+                    context['writer_names'] = names
+                if aliases:
+                    context['writer_aliases'] = aliases
         files = {}
         for name, media, content in artifacts:
             data = content.encode('utf-8')
@@ -1808,7 +2087,7 @@ class Workspace(_RunStorage):
         bundle = {key: record[key] for key in ('revision', 'capsule_id', 'run_id', 'status', 'result_sha256')}
         if output is not None:
             bundle['output'] = output
-        return {**bundle, 'files': files}
+        return {**bundle, **context, 'files': files}
 
     def history_state(self):
         """A navigation hint only. Identifiers, plan checks and results belong to list and result."""
@@ -1830,6 +2109,28 @@ class Workspace(_RunStorage):
         except (OSError, AnalysisError):
             return 'unavailable'
 
+    def _graph_file_count(self, revision, graph):
+        count = len(set(graph['outputs'].values()))
+        index = self.graphs / 'unnamed' / revision
+        _local_paths(index.parent, index)
+        if not index.exists():
+            return count
+        entry = _read(index)
+        ports = entry['ports']
+        if (not isinstance(ports, list) or not ports or ports != sorted(set(ports))
+                or entry != {'ports': ports, 'sha256': _digest([revision, ports])}):
+            raise ValueError('Invalid writer port index')
+        owners = {n['id'] for n in graph['nodes']}
+        named = set(graph['outputs'].values())
+        for ref in ports:
+            if not isinstance(ref, str):
+                raise ValueError('Invalid writer port')
+            owner, _, port = ref.partition('.')
+            _identifier(port, 'writer port')
+            if owner not in owners or ref in named:
+                raise ValueError('Unexpected writer port')
+        return count + len(ports)
+
     def _graph_history(self):
         """Check each saved revision once. A broken pointer never promotes an older save."""
         rows, damaged = {}, set()
@@ -1843,12 +2144,13 @@ class Workspace(_RunStorage):
                 name = graph.get('name', graph_id)
                 if (not isinstance(name, str) or not name.strip() or not isinstance(graph['nodes'], list)
                         or not 1 <= len(graph['nodes']) <= 16 or not isinstance(graph['inputs'], dict)
-                        or not isinstance(graph['outputs'], dict) or not graph['outputs']):
+                        or not isinstance(graph['outputs'], dict)):
                     raise ValueError('Invalid graph summary')
+                count = self._graph_file_count(path.stem, graph)
                 rows[path.stem] = {'revision': path.stem, 'graph_id': graph_id, 'current': False,
                                    'name': name, 'node_count': len(graph['nodes']),
                                    'edge_count': sum(len(node['inputs']) for node in graph['nodes']),
-                                   'input_count': len(graph['inputs']), 'output_count': len(graph['outputs'])}
+                                   'input_count': len(graph['inputs']), 'output_count': count}
             except (AnalysisError, OSError, KeyError, ValueError, TypeError):
                 damaged.add(path.stem)
 
@@ -1888,15 +2190,13 @@ class Workspace(_RunStorage):
             if file.suffix != '.json' or not _RUN.fullmatch(file.stem):
                 continue
             try:
-                record, _, checkpoint = self._checked_result(capsule, file.stem, graph, operators)
-                row = {key: record[key] for key in ('run_id', 'status', 'resume_from', 'reused_steps')
+                record, _, checkpoint = self._checked_result(
+                    capsule, file.stem, graph, operators, archived=frozen.historical(plan, graph, operators), history=True)
+                row = {key: record[key] for key in ('run_id', 'status', 'resume_from', 'reused_steps', 'retain_forms')
                        if key in record}
                 if record['status'] == 'failed':
                     row['error_code'] = record['error']['code']
-                if checkpoint and frozen.ASSET_PLAN in plan['files']:
-                    # Admission also checks the original request for a first failure.
-                    if 'resume_from' not in record:
-                        self._verify_reuse(record, graph, operators, admission=True)
+                if checkpoint:
                     row['checkpoint'] = checkpoint
                 result['runs'].append(row)
             except (AnalysisError, OSError):
@@ -1921,6 +2221,7 @@ class Workspace(_RunStorage):
             unavailable = 0
         else:
             graphs, unavailable = self._graph_history()
+            revisions = {row['revision']: row for row in graphs}
             result = {'graphs': graphs, 'capsules': []}
 
         for directory in _children(self.capsules):
@@ -1931,7 +2232,9 @@ class Workspace(_RunStorage):
                 plan, (graph, _, operators) = self._plan(capsule, review=include_unsupported and not filtered,
                                                          history=True)
                 if filtered:
-                    matches = _matching_groups(graph, group, value)
+                    files = (graph['outputs'] if frozen.historical(plan, graph, operators)
+                             else writer_outputs(graph, {key: pair[0] for key, pair in operators.items()}))
+                    matches = _matching_groups(graph, group, value, files)
                     if not matches:
                         continue
                     # Even a standard table, chart and report can come from one of several groups.
@@ -1943,7 +2246,13 @@ class Workspace(_RunStorage):
             runs = []
             if not filtered:
                 row = {'capsule_id': capsule, 'revision': _digest(graph), 'runs': runs}
-                if frozen.ASSET_PLAN not in plan['files'] or any(
+                if saved := revisions.get(row['revision']):
+                    # Old saves can lack the unnamed-port index. The verified frozen
+                    # declarations for the same revision identify all file ports.
+                    saved['output_count'] = sum(
+                        kind == 'text' for node in graph['nodes']
+                        for kind in operators[_identity(node['operator'])][0]['outputs'].values())
+                if frozen.historical(plan, graph, operators) or any(
                         not _supported(key, pair) for key, pair in operators.items()):
                     row['run_supported'] = False
                 result['capsules'].append(row)

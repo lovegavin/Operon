@@ -75,21 +75,37 @@ def root_id(root):
     identity of an existing gateway or its trees; a fresh root gets one random
     id that every tree installed there then shares.
     """
-    root = Path(root)
-    path = data_dir(root) / "root_id"
-    if path.is_file():
-        value = path.read_text(encoding="utf-8").strip()
-        if value:
+    return data_root_id(data_dir(root), root=root)
+
+
+def data_root_id(directory, *, root=None):
+    """Publish a complete identity once, even on concurrent first runs."""
+    from .engine.fs import FileLock
+
+    directory = Path(directory)
+    path = directory / "root_id"
+
+    def read(file):
+        return file.read_text(encoding="utf-8").strip() if file.is_file() else ""
+
+    if value := read(path):
+        return value
+    with FileLock(directory / "root_id.lock", timeout=15):
+        if value := read(path):
             return value
-    legacy = data_dir(root) / "machine_id"
-    value = ""
-    if legacy.is_file():
-        value = legacy.read_text(encoding="utf-8").strip()
-    if not value:
-        value = hashlib.sha256(os.urandom(32)).hexdigest()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(value + "\n", encoding="utf-8")
-    return value
+        value = read(directory / "machine_id")
+        parent = Path(root).expanduser() if root is not None else directory.parent
+        if not value and directory.resolve() == (parent / "data").resolve():
+            value = read(parent / "root" / "root_id")
+        if not value:
+            value = hashlib.sha256(os.urandom(32)).hexdigest()
+        temporary = directory / (".root_id." + uuid.uuid4().hex)
+        try:
+            temporary.write_text(value + "\n", encoding="utf-8")
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return value
 
 
 def root_fingerprint(root=None):

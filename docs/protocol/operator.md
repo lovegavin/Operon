@@ -8,7 +8,9 @@ required to build with it and execute it.
 The metadata declares:
 
 - the operator ID, unique within one version of its library;
-- every input and output port and its type;
+- the exact number of input Forms and output Forms, including zero, defined by
+  enumerating every named Form port on each side;
+- every external file input, file output and JSON log output with its type;
 - every parameter, its type, and whether it is required;
 - the environment requirements needed to execute the operator;
 - the external assets the computation needs.
@@ -25,17 +27,25 @@ Readers, computation operators, and writers share the same identity rules,
 declaration, and execution contract. These roles describe the work an operator
 performs. There is no operator category field.
 
-- A reader decodes data from an external format and returns values such as a
-  Form through its declared output ports.
-- A computation operator transforms or analyzes its input values and returns
-  the results through its declared output ports.
-- A writer encodes input values in an external file format and returns the
-  file contents through a declared output port.
+Only Forms flow between operators. Both Form counts are fixed by the
+declaration. Each declared Form input receives exactly one Form and each
+declared Form output produces exactly one Form. A Form can feed several
+downstream inputs. Parameters, external files and log entries do not count
+as Forms.
 
-The graph identifies the final outputs. The executing root records the outputs
-under the [capsule run protocol](capsule-run.md). Saving a copy of a final
-output to a user-selected destination is a separate export action. The writer
-does not choose or write to that destination.
+- A reader takes zero Forms, decodes one or more raw input files and
+  produces one or more Forms.
+- A computation operator takes one or more Forms and produces one or more
+  Forms. It has no file inputs or file outputs.
+- A writer takes one or more Forms, produces zero Forms and encodes one or
+  more result files. A plotting operator that writes a figure is a writer.
+
+All three may emit JSON entries for the computation log. These entries cannot
+supply another operator's input. A writer's file contents are the only final
+results. The executing root records them under the
+[capsule run protocol](capsule-run.md). Copying a result file to a
+user-selected destination is a separate export action. The writer does not
+choose or write to that destination.
 
 ## Form metadata
 

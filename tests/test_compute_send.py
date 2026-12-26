@@ -298,7 +298,7 @@ def test_collect_checks_each_status_once_even_at_capacity(transport, record_prop
     adapter, peer, request, plan = transport
     target = dict(name="lab", root_id=request["target"]["root_id"], account="worker")
     chart = json.loads(plan["files"]["graph.json"])["nodes"][1]["operator"]
-    assert chart == dict(library_id="tables", library_version="1.1.0", operator_id="chart.bar")
+    assert chart == dict(library_id="tables", library_version="1.2.0", operator_id="chart.bar")
     active = dict(completed=1, current=2, operator=chart, total=3, reused=0)
     between = dict(active, current=None, operator=None)
     path = peer.out.directory / (request["run_id"] + ".progress")

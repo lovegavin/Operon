@@ -25,7 +25,7 @@ from test_table_regions import _failed
 CODES = b"code,region\n002,Africa\n009,Oceania\n019,Americas\n142,Asia\n150,Europe\n"
 SALES = b"store,turnover\nA,31\nB,45\n"
 VERSION = "1.9.0"
-TRUSTED = "1.1.0"
+TRUSTED = "1.2.0"
 ARGS = ("--library", "tables", "--version", TRUSTED)
 
 
@@ -43,10 +43,12 @@ def _package(tmp_path, url, *, name="table", version=VERSION, sales=SALES):
     assert declared["assets"][0]["selector"]["sha256"] == _sha(CODES)
     (folder / "region.py").write_text(source, encoding="utf-8", newline="")
     (folder / "copies.py").write_text(
-        'def run(inputs, params):\n    return {"csv": inputs["csv"]}\n', encoding="utf-8")
+        'def run(inputs, params):\n'
+        '    return {"csv": "".join(",".join(map(str, row)) + "\\n" for row in inputs["form"]["data"])}\n',
+        encoding="utf-8")
     library = {"name": name, "version": version}
     extra = {"id": "table.copies", "title": "Copies", "entry": "operators.copies:run",
-             "inputs": {"csv": "text"}, "outputs": {"csv": "text"}, "parameters": {},
+             "inputs": {"form": "form"}, "outputs": {"csv": "text"}, "parameters": {},
              "environment": ["copy", "local", "report"],
              "assets": [_file("copy", "副本.csv", CODES), _file("local", "门店.csv", sales),
                         _file("report", "report.csv", sales)]}
@@ -187,7 +189,7 @@ def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
     plan = workspace.capsules / capsule / "plan.json"
     frozen = plan.read_bytes()
     _, inputs, operators = workspace._verified(capsule)
-    assert inputs == {"csv": csv_text} and len(operators) == 4
+    assert inputs == {"csv": csv_text} and len(operators) == 3
     assert operators["tables", TRUSTED, "table.m49_region"][0] == region
     assert ("tables", TRUSTED, "table.copies") not in operators
 
@@ -243,13 +245,13 @@ def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
     assert run("before") == failure
     result = run("after")
     assert result["status"] == "succeeded" and result["revision"] == saved["revision"]
-    assert [step["id"] for step in result["steps"]] == ["regions", "grouped", "chart", "summary"]
-    observed = list(csv.reader(io.StringIO(result["steps"][0]["outputs"]["csv"])))
-    assert observed == [["region", "value"], ["Asia", "4"], ["Africa", "9"], ["Asia", "3"]]
-    assert {row["group"]: row["sum"] for row in result["result"]["groups"]} == {"Africa": 9, "Asia": 7}
+    assert [step["id"] for step in result["steps"]] == ["regions", "chart", "summary"]
+    observed = result["steps"][0]["outputs"]["groups"]
+    assert observed == [dict(group="Africa", sum=9, count=1, mean=9), dict(group="Asia", sum=7, count=2, mean=3.5)]
+    assert set(result["result"]) == {"chart", "report"}
     assert run("after") == result
     exported = _invoke(root, "analysis", "export", "--capsule", capsule, "--run", result["run_id"])["files"]
-    assert set(exported) == {"groups.json", "report.txt", "chart.svg"}
+    assert set(exported) == {"report.txt", "chart.svg"}
     assert all(_sha(row["content"].encode()) == row["sha256"] for row in exported.values())
     replay = run("rerun")
     assert replay["run_id"] != result["run_id"] and replay["result_sha256"] == result["result_sha256"]

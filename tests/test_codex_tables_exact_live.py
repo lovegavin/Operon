@@ -21,7 +21,6 @@ from test_codex_queue_live import _select
 from test_codex_sync_recovery_live import _tables
 from test_official_form_formats import _node
 from test_supplied_library_live import _execute
-from test_tables_102_replay import _export, _standard
 
 
 BIG = 9007199254740993
@@ -46,30 +45,52 @@ def _graph():
     graph = analysis._group_graph("id", "value")
     assert graph["nodes"][0]["operator"] == dict(library_id="tables", library_version=RELEASE,
                                                   operator_id="table.group")
-    graph["nodes"][0]["inputs"]["csv"] = "to_csv.csv"
-    graph["nodes"][:0] = [
-        _node("read_table", "input.csv", format="csv_no_header", column_names="id,value",
-              columns="value", info_columns="id"),
-        _node("to_csv", "read_table.form"),
-    ]
     return graph
 
 
-def _check(plan, record):
-    graph, inputs, ops = frozen.verify(json.loads(plan), check_operators=interpreter.check_trusted)
-    assert graph == _graph() and inputs == {"csv": RAW} and len(ops) == 5
-    interpreter.verify_record(record, graph, ops)
-    assert record["status"] == "succeeded" and not record.get("reused_steps")
-    assert record["capsule_id"] == json.loads(plan)["capsule_id"] and record["revision"] == analysis._digest(graph)
-    reader, writer, grouped, chart, report = record["steps"]
+def _source_file(call):
+    graph = dict(graph_id="raw", inputs={"csv": {"type": "text", "file": "rows.csv"}},
+                 nodes=[_node("read_table", "input.csv", format="csv_no_header", column_names="id,value",
+                              columns="value", info_columns="id"), _node("to_csv", "read_table.form")],
+                 outputs={"file": "to_csv.csv"})
+    revision = _payload(call("save", graph=json.dumps(graph), create_only=True))["revision"]
+    cap = _payload(call("build", revision=revision, inputs=json.dumps({"csv": RAW})))["capsule_id"]
+    record = _payload(call("run", capsule=cap, retain_forms=True))
+    reader, writer = record["steps"]
     form = dict(dims=["sample", "feature"], labels={"sample": {str(i): i for i in range(len(IDS))},
                                                    "feature": {"value": 0}},
                 info={"missing_code": None, "id": IDS}, axis_info={"sample": ["id"]}, data=[[x] for x in VALUES])
     assert reader["outputs"] == {"form": form} and reader["outputs_sha256"] == analysis._digest({"form": form})
-    assert writer["outputs"] == {"csv": CSV}
+    assert writer["outputs"] == {"csv": CSV} and record["result"] == {"file": CSV}
+    exported = _payload(call("export", capsule=cap, run=record["run_id"], output="file"))
+    assert exported["files"]["result.csv"]["content"] == CSV
+    return record, exported["files"]["result.csv"]["content"]
+
+
+def _standard(record):
+    return {"chart.svg": record["result"]["chart"].encode(), "report.txt": record["result"]["report"].encode()}
+
+
+def _export(app, record, destination):
+    saved = analysis_cli(app, "export", "--capsule", record["capsule_id"], "--run", record["run_id"],
+                         "--output-dir", str(destination))
+    data = {path.name: path.read_bytes() for path in destination.iterdir()}
+    assert data == _standard(record) and saved["files"].keys() == data.keys()
+    for name, raw in data.items():
+        assert saved["files"][name]["sha256"] == sha256(raw).hexdigest()
+    return data
+
+
+def _check(plan, record):
+    graph, inputs, ops = frozen.verify(json.loads(plan), check_operators=interpreter.check_trusted)
+    assert graph == _graph() and inputs == {"csv": CSV} and len(ops) == 3
+    interpreter.verify_record(record, graph, ops)
+    assert record["status"] == "succeeded" and not record.get("reused_steps")
+    assert record["capsule_id"] == json.loads(plan)["capsule_id"] and record["revision"] == analysis._digest(graph)
+    grouped, chart, report = record["steps"]
     assert grouped["outputs"] == {"groups": GROUPS}
-    assert grouped["outputs_sha256"] == analysis._digest({"groups": GROUPS})
-    groups = record["result"]["groups"]
+    assert grouped["port_sha256"]["groups"] == analysis._digest(GROUPS)
+    groups = grouped["outputs"]["groups"]
     assert type(groups[1]["sum"]) is type(groups[1]["mean"]) is int
     assert groups[-1]["sum"] / 3 != groups[-1]["mean"] == 0.1
     svg = ElementTree.fromstring(chart["outputs"]["svg"])
@@ -87,7 +108,7 @@ def _check(plan, record):
     assert f'"0000000000000001"：有效值 1 个，合计 {LONG}，均值 {LONG}。' in lines
     assert '"X"：有效值 1 个，合计 999999999999999，均值 999999999999999。' in lines
     assert '"００１"：有效值 3 个，合计 0.3，均值 0.1。' in lines
-    assert record["result"] == dict(groups=GROUPS, chart=chart["outputs"]["svg"], report=report["outputs"]["report"])
+    assert record["result"] == dict(chart=chart["outputs"]["svg"], report=report["outputs"]["report"])
     assert record["result_sha256"] == analysis._digest(record["result"])
 
 
@@ -165,9 +186,12 @@ def test_codex_exact_groups_after_uninstall(tmp_path, record_property):
         with _client(app, tmp_path / "分组", build=True) as (call, alice):
             selected = _payload(call("discover", library_id="tables", library_version=RELEASE))
             assert len(selected["operators"]) == 4 and not selected.get("unsupported_operators")
+            source, text = _source_file(call)
+            record_property("independent_file_writer", json.dumps(source))
             saved = _payload(call("save", graph=json.dumps(_graph()), create_only=True))
-            args = dict(revision=saved["revision"], inputs=json.dumps({"csv": RAW}, ensure_ascii=False))
+            args = dict(revision=saved["revision"], inputs=json.dumps({"csv": text}, ensure_ascii=False))
             cap = _payload(call("build", **args))["capsule_id"]
+            assert cap != source["capsule_id"]
             path, = (app.root / "data/analysis").glob("*/capsules/" + cap + "/plan.json")
             plan = path.read_bytes()
             _uninstall(app)
@@ -200,7 +224,7 @@ def test_codex_exact_groups_after_uninstall(tmp_path, record_property):
 
 
 @native_client
-@pytest.mark.skipif(not os.getenv("OPERON_TEST_TABLES_EXACT_PEER"), reason="Requires the other OS's five-step run")
+@pytest.mark.skipif(not os.getenv("OPERON_TEST_TABLES_EXACT_PEER"), reason="Requires the other OS's three-step grouping run")
 def test_replay_exact_groups_on_other_os(tmp_path, record_property):
     folder = Path(os.environ["OPERON_TEST_TABLES_EXACT_PEER"])
     manifest = (folder / "proof.json").read_bytes()
@@ -208,7 +232,7 @@ def test_replay_exact_groups_on_other_os(tmp_path, record_property):
     source = json.loads(manifest)
     assert source["package"]["platform"] == ("linux" if os.name == "nt" else "win32")
     assert source["tables"] == RELEASE and source["seed"] == official.LIBRARY["version"]
-    files = {k: (folder / k).read_bytes() for k in ("plan.json", "record.json", "groups.json", "chart.svg", "report.txt")}
+    files = {k: (folder / k).read_bytes() for k in ("plan.json", "record.json", "chart.svg", "report.txt")}
     assert {k: sha256(v).hexdigest() for k, v in files.items()} == source["files"]
     original = json.loads(files["record.json"])["record"]
     _check(files["plan.json"], original)

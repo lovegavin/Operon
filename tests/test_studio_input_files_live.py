@@ -287,7 +287,7 @@ LIBRARY = DRIVER + r"""
   await click('refresh');
   const hint = field('install');
   const commands = action => ['./bin/tables', '.\\bin\\tables.cmd'].every(cmd =>
-    hint.innerText.includes(cmd + ' ' + action + ' "operon_table_library-1.1.0-py3-none-any.whl"'));
+    hint.innerText.includes(cmd + ' ' + action + ' "operon_table_library-1.2.0-py3-none-any.whl"'));
   check(!hint.hidden && hint.innerText.includes('安装目录') && hint.innerText.includes('同一软件包目录') &&
     commands('install'), 'installation commands');
   input('csv', '门店,净额\n北,11\n');
@@ -376,7 +376,7 @@ NAMED_CSV = DRIVER + r"""
     await click('lookup');
     check(JSON.stringify(await result()) === JSON.stringify(item), 'reopen the selected result');
   }
-  for (const kind of ['groups', 'chart', 'report']) field('download-' + kind).click();
+  for (const kind of ['chart', 'report']) field('download-' + kind).click();
   await observe({original, updated, mode, direct, raw:requests('build'), stored:requests('build-files'),
     runs:requests('run').length, quick:requests('group').length, saves:requests('save').length});
 """
@@ -431,7 +431,7 @@ def test_open_named_csv_and_rebuild_from_browser_and_saved_file(live_studio, tmp
     assert {(row["revision"], row["capsule_id"], tuple(row["runs"])) for row in history["capsules"]} == {
         (revision, item["capsule"], (item["run"],)) for item in (old, new)}
     downloads = {name: hashlib.sha256((files / name).read_bytes()).hexdigest()
-                 for name in ("groups.json", "chart.svg", "report.txt")}
+                 for name in ("chart.svg", "report.txt")}
     seen["cli"] = {k: prior[k] for k in ("revision", "capsule_id", "run_id", "result_sha256", "status")}
     record_property("named_csv", json.dumps(dict(seen, revision=revision, key=key, downloads=downloads,
                                                    synthetic=True, acceptance=False)))

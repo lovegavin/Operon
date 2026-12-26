@@ -125,13 +125,16 @@ def _exercise(tmp_path, record_property):
     subprocess.run([manager, "install", wheel], cwd=app.cwd, env=app.env, check=True, timeout=30)
     cli = partial(analysis_cli, app)
     app.login("alice", app.analyst)
-    example = cli("discover", "--library-id", "tables", "--library-version", "1.1.0",
+    example = cli("discover", "--library-id", "tables", "--library-version", "1.2.0",
                   "--operator-id", "table.m49_region")["example"]
     graph = example["graph"]
     # A ready branch must not run while a later operator's environment is missing.
-    grouped, = [node for node in graph["nodes"] if node["id"] == "grouped"]
-    graph["nodes"].insert(0, dict(grouped, id="by_code", inputs={"csv": "input.csv"}))
-    graph["outputs"]["codes"] = "by_code.groups"
+    regions = graph["nodes"][0]
+    grouped = dict(regions, id="by_code", operator=dict(regions["operator"], operator_id="table.group"),
+                   params={"group": regions["params"]["column"], "value": regions["params"]["value"]})
+    graph["nodes"].insert(0, grouped)
+    graph["nodes"].append(dict(graph["nodes"][-1], id="by_code_report", inputs={"groups": "by_code.form"}))
+    graph["outputs"]["codes"] = "by_code_report.report"
     saved = cli("save", "--graph-stdin", stdin=_json(graph).encode())
     revision = saved["revision"]
     built = cli("build", "--revision", revision, "--inputs-stdin", stdin=_json(example["inputs"]).encode())
@@ -179,9 +182,10 @@ def _exercise(tmp_path, record_property):
     for step, node in zip(success["steps"], nodes, strict=True):
         assert not step.get("reused") and step["status"] == "succeeded"
         assert (step["id"], step["operator"]) == (node["id"], node["operator"])
-        assert _sha(_json(step["outputs"]).encode()) == step["outputs_sha256"]
-    assert [(r["group"], r["sum"]) for r in success["result"]["codes"]] == [("002", 4), ("142", 4)]
-    assert [(r["group"], r["sum"]) for r in success["result"]["groups"]] == [("Africa", 4), ("Asia", 4)]
+        for key, value in step["outputs"].items():
+            assert _sha(_json(value).encode()) == step["port_sha256"][key]
+    assert [(r["group"], r["sum"]) for r in success["steps"][0]["outputs"]["groups"]] == [("002", 4), ("142", 4)]
+    assert [(r["group"], r["sum"]) for r in success["steps"][1]["outputs"]["groups"]] == [("Africa", 4), ("Asia", 4)]
     assert _sha(_json(success["result"]).encode()) == success["result_sha256"]
     assert cli("result", *target, "--run", failure["run_id"], "--include-failed") == {"record": failure}
     files = export_cli(app, capsule, revision, success)

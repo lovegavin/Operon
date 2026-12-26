@@ -89,7 +89,7 @@ DRIVER = r"""/* canvas */
     edit(port('csv'), 'input.csv1', 'change');
     edit(param('group'), '门店');
     edit(param('value'), '金额');
-    edit(output('groups'), 'rows');
+    check(!output('groups') && !output('form'), 'reader has no file aliases');
   }
   await wait('enabled canvas', () => enabled(op('table.group')));
   edit(c('graph-id'), 'branch');
@@ -133,7 +133,11 @@ def test_duplicate_json_parameters_cannot_overwrite_a_saved_revision(live_studio
 @pytest.fixture
 def numeric_library(tmp_path):
     folder, manifest = make_package(tmp_path)
-    manifest['operators'][0]['outputs'].update({'__proto__': 'json', 'constructor': 'json'})
+    manifest['operators'][0].update(inputs={'form': 'form'},
+                                    outputs={'rows': 'text', '__proto__': 'text', 'constructor': 'text'})
+    (folder / 'operators/count.py').write_text(
+        'def run(inputs, params):\n    return {"rows": str(len(inputs["form"]["data"])), '
+        '"__proto__": "extra", "constructor": "other"}\n', encoding='utf-8')
     fields = manifest['operators'][0]['parameters']
     fields.update({name: dict(type='number', required=False) for name in ('threshold', 'zero', 'power')})
     fields['__proto__'] = dict(type='integer', required=False)
@@ -142,8 +146,9 @@ def numeric_library(tmp_path):
 
 
 NUMERIC = DRIVER + r"""
+  group();
   op('prices.count').click();
-  edit(port('csv'), 'input.csv1', 'change');
+  edit(port('form'), 'n1.form', 'change');
   edit(output('rows'), 'counts');
   const huge = '1000000000000000000001', larger = '9'.repeat(320);
   const editor = () => control('[data-params-json]');
@@ -161,7 +166,7 @@ NUMERIC = DRIVER + r"""
   await wait('revision row', () => enabled(load()));
   load().click();
   await wait('reloaded', () => !q('#page-canvas').inert && !c('saved-pool').matches(':popover-open'));
-  node('n1').click();
+  node('n2').click();
   check(param('limit').value === huge && param('threshold').value === '5.0' &&
     param('zero').value === '-0.0' && param('__proto__').value === larger, 'exact fields on reload');
   check(output('__proto__').value.split(/,\s*/).sort().join() === 'again,extra', 'keep both output aliases');
@@ -171,7 +176,7 @@ NUMERIC = DRIVER + r"""
   menuAction('undo');
   check(revision() === first, 'undo restores saved float and other exact numbers');
   menuAction('redo');
-  node('n1').click();
+  node('n2').click();
   check(!revision() && param('threshold').value === '5', 'redo restores integer');
   check(!output('constructor').value && output('__proto__').value.includes('extra'), 'output aliases after redo');
   const second = await saveGraph();
@@ -179,7 +184,7 @@ NUMERIC = DRIVER + r"""
     edit(param(field), invalid);
     check(!param(field).validity.valid && c('save').disabled && !revision(), 'reject ' + invalid);
     node('input.csv1').click();
-    node('n1').click();
+    node('n2').click();
     check(param(field).value === invalid && !param(field).validity.valid, 'keep incomplete number');
     edit(param(field), field === 'limit' ? huge : '5');
     check(revision() === second && enabled(c('save')), 'corrected field');
@@ -203,8 +208,8 @@ def test_exact_number_fields_and_revision_identity(numeric_library, live_studio,
         for stage in ('first', 'second', 'third'):
             doc = api('show', revision=seen[stage])['graph']
             alias = 'renamed' if stage == 'third' else 'counts'
-            assert doc['outputs'] == {alias: 'n1.rows', 'extra': 'n1.__proto__', 'again': 'n1.__proto__'}
-            params = doc['nodes'][0]['params']
+            assert doc['outputs'] == {alias: 'n2.rows', 'extra': 'n2.__proto__', 'again': 'n2.__proto__'}
+            params = doc['nodes'][1]['params']
             expected = dict(limit=9007199254740993, threshold=5.0, zero=-0.0, power=1e20)
             if stage != 'third':
                 expected.update(limit=1000000000000000000001, __proto__=int('9' * 320))
@@ -215,8 +220,9 @@ def test_exact_number_fields_and_revision_identity(numeric_library, live_studio,
 
 
 NUMERIC_LOSS = DRIVER + r"""
+  group();
   op('prices.count').click();
-  edit(port('csv'), 'input.csv1', 'change');
+  edit(port('form'), 'n1.form', 'change');
   edit(output('rows'), 'counts');
   const editor = () => control('[data-params-json]');
   const rejected = ['1e-500','-1e-500','9007199254740993.0','1.00000000000000001','1e999'];
@@ -258,7 +264,7 @@ def test_numbers_that_would_change_are_not_marked_saved(numeric_library, live_st
     assert seen.get('requests') == 2, seen
     with _alice(url) as api:
         assert len(api('list')['graphs']) == 2
-        params = api('show', revision=seen['first'])['graph']['nodes'][0]['params']
+        params = api('show', revision=seen['first'])['graph']['nodes'][1]['params']
         assert json.dumps(params, sort_keys=True) == '{"power": -1.2, "threshold": 5e-324, "zero": -0.0}'
     record_property('rejected_numbers', json.dumps(seen))
 
@@ -267,7 +273,7 @@ HEADERLESS = DRIVER + r"""
   edit(raw(), '001,2\n1,8\n001,4\n');
   op('operon-seed.read_table').click();
   edit(port('text'), 'input.csv1', 'change');
-  edit(output('form'), 'measurements');
+  check(!output('form'), 'reader Form is only a connection');
   check(param('format').tagName === 'SELECT' && param('format').value === '' &&
     param('format').selectedOptions[0].disabled && c('inspector').innerText.includes('001'),
     'format requires a choice and identifiers have a hint');
@@ -293,8 +299,9 @@ def test_canvas_reader_requires_layout_and_keeps_text_ids(official_library, live
         node, = api('show', revision=seen['saved'])['graph']['nodes']
         assert node['params'] == {'format': 'csv_no_header', 'column_names': 'batch,value',
                                   'info_columns': 'batch'}
-        run = api('run', capsule=seen['capsule'])
-    form = run['result']['measurements']
+        run = api('run', capsule=seen['capsule'], retain_forms=True)
+    assert run['result'] == {}
+    form = run['steps'][0]['outputs']['form']
     assert form['data'] == [[2], [8], [4]] and form['info']['batch'] == ['001', '1', '001']
     record_property('headerless_canvas', json.dumps(dict(**seen, result=run['result_sha256'])))
 
@@ -319,7 +326,7 @@ TRANSFORMS = DRIVER + r"""
   op('operon-seed.impute').click();
   edit(port('form'), 'n1.form', 'change');
   edit(param('dim'), 'feature');
-  edit(output('summary'), 'filled');
+  check(!output('summary'), 'imputation summary is a log entry');
   const methods = {}, errors = {};
   for (const lang of ['zh','en']) {
     await language(lang);
@@ -351,6 +358,7 @@ TRANSFORMS = DRIVER + r"""
   await perform('build');
   const capsule = c('result').textContent.trim();
   await wait('ready', () => enabled(c('confirm-submit')));
+  c('retain-forms').click();
   c('confirm-submit').click();
   const card = () => q('#canvas-output-cards [data-output="probabilities"]');
   await wait('finished', () => enabled(card()));
@@ -386,7 +394,8 @@ def test_canvas_transform_choices_and_csv(official_library, live_studio, tmp_pat
     original, filled, scaled, probabilities = [step['outputs']['form'] for step in steps[:-1]]
     assert all(form['info']['id'] == ids for form in (original, filled, scaled, probabilities))
     assert original['data'][1] == [None, 8] and filled['data'][1] == [4, 8]
-    summary = record['result']['filled']
+    assert record['result'].keys() == {'probabilities'}
+    summary = steps[1]['outputs']['summary']
     assert summary['method'] == 'median' and summary['n_imputed'] == 1
     assert scaled['data'] == [[0, 1], [.25, .75], [.25, .5], [.25, .25], [1, 0]]
     lines = ['x,y,id']
@@ -410,7 +419,7 @@ WRITER_PREVIEW = DRIVER + r"""
   edit(param('format'), 'csv_no_header');
   edit(param('column_names'), 'id,value,note');
   edit(param('info_columns'), 'id,note');
-  edit(output('form'), 'original');
+  check(!output('form'), 'no final output name for a Form');
   choose('writer');
   op('operon-seed.to_csv').click();
   edit(port('form'), 'n1.form', 'change');
@@ -419,6 +428,7 @@ WRITER_PREVIEW = DRIVER + r"""
   await perform('build');
   const capsule = c('result').textContent.trim();
   await wait('ready', () => enabled(c('confirm-submit')));
+  c('retain-forms').click();
   c('confirm-submit').click();
   await wait('successful completion', () => enabled(card('result_table')));
   const run = c('receipt').dataset.run, expected = JSON.parse(c('outputs').textContent).result_table;
@@ -434,17 +444,17 @@ WRITER_PREVIEW = DRIVER + r"""
     await damage(doc.result, doc.result.files['result.csv']);
     return win.Response.json(doc);
   };
-  card('original').click();
+  q('#canvas-log-cards [data-source="n1.form"]').click();
   check(!c('downloads') && !q('.csv-preview'), 'no writer controls on an ordinary Form');
   c('close-review').click();
   damage = () => new Promise(done => { release = done; });
   card('result_table').click();
   await wait('export held', () => release);
   c('close-review').click();
-  card('original').click();
+  q('#canvas-log-cards [data-source="n1.form"]').click();
   release();
   await new Promise(done => setTimeout(done, 60));
-  check(!link() && !c('downloads') && c('review-title').textContent === 'original', 'no late link in new dialog');
+  check(!link() && !c('downloads') && c('review-title').textContent === 'form', 'no late link in new dialog');
   c('close-review').click();
   const invalid = [(doc, file) => file.sha256 = '0'.repeat(64), doc => doc.output = 'other',
     doc => doc.run_id = 'run_' + '0'.repeat(32), doc => doc.result_sha256 = '0'.repeat(64),
@@ -504,7 +514,7 @@ NUMERIC_PREVIEW = DRIVER + r"""
   edit(param('columns'), '金额');
   op('operon-seed.scale_features').click();
   edit(port('form'), 'n1.form', 'change');
-  edit(output('form'), 'scaled');
+  check(!output('form'), 'no naming of intermediate Forms');
   edit(param('dim'), 'sample');
   edit(param('max_value'), '5.0');
   const saved = await saveGraph();
@@ -628,9 +638,9 @@ RENAME = LINKS + r"""
   edit(port('csv'), 'input.source', 'change');
   edit(param('group'), '门店');
   edit(param('value'), '金额');
-  edit(output('groups'), 'rows');
+  check(!output('groups'), 'log has no file name');
   op('chart.bar').click();
-  edit(port('groups'), 'n1.groups', 'change');
+  edit(port('groups'), 'n1.form', 'change');
   edit(output('svg'), 'chart');
   const before = await saveGraph(), old = await build();
   choose('n1');
@@ -645,7 +655,7 @@ RENAME = LINKS + r"""
   check(node('n1') && revision() === before && c('submit').disabled, 'undo without stale plan');
   menuAction('redo');
   choose('n2');
-  check(port('groups').value === 'summary.groups', 'outgoing edge migrated');
+  check(port('groups').value === 'summary.form', 'outgoing edge migrated');
   choose('input.source');
   rename('measurements');
   menuAction('undo');
@@ -655,7 +665,9 @@ RENAME = LINKS + r"""
   choose('input.measurements');
   check(raw().value === replacement, 'raw input on redo');
   choose('summary');
-  check(port('csv').value === 'input.measurements' && output('groups').value === 'rows', 'raw and final');
+  check(port('csv').value === 'input.measurements', 'raw after rename');
+  choose('n2');
+  check(output('svg').value === 'chart', 'writer alias after rename');
   const saved = await saveGraph(), capsule = await build();
   check(old !== capsule && before !== saved, 'new revision and plan');
   await observe({old, capsule, saved});
@@ -670,7 +682,8 @@ def test_rename_keeps_inputs_connections_and_final_outputs(live_studio):
     with _alice(url) as api:
         records = [api('run', capsule=seen[key]) for key in ['old', 'capsule']]
     assert records[0]['result'] == records[1]['result']
-    assert records[1]['result']['rows'][0]['group'] == '新店'
+    assert records[1]['steps'][0]['outputs']['groups'][0]['group'] == '新店'
+    assert records[1]['result'].keys() == {'chart'}
     assert [step['id'] for step in records[1]['steps']] == ['summary', 'n2']
 
 
@@ -724,19 +737,24 @@ FORM_LINKS = LINKS + r"""
   edit(param('columns'), '金额');
   op('operon-seed.describe').click();
   edit(port('form'), 'n2.form', 'change');
-  edit(output('summary'), 'stats');
+  check(!output('summary') && !node('n3').querySelector('[data-port="summary"]'), 'summary has no connector');
   edit(c('search'), 'operon-seed.zscore');
   op('operon-seed.zscore').click();
   edit(param('dim'), 'sample');
-  edit(output('form'), 'scaled');
-  check(choices('form').join() === 'n2.form', 'exclude grouped JSON, summary JSON and raw text');
+  check(!output('form'), 'no naming of intermediate Forms');
+  check(choices('form').join() === 'n1.form,n2.form,n3.form', 'exclude JSON logs and raw text');
   connect('n2', 'n4');
   check(edges() === 4 && port('form').value === 'n2.form', 'drag Form to Form');
-  for (const id of ['n1', 'n3', 'input.csv1']) {
-    connect(id, 'n4');
-    check(edges() === 4 && port('form').value === 'n2.form' && c('status').textContent.includes('类型'),
-      'reject incompatible source and preserve previous Form connection');
-  }
+  connect('input.csv1', 'n4');
+  check(edges() === 4 && port('form').value === 'n2.form' && c('status').textContent.includes('类型'),
+    'reject raw file and preserve previous Form connection');
+  connect('n3', 'n4');
+  choose('n3');
+  connect('n4', 'n3');
+  check(edges() === 4 && port('form').value === 'n2.form' && c('status').textContent.includes('环路'),
+    'reject Form cycle and retain the input');
+  choose('n4');
+  connect('n2', 'n4');
   const saved = await saveGraph(), capsule = await build();
   c('open').click();
   const load = () => q('#canvas-saved-rows [data-canvas-graph-load="' + saved + '"]');
@@ -744,7 +762,7 @@ FORM_LINKS = LINKS + r"""
   load().click();
   await wait('reload without input', () => !q('#page-canvas').inert && c('build').disabled);
   choose('n4');
-  check(revision() === saved && choices('form').join() === 'n2.form' &&
+  check(revision() === saved && choices('form').join() === 'n1.form,n2.form,n3.form' &&
     port('form').value === 'n2.form', 'restored typed binding');
   await observe({saved, capsule, choices:choices('form')});
 """
@@ -754,15 +772,17 @@ FORM_LINKS = LINKS + r"""
 def test_canvas_form_ports_exclude_plain_json(official_library, live_studio, record_property):
     observed, _, _, url = live_studio
     seen = observed.get(timeout=45)
-    assert seen.get('choices') == ['n2.form'], seen
+    assert seen.get('choices') == ['n1.form', 'n2.form', 'n3.form'], seen
     with _alice(url) as api:
         graph = api('show', revision=seen['saved'])['graph']
         nodes = {node['id']: node for node in graph['nodes']}
         assert nodes['n3']['inputs'] == nodes['n4']['inputs'] == {'form': 'n2.form'}
-        record = api('run', capsule=seen['capsule'])
+        record = api('run', capsule=seen['capsule'], retain_forms=True)
     assert record['status'] == 'succeeded' and record['revision'] == seen['saved']
-    assert record['result']['stats']['global']['mean'] == 2
-    assert record['result']['scaled']['data'] == [[-1], [0], [1]]
+    assert not record['result']
+    outputs = {step['id']: step['outputs'] for step in record['steps']}
+    assert outputs['n3']['summary']['global']['mean'] == 2
+    assert outputs['n4']['form']['data'] == [[-1], [0], [1]]
     record_property('form_links', json.dumps(dict(
         **seen, run=record['run_id'], wheel=official_library[1]['sha256'], acceptance=False)))
 
@@ -781,11 +801,11 @@ CONNECTIONS = LINKS + r"""
   drag(q('#canvas'), 'drop');
   check(node('n1') && !port('csv').value, 'dropped group');
   edit(param('group'), '门店');
-  edit(output('groups'), 'rows, alias');
+  check(!output('groups'), 'group values cannot be exposed as files');
   connect('input.csv1', 'n1');
   check(edges() === 1 && port('csv').value === 'input.csv1', 'text to text');
   await rejected('missing measure');
-  check(param('group').value === '门店' && output('groups').value === 'rows, alias', 'preserve incomplete draft');
+  check(param('group').value === '门店' && !output('groups'), 'preserve incomplete draft');
   edit(param('value'), '金额');
   const editor = () => control('[data-params-json]');
   const broken = '{"group":"门店",';
@@ -804,28 +824,27 @@ CONNECTIONS = LINKS + r"""
   edit(param('value'), '金额');
   check(JSON.parse(editor().value).group === '门店', 'resume structured editing after discarding invalid JSON');
   op('chart.bar').click();
-  check(choices('groups').join() === 'n1.groups', 'incompatible text excluded');
+  check(choices('groups').join() === 'n1.form', 'incompatible text excluded');
   connect('input.csv1', 'n2');
   check(edges() === 1 && !port('groups').value && c('status').textContent, 'reject dragged type mismatch');
   edit(output('svg'), 'chart');
   await rejected('missing connection');
   connect('n1', 'n2');
-  check(edges() === 2 && port('groups').value === 'n1.groups', 'json to json');
+  check(edges() === 2 && port('groups').value === 'n1.form', 'Form to Form');
   choose('n1');
   check(choices('csv').join() === 'input.csv1', 'descendant and self excluded');
-  connect('n2', 'n1');
-  check(edges() === 2 && port('csv').value === 'input.csv1' && c('status').textContent,
-    'reject cycle and preserve existing connection');
+  check(!node('n2').querySelector('.port-out') && edges() === 2 &&
+    port('csv').value === 'input.csv1', 'a writer cannot feed a reader');
   c('edges').querySelector('path.canvas-edge[data-edge="1"]').dispatchEvent(
     new win.MouseEvent('click', {bubbles:true}));
   check(edges() === 1, 'remove edge');
   menuAction('undo');
   check(edges() === 2, 'restore removed edge');
   choose('n2');
-  edit(output('svg'), 'alias');
+  edit(output('svg'), 'alias, alias');
   await rejected('duplicate final name');
-  check(output('svg').value === 'alias' && port('groups').value === 'n1.groups', 'retain bindings after duplicate');
-  edit(output('svg'), 'chart');
+  check(output('svg').value === 'alias, alias' && port('groups').value === 'n1.form', 'retain bindings after duplicate');
+  edit(output('svg'), 'chart, alias');
   const first = await saveGraph();
   const capsule = await build();
   c('open').click();
@@ -834,9 +853,10 @@ CONNECTIONS = LINKS + r"""
   load().click();
   await wait('load without input', () => !q('#page-canvas').inert && !c('saved-pool').matches(':popover-open') &&
     c('build').disabled && c('submit').disabled);
+  choose('n2');
+  check(output('svg').value.split(',').map(x => x.trim()).sort().join() === 'alias,chart', 'reload aliases');
   choose('n1');
-  check(revision() === first && param('value').value === '金额' &&
-    output('groups').value.split(',').map(x => x.trim()).sort().join() === 'alias,rows', 'reload aliases');
+  check(revision() === first && param('value').value === '金额', 'reload parameters');
   edit(param('value'), '含税');
   check(!revision() && c('build').disabled && c('submit').disabled, 'editing invalidates prior plan');
   choose('input.csv1');
@@ -865,12 +885,14 @@ def test_canvas_reject_invalid_draft_repair_save_and_rebuild(live_studio):
             graph = api('show', revision=revision)['graph']
             first, second = graph['nodes']
             assert first['params'] == {'group': '门店', 'value': column}
-            assert first['inputs'] == {'csv': 'input.csv1'} and second['inputs'] == {'groups': 'n1.groups'}
-            assert graph['outputs'] == {'rows': 'n1.groups', 'alias': 'n1.groups', 'chart': 'n2.svg'}
+            assert first['inputs'] == {'csv': 'input.csv1'} and second['inputs'] == {'groups': 'n1.form'}
+            assert graph['outputs'] == {'alias': 'n2.svg', 'chart': 'n2.svg'}
             record = api('run', capsule=seen[key])
             assert record['status'] == 'succeeded' and record['revision'] == revision
             data = record['result']
-            assert data['rows'] == data['alias'] == [{'group': label, 'sum': total, 'count': count, 'mean': total / count}]
+            groups = record['steps'][0]['outputs']['groups']
+            assert groups == [{'group': label, 'sum': total, 'count': count, 'mean': total / count}]
+            assert data['chart'] == data['alias']
             assert label in data['chart']
 
 
@@ -965,7 +987,7 @@ def test_canvas_recover_invalid_or_late_local_file_before_building(live_studio, 
 
 FIRST_SAVE = DRIVER + r"""
   group();
-  const drafts = () => param('value').value === '金额' && output('groups').value === 'rows' &&
+  const drafts = () => param('value').value === '金额' && !output('groups') &&
     port('csv').value === 'input.csv1';
   check(!q('#canvas-saved-rows [data-canvas-graph-load]') && drafts(), 'start from a new graph');
   await observe({lease:'first-save'});
@@ -1013,4 +1035,5 @@ def test_canvas_first_save_collision_requires_review_before_a_new_revision(live_
         assert [row['revision'] for row in history['graphs'] if row['current']] == [seen['kept']]
         assert history['capsules'] == [{'capsule_id': seen['capsule'], 'revision': seen['kept'], 'runs': []}]
         record = api('run', capsule=seen['capsule'])
-        assert record['result'] == {'rows': [{'group': '旧店', 'count': 1, 'sum': 1, 'mean': 1}]}
+        assert not record['result']
+        assert record['steps'][0]['outputs']['groups'] == [{'group': '旧店', 'count': 1, 'sum': 1, 'mean': 1}]

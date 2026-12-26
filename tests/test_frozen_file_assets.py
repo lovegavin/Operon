@@ -24,16 +24,19 @@ _LABELS = b"A,North\nB,East\n"
 _SHA = hashlib.sha256(_LABELS).hexdigest()
 _ASSET = {"id": "labels", "kind": "file", "mount": "labels.csv", "required": True,
           "selector": {"sha256": _SHA, "min_bytes": len(_LABELS), "max_bytes": len(_LABELS)}}
-_META = {"library_id": "lookup", "library_version": "1.0.0", "operator_id": "table.lookup", "inputs": {"groups": "json"},
-         "outputs": {"rows": "json"}, "parameters": {}, "assets": [_ASSET], "environment": ["labels"]}
+_META = {"library_id": "lookup", "library_version": "1.0.0", "operator_id": "table.lookup", "inputs": {"groups": "form"},
+         "outputs": {"rows": "text"}, "parameters": {}, "assets": [_ASSET], "environment": ["labels"]}
 _SOURCE = """import csv
 
 def run(inputs, params):
     with open("labels.csv", encoding="utf-8", newline="") as stream:
         names = dict(csv.reader(stream))
-    return {"rows": [{"name": names[item["group"]], "sum": item["sum"]} for item in inputs["groups"]]}
+    form = inputs["groups"]
+    col = form["labels"]["feature"]["sum"]
+    items = sorted(form["labels"]["sample"].items(), key=lambda item: item[1])
+    return {"rows": "".join(f"{names[key]},{form['data'][i][col]}\\n" for key, i in items)}
 """
-_EXPECTED = {"rows": [{"name": "North", "sum": 4}, {"name": "East", "sum": 2}]}
+_EXPECTED = {"rows": "North,4.0\nEast,2.0\n"}
 _ACCOUNT = {"username": "alice", "created_at": "test"}
 _FILENAME = "素材/门店.csv"
 
@@ -43,8 +46,8 @@ def sample(tmp_path, monkeypatch):
     # Only this fixed test operator gains approval, and only for this test's lifetime.
     key = _META["library_id"], _META["library_version"], _META["operator_id"]
     monkeypatch.setitem(interpreter._APPROVED, key, (
-        "7f7096679a79ae4efb0e86d436f196cee814fbe9f3e6dbb8c78e6ea2f0b7ad4e",
-        "0059090fc298227b060e319745ce70c33973be665a26b473ef892238a6e693eb",
+        "5c8afb816ef40ba066b1db7ee7b244ce6d3105e03564ca5340a78c5f28ef8bc3",
+        "5cf6b02735901071df5349f2f768d40a0d12af6fad8209dd88590609697723ee",
     ))
     catalog = analysis._catalog()
     catalog[key] = (_META, _SOURCE)
@@ -54,10 +57,10 @@ def sample(tmp_path, monkeypatch):
         "graph_id": "sales",
         "inputs": {"sales": {"type": "text", "file": "sales.csv"}},
         "nodes": [
-            {"id": "totals", "operator": {"library_id": "tables", "library_version": "1.1.0", "operator_id": "table.group"},
+            {"id": "totals", "operator": {"library_id": "tables", "library_version": "1.2.0", "operator_id": "table.group"},
              "params": {"group": "store", "value": "price"}, "inputs": {"csv": "input.sales"}},
             {"id": "names", "operator": {"library_id": key[0], "library_version": key[1], "operator_id": key[2]},
-             "params": {}, "inputs": {"groups": "totals.groups"}},
+             "params": {}, "inputs": {"groups": "totals.form"}},
         ],
         "outputs": {"rows": "names.rows"},
     }

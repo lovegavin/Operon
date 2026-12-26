@@ -28,7 +28,7 @@ def test_csv_analysis_in_browser(tmp_path):
     built = workspace.build(saved['revision'], json.dumps({'csv': csv}))
     record = workspace.run(built['capsule_id'])
     fixtures = {'discover': catalog, 'save': saved, 'show': saved, 'build': built,
-                'run': record, 'export': workspace.export(record['capsule_id'], record['run_id']),
+                'run': record, 'result': record, 'export': workspace.export(record['capsule_id'], record['run_id']),
                 'list': workspace.list(), 'csv': csv}
     for asset in ('app.js', 'style.css'):
         shutil.copyfile(STUDIO / asset, tmp_path / asset)
@@ -57,11 +57,11 @@ window.fetch = async (url, options) => {
   if (body.command?.startsWith('analysis.')) {
     const action = body.command.split('.')[1];
     calls.push({url, action, args:body.args});
-    if (failure && action === 'run') return {ok:true, json:async () => ({ok:false, error:failure})};
+    if (failure && action === 'run') return Response.json({ok:false, error:failure});
     if (stall && action === 'export') await stall;
     result = records[action];
   }
-  return {ok:true, json:async () => structuredClone({ok:true, result})};
+  return Response.json({ok:true, result});
 };
 function check(ok, msg) { if (!ok) throw new Error(msg); }
 const fieldA = name => document.getElementById(`analysis-${name}`);
@@ -105,7 +105,9 @@ async function verifyAnalysis() {
   check(fieldA('report').textContent === records.run.result.report && !fieldA('report').querySelector('img'), 'escaped report');
   await fieldA('chart').decode();
   check(fieldA('chart').naturalWidth > 0 && !fieldA('result').querySelector('svg'), 'image isolation');
-  for (const key of ['groups','chart','report']) {
+  check(!fieldA('download-groups').hasAttribute('href') && fieldA('groups-log').innerText.includes('grouped.groups'),
+        'group log stays separate');
+  for (const key of ['chart','report']) {
     const link = fieldA('download-'+key);
     check(link.download && link.href.startsWith('blob:') && (await (await fetch(link.href)).text()).length, key);
   }

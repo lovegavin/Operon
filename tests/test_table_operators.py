@@ -21,19 +21,19 @@ def invoke(name, inputs, params=None):
 class TableOperatorTests(unittest.TestCase):
     def test_standalone_layout_and_declarations(self):
         specs = {
-            'table.group': ({'csv': 'text'}, {'groups': 'json'},
+            'table.group': ({'csv': 'text'}, {'form': 'form', 'groups': 'json'},
                             {k: {'type': 'string', 'required': True} for k in PARAMS}),
-            'chart.bar': ({'groups': 'json'}, {'svg': 'text'}, {}),
-            'report.summary': ({'groups': 'json'}, {'report': 'text'}, {}),
-            'table.m49_region': ({'csv': 'text'}, {'csv': 'text'},
-                                 {'column': {'type': 'string', 'required': True}}),
+            'chart.bar': ({'groups': 'form'}, {'svg': 'text'}, {}),
+            'report.summary': ({'groups': 'form'}, {'report': 'text'}, {}),
+            'table.m49_region': ({'csv': 'text'}, {'form': 'form', 'groups': 'json'},
+                                 {k: {'type': 'string', 'required': True} for k in ('column', 'value')}),
         }
         self.assertEqual({p.name for p in LIBRARY.iterdir()}, set(specs) | {'pyproject.toml'})
         self.assertTrue((LIBRARY / 'pyproject.toml').is_file())
         for name, (inputs, outputs, parameters) in specs.items():
             directory = LIBRARY / name
             self.assertEqual({p.name for p in directory.iterdir()}, {'operator.json', 'operator.py'})
-            expected = {'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': name,
+            expected = {'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': name,
                         'inputs': inputs, 'outputs': outputs,
                         'parameters': parameters, 'environment': [], 'assets': []}
             if name == 'table.m49_region':
@@ -47,18 +47,21 @@ class TableOperatorTests(unittest.TestCase):
                 }]
             self.assertEqual(json.loads((directory / 'operator.json').read_text(encoding='utf-8')), expected)
 
-    def test_group_and_fan_out_across_json_boundary(self):
+    def test_group_and_fan_out_with_form_only(self):
         result = invoke('table.group', {'csv': SAMPLE}, PARAMS)
-        self.assertEqual(result, {'groups': [
+        form = result['form']
+        self.assertEqual(form['data'], [[3, 15, 5], [2, 24, 12]])
+        self.assertEqual(form['labels']['sample'], {'A': 0, 'B': 1})
+        self.assertEqual(result['groups'], [
             {'group': 'A', 'count': 3, 'sum': 15, 'mean': 5},
             {'group': 'B', 'count': 2, 'sum': 24, 'mean': 12},
-        ]})
+        ])
         for name, output in [('chart.bar', 'svg'), ('report.summary', 'report')]:
-            first = invoke(name, result)
+            first = invoke(name, {'groups': form})
             self.assertEqual(set(first), {output})
             self.assertIsInstance(first[output], str)
-            self.assertEqual(first, invoke(name, {'groups': result['groups'][::-1]}))
-        report = invoke('report.summary', result)['report']
+            self.assertEqual(first, invoke(name, {'groups': json.loads(json.dumps(form, sort_keys=True))}))
+        report = invoke('report.summary', {'groups': form})['report']
         self.assertIn('2 组，5 个有效值', report)
         self.assertIn('合计 24，均值 12', report)
         self.assertNotIn('%', report)
@@ -82,16 +85,17 @@ class TableOperatorTests(unittest.TestCase):
     def test_label_cannot_inject_svg_or_break_plain_text_quoting(self):
         label = '<script>"&</script>'
         groups = invoke('table.group', {'csv': 'group,value\n"<script>""&</script>",2'}, PARAMS)
-        svg = invoke('chart.bar', groups)['svg']
+        svg = invoke('chart.bar', {'groups': groups['form']})['svg']
         doc = ET.fromstring(svg)
         self.assertEqual(doc.tag, SVG + 'svg')
         self.assertNotIn('<script>', svg)
         self.assertIn(label, ''.join(doc.itertext()))
-        self.assertIn(json.dumps(label), invoke('report.summary', groups)['report'])
+        self.assertIn(json.dumps(label), invoke('report.summary', {'groups': groups['form']})['report'])
 
     def test_negative_zero_positive_and_extreme_means_use_one_zero_axis(self):
         for values in [(-1e308, 0, 1e308), (-4, -1), (0, 0), (1, 4)]:
-            groups = [{'group': str(i), 'mean': n} for i, n in enumerate(values)]
+            raw = 'group,value\n' + ''.join(f'{i},{n}\n' for i, n in enumerate(values))
+            groups = invoke('table.group', {'csv': raw}, PARAMS)['form']
             doc = ET.fromstring(invoke('chart.bar', {'groups': groups})['svg'])
             zero = float(doc.find(SVG + 'line').get('x1'))
             bars = doc.findall(f'{SVG}g/{SVG}rect')

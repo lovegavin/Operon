@@ -26,7 +26,7 @@ def tables(tmp_path, monkeypatch):
 
 
 def status(state='ready', *, operators=ALL, missing=(), invalid=(), portable=None):
-    return {'state': state, 'library_id': 'tables', 'library_version': '1.1.0',
+    return {'state': state, 'library_id': 'tables', 'library_version': '1.2.0',
             'operators': list(operators), 'missing': list(missing),
             'invalid': list(invalid), 'portable': portable}
 
@@ -124,7 +124,7 @@ def test_unrelated_bad_m49_does_not_block_grouping_and_cannot_be_frozen(tables, 
         ws.run(capsule)
     assert error.value.code == 'environment_failed'
     record = ws.group('分组,金额\nA,7\nA,3\n', '分组', '金额')
-    assert record['result']['groups'][0]['sum'] == 10
+    assert record['steps'][0]['outputs']['groups'][0]['sum'] == 10
 
 
 @pytest.mark.parametrize('level', ['library', 'tables', 'operator', 'source', 'metadata'])

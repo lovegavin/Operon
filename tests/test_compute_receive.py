@@ -108,7 +108,7 @@ def test_queued_receipt_then_collect_after_exhaustion_and_revoke(receiver, recor
         assert min(len(json.dumps(value)) for value in (submit, reply)) > 16384
         record = out.collect(run, target, reply)
         assert record == out.workspace.result(request["capsule_id"], run)
-        assert record["result"]["groups"][0] == {"group": "A", "count": 2, "sum": 8, "mean": 4}
+        assert record["steps"][0]["outputs"]["groups"][0] == {"group": "A", "count": 2, "sum": 8, "mean": 4}
         accounts.set_compute_grant("worker", pin, granted=False, actor="owner")
         for method in ("status", "fetch", "cancel"):
             _call(peer, dict(base, method=method), "permission_denied")

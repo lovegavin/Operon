@@ -20,9 +20,9 @@ def _sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-OUTPUTS = {"groups": "n1.groups", "plot": "n2.svg", "report": "n3.report"}
+OUTPUTS = {"plot": "n2.svg", "report": "n3.report"}
 IRIS_BINDINGS = {
-    node: dict(library_id="tables", library_version="1.1.0", operator_id=op)
+    node: dict(library_id="tables", library_version="1.2.0", operator_id=op)
     for node, op in (("n1", "table.group"), ("n2", "chart.bar"), ("n3", "report.summary"))
 }
 
@@ -49,21 +49,35 @@ def _check_selection(frame, path):
 
 def _check_cards(item):
     cards = item["cards"]
-    assert len(cards) == 3 and {card["name"]: card["source"] for card in cards} == OUTPUTS
+    assert len(cards) == 2 and {card["name"]: card["source"] for card in cards} == OUTPUTS
     for card in cards:
         assert card["name"] in card["label"] and card["source"] in card["label"]
+
+
+def _check_files(record):
+    assert record["result"].keys() == OUTPUTS.keys()
+    assert record["file_sha256"] == {k: _sha(v.encode()) for k, v in record["result"].items()}
+    assert "form" not in record["steps"][0]["outputs"]
 
 
 def _check_comparison(ui, record):
     steps = record["steps"]
     assert len(steps) == 3 and record["result"].keys() == OUTPUTS.keys()
     _check_bindings(steps)
-    labels = [step["id"] + "·" + step["operator"]["operator_id"] + "·tables@1.1.0" for step in steps]
+    labels = [step["id"] + "·" + step["operator"]["operator_id"] + "·tables@1.2.0" for step in steps]
     labels.extend(name + "←" + source for name, source in OUTPUTS.items())
     assert ["".join(row.split()) for row in ui["match"]] == [label + "一致" for label in labels]
     digests = [s["outputs_sha256"] for s in steps]
     digests.extend(_sha(_json(record["result"][name]).encode()) for name in OUTPUTS)
     assert ui["digests"] == [[digest, digest] for digest in digests]
+
+
+def test_source_canvas_iris_and_restart(studio_chrome, tmp_path, record_property, monkeypatch):
+    for key in ("OPERON_TEST_INITIATOR_ARCHIVE", "OPERON_TEST_INITIATOR_SHA256", "OPERON_TEST_CANVAS_FRAMES"):
+        monkeypatch.delenv(key, raising=False)
+    app = Initiator(tmp_path, record_property)
+    assert app.proof["mode"] == "source"
+    _exercise_iris(app, studio_chrome, tmp_path, record_property)
 
 
 @pytest.mark.skipif(not os.getenv("OPERON_TEST_INITIATOR_ARCHIVE"), reason="Provide a portable archive and digest")
@@ -131,7 +145,8 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
         assert item["steps"] == [dict(id=s["id"], outputs=s["outputs"]) for s in record["steps"]]
         assert len(item["steps"]) == 3
         outputs = record["result"]
-        _check_groups(outputs["groups"], expected["groups"])
+        _check_files(record)
+        _check_groups(record["steps"][0]["outputs"]["groups"], expected["groups"])
         assert _bars(outputs["plot"]) == expected["svg"] and outputs["report"] == expected["report"]
         results.append(record)
 
@@ -166,7 +181,8 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
         assert len(values) == 25
         subset.append(dict(group=species, count=len(values), sum=str(sum(values)),
                            mean=str(sum(values) / len(values))))
-    _check_groups(other_record["result"]["groups"], subset)
+    _check_files(other_record)
+    _check_groups(other_record["steps"][0]["outputs"]["groups"], subset)
     frames = first["frames"] + restart["frames"]
     assert len(first["frames"]) == 14 and len(frames) == 24 and first["viewport"] == restart["viewport"]
     _check_frames(shots, frames, 1)
@@ -177,7 +193,7 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
     assert all(f["run"] == original["run"] and f["capsule"] == capsule for f in frames[7:13])
     assert frames[12]["expandedStep"] == "n1"
     table, plot, report = (f["output"] for f in frames[9:12])
-    assert {out["name"]: out["source"] for out in (table, plot, report)} == OUTPUTS
+    assert {out["name"]: out["source"] for out in (table, plot, report)} == {"groups": "n1.groups", **OUTPUTS}
     assert table["rows"] == [[str(row[k]) for k in ("group", "count", "sum", "mean")]
                              for row in expected["groups"]]
     high = max(Decimal(row["mean"]) for row in expected["groups"])

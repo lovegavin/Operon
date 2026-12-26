@@ -443,7 +443,7 @@ def test_frozen_operator_keeps_its_original_metadata_and_source_after_removal(tm
         "nodes": [{"id": "count", "operator": {"library_id": key[0], "library_version": key[1],
                                             "operator_id": key[2]},
                    "params": {}, "inputs": {"csv": "input.csv"}}],
-        "outputs": {"count": "count.rows"},
+        "outputs": {},
     }
     inputs = {"csv": "value\n1\n2\n"}
     operators = {key: (declaration, source)}

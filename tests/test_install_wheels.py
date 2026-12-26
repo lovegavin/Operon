@@ -146,7 +146,7 @@ def test_wheel_resources_are_complete_and_separate(wheels):
                          for p in (stage / "operon/module_manifests").glob("*/*/*.json"))
         for name in set(resources) | _declared_resources(stage):
             assert bundle.read(name) == (stage / name).read_bytes()
-    assert library.name == "operon_table_library-1.1.0-py3-none-any.whl"
+    assert library.name == "operon_table_library-1.2.0-py3-none-any.whl"
     with zipfile.ZipFile(library) as bundle:
         files = {name for name in bundle.namelist() if ".dist-info/" not in name}
         assert files == {f"library/tables/{op}/operator.{ext}"
@@ -157,7 +157,7 @@ def test_wheel_resources_are_complete_and_separate(wheels):
             if name.endswith("/operator.json"):
                 meta = json.loads(bundle.read(name))
                 assert (meta["library_id"], meta["library_version"], meta["operator_id"]) == (
-                    "tables", "1.1.0", Path(name).parent.name)
+                    "tables", "1.2.0", Path(name).parent.name)
                 assert {"name", "version", "implementation_version"}.isdisjoint(meta)
 
 
@@ -193,7 +193,7 @@ def _codex_table_library_cycle(command, env, tmp_path, stage, cli, web, install,
     started = time.monotonic()
     base = ["table.group", "chart.bar", "report.summary"]
     region = "table.m49_region"
-    exact = {"library_id": "tables", "library_version": "1.1.0", "operator_id": region}
+    exact = {"library_id": "tables", "library_version": "1.2.0", "operator_id": region}
     launcher = Path(command[0])
     portable = {"linux": "linux", "win32": "windows", "darwin": "macos"}[sys.platform] if len(command) == 1 else None
     prefix = launcher.parent / "python" if portable else launcher.parent.parent
@@ -206,7 +206,7 @@ def _codex_table_library_cycle(command, env, tmp_path, stage, cli, web, install,
 
     def check(state, operators, *, missing=(), invalid=()):
         expected = {"state": state, "operators": operators, "missing": list(missing),
-                    "library_id": "tables", "library_version": "1.1.0",
+                    "library_id": "tables", "library_version": "1.2.0",
                     "invalid": list(invalid), "portable": portable}
         catalog = _payload(call("discover"))
         assert [item["operator_id"] for item in catalog["operators"]] == operators
@@ -255,7 +255,7 @@ def _codex_table_library_cycle(command, env, tmp_path, stage, cli, web, install,
             assert failure["isError"]
             assert json.loads(failure["content"][0]["text"])["error"]["code"] == "library_invalid"
             grouped = _payload(call("group", csv="分区,金额\n南,4\n南,8\n", group="分区", value="金额"))
-            assert grouped["result"]["groups"] == [{"group": "南", "count": 2, "sum": 12, "mean": 6}]
+            assert grouped["steps"][0]["outputs"]["groups"] == [{"group": "南", "count": 2, "sum": 12, "mean": 6}]
 
             wheel, = (stage / "dist").glob("operon_table_library-*.whl")
             if portable:
@@ -349,7 +349,7 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
 
                 result = asyncio.run(asyncio.wait_for(analyze(), 45))
                 record_property("mcp_seconds", round(time.monotonic() - started, 2))
-                assert result["result"]["groups"] == [{"group": "西", "count": 2, "sum": 12, "mean": 6}]
+                assert result["steps"][0]["outputs"]["groups"] == [{"group": "西", "count": 2, "sum": 12, "mean": 6}]
                 ids = {"capsule": result["capsule_id"], "run": result["run_id"]}
                 response = web.post("/api/execute", json={"command": "analysis.result", "args": ids})
                 assert response.json()["result"] == result
@@ -382,7 +382,7 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
             server.terminate()
             server.wait(timeout=15)
 
-    example = cli("analysis", "discover", "--library-id", "tables", "--library-version", "1.1.0",
+    example = cli("analysis", "discover", "--library-id", "tables", "--library-version", "1.2.0",
                   "--operator-id", "table.m49_region")["example"]
     revision = cli("analysis", "save", "--graph", json.dumps(example["graph"]))["revision"]
     capsule = cli("analysis", "build", "--revision", revision, "--inputs",
@@ -431,7 +431,7 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
     assert checked["sha256"] == digest and checked["bytes"] == reference.stat().st_size
     record_property("installed_verification", json.dumps([prior, installed]))
     regions = cli("analysis", "run", "--capsule", capsule)
-    assert [row["group"] for row in regions["result"]["groups"]] == ["Africa", "Asia"]
+    assert [row["group"] for row in regions["steps"][0]["outputs"]["groups"]] == ["Africa", "Asia"]
     assert hashlib.sha256(reference.read_bytes()).hexdigest() == digest and reference.stat().st_mtime_ns == previous
     record_property("linked_reference", json.dumps({
         "name": reference.name, "bytes": reference.stat().st_size, "sha256": digest,
@@ -442,5 +442,5 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
     replay = cli("analysis", "run", "--capsule", ids["capsule"])
     assert replay["run_id"] != ids["run"] and replay["result"] == result["result"]
     export = cli("analysis", "export", "--capsule", ids["capsule"], "--run", ids["run"])
-    assert set(export["files"]) == {"chart.svg", "report.txt", "groups.json"}
-    assert json.loads(export["files"]["groups.json"]["content"]) == replay["result"]["groups"]
+    assert set(export["files"]) == {"chart.svg", "report.txt"}
+    assert export["groups_source"] == "grouped.groups" and replay["steps"][0]["outputs"] == result["steps"][0]["outputs"]

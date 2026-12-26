@@ -23,13 +23,13 @@ def repack(files):
 
 KEY = ("prices", "1.0.0", "table.copy")
 SOURCE = ('raise AssertionError("source executed")\r\n'
-          'def run(inputs, params):\r\n    return {"out": inputs["csv"]}\r\n')
+          'def run(inputs, params):\r\n    raise AssertionError("must not execute")\r\n')
 
 
 class FrozenTests(unittest.TestCase):
     def setUp(self):
         self.metadata = {"library_id": KEY[0], "library_version": KEY[1], "operator_id": KEY[2], "inputs": {"csv": "text"},
-                         "outputs": {"out": "text"}, "parameters": {}, "environment": [], "assets": []}
+                         "outputs": {"out": "form"}, "parameters": {}, "environment": [], "assets": []}
         self.operators = {KEY: (self.metadata, SOURCE), ("other", "7.0.0", "unused"): ({}, "not python")}
         self.inputs = {"data": "\ufeffitem,price\r\n\u8336,2\r\n", "DATA": "item,price\nwater,3\n"}
         self.graph = {
@@ -38,7 +38,7 @@ class FrozenTests(unittest.TestCase):
             "nodes": [{"id": node, "operator": {"library_id": KEY[0], "library_version": KEY[1], "operator_id": KEY[2]},
                        "inputs": {"csv": "input." + key}, "params": {}}
                       for node, key in zip(("b", "a"), self.inputs)],
-            "outputs": {"first": "b.out", "second": "a.out"},
+            "outputs": {},
         }
         self.plan = freeze(self.graph, self.inputs, self.operators)
         self.files = self.plan["files"]
@@ -112,7 +112,8 @@ class FrozenTests(unittest.TestCase):
             "other@1.0.0:table.copy": refs[0], "prices@1.0.0:table.copy": refs[1]})
         for item, ref in zip(preview["operators"], refs, strict=True):
             self.assertEqual({k: v for k, v in item.items() if k not in (
-                "metadata", "metadata_file", "source_files", "documentation")}, ref)
+                "metadata", "metadata_file", "source_files", "documentation", "form_counts")}, ref)
+            self.assertEqual(item["form_counts"], {"inputs": 0, "outputs": 1})
             self.assertIn(ref["library_id"] + "@1.0.0:table.copy", item["documentation"]["markdown"])
             self.assertEqual({k: item["metadata"][k] for k in ref}, ref)
 

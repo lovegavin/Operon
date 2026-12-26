@@ -1149,6 +1149,8 @@ class RemoteAdapter:
             validate(action, arguments)
         except AnalysisError as error:
             raise RemoteError(error.code, str(error), exit_code=EXIT_USAGE) from None
+        if action == "submit" and arguments.get("retain_forms") is False:
+            arguments = {key: value for key, value in arguments.items() if key != "retain_forms"}
         profile = self.get(name)
         if profile["channel"] != "ssh":
             raise RemoteError("remote_unsupported_channel", "Select a signed-in SSH workspace", exit_code=EXIT_USAGE)
@@ -1369,7 +1371,10 @@ class RemoteAdapter:
                     # Outbox.collect verifies the complete record before publication.
                     if (reply.keys() == {"request", "envelope"} and _encode(reply["request"]) == _encode(request)
                             and isinstance(reply["envelope"], dict)):
-                        return reply
+                        record = reply["envelope"].get("record", {})
+                        if (isinstance(record, dict) and ("retain_forms" in record) == ("retain_forms" in request)
+                                and record.get("retain_forms") is request.get("retain_forms")):
+                            return reply
                 elif operation == "request_assets":
                     if (reply.keys() == {"request", "asset_plan_sha256", "submitted"} and reply["submitted"] is True
                             and _valid_string(reply["asset_plan_sha256"], _REVISION)

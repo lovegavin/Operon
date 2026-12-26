@@ -20,6 +20,8 @@ from test_codex_mcp_live import _codex, _payload, native_client
 HOST = os.environ.get("OPERON_TEST_SSH_ALIAS")
 BUNDLE = os.environ.get("OPERON_TEST_SSH_BUNDLE")
 SHA = os.environ.get("OPERON_TEST_SSH_SHA256")
+TABLE_RELEASE = "1.2.0"
+TABLE_WHEEL = f"operon_table_library-{TABLE_RELEASE}-py3-none-any.whl"
 SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
        "-o", "ForwardAgent=no", "-o", "UpdateHostKeys=no", "-o", "ConnectTimeout=10",
        "-o", "ConnectionAttempts=3", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]
@@ -55,10 +57,9 @@ class Peer:
     def install(self):
         started = time.monotonic()
         archive = "../operon-1.0.0-portable-linux-x86_64.tar.gz"
-        wheel = "operon_table_library-1.1.0-py3-none-any.whl"
         manifest = self.shell("cat ../SHA256SUMS").stdout.splitlines()
         checks = [f"{SHA}  {archive}"]
-        for name in (wheel, "m49-regions.csv"):
+        for name in (TABLE_WHEEL, "m49-regions.csv"):
             digest, = [line.split()[0] for line in manifest if line.endswith("  " + name)]
             assert re.fullmatch("[0-9a-f]{64}", digest)
             checks.append(f"{digest}  ../{name}")
@@ -524,7 +525,7 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
         label="logout",
     ))
     assert cli("analysis", "discover")["operators"] == []
-    peer.shell("Operon/tables install ../operon_table_library-1.1.0-py3-none-any.whl", label="install tables")
+    peer.shell("Operon/tables install ../" + TABLE_WHEEL, label="install tables")
     passwords = {}
     for account, role in (("supplier", "admin"), ("analyst", "agent")):
         ticket = cli("elevated", "issue", "--purpose", "account.create", "--password-stdin", stdin=owner + "\n")
@@ -546,7 +547,8 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
                 names = sorted(item["operator_id"] for item in catalog["operators"])
                 assert len(names) == 4 and catalog["table_library"]["state"] == "ready"
                 files = {f["id"]: f for op in catalog["operators"] for f in op["assets"]}
-                example = _payload(call("discover", library_id="tables", library_version="1.1.0", operator_id="table.m49_region"))["example"]
+                example = _payload(call("discover", library_id="tables", library_version=TABLE_RELEASE,
+                                        operator_id="table.m49_region"))["example"]
                 revision = _payload(call("save", graph=json.dumps(example["graph"])))["revision"]
                 capsule = _payload(call("build", revision=revision, inputs=json.dumps(example["inputs"])))["capsule_id"]
                 failure = call("run", capsule=capsule, request_id="before-supply")
@@ -554,8 +556,9 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
                 error = json.loads(failure["content"][0]["text"])["error"]
                 assert error["code"] == "environment_failed" and error["details"]["failed_step"] is None
             with _codex(config, tmp_path / "全库提取", family="asset") as (_, invoke):
-                plan = _detail(invoke("resolve", library="tables", version="1.1.0", operators=",".join(names), save=True), root)["plan"]
-                assert sorted(plan["operators"]) == ["tables@1.1.0:" + n for n in names]
+                plan = _detail(invoke("resolve", library="tables", version=TABLE_RELEASE,
+                                      operators=",".join(names), save=True), root)["plan"]
+                assert sorted(plan["operators"]) == [f"tables@{TABLE_RELEASE}:" + n for n in names]
                 assert files == {item["id"]: item for item in plan["source"]["files"]}
                 entry, = plan["entries"]
                 assert entry["id"] == "m49_regions" and entry["size"] == 68
@@ -633,16 +636,22 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
                 failed_again = call("run", capsule=capsule, request_id="before-supply")
                 assert failed_again["isError"] and json.loads(failed_again["content"][0]["text"])["error"] == error
                 result = _payload(call("run", capsule=capsule, request_id="after-supply"))
-                assert result["revision"] == revision and len(result["steps"]) == 4
+                assert result["revision"] == revision and result["result"].keys() == {"chart", "report"}
+                assert [s["id"] for s in result["steps"]] == ["regions", "chart", "summary"]
                 assert all(step["status"] == "succeeded" for step in result["steps"])
-                assert [(item["group"], item["sum"]) for item in result["result"]["groups"]] == [
-                    ("Africa", 4), ("Asia", 4)]
+                assert result["steps"][0]["outputs"] == {"groups": [
+                    {"group": "Africa", "count": 2, "sum": 4, "mean": 2},
+                    {"group": "Asia", "count": 1, "sum": 4, "mean": 4},
+                ]}
                 run = result["run_id"]
                 assert _payload(call("run", capsule=capsule, request_id="after-supply")) == result
                 rerun = _payload(call("run", capsule=capsule, request_id="rerun"))
                 assert rerun["run_id"] != run and rerun["result"] == result["result"]
+                assert rerun["steps"] == result["steps"] and rerun["result_sha256"] == result["result_sha256"]
                 bundle = _payload(call("export", capsule=capsule, run=run))
-                assert set(bundle["files"]) == {"groups.json", "chart.svg", "report.txt"}
+                assert bundle["groups_source"] == "regions.groups" and bundle["files"].keys() == {"chart.svg", "report.txt"}
+                assert bundle["files"]["chart.svg"]["content"] == result["result"]["chart"]
+                assert bundle["files"]["report.txt"]["content"] == result["result"]["report"]
                 for name, item in bundle["files"].items():
                     file = tmp_path / name
                     file.write_bytes(item["content"].encode())
@@ -756,10 +765,15 @@ print(json.dumps({"issued":len(records), "revoked":sum(bool(s["revoked_at"]) for
 def _verify_downloads(studio, tmp_path, selected, capsule, run, bundle):
     from test_studio_analysis_live import wait_for_downloads
 
-    assert set(bundle["files"]) == {"groups.json", "chart.svg", "report.txt"}
+    if "groups_source" in bundle:
+        assert bundle["groups_source"] == "grouped.groups"
+        names = ("chart.svg", "report.txt")
+    else:
+        names = ("groups.json", "chart.svg", "report.txt")
+    assert bundle["files"].keys() == set(names)
     assert selected == {"rows": [["北", "2", "4", "2"], ["南,区", "1", "9", "9"]],
                         "capsule": capsule, "run": run}
-    files = wait_for_downloads(tmp_path)
+    files = wait_for_downloads(tmp_path, names=names)
     hashes = {}
     for name, item in bundle["files"].items():
         raw = (files / name).read_bytes()
@@ -945,7 +959,7 @@ def _workspace_pair(tmp_path, request, record_property, *, grant_worker=False):
         result = peer.cli("account", "grant-compute", "worker", ticket=ticket("account.grant-compute:worker"))
         assert result["compute_granted"] is True
     peer.cli("logout")
-    peer.shell("Operon/tables install ../operon_table_library-1.1.0-py3-none-any.whl", label="install tables")
+    peer.shell("Operon/tables install ../" + TABLE_WHEEL, label="install tables")
     remote = peer.shell("cd Operon/workspace && pwd -P").stdout.strip()
     assert remote.endswith("/" + peer.folder + "/Operon/workspace")
     peer.cli("login", "--user", "worker", "--password-stdin", stdin=password + "\n")
@@ -1150,17 +1164,23 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
         assert act("list")["jobs"] == [done, cancelled, again]
     peer.cli("login", "--user", "worker", "--password-stdin", stdin=password + "\n")
     flags = ("--capsule", capsule, "--run", run)
-    assert peer.cli("analysis", "export", *flags) == bundle
+    local_export = peer.cli("analysis", "export", *flags)
+    assert local_export["groups_source"] == "grouped.groups"
     actual = peer.cli("analysis", "result", *flags)
     assert actual["status"] == "succeeded" and actual["revision"] == revision
+    assert actual["result"].keys() == {"chart", "report"}
+    grouped = actual["steps"][0]
+    assert grouped["id"] == "grouped" and grouped["outputs"].keys() == {"groups"}
+    assert bundle == dict(local_export, group_log={"groups": grouped["outputs"]["groups"],
+                                                  "sha256": grouped["port_sha256"]["groups"]})
     assert peer.cli("analysis", "result", "--capsule", capsule, "--run", rerun) == {**actual, "run_id": rerun}
     assert peer.cli("analysis", "jobs") == {"jobs": [done, cancelled, again]}
-    assert peer.cli("analysis", "export", "--capsule", capsule, "--run", rerun) == {**bundle, "run_id": rerun}
+    assert peer.cli("analysis", "export", "--capsule", capsule, "--run", rerun) == {**local_export, "run_id": rerun}
     peer.cli("logout")
     assert again == {**loss["before_retry"], "state": "succeeded"}
     record_property("ssh_command_loss", json.dumps({**loss, "after": again}))
-    assert set(bundle["files"]) == {"chart.svg", "report.txt", "groups.json"}
-    assert json.loads(bundle["files"]["groups.json"]["content"]) == [
+    assert set(bundle["files"]) == {"chart.svg", "report.txt"}
+    assert bundle["group_log"]["groups"] == [
         {"group": "北", "count": 2, "sum": 4, "mean": 2},
         {"group": "南,区", "count": 1, "sum": 9, "mean": 9}]
     from test_analysis_queue import snapshot
@@ -1413,15 +1433,19 @@ def test_https_compute_delegation_from_installed_root(tmp_path, record_property,
         assert json.loads(record.read_bytes())["record"] == result
         assert result["status"] == "succeeded" and result["revision"] == rev
         assert sorted(s["operator"]["operator_id"] for s in result["steps"]) == ["chart.bar", "report.summary", "table.group"]
-        assert [(r["group"], r["mean"]) for r in result["result"]["groups"]] == [("北", 4), ("南", 9)]
+        assert result["result"].keys() == {"chart", "report"}
+        assert result["steps"][0]["outputs"] == {"groups": [
+            {"group": "北", "count": 2, "sum": 8, "mean": 4},
+            {"group": "南", "count": 1, "sum": 9, "mean": 9},
+        ]}
         folder = tmp_path / "导出"
         bundle = local("analysis", "export", *ids, "--output-dir", str(folder))
         assert bundle["result_sha256"] == result["result_sha256"]
-        assert set(bundle["files"]) == {"groups.json", "report.txt", "chart.svg"}
+        assert bundle["groups_source"] == "grouped.groups" and bundle["files"].keys() == {"report.txt", "chart.svg"}
         for name, item in bundle["files"].items():
             raw = (folder / name).read_bytes()
             assert len(raw) == item["bytes"] and hashlib.sha256(raw).hexdigest() == item["sha256"]
-        assert json.loads((folder / "groups.json").read_bytes()) == result["result"]["groups"]
+        assert {p.name for p in folder.iterdir()} == set(bundle["files"])
         assert (folder / "report.txt").read_bytes() == result["result"]["report"].encode()
         assert (folder / "chart.svg").read_bytes() == result["result"]["chart"].encode()
         assert hashlib.sha256(plan.read_bytes()).hexdigest() == digest

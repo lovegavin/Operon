@@ -483,8 +483,9 @@ def _split_credential(value, prefix):
 class Accounts:
     """Accounts, authentication, scoped credentials and the audit chain."""
 
-    def __init__(self, data_root, secrets_root, now=None):
+    def __init__(self, data_root, secrets_root, now=None, *, execution_root=None):
         self.data_root = Path(data_root).resolve()
+        self.execution_root = Path(execution_root).resolve() if execution_root is not None else self.data_root.parent
         self.secrets_root = Path(secrets_root).resolve()
         self.accounts_dir = self.data_root / "accounts"
         self.audit_dir = self.data_root / "audit"

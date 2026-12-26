@@ -16,8 +16,9 @@ from xml.etree import ElementTree
 import httpx
 import pytest
 
-from operon import analysis, analysis_files
+from operon import analysis, analysis_files, analysis_queue
 from operon.accounts import Accounts
+from operon.capsules import interpreter
 from operon.receipts import ReceiptStore
 from operon.root_state import root_fingerprint
 from test_codex_mcp_live import _codex, _payload, native_client
@@ -50,6 +51,9 @@ def enable_workspace(peer):
         assert params["expected_account"] in {"worker", "reviewer"}
         assert isinstance(params["arguments"], dict)
         _checked(params["arguments"])
+        if method == "workspace.submit":
+            args = params["arguments"]
+            assert "retain_forms" not in args or args["retain_forms"] is True
         if method == "workspace.export":
             assert set(params["arguments"]) == {"capsule", "run"}
         if response is not None:
@@ -58,6 +62,7 @@ def enable_workspace(peer):
                 result = reply["result"]
                 assert set(result) == {"root_id", "account", "data"}
                 assert result["root_id"] == expected and result["account"] == params["expected_account"]
+                assert '"axis_info":' not in json.dumps(result["data"])
 
     peer.workspace = check
     return analysis.Workspace(peer.accounts.data_root, peer.accounts._peer_account("worker"))
@@ -199,14 +204,28 @@ def _verify_bundle(workspace, job, bundle):
     persisted = workspace.capsules / capsule / "runs" / (run + ".json")
     assert json.loads(persisted.read_bytes())["record"] == record
     assert record["status"] == "succeeded"
-    assert bundle == workspace.export(capsule, run)
+    assert record["result"].keys() == {"chart", "report"}
+    local = workspace.export(capsule, run)
+    assert local["groups_source"] == "grouped.groups"
+    source, port = local["groups_source"].split(".")
+    grouped, = [step for step in record["steps"] if step["id"] == source]
+    assert record.get("retain_forms") is job.get("retain_forms")
+    if job.get("retain_forms"):
+        assert grouped["outputs"].keys() == {"groups", "form"}
+        assert grouped["port_sha256"]["form"] == analysis._digest(grouped["outputs"]["form"])
+    else:
+        assert grouped["outputs"].keys() == {"groups"}
+    groups = grouped["outputs"][port]
+    assert grouped["port_sha256"][port] == analysis._digest(groups)
+    assert bundle == dict(local, group_log={"groups": groups, "sha256": grouped["port_sha256"][port]})
     files = bundle["files"]
-    assert set(files) == {"groups.json", "chart.svg", "report.txt"}
+    assert set(files) == {"chart.svg", "report.txt"}
+    assert record["file_sha256"] == {"chart": files["chart.svg"]["sha256"], "report": files["report.txt"]["sha256"]}
     for artifact in files.values():
         content = artifact["content"].encode()
         assert len(content) == artifact["bytes"]
         assert hashlib.sha256(content).hexdigest() == artifact["sha256"]
-    assert json.loads(files["groups.json"]["content"]) == [
+    assert groups == [
         {"group": "北", "count": 2, "sum": 4, "mean": 2},
         {"group": "南,区", "count": 1, "sum": 9, "mean": 9},
     ]
@@ -221,6 +240,44 @@ def _meta(path, data):
 
 def _json(value):
     return json.dumps(value, ensure_ascii=False)
+
+
+def test_ssh_cli_audit_returns_verified_status_while_the_worker_runs(linked, monkeypatch, record_property):
+    peer, workspace, call = linked.peer, linked.workspace, linked.call
+    graph = analysis._group_graph("地区", "净额")
+    selected = call("inspect", "--path", PATH)
+    revision = call("save", "--graph", _json(graph), "--create-only")["revision"]
+    capsule = call("build", "--revision", revision, "--files", _json({"csv": selected}))["capsule_id"]
+    args = ("--capsule", capsule, "--request-id", "audit")
+    queued = call("submit", *args, "--retain-forms")
+    _submission_receipt(linked, queued)
+    assert queued["state"] == "queued" and queued["retain_forms"] is True
+    run = queued["run_id"]
+    sent = peer.calls.count("workspace.submit")
+    observed = []
+    execute = interpreter._run
+
+    def inspect_status(*args, **kwargs):
+        observed.append(call("status", "--run", run))
+        if len(observed) == 2:
+            assert call("list")["jobs"] == [dict(queued, state="started")]
+        return execute(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(interpreter, "_run", inspect_status)
+        assert analysis_queue.work_once(peer.accounts)
+    assert observed == [
+        dict(queued, state="started", progress=dict(completed=i, total=len(graph["nodes"]), current=i + 1,
+                                                    operator=node["operator"], reused=0))
+        for i, node in enumerate(graph["nodes"])
+    ]
+    done = call("status", "--run", run)
+    assert done == dict(queued, state="succeeded")
+    assert peer.calls.count("workspace.submit") == sent == 1 and not analysis_queue.work_once(peer.accounts)
+    bundle = call("export", "--capsule", capsule, "--run", run)
+    _verify_bundle(workspace, done, bundle)
+    record_property("ssh_progress", json.dumps(dict(status=[queued, *observed, done], submissions=sent,
+                                                     files={k: v["sha256"] for k, v in bundle["files"].items()})))
 
 
 def test_ssh_cli_binds_multiple_files_and_keeps_jobs_separate_across_account_changes(linked):
@@ -281,12 +338,16 @@ def test_ssh_cli_binds_multiple_files_and_keeps_jobs_separate_across_account_cha
     call("export", "--capsule", bad, "--run", failed["run_id"], error="step_failed")
     bundle = call("export", "--capsule", capsule, "--run", done["run_id"])
     _verify_bundle(workspace, done, bundle)
+    costs, = [step for step in workspace.result(capsule, done["run_id"])["steps"] if step["id"] == "costs"]
+    assert costs["outputs"]["groups"][1]["sum"] == 19
+    assert costs["port_sha256"]["groups"] != bundle["group_log"]["sha256"]
     from test_cli_output_files import verify_saved
 
     out = linked.cwd / "取回 结果"
     args = ("--capsule", capsule, "--run", done["run_id"], "--output-dir", out.name)
     saved = call("export", *args)
     verify_saved(saved, out, bundle)
+    assert {p.name for p in out.iterdir()} == {"chart.svg", "report.txt"}
     assert call("export", *args) == saved
     assert not list(peer.root.rglob(out.name))
     assert (plan.read_bytes(), plan.stat().st_mtime_ns) == frozen
@@ -344,6 +405,10 @@ def test_codex_ssh_from_empty_install_freezes_input_then_recovers_read_only(link
         assert set(tools) == {"workspace__" + v for v in VERBS}
         for tool in tools.values():
             assert set(linked.confirmed) <= set(tool["inputSchema"]["required"])
+        schema = tools["workspace__submit"]["inputSchema"]
+        assert schema["properties"]["retain_forms"]["type"] == "boolean" and "retain_forms" not in schema["required"]
+        assert all("retain_forms" not in tool["inputSchema"]["properties"] for name, tool in tools.items()
+                   if name != "workspace__submit")
         act = _via(call, linked.confirmed)
         before = list(peer.calls)
         act("list", expected_root_id=root_fingerprint(linked.root), error="remote_target_changed")
@@ -380,12 +445,17 @@ def test_codex_ssh_from_empty_install_freezes_input_then_recovers_read_only(link
         queued = act("submit", capsule=capsule, request_id="one")
         _submission_receipt(linked, queued)
         run = queued["run_id"]
-        assert queued["state"] == "queued" and act("status", run=run) == queued
-        assert act("submit", capsule=capsule, request_id="one") == queued
+        assert "retain_forms" not in queued and queued["state"] == "queued" and act("status", run=run) == queued
+        assert act("submit", capsule=capsule, request_id="one", retain_forms=False) == queued
+        act("submit", capsule=capsule, request_id="one", retain_forms=True, error="request_conflict")
         act("export", capsule=capsule, run=run, error="not_found")
-        extra = act("submit", capsule=capsule, request_id="two")
+        extra = act("submit", capsule=capsule, request_id="two", retain_forms=True)
+        assert extra["retain_forms"] is True
         cancelled = act("cancel", run=extra["run_id"])
         assert cancelled == {**extra, "state": "cancelled"}
+        receipts = _checked(ReceiptStore(linked.root / "data").list("workspace"))
+        receipt, = [row for row in receipts if row["command"] == "workspace.cancel"]
+        assert receipt["workspace"] == {"account": "worker", "root_id": root_fingerprint(peer.root), **cancelled}
     assert linked.call("status", "--run", run) == queued
     readonly, read_key = service.select(["list", "status", "export"])
     service.revoke(config, key)
@@ -431,7 +501,7 @@ with tempfile.TemporaryDirectory() as temp:
             selected = invoke("inspect", path=path)
             revision = invoke("save", graph=graph, create_only=True)["revision"]
             capsule = invoke("build", revision=revision, files={"csv": selected})["capsule_id"]
-            print(json.dumps([selected, invoke("submit", capsule=capsule, request_id="from-win")]))
+            print(json.dumps([selected, invoke("submit", capsule=capsule, request_id="from-win", retain_forms=True)]))
         else:
             assert set(tools) == {"workspace__list", "workspace__status", "workspace__export"}
             assert invoke("list")["jobs"] == [job]
@@ -442,7 +512,7 @@ with tempfile.TemporaryDirectory() as temp:
 
 @pytest.mark.skipif(not os.getenv("OPERON_TEST_WINDOWS_PYTHON") or not os.getenv("OPERON_TEST_WINDOWS_CODEX"),
                     reason="Set OPERON_TEST_WINDOWS_PYTHON and OPERON_TEST_WINDOWS_CODEX from WSL")
-def test_windows_codex_submits_over_wsl_ssh_then_reopens_with_explicit_read_scope(linked, service):
+def test_windows_codex_submits_over_wsl_ssh_then_reopens_with_explicit_read_scope(linked, service, record_property):
     tests = subprocess.check_output(["wslpath", "-w", str(ROOT / "tests")], text=True).strip()
     graph = _json(analysis._group_graph("地区", "净额"))
 
@@ -458,8 +528,10 @@ def test_windows_codex_submits_over_wsl_ssh_then_reopens_with_explicit_read_scop
     config, key = service.select(["files", "inspect", "save", "build", "submit"])
     selected, queued = windows(config)
     _submission_receipt(linked, queued)
-    assert selected == _meta(PATH, CSV) and queued["state"] == "queued"
-    assert linked.call("submit", "--capsule", queued["capsule_id"], "--request-id", "from-win") == queued
+    assert selected == _meta(PATH, CSV) and queued["state"] == "queued" and queued["retain_forms"] is True
+    args = ("--capsule", queued["capsule_id"], "--request-id", "from-win")
+    linked.call("submit", *args, error="request_conflict")
+    assert linked.call("submit", *args, "--retain-forms") == queued
     linked.source.unlink()
     service.revoke(config, key)
     with serve_root(linked.peer.root, ROOT):
@@ -468,6 +540,11 @@ def test_windows_codex_submits_over_wsl_ssh_then_reopens_with_explicit_read_scop
     readonly, new_key = service.select(["*", "list", "status", "export"])
     bundle = windows(readonly, done)
     _verify_bundle(linked.workspace, done, bundle)
+    grouped = linked.workspace.result(done["capsule_id"], done["run_id"])["steps"][0]
+    record_property("windows_ssh", json.dumps(dict(
+        capsule=done["capsule_id"], run=done["run_id"], groups=bundle["group_log"]["sha256"],
+        retain_forms=done["retain_forms"], retained_form_sha256=grouped["port_sha256"]["form"],
+        result_sha256=bundle["result_sha256"], files={k: v["sha256"] for k, v in bundle["files"].items()})))
     assert bundle == linked.call("export", "--run", done["run_id"], "--capsule", done["capsule_id"])
     service.revoke(readonly, new_key)
 
@@ -495,7 +572,7 @@ def test_codex_retries_after_cli_changes_account_during_ssh_response(linked, ser
         peer.workspace = switch
         try:
             # The queue has accepted the job, but SSH has not sent its response yet.
-            act("submit", capsule=capsule, request_id="retry", error="remote_target_changed")
+            act("submit", capsule=capsule, request_id="retry", retain_forms=True, error="remote_target_changed")
         finally:
             peer.workspace = check
         receipts = _checked(ReceiptStore(linked.root / "data").list("workspace"))
@@ -504,8 +581,9 @@ def test_codex_retries_after_cli_changes_account_during_ssh_response(linked, ser
         assert "workspace" not in rejected and "run_id" not in rejected
         assert act("list", expected_account="reviewer") == {"graphs": [], "capsules": [], "jobs": []}
         cli("remote", "use", "lab", "--account", "worker")
-        recovered = act("submit", capsule=capsule, request_id="retry")
-        assert recovered["state"] == "queued"
+        act("submit", capsule=capsule, request_id="retry", error="request_conflict")
+        recovered = act("submit", capsule=capsule, request_id="retry", retain_forms=True)
+        assert recovered["state"] == "queued" and recovered["retain_forms"] is True
         assert accepted == [recovered] == act("list")["jobs"]
         _submission_receipt(linked, recovered)
         peer.accounts.disable("worker")

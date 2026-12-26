@@ -29,7 +29,7 @@ def revisions(live_studio):
         old = api('save', graph=_json(graph), create_only=True)
         graph['name'] = '门店收支 · 新口径'
         graph['inputs']['sales']['file'] = '新报表.csv'
-        graph['outputs']['extra'] = 'cost_total.groups'
+        graph['outputs']['extra'] = graph['outputs'].pop('cost_summary')
         current = api('save', graph=_json(graph), base_revision=old['revision'])
         resume.set()
         yield observations, api, old, current

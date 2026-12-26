@@ -56,11 +56,11 @@ SETUP = '/* canvas */\nconst csv = ' + json.dumps(CSV) + r""";
   edit(inspector('[data-connection="csv"]'), 'input.csv1');
   edit(inspector('[data-param="group"]'), '门店');
   edit(inspector('[data-param="value"]'), '金额');
-  edit(inspector('[data-final="groups"]'), 'sales');
+  check(!inspector('[data-final]'), 'reader exposes Forms and logs, no file aliases');
 """
 CHART = r"""
   operator('chart.bar').click();
-  edit(inspector('[data-connection="groups"]'), 'n1.groups');
+  edit(inspector('[data-connection="groups"]'), 'n1.form');
   edit(inspector('[data-final="svg"]'), 'chart');
 """
 BUILD = r"""
@@ -81,7 +81,7 @@ BUILD = r"""
 """
 DRIVER = SETUP + CHART + BUILD + r"""
   const subtitle = q('.workflow-node[data-node="n1"] .node-copy p');
-  check(subtitle?.title === subtitle?.textContent && subtitle.title.includes('n1 · tables@1.1.0') &&
+  check(subtitle?.title === subtitle?.textContent && subtitle.title.includes('n1 · tables@1.2.0') &&
     subtitle.title.endsWith('参数 2') && subtitle.scrollWidth <= subtitle.clientWidth,
     'full library and parameter count fits node; hover exposes exact text');
   const sections = Array.from(dialog.querySelectorAll('pre'), el => JSON.parse(el.textContent));
@@ -162,7 +162,7 @@ TWO_METRICS = SETUP.replace(json.dumps(CSV), json.dumps("门店,金额,差额\n�
   edit(inspector('[data-param="group"]'), '门店');
   edit(inspector('[data-param="value"]'), '差额');
   operator('chart.bar').click();
-  edit(inspector('[data-connection="groups"]'), 'n3.groups');
+  edit(inspector('[data-connection="groups"]'), 'n3.form');
   edit(inspector('[data-final="svg"]'), 'second');
 """ + BUILD + r"""
   press('confirm-submit');
@@ -197,7 +197,7 @@ FAILURE_GRAPH = SETUP + r"""
   edit(inspector('[data-connection="csv"]'), 'input.csv1');
   edit(inspector('[data-param="group"]'), '门店');
   edit(inspector('[data-param="value"]'), '不存在');
-  edit(inspector('[data-final="groups"]'), 'invalid');
+  check(!inspector('[data-final]'), 'failed reader has no file aliases');
 """ + BUILD
 
 
@@ -371,8 +371,8 @@ def test_canvas_check_build_submit_progress_and_rerun(live_studio, tmp_path, mon
     assert frozen['graph'] == graph
     assert {item['path']: item['sha256'] for item in frozen['files']} == plan['manifest']
     assert _digest(graph) == revision and graph['graph_id'] == 'store_sales'
-    assert graph['outputs'] == {'sales': 'n1.groups', 'chart': 'n2.svg'}
-    assert [node['inputs'] for node in graph['nodes']] == [{'csv': 'input.csv1'}, {'groups': 'n1.groups'}]
+    assert graph['outputs'] == {'chart': 'n2.svg'}
+    assert [node['inputs'] for node in graph['nodes']] == [{'csv': 'input.csv1'}, {'groups': 'n1.form'}]
     assert [value for key, value in plan['files'].items() if key.startswith('inputs/')] == [CSV]
     runs = path.parent / 'runs'
     assert not list(runs.glob('*.json'))
@@ -421,10 +421,17 @@ def test_canvas_check_build_submit_progress_and_rerun(live_studio, tmp_path, mon
         for displayed, step, node in zip(row['steps'], record['steps'], graph['nodes'], strict=True):
             assert displayed == {'id': node['id'], 'outputs': step['outputs']}
             assert step['id'] == node['id'] and step['operator'] == node['operator']
-            assert step['status'] == 'succeeded' and _digest(step['outputs']) == step['outputs_sha256']
+            assert step['status'] == 'succeeded'
+            for port, value in step['outputs'].items():
+                assert _digest(value) == step['port_sha256'][port]
+            if step['id'] == 'n1':
+                assert step['outputs'].keys() == {'groups'} and step['port_sha256'].keys() == {'groups', 'form'}
+            else:
+                assert _digest(step['outputs']) == step['outputs_sha256']
     assert first['content'] == second['content'] and first['steps'] == second['steps']
     outputs = json.loads(first['content'])
-    assert outputs['sales'] == [{'group': '北店', 'count': 2, 'sum': 12, 'mean': 6}]
+    assert outputs.keys() == {'chart'}
+    assert first['steps'][0]['outputs']['groups'] == [{'group': '北店', 'count': 2, 'sum': 12, 'mean': 6}]
     assert '北店: 6' in ElementTree.fromstring(outputs['chart']).itertext()
 
     def calls(verb):
@@ -441,7 +448,8 @@ def test_canvas_check_build_submit_progress_and_rerun(live_studio, tmp_path, mon
     assert first['run'] in {args['run'] for args in calls('status')}
     _terminal_receipts(done['trace'], capsule, {first['run']: 'succeeded', second['run']: 'succeeded'})
     assert calls('result') == [{'capsule': capsule, 'run': row['run']} for row in (first, second)]
-    assert calls('export') == [dict(args, format='json') for args in calls('result')]
+    assert calls('export') == [item for args in calls('result')
+                               for item in (dict(args, format='json'), dict(args, output='chart'))]
     record_property('canvas_local_runs', json.dumps({
         'capsule': capsule, 'revision': revision, 'runs': [first['run'], second['run']],
         'progress': live, 'commands': [row['command'] for row in done['trace']],

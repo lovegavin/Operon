@@ -105,6 +105,7 @@ RECOVER = r"""
     await wait('review before retry', () => c('review-dialog').open &&
       c('review-dialog').dataset.view === 'preview' && visible(c('confirm-submit')));
     const target = c('target');
+    check(c('retain-forms').disabled && !c('retain-forms').checked, 'normal retry retains its original policy');
     check(target.disabled && target.value === 'lab' && target.options.length === 1 &&
       target.getClientRects().length, 'destination is locked to the original root');
     check([executor, capsule, run, 'worker', 'https://'].every(v => c('review-dialog').innerText.includes(v)),
@@ -222,7 +223,7 @@ def test_canvas_only_retries_missing_remote_run_after_confirmation(
         assert cached['trace'] == running
         progress = json.loads((outgoing / (run + '.progress')).read_bytes())['progress']
         assert progress == dict(completed=1, total=3, current=2, reused=0, operator=dict(
-            library_id='tables', library_version='1.1.0', operator_id='chart.bar'))
+            library_id='tables', library_version='1.2.0', operator_id='chart.bar'))
         reconnected = step('live')['trace']
         assert len(reconnected) == len(running) + 1 and reconnected[-1]['command'] == 'analysis.collect'
         interrupt_poll.set()
@@ -303,15 +304,17 @@ RESUME_PENDING = r"""
     win.fetch = (url, opts) => {
       if (url === '/api/execute') {
         const {command, args} = JSON.parse(opts.body);
-        const {target, expected_root_id, expected_account, run, capsule, resume_from, request_id} = args;
+        const {target, expected_root_id, expected_account, run, capsule, resume_from, request_id, retain_forms} = args;
         if (['analysis.review', 'analysis.delegate', 'analysis.collect', 'analysis.submit'].includes(command))
-          calls.push({command,target,expected_root_id,expected_account,run,capsule,resume_from,request_id});
+          calls.push({command,target,expected_root_id,expected_account,run,capsule,resume_from,request_id,retain_forms});
       }
       return send(url, opts);
     };
   }
   const confirmed = () => c('review-dialog').open && visible(c('confirm-submit'));
   const selected = id => c('receipt')?.dataset.run === id;
+  const submissions = () => calls.filter(call => call.command === 'analysis.delegate');
+  const createsRun = /将创建新的运行记录|creates a new run/i;
   await wait('saved handoff', () => visible(row(run)));
   watch(doc.defaultView);
   row(run).click();
@@ -319,6 +322,7 @@ RESUME_PENDING = r"""
   await wait('not delivered', () => visible(c('retry-remote')));
   press('retry-remote');
   await wait('explicit initial submission', confirmed);
+  check(!c('resume-plan') && !submissions().length, 'original delivery has no checkpoint source');
   await observe({lease:'start', capsule, run});
   press('confirm-submit');
   await wait('failed second step', () => selected(run) && visible(c('resume')));
@@ -330,6 +334,14 @@ RESUME_PENDING = r"""
     c('confirm-submit').disabled && c('resume-plan')?.textContent.includes(run), 'no default or foreign account');
   select('target','alternate');
   await wait('authorized source', confirmed);
+  check(!c('retain-forms').checked && !c('retain-forms').disabled, 'audit is opt-in for a new resume');
+  press('retain-forms');
+  check(c('confirm-submit').disabled, 'changing retention invalidates the previous review');
+  await wait('review with full retention', confirmed);
+  const firstPlan = c('resume-plan').innerText;
+  check(firstPlan.includes(run) && createsRun.test(firstPlan) && /1 \/ 3|1 of 3/.test(firstPlan) &&
+    firstPlan.includes('chart · chart.bar') && submissions().length === 1,
+    'first resume reviews a new run from the selected prefix without sending it');
   press('confirm-submit');
   await wait('interrupted handoff', () => !c('review-dialog').open && !c('receipt').dataset.run &&
     visible(c('refresh')) && c('run-source')?.textContent.includes(run));
@@ -357,27 +369,39 @@ RESUME_PENDING = r"""
   await wait('missing original resume', () => visible(c('retry-remote')));
   press('retry-remote');
   await wait('resume retry review', confirmed);
+  const retryPlan = c('resume-plan').innerText;
+  const retryTitle = c('review-title').innerText;
+  const retryButton = c('confirm-submit').innerText;
+  check(c('retain-forms').checked && c('retain-forms').disabled, 'retry keeps the original audit choice');
   check(c('target').disabled && c('target').value === 'lab' && c('target').options.length === 1 &&
-    c('resume-plan').textContent.includes(run) && c('target-summary').textContent.includes(resumed),
+    c('resume-plan').querySelector('code').innerText === run &&
+    /待重试运行号|Pending run/.test(retryPlan) && retryPlan.includes(resumed) &&
+    c('target-summary').textContent.includes(resumed),
     'review same pending operation and chosen alias');
+  check(run !== resumed && !createsRun.test(c('review-dialog').innerText) &&
+    /仅在远端仍无记录时按原号重发|only if the remote record is still missing/.test(retryPlan) &&
+    [retryTitle,retryButton].every(text => /原运行号|original run ID/i.test(text)) && submissions().length === 2,
+    'review an existing resume by its own ID without promising or submitting another run');
   press('confirm-submit');
   await wait('resumed execution complete', () => selected(resumed) && c('outputs') && visible(c('rerun')));
   await reload(2);
   row(resumed).click();
   await wait('restore verified result', () => selected(resumed) && c('outputs') && visible(c('rerun')));
   const flags = [...c('steps').querySelectorAll('[data-step]')].map(el => el.dataset.reused);
+  check(c('run-retention').dataset.audit === 'true', 'audit restored with the run');
   check(c('run-source').textContent.includes(run) && flags.join() === 'true,false,false', 'verified prefix only');
   row(run).click();
   await wait('original failure', () => visible(c('resume')) && !c('outputs'));
   press('rerun');
   await wait('review full replay', () => c('review-dialog').open && visible(c('target')));
+  check(!c('retain-forms').checked && !c('retain-forms').disabled, 'fresh run defaults to normal retention');
   check(!c('resume-plan') && !c('target').value, 'fresh replay needs a destination');
   select('target', 'alternate');
   await wait('fresh replay approved', confirmed);
   press('confirm-submit');
   await wait('new full result', () => !selected(run) && !selected(resumed) && c('outputs') && visible(c('rerun')));
   check(!c('run-source') && !c('steps').querySelector('[data-reused="true"]'), 'fresh execution');
-  await observe({resumed, full:c('receipt').dataset.run, calls, flags});
+  await observe({resumed, full:c('receipt').dataset.run, calls, flags, firstPlan, retryPlan, retryTitle, retryButton});
 """
 
 
@@ -436,11 +460,19 @@ def test_canvas_restarts_interrupted_resume_through_verified_alias(
     for run in (parent, resumed, full):
         assert (runs / (run + '.json')).read_bytes() == (remote / 'runs' / (run + '.json')).read_bytes()
     a, b = [json.loads((runs / (r + '.json')).read_bytes())['record'] for r in (resumed, full)]
-    assert a['steps'] == b['steps'] and a['result_sha256'] == b['result_sha256']
+    assert a['retain_forms'] and 'retain_forms' not in b and a['result_sha256'] == b['result_sha256']
+    for sa, sb in zip(a['steps'], b['steps'], strict=True):
+        assert sa['port_sha256'] == sb['port_sha256'] and sa['outputs_sha256'] == sb['outputs_sha256']
+        assert sa['outputs'].keys() == sa['port_sha256'].keys()
     assert a['resume_from'] == parent and a['reused_steps'] == 1 and 'resume_from' not in b
     delegates = [call for call in done['calls'] if call['command'] == 'analysis.delegate']
+    reviews = [call for call in done['calls'] if call['command'] == 'analysis.review']
+    assert [c.get('retain_forms') for c in reviews] == [None, None, True, True, None]
+    assert [c.get('retain_forms') for c in delegates] == [None, True, True, None]
+    assert all('retain_forms' not in c for c in done['calls'] if c['command'] == 'analysis.collect')
     assert [c.get('resume_from') for c in delegates] == [None, parent, parent, None]
     assert [c['target'] for c in delegates] == ['lab', 'alternate', 'lab', 'alternate']
+    assert delegates[1]['request_id'] and 'run' not in delegates[1]
     assert delegates[2]['run'] == resumed and 'request_id' not in delegates[2]
     assert all(c['expected_account'] == 'worker' and c['expected_root_id'] == receiver.root_id for c in done['calls'])
     usage = compute_usage(receiver.accounts, receiver.root_id, 'worker')['usage']

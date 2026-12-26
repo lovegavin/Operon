@@ -18,10 +18,25 @@ from test_studio_spatial_live import INPUT_DIGEST, studio_chrome
 @pytest.mark.skipif(not os.getenv("OPERON_TEST_SPATIAL_PEER"), reason="Requires the other OS's Studio downloads")
 def test_replay_spatial_downloads_without_installed_libraries(tmp_path, record_property):
     peer = Path(os.environ["OPERON_TEST_SPATIAL_PEER"])
+    _replay_downloads(tmp_path, record_property, peer, portable=True)
+
+
+@pytest.mark.skipif(not os.getenv("OPERON_TEST_SPATIAL_SOURCE_PEER"), reason="Requires opposite OS source Studio downloads")
+def test_replay_source_spatial_downloads_without_seed_or_spatial(tmp_path, record_property, monkeypatch):
+    monkeypatch.delenv("OPERON_TEST_INITIATOR_ARCHIVE", raising=False)
+    monkeypatch.delenv("OPERON_TEST_INITIATOR_SHA256", raising=False)
+    peer = Path(os.environ["OPERON_TEST_SPATIAL_SOURCE_PEER"])
+    _replay_downloads(tmp_path, record_property, peer, portable=False)
+
+
+def _replay_downloads(tmp_path, record_property, peer, *, portable):
     studio, plan, original = _reference(peer)
     source = studio["package"]
     assert source["platform"] == ("linux" if os.name == "nt" else "win32")
-    assert source["mode"] == "portable" and source["archive_sha256"] == os.environ["OPERON_TEST_SPATIAL_PEER_SHA256"]
+    if portable:
+        assert source["mode"] == "portable" and source["archive_sha256"] == os.environ["OPERON_TEST_SPATIAL_PEER_SHA256"]
+    else:
+        assert source["mode"] == "source"
     files = json.loads(plan)["files"]
     raw = {name: files["inputs/" + sha256(name.encode()).hexdigest() + ".txt"] for name in ("counts", "reference")}
     assert _digest(raw) == studio["input_sha256"] == INPUT_DIGEST
@@ -31,9 +46,14 @@ def test_replay_spatial_downloads_without_installed_libraries(tmp_path, record_p
     assert sha256(record).hexdigest() == studio["files"][reference.name]
 
     app = Initiator(tmp_path, record_property)
-    assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
+    if portable:
+        assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
+    else:
+        assert app.proof["mode"] == "source"
     app.login("alice", app.analyst)
     try:
+        operators = app.call("analysis", "discover")["operators"]
+        assert {op["library_id"] for op in operators} == (set() if portable else {"tables"})
         archive = peer / (original["capsule_id"] + ".operon")
         report_digest = studio["files"][archive.name]
         assert sha256(archive.read_bytes()).hexdigest() == report_digest
@@ -41,6 +61,8 @@ def test_replay_spatial_downloads_without_installed_libraries(tmp_path, record_p
         report["operon_sha256"] = report_digest
         assert check_public_rows(raw, replay) == checked
         assert all(item["match"] for item in report["comparison"]["outputs"])
+        assert not report["comparison"]["port_differences"]
+        assert replay["file_sha256"] == original["file_sha256"]
         if studio["entry"] == "writer":
             dest = tmp_path / "received"
             bundle = app.call("analysis", "export", "--capsule", replay["capsule_id"], "--run", replay["run_id"],
@@ -50,13 +72,41 @@ def test_replay_spatial_downloads_without_installed_libraries(tmp_path, record_p
             proof = check_domain_csv(replay, data)
             assert proof["sha256"] == bundle["files"]["result.csv"]["sha256"] == studio["files"]["result.csv"]
             report["writer"] = proof
-        assert app.call("analysis", "discover")["operators"] == []
+            assert replay["file_sha256"] == {"domains_csv": proof["sha256"]}
+            report["ordinary"] = _ordinary_run(app, replay, record, data, tmp_path)
+        assert app.call("analysis", "discover")["operators"] == operators
     finally:
         app.call("logout")
     assert reference.read_bytes() == record and sha256(archive.read_bytes()).hexdigest() == report_digest
     record_property("offline_spatial", json.dumps(dict(
         acceptance=False, source=source, destination=app.proof, input_sha256=INPUT_DIGEST,
         entry=studio["entry"], checked=checked, replay=report), ensure_ascii=False))
+
+
+def _ordinary_run(app, audited, reference, data, tmp_path):
+    cap = audited["capsule_id"]
+    ordinary = app.call("analysis", "run", "--capsule", cap)
+    run = ordinary["run_id"]
+    assert run != audited["run_id"] and not ordinary.get("retain_forms")
+    assert ordinary["result"] == audited["result"] and ordinary["result_sha256"] == audited["result_sha256"]
+    assert ordinary["file_sha256"] == audited["file_sha256"] == {"domains_csv": sha256(data).hexdigest()}
+    for step, full in zip(ordinary["steps"], audited["steps"], strict=True):
+        retained = {k: v for k, v in full["outputs"].items() if k in {"summary", "csv"}}
+        assert step == dict(full, outputs=retained)
+        assert step["port_sha256"] == {k: _digest(v) for k, v in full["outputs"].items()}
+        assert step["outputs_sha256"] == _digest(full["outputs"])
+    target = tmp_path / "ordinary"
+    bundle = app.call("analysis", "export", "--capsule", cap, "--run", run,
+                      "--output", "domains_csv", "--output-dir", str(target))
+    assert (target / "result.csv").read_bytes() == data
+    assert bundle["files"]["result.csv"]["sha256"] == ordinary["file_sha256"]["domains_csv"]
+    compared = app.call("analysis", "compare", "--capsule", cap, "--run", run,
+                        "--reference-stdin", stdin=reference.decode("utf-8"))
+    assert compared["match"] and compared["result_match"] and not compared["port_differences"]
+    assert not compared["reused_steps"] and not compared["reference_reused_steps"]
+    assert all(item["match"] for item in compared["steps"] + compared["outputs"])
+    return dict(run=run, file_sha256=ordinary["file_sha256"], csv=check_domain_csv(ordinary, data),
+                port_sha256={s["id"]: s["port_sha256"] for s in ordinary["steps"]}, comparison=compared)
 
 
 @pytest.mark.skipif(not os.getenv("OPERON_TEST_SPATIAL_WRITER_PEER"), reason="Requires opposite OS writer downloads")

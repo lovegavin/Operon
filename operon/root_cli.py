@@ -508,7 +508,7 @@ COMMAND_TREE = """Operon root commands:
   analysis verify-assets --plan-id ID --content-sha256 SHA256  (read installed bytes for a saved plan)
   analysis stage-file --path RELATIVE.csv --sha256 SHA256 --csv-stdin  (admin prepares M49 before linking)
   analysis link --sources JSON [--capsule ID]
-  analysis group (--csv TEXT | --csv-stdin) --group COLUMN --value COLUMN [--request-id ID]
+  analysis group (--csv TEXT | --csv-stdin) --group COLUMN --value COLUMN [--request-id ID] [--retain-forms]
   analysis import-csv --path RELATIVE.csv --csv-stdin  (save a copy in this account without replacing files)
   analysis files [--path DIRECTORY]
   analysis inspect --path RELATIVE.csv
@@ -524,15 +524,15 @@ COMMAND_TREE = """Operon root commands:
   analysis inspect-capsule (--capsule-file FILE | --plan JSON | --plan-stdin)
   analysis import-capsule --capsule ID (--capsule-file FILE | --plan JSON | --plan-stdin)
   analysis compare --capsule ID --run ID (--reference JSON | --reference-stdin)
-  analysis review --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT [--resume-from RUN_ID]
-  analysis delegate --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT --confirmation DIGEST (--request-id ID | --run PENDING_ID) [--resume-from RUN_ID]
+  analysis review --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT [--resume-from RUN_ID] [--retain-forms]
+  analysis delegate --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT --confirmation DIGEST (--request-id ID | --run PENDING_ID) [--resume-from RUN_ID] [--retain-forms]
   analysis collect --run ID --target NAME --expected-root-id ID --expected-account ACCOUNT
   analysis request-assets --run ID --target NAME --expected-root-id ID --expected-account ACCOUNT
   analysis asset-requests [--asset-request ID]
   analysis save-asset-request --asset-request ID --asset-plan-sha256 SHA256
   analysis cancel-remote --run ID --target NAME --expected-root-id ID --expected-account ACCOUNT
-  analysis run --capsule ID [--request-id ID] [--resume-from RUN_ID]
-  analysis submit --capsule ID --request-id ID [--resume-from RUN_ID]  (local queue, processed by host serve)
+  analysis run --capsule ID [--request-id ID] [--resume-from RUN_ID] [--retain-forms]
+  analysis submit --capsule ID --request-id ID [--resume-from RUN_ID] [--retain-forms]  (local queue, processed by host serve)
   analysis jobs [--expanded [--local-only]]
   analysis status --run ID
   analysis cancel --run ID
@@ -543,7 +543,7 @@ COMMAND_TREE = """Operon root commands:
     files [--path FOLDER] | inspect --path CSV
     save --graph JSON [--create-only | --base-revision REVISION]
     build --revision REVISION --files JSON
-    list | submit --capsule ID --request-id ID | status --run ID | cancel --run ID
+    list | submit --capsule ID --request-id ID [--retain-forms] | status --run ID | cancel --run ID
     export --capsule ID --run ID [--output-dir DIR]  (save on this computer)
   account bootstrap [--user USER] [--token-file FILE]
   account bootstrap-token [--token-file FILE]
@@ -755,10 +755,13 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
             elif field == "format":
                 action.add_argument("--format", help=(
                     "use operon for a base64 .operon file (automatic with --output-dir)"
-                    if verb == "export-capsule" else "use json for all named outputs in outputs.json"))
+                    if verb == "export-capsule" else "use json for a map of all writer files in outputs.json"))
             elif field == "output":
                 action.add_argument("--output", metavar="NAME",
-                                    help="save one final operon-seed.to_csv output as result.csv")
+                                    help="save one writer file as result.csv, result.svg or result.txt")
+            elif field == "retain_forms":
+                action.add_argument("--retain-forms", action="store_true",
+                                    help="keep every step output including all intermediate Forms for this audit run")
             elif field == "resume_from":
                 action.add_argument("--resume-from", metavar="RUN_ID",
                                     help="reuse a verified checkpoint from this capsule on the same execution account")
@@ -783,6 +786,9 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
         for field in fields:
             if field == "create_only":
                 action.add_argument("--create-only", action="store_true")
+            elif field == "retain_forms":
+                action.add_argument("--retain-forms", action="store_true", default=None,
+                                    help="keep all completed Forms on the SSH workspace for this audit run")
             else:
                 optional = (verb, field) in (("files", "path"), ("save", "base_revision"))
                 action.add_argument("--" + field.replace("_", "-"), required=not optional)
@@ -1251,7 +1257,7 @@ _ANALYSIS_ARGS = {
     "verify-assets": ("plan_id", "content_sha256"),
     "stage-file": ("path", "sha256", "csv"),
     "link": ("sources", "capsule"),
-    "group": ("csv", "group", "value", "request_id"),
+    "group": ("csv", "group", "value", "request_id", "retain_forms"),
     "import-csv": ("path", "csv"),
     "files": ("path",),
     "inspect": ("path",),
@@ -1266,15 +1272,15 @@ _ANALYSIS_ARGS = {
     "inspect-capsule": ("plan",),
     "import-capsule": ("plan", "capsule"),
     "compare": ("capsule", "run", "reference"),
-    "review": ("capsule", "target", "expected_root_id", "expected_account", "resume_from"),
-    "delegate": ("capsule", "target", "expected_root_id", "expected_account", "confirmation", "request_id", "run", "resume_from"),
+    "review": ("capsule", "target", "expected_root_id", "expected_account", "resume_from", "retain_forms"),
+    "delegate": ("capsule", "target", "expected_root_id", "expected_account", "confirmation", "request_id", "run", "resume_from", "retain_forms"),
     "collect": ("run", "target", "expected_root_id", "expected_account"),
     "request-assets": ("run", "target", "expected_root_id", "expected_account"),
     "asset-requests": ("asset_request",),
     "save-asset-request": ("asset_request", "asset_plan_sha256"),
     "cancel-remote": ("run", "target", "expected_root_id", "expected_account"),
-    "run": ("capsule", "request_id", "resume_from"),
-    "submit": ("capsule", "request_id", "resume_from"),
+    "run": ("capsule", "request_id", "resume_from", "retain_forms"),
+    "submit": ("capsule", "request_id", "resume_from", "retain_forms"),
     "jobs": ("expanded", "local_only"),
     "status": ("run",),
     "cancel": ("run",),
@@ -1285,7 +1291,7 @@ _ANALYSIS_ARGS = {
 
 _WORKSPACE_ARGS = {
     "files": ("path",), "inspect": ("path",), "save": ("graph", "base_revision", "create_only"),
-    "build": ("revision", "files"), "list": (), "submit": ("capsule", "request_id"),
+    "build": ("revision", "files"), "list": (), "submit": ("capsule", "request_id", "retain_forms"),
     "status": ("run",), "cancel": ("run",), "export": ("capsule", "run"),
 }
 
@@ -1390,7 +1396,7 @@ class RootApp:
         self.stdin = stdin if stdin is not None else sys.stdin
         self.stdout = stdout if stdout is not None else sys.stdout
         self.stderr = stderr if stderr is not None else sys.stderr
-        self.accounts = Accounts(self.data, self.secrets)
+        self.accounts = Accounts(self.data, self.secrets, execution_root=self.root)
         self.mailbox = Mailbox(self.data)
         self.receipts_store = ReceiptStore(self.data)
         self.session_path = self.data / "root" / "session.json"
@@ -1898,12 +1904,14 @@ class RootApp:
             raise CLIError(error.code, str(error), EXIT_TARGET, error.details) from None
         payload = {"action": "operator_list", "operators": rows}
         text = _table(
-            ["OPERATOR", "LIBRARY", "LIBRARY VERSION", "ENTRY"],
+            ["OPERATOR", "LIBRARY", "LIBRARY VERSION", "FORMS IN", "FORMS OUT", "ENTRY"],
             [
                 [
                     row.get("operator_id", ""),
                     row.get("library_id", ""),
                     row.get("library_version", ""),
+                    row["form_counts"]["inputs"],
+                    row["form_counts"]["outputs"],
                     row.get("entry", ""),
                 ]
                 for row in rows
@@ -3581,7 +3589,7 @@ class RootApp:
         session, account = self.require_session()
         verb = args.analysis_command
         try:
-            workspace = Workspace(self.data, account)
+            workspace = Workspace(self.data, account, root=self.root)
             fields = {field: getattr(args, field) for field in _ANALYSIS_ARGS[verb]}
             if (verb == "export-capsule" and getattr(args, "output_dir", None) is not None
                     and fields["format"] is None):
@@ -3724,7 +3732,8 @@ class RootApp:
             # A submission receipt only acknowledges the command, not run completion.
             self._workspace_receipt = {
                 "root_id": args.expected_root_id, "account": args.expected_account,
-                **{key: payload[key] for key in ("revision", "capsule_id", "run_id", "state") if key in payload},
+                **{key: payload[key] for key in ("revision", "capsule_id", "run_id", "state", "retain_forms")
+                   if key in payload},
             }
         return self._emit_analysis(args, payload, session)
 
@@ -3776,7 +3785,7 @@ class RootApp:
             local["table_library"] = table_library()
             if allowed("analysis.list"):
                 identity = {"username": account, "role": role, "created_at": session["account_created_at"]}
-                local["analysis_history"] = Workspace(self.data, identity).history_state()
+                local["analysis_history"] = Workspace(self.data, identity, root=self.root).history_state()
             if local.get("analysis_history") == "present":
                 local["next_action"] = "analysis.list"
             elif local.get("capsules") and allowed("capsule.list"):

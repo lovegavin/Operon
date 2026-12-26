@@ -1,4 +1,4 @@
-"""Real 1.0.2 grouped plans and independent replay per docs/protocol/capsule-run.md."""
+"""Read-only inspection of real 1.0.2 grouped plans per docs/protocol/capsule-run.md."""
 
 from hashlib import sha256
 import json
@@ -12,8 +12,9 @@ from zipfile import ZipFile
 import pytest
 
 from operon import analysis
-from operon.capsules import frozen, interpreter
-from test_analysis_exchange_flow import analysis_cli, export_cli, replay_cli
+from operon.analysis_export import save_capsule_export
+from operon.capsules import exchange, frozen, interpreter
+from test_analysis_exchange_flow import analysis_cli, export_cli
 from test_codex_portable_peer_live import Initiator
 
 
@@ -63,7 +64,9 @@ def _manager(app, action, *args):
 def _check(key, record, plan, pins):
     group, value, raw, expected = CASES[key]
     document = json.loads(plan)
-    graph, inputs, ops = frozen.verify(document, check_operators=interpreter.check_trusted)
+    graph, inputs, ops = frozen.inspect_history(
+        document, check_operators=lambda ops: interpreter.check_trusted(ops, history=True))
+    assert frozen.historical(document, graph, ops)
     assert inputs == {"csv": raw} and len(ops) == 3
     assert graph["nodes"][0]["params"] == {"group": group, "value": value}
     assert graph["outputs"] == {"groups": "grouped.groups", "chart": "chart.svg", "report": "summary.report"}
@@ -170,10 +173,10 @@ BASELINE = {
 }
 
 
-def _references():
-    folder = Path(os.environ["OPERON_TEST_TABLES_102_PEER"])
+def _references(folder=None, expected=None):
+    folder = folder or Path(os.environ["OPERON_TEST_TABLES_102_PEER"])
     contents = (folder / "proof.json").read_bytes()
-    assert _sha(contents) == os.environ["OPERON_TEST_TABLES_102_PEER_SHA256"]
+    assert _sha(contents) == (expected or os.environ["OPERON_TEST_TABLES_102_PEER_SHA256"])
     proof = json.loads(contents)
     package = proof["package"]
     assert package["mode"] == "portable" and package["archive_sha256"] == ARCHIVES[package["platform"]]
@@ -205,49 +208,102 @@ def test_frozen_tables_102_with_current_library_and_without_it(tmp_path, monkeyp
     ws = analysis.Workspace(tmp_path / "data", {"username": "alice", "created_at": "test"})
     installed = analysis.table_library()
     assert installed["state"] == "ready" and installed["library_id"] == "tables"
-    steps = []
+    for original, data in records.values():
+        _existing_workspace(ws, original, data)
+    steps = list((key, row[0]) for key, row in records.items())
+    monkeypatch.setattr(interpreter, "_prepare", lambda *args: pytest.fail("historical plan prepared"))
     for present in (True, False):
         if not present:
             monkeypatch.setattr(analysis, "TABLES", tmp_path / "absent")
             assert not analysis.discover(data=ws.data)["operators"]
         for key, (original, data) in records.items():
-            cap = original["capsule_id"]
-            revision = original["revision"]
+            cap, run = original["capsule_id"], original["run_id"]
             plan = data["plan.json"].decode()
-            assert ws.inspect_capsule(plan)["capsule_id"] == cap
-            graph, _, ops = frozen.verify(json.loads(plan), check_operators=interpreter.check_trusted)
-            params = graph["nodes"][0]["params"]
-            params["value"] = " " + params["group"] + " "
-            with pytest.raises(ValueError, match="distinct nonempty"):
-                analysis._check_table_columns(graph, ops)
-            assert ws.import_capsule(plan, cap) == dict(capsule_id=cap, revision=revision)
-            fresh = ws.run(cap)
-            _check(key, fresh, data["plan.json"], pins)
-            run = fresh["run_id"]
-            assert fresh == dict(original, run_id=run) and fresh == ws.result(cap, run)
-            comparison = ws.compare(cap, run, data["record.json"].decode())
-            assert comparison["match"] and comparison["result_match"] and comparison["reused_steps"] == 0
-            assert all(row["match"] for row in comparison["steps"] + comparison["outputs"])
-            assert ws.export_capsule(cap)["files"]["plan.json"]["content"].encode() == data["plan.json"]
-            exported = ws.export(cap, run)["files"]
-            assert set(exported) == set(MEDIA)
-            for name, item in exported.items():
+            preview = ws.preview(cap, expanded=True)
+            assert preview["run_supported"] is False
+            assert preview["graph"]["outputs"]["groups"] == "grouped.groups"
+            assert list(frozen.asset_declarations(json.loads(plan))) == [[], [], []]
+            assert original == ws.result(cap, run)
+            assert ws.inspect_capsule(plan) == preview
+            archive = ws.export_capsule(cap, run, format="operon")
+            target = tmp_path / "delivery" / key
+            saved = save_capsule_export(archive, str(target), protected=[ws.data])
+            assert set(saved["files"]) == {exchange.NAME, "record.json"}
+            payload = (target / exchange.NAME).read_bytes()
+            assert exchange.unpack(payload) == data["plan.json"]
+            assert (target / "record.json").read_bytes() == data["record.json"]
+            external = analysis.Workspace(tmp_path / "other", {"username": "bob", "created_at": "test"})
+            assert external.inspect_capsule(payload) == preview
+            assert not (external.capsules / cap).exists()
+            for command, args in [(ws.run, (cap,)), (ws.run, (cap, None, run)),
+                                  (ws.import_capsule, (plan, cap)), (external.import_capsule, (payload, cap))]:
+                with pytest.raises(analysis.AnalysisError) as blocked:
+                    command(*args)
+                assert blocked.value.code == "invalid_plan"
+            assert not (external.capsules / cap).exists()
+            with pytest.raises(analysis.AnalysisError) as self_compare:
+                ws.compare(cap, run, data["record.json"].decode())
+            assert self_compare.value.code == "invalid_reference"
+            saved = ws.export_capsule(cap, run)["files"]
+            assert {name: item["content"].encode() for name, item in saved.items()} == {
+                name: data[name] for name in ("plan.json", "record.json")}
+            bundle = ws.export(cap, run)
+            from operon.workspace_actions import validate_result
+            validate_result("export", {"capsule": cap, "run": run}, bundle, _frozen_graph=preview["graph"])
+            assert bundle["files"].keys() == MEDIA.keys()
+            for name, item in bundle["files"].items():
                 assert item == dict(content=data[name].decode(), media_type=MEDIA[name],
                                     bytes=len(data[name]), sha256=_sha(data[name]))
-            steps.append((key, fresh))
+            _existing_workspace(ws, original, data, verify=True)
         _history(ws.list, steps)
-    assert len({record["run_id"] for _, record in steps}) == 2 * len(records)
-    assert not any((ws.base / "cache").iterdir()) and not ws.list()["graphs"]
-    assert len(ws.list()["capsules"]) == len(records)
+        history = ws.list()
+        assert not history["graphs"] and len(history["capsules"]) == len(records)
+        assert all(row["run_supported"] is False and len(row["runs"]) == 1 for row in history["capsules"])
+    assert not (ws.base / "cache").exists()
     record_property("tables_102_source", json.dumps(dict(
         acceptance=False, installed=installed["library_version"], source=proof["package"],
         reference_sha256=os.environ["OPERON_TEST_TABLES_102_PEER_SHA256"],
         runs=[dict(case=key, run=row["run_id"], result=row["result_sha256"]) for key, row in steps])))
 
 
+def _existing_workspace(ws, original, data, *, verify=False):
+    directory = ws.capsules / original["capsule_id"]
+    record = directory / "runs" / (original["run_id"] + ".json")
+    if not verify:
+        record.parent.mkdir(parents=True)
+    for path, name in [(directory / "plan.json", "plan.json"), (record, "record.json")]:
+        if not verify:
+            with path.open("xb") as handle:
+                handle.write(data[name])
+        assert path.read_bytes() == data[name]
+    assert list(record.parent.iterdir()) == [record]
+
+
+@pytest.mark.skipif(not os.getenv("OPERON_TEST_TABLES_102_PAIR"), reason="Requires both original 1.0.2 exports")
+def test_compare_archived_tables_across_roots(tmp_path, record_property):
+    directory = Path(os.environ["OPERON_TEST_TABLES_102_PAIR"])
+    _, _, windows = _references(directory / "windows-export",
+                                "a9f108b4deecf5cac418dd170ba398a25cd54efd680150a854d682486da974dd")
+    _, _, linux = _references(directory / "linux-export",
+                              "c71f9e2d1ea072e3e4966d28f23248fa4ceba59c15a92a7136ea6f6866293136")
+    ws = analysis.Workspace(tmp_path / "data", {"username": "alice", "created_at": "test"})
+    comparisons = {}
+    for key, (original, data) in windows.items():
+        other, reference = linux[key]
+        assert data["plan.json"] == reference["plan.json"] and other["run_id"] != original["run_id"]
+        _existing_workspace(ws, original, data)
+        report = ws.compare(original["capsule_id"], original["run_id"], reference["record.json"].decode())
+        assert report["match"] and report["result_match"] and report["reused_steps"] == 0
+        assert all(row["match"] for row in report["outputs"] + report["steps"])
+        assert report["reference_run_id"] == other["run_id"]
+        _existing_workspace(ws, original, data, verify=True)
+        comparisons[key] = report
+    record_property("read_only_comparisons", json.dumps(comparisons))
+
+
 @pytest.mark.skipif(not (os.getenv("OPERON_TEST_INITIATOR_ARCHIVE") and os.getenv("OPERON_TEST_TABLES_102_PEER")),
                     reason="Requires a portable destination and archived 1.0.2 exports")
-def test_replay_tables_102_on_other_os(tmp_path, record_property):
+def test_read_only_tables_102_on_other_os(tmp_path, record_property):
     proof, pins, records = _references()
     assert proof["package"]["platform"] == ("linux" if os.name == "nt" else "win32")
     directory = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"]).parent
@@ -268,20 +324,25 @@ def test_replay_tables_102_on_other_os(tmp_path, record_property):
         assert not analysis_cli(app, "discover")["operators"]
         for key, (original, data) in records.items():
             plan = data["plan.json"]
-            fresh, report = replay_cli(app, original, plan, data["record.json"])
-            _check(key, fresh, plan, pins)
-            assert all(row["match"] for row in report["comparison"]["outputs"])
-            location = ("--capsule", fresh["capsule_id"])
-            saved = analysis_cli(app, "import-capsule", "--plan-stdin", *location, stdin=plan)
-            assert saved == dict(capsule_id=fresh["capsule_id"], revision=fresh["revision"])
-            exported = _export(app, fresh, tmp_path / key)
+            from operon.accounts import Accounts
+            accounts = Accounts(app.root / "data", app.root / "secrets")
+            ws = analysis.Workspace(accounts.data_root, accounts._peer_account("alice"))
+            _existing_workspace(ws, original, data)
+            location = ("--capsule", original["capsule_id"])
+            analysis_cli(app, "import-capsule", "--plan-stdin", *location, stdin=plan, error="invalid_plan")
+            analysis_cli(app, "run", *location, error="invalid_plan")
+            preview = analysis_cli(app, "preview", *location)
+            assert preview["run_supported"] is False
+            assert analysis_cli(app, "result", *location, "--run", original["run_id"]) == original
+            exported = _export(app, original, tmp_path / key)
             assert all(body == data[name] for name, body in exported.items())
-            reports[key] = dict(report=report, files={name: _sha(body) for name, body in exported.items()})
-            runs[key] = fresh
+            _existing_workspace(ws, original, data, verify=True)
+            reports[key] = dict(run=original["run_id"], files={name: _sha(body) for name, body in exported.items()})
+            runs[key] = original
         _cli_history(app, runs)
         assert not analysis_cli(app, "discover")["operators"]
     finally:
         app.call("logout")
-    record_property("tables_102_replay", json.dumps(dict(
+    record_property("tables_102_inspection", json.dumps(dict(
         acceptance=False, source=proof["package"], destination=app.proof, removed=library["library_version"],
         reference_sha256=os.environ["OPERON_TEST_TABLES_102_PEER_SHA256"], wheel_sha256=checksum, cases=reports)))

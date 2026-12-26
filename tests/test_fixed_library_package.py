@@ -19,7 +19,7 @@ from operon.libraries.manifest import validate_manifest
 def declaration(library="prices", name="count", version="2.0.0"):
     return {
         "library_id": library, "library_version": version, "operator_id": f"{library}.{name}",
-        "inputs": {"csv": "text"}, "outputs": {"rows": "json"},
+        "inputs": {"csv": "text"}, "outputs": {"rows": "form"},
         "parameters": {"limit": {"type": "integer", "required": False}},
         "environment": [], "assets": [],
     }
@@ -39,7 +39,10 @@ def make_package(base, library="prices", version="2.0.0"):
         operators.append({"entry": f"operators.{name}:run", "title": name,
                           "id": metadata.pop("operator_id"), **metadata})
         (folder / (name + ".py")).write_text(
-            'def run(inputs, params):\n    return {"rows": len(inputs["csv"].splitlines())}\n',
+            'def run(inputs, params):\n'
+            '    return {"rows": {"dims": ["sample", "feature"], "data": [[len(inputs["csv"].splitlines())]],\n'
+            '                     "labels": {"sample": {"table": 0}, "feature": {"count": 0}},\n'
+            '                     "info": {"missing_code": None}, "axis_info": {}}}\n',
             encoding="utf-8",
         )
     document = {"library": {"name": library, "version": version}, "operators": operators}
@@ -63,6 +66,7 @@ def test_packaged_operators_bind_to_the_library_release_without_an_interpreter(t
         assert row["library_version"] == "2.0.0" and row["library_id"] == "prices"
         info = show_operator(store, "prices", row["operator_id"])
         assert info["declaration"] == declaration_fields
+        assert info["form_counts"] == row["form_counts"] == {"inputs": 0, "outputs": 1}
         validate_declaration(info["declaration"])
         detail = root_maintenance.operator_show(store, row["operator_id"], library="prices", library_version="2.0.0")
         assert detail == info and detail["declaration"] == declaration_fields

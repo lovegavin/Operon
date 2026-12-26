@@ -105,6 +105,15 @@ def read_root_id(root):
     return _read_identity(_root_id_file(root))
 
 
+def read_data_root_id(directory, *, root=None):
+    """Read the identity of this data directory without initializing a root."""
+    directory = Path(directory)
+    parent = Path(root).expanduser() if root is not None else directory.parent
+    if directory.resolve() == (parent / "data").resolve():
+        return read_root_id(parent)
+    return _read_identity(directory / ROOT_ID_NAME)
+
+
 def _read_identity(path):
     if path is None:
         return None

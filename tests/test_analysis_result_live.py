@@ -6,6 +6,7 @@ import ssl
 
 import pytest
 
+from operon import analysis
 from test_analysis_http_mcp import connect, gateway
 
 
@@ -27,6 +28,14 @@ def test_result_inspection_cli_https_and_read_only_mcp(gateway, tmp_path, record
     failure = failed["error"]["detail"]
     success = run("7")["result"]
     assert success["status"] == "succeeded"
+    assert success["result"].keys() == {"chart", "report"}
+    assert success["result_sha256"] == analysis._digest(success["result"])
+    grouped, chart, report = success["steps"]
+    assert grouped["outputs"] == {"groups": [{"group": "East", "count": 1, "sum": 7, "mean": 7}]}
+    assert grouped["port_sha256"].keys() == {"groups", "form"}
+    assert grouped["port_sha256"]["groups"] == analysis._digest(grouped["outputs"]["groups"])
+    assert chart["outputs"] == {"svg": success["result"]["chart"]}
+    assert report["outputs"] == {"report": success["result"]["report"]}
     assert cli("logout")["logged_out"]
     assert cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")["logged_in"]
     before = cli("analysis", "list")
@@ -62,5 +71,6 @@ def test_result_inspection_cli_https_and_read_only_mcp(gateway, tmp_path, record
     assert cli("analysis", "list") == before
     record_property("live_inspection", json.dumps({
         "failed": failure["run_id"], "succeeded": success["run_id"], "scope": "analysis.result",
+        "result_sha256": success["result_sha256"], "reader_ports": grouped["port_sha256"],
         "surfaces": ["cli", "https", "mcp"], "history_unchanged": True,
     }))

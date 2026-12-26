@@ -27,7 +27,7 @@ def test_check_revalidates_exact_revision_without_inputs_or_publication(workspac
     monkeypatch.setattr(frozen, "freeze", forbidden)
     checked = workspace.check(revision)
     assert checked == {"revision": revision, "valid": True, "inputs_checked": False,
-                       "node_count": 4, "asset_count": 1,
+                       "node_count": 3, "asset_count": 1,
                        "operators": sorted([n["operator"] for n in first["graph"]["nodes"]],
                                            key=lambda op: op["operator_id"])}
     monkeypatch.setattr(analysis, "TABLES", workspace.data / "uninstalled")
@@ -77,7 +77,12 @@ def test_preview_uses_only_verified_frozen_files(workspace, monkeypatch):
         doc = operator["documentation"]
         assert doc["path"] == operator["metadata_file"]["path"].removesuffix(".json") + ".md"
         assert doc == dict(files[doc["path"]], markdown=plan["files"][doc["path"]])
-        assert "No Form.info keywords apply" in doc["markdown"]
+        assert "info.missing_code" in doc["markdown"]
+        counts = operator["form_counts"]
+        assert counts == ({"inputs": 0, "outputs": 1} if operator["operator_id"] == "table.m49_region"
+                          else {"inputs": 1, "outputs": 0})
+        for side, count in counts.items():
+            assert f"Form {side} — {count}" in doc["markdown"]
     encoded = json.dumps(details, ensure_ascii=False)
     assert "private-输入" not in encoded and "def run(" not in encoded
     assert path.read_bytes() == before and not (directory / "runs").exists()
@@ -91,7 +96,7 @@ def test_preview_uses_only_verified_frozen_files(workspace, monkeypatch):
 def test_check_rejects_missing_module_and_preview_lists_real_sources(workspace, monkeypatch):
     graph = analysis._group_graph("team", "amount")
     revision = workspace.save(json.dumps(graph))["revision"]
-    key = ("tables", "1.1.0", "table.group")
+    key = ("tables", "1.2.0", "table.group")
     catalog = analysis._catalog()
     source = SourceTree("count.py", {"count.py": "import helper\ndef run(inputs, params): return {}\n"})
     catalog[key] = catalog[key][0], source

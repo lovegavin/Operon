@@ -76,7 +76,7 @@ def _declarations(case):
         (case, {"form": "form"}, _ADJUST, [key for key in assets if key != "rate_v1"]),
     ):
         key = ("rates", "1.0.0", name)
-        meta = dict(operator_ref(key), inputs=inputs, outputs={"form": "form", "version": "text"}, parameters={},
+        meta = dict(operator_ref(key), inputs=inputs, outputs={"form": "form", "version": "json"}, parameters={},
                     assets=[assets[item] for item in env], environment=env)
         catalog[key] = (meta, source)
     return catalog, files
@@ -85,11 +85,11 @@ def _declarations(case):
 # Only the fixture's exact declaration and source pairs are trusted during each test.
 _ADJUST_SHA = "824ba30e7097d12355be703acc87af198d4e016873379e33ac79a9f7826036ad"
 _PINS = {
-    "acquire": ("6fced14de72d4a0247c60414986804eae4cbb32167df29eccf6c803e261cf6ee",
+    "acquire": ("223f6e5af361eaae3806c8b08406c6d013959296ce79391a36e53072beddc6df",
                 "71d66b5a152a88826e87327039f637a94156d2b2da8d587cd20c494962087055"),
-    "adjust": ("1664444273d537a868b8f04aac926e3eced1a18c1763491a85c76b492b3359b2", _ADJUST_SHA),
-    "invalid": ("12bd792e45e5ed8a19c7159f4d2a5d2d39364fe2f11053463a6d926655185832", _ADJUST_SHA),
-    "duplicate": ("2427a4de20c0d170a9870bdee0de1bbcd42571dfe8dd292a45a64b45d99954a4", _ADJUST_SHA),
+    "adjust": ("bf251bb2feedc83d44647db487a0304e7f59166eff9bf171c46530df894df8f0", _ADJUST_SHA),
+    "invalid": ("709043b71872a96ee3e33b3475b5ea55646cc136b89f86592ce8b7a9077aa77b", _ADJUST_SHA),
+    "duplicate": ("04bfcb33e2b57b27ded808341cc0f6f531db3f3aec094c5f5a5dc887553e0e91", _ADJUST_SHA),
 }
 
 
@@ -103,7 +103,7 @@ def _build(tmp_path, monkeypatch, case):
     graph = dict(graph_id="rates", inputs={"value": {"type": "text", "file": "value.txt"}},
                  nodes=[dict(id="read", operator=first, params={}, inputs={"raw": "input.value"}),
                         dict(id="adjust", operator=second, params={}, inputs={"form": "read.form"})],
-                 outputs={"value": "adjust.form"})
+                 outputs={})
     ws = analysis.Workspace(tmp_path / "本地", _ACCOUNT)
     tables = analysis._catalog()
     tables.update(catalog)
@@ -191,12 +191,12 @@ def test_independent_versions_pass_a_form_after_all_wheels_are_available(tmp_pat
     monkeypatch.setattr(interpreter, "_run", observe)
     for _ in range(2):
         ws = analysis.Workspace(ws.data, _ACCOUNT)
-        record = ws.run(cap)
+        record = ws.run(cap, retain_forms=True)
         assert record["status"] == "succeeded" and not record.get("reused_steps") and "resume_from" not in record
         assert [step["operator"] for step in record["steps"]] == list(map(operator_ref, catalog))
         assert [step["outputs"] for step in record["steps"]] == [
             {"version": "1.0.0", "form": form}, {"version": "2.0.0", "form": adjusted}]
-        assert record["result"] == {"value": adjusted}
+        assert record["result"] == {}
         assert ws.result(cap, record["run_id"]) == record
         assert not list((ws.base / "cache").iterdir())
         assert path.read_bytes() == frozen and index.read_bytes() == before
@@ -274,9 +274,11 @@ def test_resume_rechecks_even_the_wheel_for_a_reused_step(tmp_path, monkeypatch,
     assert not failure["steps"] and calls == ["acquire", "adjust"]
     assert not list((ws.base / "cache").iterdir())
     _link(ws, cap, catalog, files)
-    final = ws.run(cap, resume_from=parent_id)
+    final = ws.run(cap, resume_from=parent_id, retain_forms=True)
     assert final["resume_from"] == parent_id and final["reused_steps"] == 1
-    assert final["steps"][0] == parent["steps"][0] and calls == ["acquire", "adjust", "adjust"]
-    assert final["result"]["value"]["data"] == [[18]] and not list((ws.base / "cache").iterdir())
+    restored = final["steps"][0]
+    assert restored == parent["steps"][0] and restored["outputs"]["form"]["data"] == [[6]]
+    assert calls == ["acquire", "adjust", "adjust"]
+    assert final["steps"][1]["outputs"]["form"]["data"] == [[18]] and not list((ws.base / "cache").iterdir())
     assert ws.result(cap, parent_id, include_failed=True)["record"] == parent
     record_property("wheel_resume", json.dumps(dict(parent=parent, missing=failure, resumed=final, calls=calls)))

@@ -51,7 +51,7 @@ def _install(app):
                 assert _identity(meta)[:2] == ("tables", RELEASE)
                 source = bundle.read(path.removesuffix("json") + "py")
                 pins["tables", RELEASE][meta["operator_id"]] = [_digest(meta), sha256(source).hexdigest()]
-    assert {name: len(rows) for (name, _), rows in pins.items()} == {"operon-seed": 14, "operon-spatial": 5, "tables": 4}
+    assert {name: len(rows) for (name, _), rows in pins.items()} == {"operon-seed": 14, "operon-spatial": 6, "tables": 4}
     return wheels, pins
 
 
@@ -76,6 +76,8 @@ def _review(app, web, operator, analysis, pins):
             assert row == http == mcp
             assert _identity(row) == _identity(description) == _identity(meta)
             assert row["declaration"] == meta and row["parameters"] == meta["parameters"]
+            assert row["form_counts"] == description["form_counts"] == {
+                k: list(meta[k].values()).count("form") for k in ("inputs", "outputs")}
             assert _digest(meta) == expected[name][0]
             keys = set()
             if "form" in (*meta["inputs"].values(), *meta["outputs"].values()):
@@ -91,7 +93,7 @@ def _review(app, web, operator, analysis, pins):
             rows.append(dict(detail=row, keywords=sorted(keys), metadata_sha256=expected[name][0],
                              source_sha256=expected[name][1], sha256=dict(cli=_digest(row), http=_digest(http),
                                                                           codex_mcp=_digest(mcp))))
-    assert len(rows) == 23 and sum(bool(r["keywords"]) for r in rows) == 19
+    assert len(rows) == 24 and all(r["keywords"] for r in rows)
     assert found_keys == terms.keys()
     return dict(operators=rows, discovery_sha256=discovery, form_info=terms, form_info_sha256=_digest(terms))
 

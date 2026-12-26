@@ -1,8 +1,6 @@
 """Exercise a real data-file operator through docs/protocol/{operator-library,capsule-run}.md."""
 
-import csv
 import hashlib
-import io
 import json
 from pathlib import Path
 import shutil
@@ -35,13 +33,13 @@ def test_catalog_search_description_and_complete_examples():
     assert _names(analysis.discover("地区代码")) == {_NAME}
     assert _names(analysis.discover("bar SVG")) == {"chart.bar"}
     assert _names(analysis.discover("报告")) == {"report.summary"}
-    assert _names(analysis.discover(library_version="1.1.0")) == _BASE | {_NAME}
+    assert _names(analysis.discover(library_version="1.2.0")) == _BASE | {_NAME}
     assert _names(analysis.discover(library_version="1.0.1")) == set()
-    exact = analysis.discover("m49 column", operator_id=_NAME, library_version="1.1.0", library_id="tables")
+    exact = analysis.discover("m49 column", operator_id=_NAME, library_version="1.2.0", library_id="tables")
     assert _names(exact) == {_NAME}
     description = exact["operator_descriptions"][0]
     assert all("m49-regions.csv" in description[lang] for lang in ("en", "zh"))
-    assert exact["operators"] == [analysis._catalog()["tables", "1.1.0", _NAME][0]]
+    assert exact["operators"] == [analysis._catalog()["tables", "1.2.0", _NAME][0]]
     assert exact["example"]["graph"] == analysis._region_graph("region", "value")
     assert "source" not in exact["operators"][0]
     description.clear()
@@ -68,10 +66,10 @@ def test_missing_implementation_cannot_trigger_incomplete_examples(tmp_path, mon
     full = analysis.discover()
     assert _names(full) == (_BASE | {_NAME}) - {missing}
     assert bool(full["example"]) == (missing == _NAME)
-    assert analysis.discover(operator_id=_NAME)["example"] is None
+    assert bool(analysis.discover(operator_id=_NAME)["example"]) == (missing == "table.group")
     if missing == _NAME:
         result = Workspace(tmp_path / "data", _ACCOUNT).group("key,n\nA,2", "key", "n")
-        assert result["result"]["groups"][0]["sum"] == 2
+        assert result["steps"][0]["outputs"]["groups"][0]["sum"] == 2
 
 
 @pytest.mark.parametrize("file", ["operator.py", "operator.json"])
@@ -128,7 +126,7 @@ def test_real_lookup_missing_asset_install_uninstall_replay_and_export(workspace
     failed = _failed(workspace, capsule, "environment_failed")
     assert failed["steps"] == [] and digest in failed["error"]["message"]
     regular = workspace.group(example["inputs"]["csv"], "region", "value")
-    assert [row["group"] for row in regular["result"]["groups"]] == ["002", "142"]
+    assert [row["group"] for row in regular["steps"][0]["outputs"]["groups"]] == ["002", "142"]
 
     monkeypatch.setattr(analysis, "TABLES", workspace.data / "absent")
     assert not analysis.discover()["operators"]
@@ -139,12 +137,12 @@ def test_real_lookup_missing_asset_install_uninstall_replay_and_export(workspace
     local_files.link(workspace.data, "alice", requirements, plan)
     workspace_file.unlink()
     first = workspace.run(capsule)
-    assert [step["id"] for step in first["steps"]] == ["regions", "grouped", "chart", "summary"]
+    assert [step["id"] for step in first["steps"]] == ["regions", "chart", "summary"]
     groups = [{"group": "Africa", "count": 2, "sum": 4, "mean": 2},
               {"group": "Asia", "count": 1, "sum": 4, "mean": 4}]
-    assert first["result"]["groups"] == groups
+    assert first["steps"][0]["outputs"]["groups"] == groups
     exported = workspace.export(capsule, first["run_id"])["files"]
-    assert json.loads(exported["groups.json"]["content"]) == groups
+    assert set(exported) == {"chart.svg", "report.txt"}
     assert {"Africa: 2", "Asia: 4"} <= set(ElementTree.fromstring(exported["chart.svg"]["content"]).itertext())
     assert '"Asia"' in exported["report.txt"]["content"]
     reopened = Workspace(workspace.data, _ACCOUNT)
@@ -164,8 +162,8 @@ def test_late_asset_failure_never_starts_ready_branch_or_cleans_another_run(work
 
     # The first branch can run directly from the input, independently of the M49 lookup.
     graph = analysis._region_graph("region", "value")
-    graph["nodes"][1]["inputs"]["csv"] = "input.csv"
-    graph["outputs"]["labels"] = "regions.csv"
+    graph["nodes"].append(analysis._group_graph("region", "value")["nodes"][0])
+    graph["nodes"][1]["inputs"]["groups"] = "grouped.form"
     capsule = _build(workspace, graph, "region,value\n002,4\n142,3\n")
     plan = workspace.capsules / capsule / "plan.json"
     frozen = plan.read_bytes()
@@ -212,7 +210,7 @@ def test_late_asset_failure_never_starts_ready_branch_or_cleans_another_run(work
         finally:
             resume.set()
         first = active.result(timeout=30)
-    assert first["steps"][0]["id"] == "grouped" and "Africa" in first["result"]["labels"]
+    assert first["steps"][0]["id"] == "grouped" and "Africa" in first["result"]["report"]
     assert len(launched) == 4 and not any(cache.iterdir())
     source.write_bytes(reference)
     replay = workspace.run(capsule)
@@ -231,13 +229,13 @@ def test_all_region_codes_and_quoted_csv_fields(workspace):
     graph = analysis._region_graph("大区", "金额")
     blob_store.add_asset(workspace.data, str(_REGIONS))
     capsule = _build(workspace, graph, text)
-    record = workspace.run(capsule)
-    labeled = record["steps"][0]["outputs"]["csv"]
-    assert list(csv.reader(io.StringIO(labeled, newline=""))) == [
-        ["金额", " 大区 ", "备注"], ["1", "Africa", "两个,字段"], ["2", "Oceania", "跨\n行"], [],
-        ["3", "Americas", '双"引号'], ["4", "Asia", ""], ["-5", "Europe", "end"], ["", "Europe", "空值"],
-    ]
-    assert {row["group"]: row["sum"] for row in record["result"]["groups"]} == {
+    record = workspace.run(capsule, retain_forms=True)
+    step = record["steps"][0]
+    form = step["outputs"]["form"]
+    assert form["labels"]["sample"] == {"Africa": 0, "Americas": 1, "Asia": 2, "Europe": 3, "Oceania": 4}
+    assert form["data"] == [[1, n, n] for n in (1, 3, 4, -5, 2)]
+    assert not ({"csv", "备注"} & step["outputs"].keys())
+    assert {row["group"]: row["sum"] for row in record["steps"][0]["outputs"]["groups"]} == {
         "Africa": 1, "Oceania": 2, "Americas": 3, "Asia": 4, "Europe": -5,
     }
 
@@ -285,7 +283,7 @@ def test_long_working_directory_keeps_the_mounted_file_and_run_cache_private(tmp
     monkeypatch.setattr(analysis, "TABLES", tmp_path / "uninstalled")
     first = workspace.run(capsule, "direct")
     assert first == workspace.run(capsule, "direct")
-    assert [row["group"] for row in first["result"]["groups"]] == ["Africa", "Asia"]
+    assert [row["group"] for row in first["steps"][0]["outputs"]["groups"]] == ["Africa", "Asia"]
     assert not list((workspace.base / "cache").iterdir())
     pending = queue.submit(capsule, "queued")
     assert pending["run_id"] != first["run_id"]

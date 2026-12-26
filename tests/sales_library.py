@@ -23,7 +23,7 @@ def _declarations(version=VERSION):
     for short, files in (("count", ["prices", "regions"]), ("total", ["totals", "prices"]), ("empty", [])):
         operators.append({"id": short, "title": short.title(),
                           "entry": f"operators.{short}:run", "inputs": {"csv": "text"},
-                          "outputs": {"rows": "json"}, "parameters": {}, "environment": files,
+                          "outputs": {"rows": "form"}, "parameters": {}, "environment": files,
                           "assets": [_requirement(name) for name in files]})
     return {"library": {"name": NAME, "version": version}, "operators": operators}
 
@@ -54,7 +54,10 @@ def _source(folder, url, *, version=VERSION, separate=True, union=False):
     for operator in manifest["operators"]:
         name = operator["id"]
         (target / (name + ".py")).write_text(
-            'def run(inputs, params):\n    return {"rows": len(inputs["csv"].splitlines())}\n', encoding="utf-8", newline="\n")
+            'def run(inputs, params):\n'
+            '    return {"rows": {"dims": ["sample", "feature"], "data": [[len(inputs["csv"].splitlines())]],\n'
+            '                     "labels": {"sample": {"file": 0}, "feature": {"rows": 0}},\n'
+            '                     "info": {"missing_code": None}, "axis_info": {}}}\n', encoding="utf-8", newline="\n")
         selected = [_entry(item["id"], url) for item in operator["assets"]]
         mapping[name] = [entry["id"] + "@any@1" for entry in selected]
         entries.update({entry["id"]: entry for entry in selected})

@@ -69,7 +69,7 @@ def test_installed_operator_can_be_discovered_and_frozen_without_site_packages(t
         analysis.TABLES = Path.cwd() / "absent"
         data = Path.cwd() / "data"
         found = analysis.discover(data=data)
-        identity = {"library_id": "tables", "library_version": "1.1.0", "operator_id": "table.group"}
+        identity = {"library_id": "tables", "library_version": "1.2.0", "operator_id": "table.group"}
         op, = found["operators"]
         assert {k: op[k] for k in identity} == identity
         assert not found.get("unsupported_operators")
@@ -79,11 +79,16 @@ def test_installed_operator_can_be_discovered_and_frozen_without_site_packages(t
             "inputs": {"csv": {"file": "data.csv", "type": "text"}},
             "nodes": [{"id": "grouped", "operator": identity, "inputs": {"csv": "input.csv"},
                        "params": {"group": "group", "value": "value"}}],
-            "outputs": {"groups": "grouped.groups"},
+            "outputs": {},
         }
         saved = ws.save(json.dumps(graph))
         built = ws.build(saved["revision"], json.dumps({"csv": "group,value\nA,1\nA,3\n"}))
         assert ws.preview(built["capsule_id"])["operators"] == [identity]
+        run = ws.run(built["capsule_id"])
+        assert run["result"] == run["file_sha256"] == {} and run["status"] == "succeeded"
+        step, = run["steps"]
+        assert step["outputs"] == {"groups": [{"group": "A", "count": 2, "sum": 4, "mean": 2}]}
+        assert step["port_sha256"].keys() == {"groups", "form"}
         assert "operators.group" not in sys.modules
     """)
 

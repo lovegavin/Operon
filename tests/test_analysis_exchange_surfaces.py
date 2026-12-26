@@ -86,6 +86,11 @@ def test_exchange_across_accounts_cli_https_and_mcp(gateway, tmp_path, record_pr
     files = export["files"]
     plan, reference = (files[name]["content"] for name in ("plan.json", "record.json"))
     assert MARK in plan and MARK not in reference and MARK not in str(preview)
+    record = json.loads(reference)["record"]
+    assert record == original and record["result"].keys() == {"chart", "report"}
+    grouped = record["steps"][0]
+    assert grouped["outputs"] == {"groups": [{"group": "北店", "count": 1, "sum": 7, "mean": 7}]}
+    assert grouped["port_sha256"].keys() == {"groups", "form"}
     for item in files.values():
         content = item["content"].encode()
         assert item["bytes"] == len(content) and item["sha256"] == hashlib.sha256(content).hexdigest()
@@ -139,6 +144,7 @@ def test_exchange_across_accounts_cli_https_and_mcp(gateway, tmp_path, record_pr
             assert report["reference_run_id"] == original["run_id"] and report["run_id"] == run
             assert report["reference_authenticated"] is False
             assert report["match"] and report["result_match"] and all(step["match"] for step in report["steps"])
+            assert report["port_differences"] == []
             assert cli("analysis", "list") == {"graphs": [], "capsules": [dict(saved, runs=[run])]}
             return report
 

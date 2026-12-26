@@ -150,6 +150,8 @@ def test_queue_index_and_other_accounts_do_not_supply_a_checkpoint(local, monkey
     ticket.unlink()
     history = ws.list(capsule=capsule)
     assert history['runs'] == [] and history['unavailable_count'] == 1
+    assert 'checkpoint' not in ws.result(capsule, run, include_failed=True)['record']
+    assert 'checkpoint' not in failure('step_failed', ws.result, capsule, run).details
     failure('integrity_error', ws.run, capsule, None, run)
 
 
@@ -228,16 +230,20 @@ def test_archived_plan_and_pre_checkpoint_failure_are_read_only(local, monkeypat
     target = ws.capsules / old
     (target / 'runs').mkdir(parents=True)
     (target / 'plan.json').write_bytes(analysis._encode(archive))
-    archived = dict(record, capsule_id=old)
+    old_run = 'run_' + 'a' * 32
+    assert old_run != prior
+    archived = dict(record, capsule_id=old, run_id=old_run)
     archived['checkpoint_sha256'] = interpreter.checkpoint_digest(archived)
-    _replace_record(target / 'runs' / (prior + '.json'), archived)
+    _replace_record(target / 'runs' / (old_run + '.json'), archived)
     for key in ('checkpoint_count', 'checkpoint_scope', 'checkpoint_sha256'):
         del record[key]
     _replace_record(source / 'runs' / (prior + '.json'), record)
     before = snapshot(ws.base)
-    for cap, reason in [(capsule, 'resume_unavailable'), (old, 'invalid_plan')]:
-        assert ws.list(capsule=cap) == dict(capsule_id=cap, revision=record['revision'], runs=[_failed(prior, 0)])
-        failure(reason, ws.run, cap, None, prior)
+    for cap, run, reason in [(capsule, prior, 'resume_unavailable'), (old, old_run, 'invalid_plan')]:
+        assert ws.list(capsule=cap) == dict(capsule_id=cap, revision=record['revision'], runs=[_failed(run, 0)])
+        assert 'checkpoint' not in ws.result(cap, run, include_failed=True)['record']
+        assert 'checkpoint' not in failure('step_failed', ws.result, cap, run).details
+        failure(reason, ws.run, cap, None, run)
     assert snapshot(ws.base) == before
 
 

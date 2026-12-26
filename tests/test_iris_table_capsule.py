@@ -15,7 +15,7 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests/fixtures/observations"
 FIELDS = ("sepal_length", "sepal_width", "petal_length", "petal_width")
-TABLE_RELEASE = "1.1.0"
+TABLE_RELEASE = "1.2.0"
 PORTS = {"groups": "table.group", "svg": "chart.bar", "report": "report.summary"}
 SVG = "{http://www.w3.org/2000/svg}"
 
@@ -35,9 +35,10 @@ def _graph(release=TABLE_RELEASE):
             key = field + "_" + port
             grouped = port == "groups"
             nodes.append(dict(id=key, operator=dict(library_id="tables", library_version=release, operator_id=name),
-                              inputs={"csv": "input.iris"} if grouped else {"groups": field + "_groups.groups"},
+                              inputs={"csv": "input.iris"} if grouped else {"groups": field + ("_groups.form" if release == TABLE_RELEASE else "_groups.groups")},
                               params={"group": "species", "value": field} if grouped else {}))
-            outputs[key] = key + "." + port
+            if not grouped or release != TABLE_RELEASE:
+                outputs[key] = key + "." + port
     return dict(graph_id="iris", inputs={"iris": {"file": "iris.csv", "type": "text"}},
                 nodes=nodes, outputs=outputs)
 
@@ -118,7 +119,7 @@ def _verify(directory, evidence, *, release=TABLE_RELEASE):
     plan = ws.capsules / capsule / "plan.json"
     evidence.update(input=binding, graph=saved["graph"], capsule_id=capsule,
                     plan_sha256=sha256(plan.read_bytes()).hexdigest())
-    record = ws.run(capsule)
+    record = ws.run(capsule, retain_forms=True)
     evidence.update(record=record, after_sha256=sha256(plan.read_bytes()).hexdigest(),
                     cache_empty=not any((ws.base / "cache").iterdir()))
     assert evidence["plan_sha256"] == evidence["after_sha256"] and evidence["cache_empty"]
@@ -129,7 +130,8 @@ def _verify(directory, evidence, *, release=TABLE_RELEASE):
     assert artifact["sha256"] == record["result_sha256"] == _digest(artifact["content"])
     evidence["export_sha256"] = artifact["sha256"]
     steps = {s["id"]: s for s in record["steps"]}
-    assert len(record["steps"]) == 12 and steps.keys() == record["result"].keys() == graph["outputs"].keys()
+    assert len(steps) == len(record["steps"]) == 12
+    assert record["result"].keys() == graph["outputs"].keys() and len(record["result"]) == 8
     for field in FIELDS:
         for port, expected in _expected(reference[field]).items():
             key = field + "_" + port
@@ -140,8 +142,16 @@ def _verify(directory, evidence, *, release=TABLE_RELEASE):
             assert step["status"] == "succeeded"
             assert step["source_sha256"] == sha256((folder / "operator.py").read_bytes()).hexdigest()
             assert step["metadata_sha256"] == _digest(_json(json.loads((folder / "operator.json").read_bytes())))
-            output = record["result"][key]
-            assert step["outputs"] == {port: output} and step["outputs_sha256"] == _digest(_json(step["outputs"]))
+            output = step["outputs"][port]
+            if port == "groups":
+                assert key not in record["result"] and set(step["outputs"]) == {"form", "groups"}
+                form = step["outputs"]["form"]
+                assert form["labels"]["sample"] == {row["group"]: i for i, row in enumerate(output)}
+                assert form["data"] == [[row[k] for k in ("count", "sum", "mean")] for row in output]
+            else:
+                assert step["outputs"] == {port: record["result"][key]}
+            assert step["outputs_sha256"] == _digest(_json(step["outputs"]))
+            assert step["port_sha256"] == {k: _digest(_json(v)) for k, v in step["outputs"].items()}
             actual = _bars(output) if port == "svg" else output
             check = dict(operator=step["operator"], expected=expected, actual=actual, passed=False)
             evidence["checks"][key] = check

@@ -14,14 +14,14 @@ from test_graph_bindings import catalog, graph
 def _expand(draft):
     draft['inputs']['other'] = {'type': 'text', 'file': '第二表.csv'}
     draft['nodes'].append({**draft['nodes'][0], 'id': 'other', 'inputs': {'csv': 'input.other'}})
-    draft['outputs'] = {'first': 'grouped.groups', 'second': 'other.groups'}
+    draft['outputs'] = {}
 
 
 def _expected(first, second):
     return [
         {'graph_id': first['graph']['graph_id'], 'name': first['graph']['name'],
          'revision': first['revision'], 'current': False, 'node_count': 3,
-         'edge_count': 3, 'input_count': 1, 'output_count': 3},
+         'edge_count': 3, 'input_count': 1, 'output_count': 2},
         {'graph_id': second['graph']['graph_id'], 'name': second['graph']['name'],
          'revision': second['revision'], 'current': True, 'node_count': 4,
          'edge_count': 4, 'input_count': 2, 'output_count': 2},
@@ -53,14 +53,37 @@ def test_count_each_connected_input_port_even_with_a_shared_source(tmp_path, mon
 
     monkeypatch.setattr(analysis, '_graph_catalog', graph_catalog)
     graph['nodes'][0]['inputs']['right'] = 'b.rows'
-    graph['outputs']['alias'] = graph['outputs']['merged']
     del graph['name']
     saved = workspace.save(json.dumps(graph))
     row, = workspace.list()['graphs']
     # Three readers use one raw input. Two merge ports share a reader's output.
     assert row == {'graph_id': graph['graph_id'], 'name': graph['graph_id'],
                    'revision': saved['revision'], 'current': True, 'node_count': 4,
-                   'edge_count': 5, 'input_count': 1, 'output_count': 3}
+                   'edge_count': 5, 'input_count': 1, 'output_count': 0}
+
+
+def test_unnamed_custom_writer_ports_survive_library_removal(tmp_path, monkeypatch, graph, catalog):
+    ws = analysis.Workspace(tmp_path, {'username': 'alice', 'created_at': 'test'})
+    writer = dict(library_id='prices', library_version='2.0.0', operator_id='custom.export')
+    catalog['prices', '2.0.0', 'custom.export'] = dict(
+        writer, inputs={'rows': 'form'}, outputs={'invoice': 'text', 'totals': 'text', 'summary': 'json'},
+        parameters={}, assets=[], environment=[])
+    graph['nodes'].append(dict(id='write', operator=writer, params={}, inputs={'rows': 'a.rows'}))
+    with monkeypatch.context() as installed:
+        installed.setattr(analysis, '_graph_catalog', lambda *a, **k: {key: (meta, '') for key, meta in catalog.items()})
+        original = ws.save(json.dumps(graph))
+        graph['outputs'] = {'sales': 'write.invoice', 'copy': 'write.invoice'}
+        edited = ws.save(json.dumps(graph), base_revision=original['revision'])
+    monkeypatch.setattr(analysis, '_catalog', lambda: pytest.fail('history looked up the current library'))
+    rows = ws.list()['graphs']
+    assert {r['revision']: r['output_count'] for r in rows} == {original['revision']: 2, edited['revision']: 2}
+    assert ws.show(original['revision']) == original and ws.show(edited['revision']) == edited
+    idx = ws.graphs / 'unnamed' / edited['revision']
+    broken = json.loads(idx.read_bytes())
+    broken['ports'].append('write.summary')
+    idx.write_bytes(analysis._encode(broken))
+    assert [r['revision'] for r in ws.list()['graphs']] == [original['revision']]
+    assert ws.show(edited['revision']) == edited
 
 
 @native_client
@@ -81,3 +104,18 @@ def test_codex_lists_counts_without_access_to_show(gateway, tmp_path):
     cli('logout')
     cli('login', '--user', 'alice', '--password-stdin', stdin='Alice-Test-12345\n')
     assert cli('analysis', 'list') == listing
+
+
+def test_unnamed_file_inventory_from_exact_frozen_revision(tmp_path, monkeypatch):
+    ws = analysis.Workspace(tmp_path, {'username': 'alice', 'created_at': 'test'})
+    graph = analysis._group_graph("id", "v")
+    graph['outputs'] = {'sales': 'chart.svg', 'copy': 'chart.svg'}
+    revision = ws.save(json.dumps(graph))['revision']
+    assert ws.list()['graphs'][0]['output_count'] == 2
+    cap = ws.build(revision, json.dumps({'csv': 'id,v\n001,1\n'}))['capsule_id']
+    index = ws.graphs / 'unnamed' / revision
+    index.unlink()
+    monkeypatch.setattr(analysis, '_catalog', lambda: pytest.fail('history queried installed libraries'))
+    original = (ws.capsules / cap / 'plan.json').read_bytes()
+    assert ws.list()['graphs'][0]['output_count'] == 2
+    assert not index.exists() and (ws.capsules / cap / 'plan.json').read_bytes() == original

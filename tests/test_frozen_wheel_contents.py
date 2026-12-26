@@ -178,10 +178,10 @@ def test_selected_compute_worker_uses_its_own_prepared_wheel(tmp_path, monkeypat
     scheduler = Scheduler(monkeypatch)
     monkeypatch.setattr(interpreter.nodes, "select_for_run",
                         lambda *args: {"name": "roomy", "score": 0.9, "partition": "batch"})
-    record = ws.run(cap)
+    record = ws.run(cap, retain_forms=True)
     assert scheduler.steps == ["roomy", "roomy"]
     assert record["compute_node"] == "roomy"
-    assert record["result"]["value"]["data"] == [[18]]
+    assert record["result"] == {} and record["steps"][-1]["outputs"]["form"]["data"] == [[18]]
     assert [step["outputs"]["version"] for step in record["steps"]] == ["1.0.0", "2.0.0"]
     assert not list((ws.base / "cache").iterdir())
     record_property("simulated_scheduler_real_workers", json.dumps(record))

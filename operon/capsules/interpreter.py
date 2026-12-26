@@ -13,12 +13,113 @@ from pathlib import Path
 
 from .. import nodes
 from ..assets import blob_store
-from ..graphs.bindings import OperatorKey, _identity, normalize, validate_declaration
+from ..graphs.bindings import OperatorKey, _identity, normalize, validate_declaration, validate_structure, writer_outputs
 
 
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-seed", "2.5.0", "operon-seed.describe"): (
+        "cc75e59bba375a9408e373140fd91579ffe50cbc99163614cad32b4d231fffb9",
+        "eb237bada4f97b2f5d55820a49a127e7669ddb4e8db810a6837042bb7e60cff5",
+    ),
+    ("operon-seed", "2.5.0", "operon-seed.impute"): (
+        "7d6056319654a95df9eaf38809ae65a02cbcb2fefdad96eaa582a64c348fc98b",
+        "aedf24a95311b9fb5670039037e099b030a8960515d9404a82804d61eb83fe05",
+    ),
+    ("operon-seed", "2.5.0", "operon-seed.log_transform"): (
+        "11ed92f780244af875861fc6d6660f832e461ce7ff552c3d87f32df6fdadbf1f",
+        "2aa32e8d2c0003e9cfa02d5f0ccadd3582e255481590dc70a5fb9cd1e4745921",
+    ),
+    ("operon-seed", "2.5.0", "operon-seed.min_max_scale"): (
+        "7159337cc48101a81798c6253dc59314f31eb1cfeb3d175261a5f5f8cd3100b0",
+        "9e87169922c06d6423ceb7aea3fb127cd97e2374b7ed1956b2fb4629957726c4",
+    ),
+    ("operon-seed", "2.5.0", "operon-seed.missing"): (
+        "fd905e399719e1f1181b511d46ad7eba39454a8dcc715e71d35b1f3e12a99b27",
+        "71e5e990a1c4d882d1ba65550c98bf34e6164cd8f321ddbd19a41690699c996a",
+    ),
+    ("operon-seed", "2.5.0", "operon-seed.rank_transform"): (
+        "61c8c30383f0e0b974f66fd7882aeb96670390c6818707135fd5212b19068a17",
+        "eecc5a4b1a86be428b537b6087409bede6cab98476504457a8bdcd922d0ebf3f",
+    ),
+    ("operon-seed", "2.5.0", "operon-seed.read_table"): (
+        "c927b27d88ad3b7793a7c0ad11234f4c865ff813cd76af4b9409c4875e8744dd",
+        "8fa7f3103855179cd266c799dcdb33932bbe452d032f3a45271393a42a2a4660",
+    ),
+    ("operon-seed", "2.5.0", "operon-seed.robust_scale"): (
+        "fbcdd6f368001f9dbfacd9654653268c4e842b84d9d394ad65d42777165cbd4a",
+        "feea35dc5bfbf51f7038156b6f3ea34ded65b6eb5825ae48c351091173856a5a",
+    ),
+    ("operon-seed", "2.5.0", "operon-seed.scale_features"): (
+        "eb9d1ba8a0305e8dfc4975026f7893ce35f15fbb6f4f44b16a30826e03a56ebf",
+        "5ae45c28378b288a3b7ea055d78764b207bf7a8009ff0f49b7064b3cd350734f",
+    ),
+    ("operon-seed", "2.5.0", "operon-seed.softmax"): (
+        "963375e6bcd61fb67b3f147c7bf8a6f3845e1ff05be27c837fc98064b9be9140",
+        "4a40ac28c728bc1c370320c2921e2b01be1b7b149ec64e32b94efc4898b59c73",
+    ),
+    ("operon-seed", "2.5.0", "operon-seed.to_csv"): (
+        "a416a5c08e55ac4ca3f853e7d349ae91bf832eb4632228ed10aca4fa47fae535",
+        "509de3c5c42d9fe35c11eb16772086f5a314439425a9b6d6e6004796f4987e82",
+    ),
+    ("operon-seed", "2.5.0", "operon-seed.transpose"): (
+        "73100cf02e918188e01abd5d9547f02ee4f0de328506a716237245ec7b56d305",
+        "de1923151c85125cb24e234c4ee564d47a7c5218872b806f887daddd40fcc9ba",
+    ),
+    ("operon-seed", "2.5.0", "operon-seed.winsorize"): (
+        "e803af02245965278e17191b49848483bab0caca08fd40f7f3bbf496ffa2aeab",
+        "d47556644cf32e77cc1ff789b2007f90dca1ef01a4f190184da8bf93f6d61bce",
+    ),
+    ("operon-seed", "2.5.0", "operon-seed.zscore"): (
+        "d7552c151bcfe295c7e857fa79b667e767bbcd1174b84db23feee829bea9a685",
+        "a65e43ea957cd91076d4a46664b551a0c7fc154c9a97dc7e6990a87361fe7684",
+    ),
+    ("operon-spatial", "1.2.0", "spatial.agreement"): (
+        "446cc6286ca94ff8e62301f27b1dba3732dc7183e925954081521e19c35e96e1",
+        "13b0311435b5d2cb97a28a9fa4429384095d6fce4e71bec1937363eab00309c5",
+    ),
+    ("operon-spatial", "1.2.0", "spatial.neighbors"): (
+        "ce4fb8cc7f72bc068d20186ab3cfe651730cfe03932c04bba53ab4baae0cf508",
+        "b9a1361866f71032fc86467aa8bee60e1efa3d393b101e420a6907018da11b88",
+    ),
+    ("operon-spatial", "1.2.0", "spatial.normalize"): (
+        "bc451893357cc72b3f403d9bf7fe54902c74f4cd64de5fcb0d380bf3488570e8",
+        "61f1b8f8d35dcabb3c419ea7515450a3b76b09c9c43e7064a5465286e00649e2",
+    ),
+    ("operon-spatial", "1.2.0", "spatial.partition"): (
+        "943492c58eb9fade495677731c349d17dcc9f1f14c75a3c2a82b89bca6e0f427",
+        "cabd6a0c3b2b0ab57cefc20f92e25a13d9aa437f23e45609e1bc211a89500c7a",
+    ),
+    ("operon-spatial", "1.2.0", "spatial.read_reference"): (
+        "4d50b7d085b22f7e919bfcd1f9a155e90b96f7b0ac76a942d990a01564ea5eae",
+        "0800ec83586424d4464cbe769999477e3011f18b5054eae571490c5383f09ba7",
+    ),
+    ("operon-spatial", "1.2.0", "spatial.smooth"): (
+        "f4c00574df2c01132b41b6b2cc05f09ed17ad043c4d405b94343be5f7eb8aec6",
+        "50cdf9ce2bb45cfa6a8b0766d5e93e88e2022054dc671c7caec502f456621688",
+    ),
+    ("tables", "1.2.0", "chart.bar"): (
+        "7d1e61b616b8cb2ca6cb362d944a4e8bda20a037853a33a11ee485b7dcae28c5",
+        "de4469e7370c7c1d5cb53202da9a17ebbd1f76146c1f525ea1725f43fd08ce51",
+    ),
+    ("tables", "1.2.0", "report.summary"): (
+        "efe4b71ae8c59f4a4c5667a72ba7b50f16036a44beef8503ab01efd5590c6d98",
+        "dda8a466e2f58643e508835e3a17fba067bb9ea1a9fc63a48275c9b265896128",
+    ),
+    ("tables", "1.2.0", "table.group"): (
+        "c0b6db21126582a9c2fd260911a847bcbba8ec161d6f7b51036e83ec5c5eb086",
+        "7cf4715d465474eba6fed4eeacfab1ab707fc95ae5f6ab68605cc19664ccc5ce",
+    ),
+    ("tables", "1.2.0", "table.m49_region"): (
+        "298ccf1a2dc6d56d403963c04ccad06a56d1e6d2bc48e3e5f01a41daa758fd50",
+        "b0552e1c544ff4cbdbb42979e1f399ec121a289f660de922eec8de34bc838a60",
+    ),
+}
+
+# Only these already published identities could have produced records without
+# port digests. No record field can authorize an incompatible graph for execution.
+_BEFORE_PORT_DIGESTS = {
     ("operon-spatial", "1.1.0", "spatial.agreement"): (
         "c3f667277fdc1f39c7c4ef09f83fc2c8bef143c2191972c41291df23844b6b45",
         "7066858df7c5c1e502f2c264f26987f74e1a018e8acf3e8b31fb7a8a1b02e87c",
@@ -748,6 +849,13 @@ _TIMEOUT_SECONDS = 10
 _Operators = dict[OperatorKey, tuple[dict, str]]
 
 
+_APPROVED.update(_BEFORE_PORT_DIGESTS)
+_CHECKPOINT_FAILURES = frozenset((
+    "step_failed", "step_timeout", "worker_interrupted", "cancelled", "compute_node_unavailable",
+    "cancellation_check_failed", "cancellation_cleanup_failed", "cleanup_failed", "checkpoint_failed",
+))
+
+
 def _encode(value) -> bytes:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False,
                       separators=(",", ":")).encode("utf-8")
@@ -757,12 +865,17 @@ def _digest(value) -> str:
     return hashlib.sha256(_encode(value)).hexdigest()
 
 
+def historical_bindings(graph: dict, operators: _Operators) -> bool:
+    """Only previously published identities with a named output can have pre-Form records."""
+    return bool(graph["outputs"]) and operators.keys() <= _BEFORE_PORT_DIGESTS.keys()
+
+
 def has_approved_identity(key: OperatorKey) -> bool:
     """A reserved identity still requires the exact declaration and source in check_trusted."""
     return key in _APPROVED
 
 
-def check_trusted(operators: _Operators) -> None:
+def check_trusted(operators: _Operators, *, history=False) -> None:
     """Check the entire set before preparing any environment or running any source."""
     if not isinstance(operators, dict) or not operators:
         raise ValueError("expected frozen operators")
@@ -770,7 +883,7 @@ def check_trusted(operators: _Operators) -> None:
         if not has_approved_identity(key) or type(pair) is not tuple or len(pair) != 2:
             raise ValueError(f"unapproved operator: {key!r}")
         metadata, source = pair
-        validate_declaration(metadata)
+        (validate_structure if history else validate_declaration)(metadata)
         expected_metadata, expected_source = _APPROVED[key]
         if _identity(metadata) != key or _digest(metadata) != expected_metadata:
             raise ValueError(f"unapproved operator metadata: {key!r}")
@@ -916,9 +1029,9 @@ def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: 
     return json.loads(process.stdout, object_pairs_hook=_unique_fields)
 
 
-def _bindings(graph: dict, operators: _Operators) -> tuple[dict, list[OperatorKey]]:
-    check_trusted(operators)
-    graph = normalize(graph, {key: pair[0] for key, pair in operators.items()})
+def _bindings(graph: dict, operators: _Operators, *, history=False) -> tuple[dict, list[OperatorKey]]:
+    check_trusted(operators, history=history)
+    graph = normalize(graph, {key: pair[0] for key, pair in operators.items()}, history=history)
     keys = [_identity(node["operator"]) for node in graph["nodes"]]
     if set(keys) != operators.keys():
         raise ValueError("unexpected operator in frozen plan")
@@ -929,6 +1042,11 @@ def _step(node: dict, key: OperatorKey) -> dict:
     metadata_hash, source_hash = _APPROVED[key]
     return {"id": node["id"], "operator": node["operator"], "status": "failed",
             "metadata_sha256": metadata_hash, "source_sha256": source_hash}
+
+
+def interrupted_step(node: dict) -> dict:
+    """An interrupted attempt has no outputs and is outside the reusable prefix."""
+    return dict(_step(node, _identity(node["operator"])), status="interrupted")
 
 
 def _validate_form(form):
@@ -961,17 +1079,109 @@ def _validate_form(form):
             bound.add(name)
 
 
+def _validate_values(outputs: dict, declared: dict) -> None:
+    for port, value in outputs.items():
+        if declared[port] == "text" and not isinstance(value, str):
+            raise ValueError(f"expected text on output {port}")
+        if declared[port] == "form":
+            _validate_form(value)
+
+
+def port_digests(step: dict) -> dict:
+    """Older records have every actual value and need no rewrite."""
+    if "port_sha256" in step:
+        return step["port_sha256"]
+    return {port: _digest(value) for port, value in step["outputs"].items()}
+
+
 def _complete(step: dict, outputs: dict, metadata: dict, values: dict) -> None:
     declared = metadata["outputs"]
     if not isinstance(outputs, dict) or outputs.keys() != declared.keys():
         raise ValueError("operator returned undeclared or missing outputs")
-    for port, kind in declared.items():
-        if kind == "text" and not isinstance(outputs[port], str):
-            raise ValueError(f"expected text on output {port}")
-        if kind == "form":
-            _validate_form(outputs[port])
-    step.update(status="succeeded", outputs=outputs, outputs_sha256=_digest(outputs))
-    values.update({f"{step['id']}.{port}": value for port, value in outputs.items()})
+    _validate_values(outputs, declared)
+    step.update(status="succeeded", outputs=outputs, outputs_sha256=_digest(outputs),
+                port_sha256={name: _digest(value) for name, value in outputs.items()})
+    values.update({f"{step['id']}.{port}": value for port, value in outputs.items() if declared[port] == "form"})
+
+
+def _needed(graph: dict, completed: int, operators: _Operators) -> set[str]:
+    """Keep the JSON log, writer files and exactly the live Forms at this boundary."""
+    needed = {ref for node in graph["nodes"][completed:] for ref in node["inputs"].values()}
+    for node in graph["nodes"][:completed]:
+        declared = operators[_identity(node["operator"])][0]["outputs"]
+        needed.update(f"{node['id']}.{port}" for port, kind in declared.items() if kind != "form")
+    return needed
+
+
+def _files(graph, operators):
+    return writer_outputs(graph, {key: pair[0] for key, pair in operators.items()})
+
+
+def _file_digests(result: dict) -> dict:
+    # File hashes cover the exact UTF-8 bytes. Port hashes cover canonical JSON values.
+    if not all(isinstance(value, str) for value in result.values()):
+        raise ValueError("invalid writer output")
+    return {name: hashlib.sha256(value.encode("utf-8")).hexdigest() for name, value in result.items()}
+
+
+def _release(steps: list, values: dict, needed: set[str]) -> None:
+    for step in steps:
+        step["outputs"] = {port: value for port, value in step["outputs"].items()
+                           if f"{step['id']}.{port}" in needed}
+    for ref in values.keys() - needed:
+        del values[ref]
+
+
+def _check_step(step, node, key, declared, needed, *, legacy=False, final=None):
+    """Check the frozen identity, exact retention boundary and every available value."""
+    expected = _step(node, key)
+    ports = {name for name in declared if needed is None or f"{node['id']}.{name}" in needed}
+    if not isinstance(step, dict) or not isinstance(step.get("outputs"), dict) or step["outputs"].keys() != ports:
+        raise ValueError("inconsistent run step outputs")
+    actual = dict(step["outputs"])
+    if final:
+        for port in declared:
+            ref = f"{node['id']}.{port}"
+            if ref in final:
+                if port in actual and _encode(actual[port]) != _encode(final[ref]):
+                    raise ValueError("run result does not match step output")
+                actual[port] = final[ref]
+    _validate_values(actual, declared)
+    hashes = step.get("port_sha256")
+    if not legacy:
+        if (not isinstance(hashes, dict) or hashes.keys() != declared.keys()
+                or any(not isinstance(h, str) or not re.fullmatch(r"[0-9a-f]{64}", h) for h in hashes.values())
+                or any(_digest(value) != hashes[name] for name, value in actual.items())):
+            raise ValueError("inconsistent output port or result digest")
+        expected["port_sha256"] = hashes
+    combined = step.get("outputs_sha256")
+    if (not isinstance(combined, str) or not re.fullmatch(r"[0-9a-f]{64}", combined)
+            or (actual.keys() == declared.keys() and _digest(actual) != combined)):
+        raise ValueError("inconsistent outputs digest")
+    expected.update(status="succeeded", outputs=step["outputs"], outputs_sha256=combined)
+    if step != expected:
+        raise ValueError("inconsistent run step")
+
+
+def _restore(reuse, graph, keys, operators, retain_forms):
+    """A compact checkpoint can only be restored as one whole boundary."""
+    if len(reuse) > len(keys):
+        raise ValueError("too many reused steps")
+    needed = _needed(graph, len(reuse), operators)
+    restored = []
+    if not all(isinstance(step, dict) and isinstance(step.get("outputs"), dict) for step in reuse):
+        raise ValueError("invalid reused prefix")
+    full = all(source["outputs"].keys() == operators[key][0]["outputs"].keys()
+               for source, key in zip(reuse, keys))
+    legacy = bool(reuse) and "port_sha256" not in reuse[0]
+    if legacy and (not graph["outputs"] or not set(keys) <= _BEFORE_PORT_DIGESTS.keys()):
+        raise ValueError("missing port digests")
+    for index, source in enumerate(reuse):
+        node, key = graph["nodes"][index], keys[index]
+        declared = operators[key][0]["outputs"]
+        _check_step(source, node, key, declared, None if full or retain_forms or legacy else needed, legacy=legacy)
+        restored.append(dict(source, outputs=dict(source["outputs"]), port_sha256=port_digests(source)))
+    return restored
 
 
 def _connected(ports: dict, values: dict) -> dict:
@@ -997,12 +1207,14 @@ def _cleanup(cache: tempfile.TemporaryDirectory) -> None:
 
 def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_parent: Path,
             *, data: Path | None = None, cancelled=None, reuse=(), checkpoint=None, on_placement=None,
-            runtime_cache: Path | None = None) -> dict:
+            runtime_cache: Path | None = None, retain_forms: bool = False) -> dict:
     """Execute an already verified plan. The caller owns admission and persistence."""
+    if type(retain_forms) is not bool:
+        raise ValueError("retain_forms must be a boolean")
     steps = []
     placement = {}
     code = "invalid_plan"
-    cache = error = None
+    cache = error = interrupted = None
     try:
         if not isinstance(operators, dict) or not isinstance(inputs, dict):
             raise ValueError("expected frozen operators and raw inputs")
@@ -1053,38 +1265,50 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
                 if on_placement:
                     on_placement(placement)
                 run_step = partial(_run, node=node)
-        for index, (node, key) in enumerate(zip(graph["nodes"], keys)):
+        if reuse:
+            code = "resume_unavailable"
+            restored = _restore(reuse, graph, keys, operators, retain_forms)
+            for step, key in zip(restored, keys):
+                declared = operators[key][0]["outputs"]
+                values.update({f"{step['id']}.{port}": value for port, value in step["outputs"].items()
+                               if declared[port] == "form"})
+            steps.extend(restored)
+            if not retain_forms:
+                _release(steps, values, _needed(graph, len(steps), operators))
+            code = "checkpoint_failed"
+            if checkpoint is not None:
+                checkpoint(steps, running=False)
+        for index in range(len(steps), len(keys)):
+            node, key = graph["nodes"][index], keys[index]
             code = "cancellation_check_failed"
             if cancelled is not None and cancelled():
                 error = {"code": "cancelled", "message": "Cancelled before next step"}
                 break
+            code = "checkpoint_failed"
+            if checkpoint is not None:
+                checkpoint(steps, running=True)
+            code = "step_failed"
             step = _step(node, key)
-            connected = _connected(node["inputs"], values)
-            if index < len(reuse):
-                # The storage layer verified the prior run before admission.
-                code = "resume_unavailable"
-                _complete(step, reuse[index]["outputs"], operators[key][0], values)
-                if _encode(step) != _encode(reuse[index]):
-                    raise ValueError("Prior step does not match this computation")
-                steps.append(step)
-            else:
-                code = "checkpoint_failed"
-                if checkpoint is not None:
-                    checkpoint(steps, running=True)
-                code = "step_failed"
-                steps.append(step)
-                outputs = run_step(environments[key], operators[key], connected, node["params"])
-                _complete(step, outputs, operators[key][0], values)
+            steps.append(step)
+            outputs = run_step(environments[key], operators[key], _connected(node["inputs"], values), node["params"])
+            _complete(step, outputs, operators[key][0], values)
+            del outputs
+            if not retain_forms:
+                _release(steps, values, _needed(graph, len(steps), operators))
             code = "checkpoint_failed"
             if checkpoint is not None:
                 checkpoint(steps, running=False)
         else:
-            result = _connected(graph["outputs"], values)
+            outputs_by_node = {step["id"]: step["outputs"] for step in steps}
+            result = {name: outputs_by_node[owner][port] for name, ref in _files(graph, operators).items()
+                      for owner, port in [ref.split(".")]}
             result_hash = _digest(result)
+            file_hashes = _file_digests(result)
     except nodes.ComputeNodeError as exc:
         if code == "step_failed":
-            # Dispatch did not produce an operator response. Keep only the verified prefix.
+            # Keep the attempt in the log but outside the reusable prefix.
             steps.pop()
+            interrupted = interrupted_step(node)
         error = {"code": "compute_node_unavailable", "message": str(exc)}
     except subprocess.TimeoutExpired as exc:
         if code == "step_failed":
@@ -1110,15 +1334,23 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
                         error["code"] = "cancellation_cleanup_failed"
                     error.pop("reason", None)
                     error["message"] += f". Cache cleanup failed: {_failure_message(exc)}"
+    outcome = {"steps": steps, **placement}
+    if interrupted is not None:
+        outcome["interrupted_step"] = interrupted
+    if retain_forms:
+        outcome["retain_forms"] = True
     if error is not None:
-        return {"status": "failed", "steps": steps, "error": error, **placement}
-    return {"status": "succeeded", "steps": steps, "result": result, "result_sha256": result_hash, **placement}
+        return {**outcome, "status": "failed", "error": error}
+    return {**outcome, "status": "succeeded", "result": result, "result_sha256": result_hash,
+            "file_sha256": file_hashes}
 
 
 def checkpoint_digest(record: dict) -> str:
     """Recompute the chain head from the ordered outputs and their frozen identities."""
     head = _digest([record["capsule_id"], record["revision"], record["run_id"], record["checkpoint_scope"],
                     record.get("resume_from"), record.get("resume_sha256"), record.get("reused_steps", 0)])
+    if record.get("retain_forms"):
+        head = _digest([head, {"retain_forms": True}])
     placement = nodes.placement_fields(record)
     if placement:
         head = _digest([head, placement])
@@ -1132,6 +1364,10 @@ def _completed_count(record: dict, count: int) -> int:
         raise ValueError("expected a run record with steps")
     fields = {"capsule_id", "revision", "run_id", "status", "steps"}
     fields.update(nodes.placement_fields(record))
+    if "retain_forms" in record:
+        if record["retain_forms"] is not True:
+            raise ValueError("invalid audit selection")
+        fields.add("retain_forms")
     length = len(record["steps"])
     if "resume_from" in record:
         fields.update(("resume_from", "resume_sha256", "reused_steps"))
@@ -1142,6 +1378,8 @@ def _completed_count(record: dict, count: int) -> int:
                 or type(record.get("reused_steps")) is not int or not 0 <= record["reused_steps"] <= length):
             raise ValueError("invalid resume provenance")
     if record.get("status") == "succeeded":
+        if "file_sha256" in record:
+            fields.add("file_sha256")
         if record.keys() != fields | {"result", "result_sha256"} or length != count:
             raise ValueError("incomplete or unexpected success record")
         if "resume_from" in record and not record["reused_steps"]:
@@ -1149,17 +1387,18 @@ def _completed_count(record: dict, count: int) -> int:
         return count
     if "checkpoint_sha256" in record:
         fields.update(("checkpoint_sha256", "checkpoint_scope", "checkpoint_count"))
+    if "interrupted_step" in record:
+        fields.add("interrupted_step")
     if record.get("status") != "failed" or record.keys() != fields | {"error"}:
         raise ValueError("invalid run status or fields")
     error = record["error"]
     if (not isinstance(error, dict) or error.keys() not in ({"code", "message"}, {"code", "message", "reason"})
-            or not isinstance(error["message"], str)):
+            or not isinstance(error["code"], str) or not isinstance(error["message"], str)):
         raise ValueError("invalid run error")
     if "reason" in error and (error["reason"] != "asset_not_found" or error["code"] != "environment_failed" or length):
         raise ValueError("invalid asset failure")
     code = error["code"]
-    if "checkpoint_sha256" in record and code not in (
-            "step_failed", "step_timeout", "worker_interrupted", "cancelled", "compute_node_unavailable"):
+    if "checkpoint_sha256" in record and code not in _CHECKPOINT_FAILURES:
         raise ValueError("this failure cannot supply a checkpoint")
     if code in ("invalid_plan", "environment_failed") and length == 0 and "compute_node" not in record:
         return 0
@@ -1185,35 +1424,67 @@ def verify_record(record: dict, graph: dict, operators: _Operators) -> None:
 
     The caller verifies the plan, envelope digest and three storage identities.
     """
-    graph, keys = _bindings(graph, operators)
-    completed = _completed_count(record, len(keys))
+    completed = _completed_count(record, len(graph["nodes"]))
+    historical = historical_bindings(graph, operators)
+    legacy = (historical and not record.get("retain_forms") and
+              (not completed or (isinstance(record["steps"][0], dict) and "port_sha256" not in record["steps"][0])))
+    graph, keys = _bindings(graph, operators, history=historical)
+    code = record.get("error", {}).get("code")
+    dispatched = code == "compute_node_unavailable" and "compute_node" in record
+    if dispatched and not legacy and "interrupted_step" not in record:
+        raise ValueError("missing interrupted step after dispatch")
+    if "interrupted_step" in record:
+        if ((code != "worker_interrupted" and not dispatched) or completed >= len(keys)
+                or record["interrupted_step"] != interrupted_step(graph["nodes"][completed])):
+            raise ValueError("inconsistent interrupted step")
     if "reason" in record.get("error", {}) and not any(operators[key][0]["environment"] for key in keys):
         raise ValueError("no asset requirement in this run")
     if record.get("reused_steps", 0) > completed:
         raise ValueError("invalid reused step count")
     values = {}
     try:
+        boundary = record.get("checkpoint_count", completed)
         if "checkpoint_sha256" in record:
-            if (type(record["checkpoint_count"]) is not int or not completed
-                    or record["checkpoint_count"] != completed
+            # A failed atomic replacement can leave a newer step in the log
+            # than in the one verified checkpoint (docs/protocol/capsule-run.md).
+            previous = record["error"]["code"] == "checkpoint_failed" and boundary == completed - 1
+            if (type(boundary) is not int or boundary <= 0
+                    or (boundary != completed and not previous)
                     or not isinstance(record["checkpoint_scope"], str)
                     or not re.fullmatch(r"[0-9a-f]{64}", record["checkpoint_scope"])
                     or record["checkpoint_sha256"] != checkpoint_digest(record)):
                 raise ValueError("invalid checkpoint chain")
-        for index, step in enumerate(record["steps"]):
-            if not isinstance(step, dict):
-                raise ValueError("invalid run step")
-            key = keys[index]
-            expected = _step(graph["nodes"][index], key)
-            if index < completed:
-                _complete(expected, step.get("outputs"), operators[key][0], values)
-            if _encode(step) != _encode(expected):
-                raise ValueError(f"inconsistent run step at index {index}")
-        if record["status"] == "succeeded":
-            # Canonical bytes distinguish JSON values such as true, 1 and 1.0.
-            result = _encode(_connected(graph["outputs"], values))
-            if (_encode(record["result"]) != result
-                    or record["result_sha256"] != hashlib.sha256(result).hexdigest()):
+        auditing = record.get("retain_forms", False)
+        published = record["status"] == "succeeded"
+        needed = None if legacy or auditing else _needed(graph, boundary, operators)
+        if needed is not None and boundary < completed:
+            node = graph["nodes"][boundary]
+            for port, kind in operators[keys[boundary]][0]["outputs"].items():
+                ref = f"{node['id']}.{port}"
+                if kind == "form":
+                    needed.discard(ref)
+                else:
+                    needed.add(ref)
+        if published:
+            files = graph["outputs"] if legacy else _files(graph, operators)
+            result = record["result"]
+            if (not isinstance(result, dict) or result.keys() != files.keys()
+                    or record["result_sha256"] != _digest(result)):
                 raise ValueError("run result or digest mismatch")
+            for name, ref in files.items():
+                if ref in values and _encode(values[ref]) != _encode(result[name]):
+                    raise ValueError("conflicting run result aliases")
+                values[ref] = result[name]
+        for index, step in enumerate(record["steps"]):
+            node, key = graph["nodes"][index], keys[index]
+            if index < completed:
+                _check_step(step, node, key, operators[key][0]["outputs"], needed, legacy=legacy, final=values)
+            elif step != _step(node, key):
+                raise ValueError(f"inconsistent run step at index {index}")
+        if published:
+            if legacy and "file_sha256" in record:
+                raise ValueError("unexpected digests on historical result")
+            if not legacy and record.get("file_sha256") != _file_digests(result):
+                raise ValueError("writer output file digest mismatch")
     except (TypeError, RecursionError) as exc:
         raise ValueError("invalid JSON in run record") from exc

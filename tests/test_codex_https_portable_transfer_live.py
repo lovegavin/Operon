@@ -12,7 +12,7 @@ from test_analysis_named_outputs import INPUTS, _check_branches, _graph, _json, 
 from test_cli_output_files import verify_saved
 from test_codex_compute_transfer_live import _ask
 from test_codex_mcp_live import _codex, native_client
-from test_codex_portable_peer_live import BUNDLE, HOST, SHA, _installed_https, _login
+from test_codex_portable_peer_live import BUNDLE, HOST, SHA, TABLE_WHEEL, _installed_https, _login
 from test_codex_sync_recovery_live import _tables
 
 
@@ -44,7 +44,7 @@ def _analyst(source, path):
 
 def _provision(peer, required):
     # Supply a separately verified file on the executing host. No transfer via the capsule.
-    peer.shell("Operon/tables install ../operon_table_library-1.1.0-py3-none-any.whl", label="install tables")
+    peer.shell("Operon/tables install ../" + TABLE_WHEEL, label="install tables")
     entry, = peer.cli("analysis", "assets")["files"]
     assert entry["selector"] == required["selector"] and not entry["verified"]
     digest = entry["selector"]["sha256"]
@@ -72,15 +72,15 @@ def _receive(call, target, run):
 @native_client
 @pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERON_TEST_INITIATOR_ARCHIVE")),
                     reason="Dedicated Linux test peer and both portable packages required")
-def test_native_client_collects_seven_steps_after_peer_only_asset_repair(tmp_path, request, record_property):
+def test_native_client_collects_six_steps_after_peer_only_asset_repair(tmp_path, request, record_property):
     started = time.monotonic()
     with _installed_https(tmp_path, record_property, request, receive=True) as (source, peer, ticket, pin, _):
         local = source.call
         assert not peer.cli("analysis", "discover")["operators"]
         peer.cli("account", "grant-compute", "worker", ticket=ticket("account.grant-compute:worker"))
         peer.cli("account", "set-compute-limits", "worker", "--max-plan-bytes", "4194304",
-                 "--max-runs", "2", "--max-running", "1", "--step-budget", "7",
-                 ticket=ticket("account.set-compute-limits:worker:4194304:2:1:7"))
+                 "--max-runs", "2", "--max-running", "1", "--step-budget", "6",
+                 ticket=ticket("account.set-compute-limits:worker:4194304:2:1:6"))
         target = dict(target="lab", expected_root_id=pin, expected_account="worker")
         with _analyst(source, tmp_path / "首次") as call:
             revision = _ask(call, "save", graph=_json(_graph()))["revision"]
@@ -94,7 +94,7 @@ def test_native_client_collects_seven_steps_after_peer_only_asset_repair(tmp_pat
             selection = dict(capsule=cap, **target)
             review = _ask(call, "review", **selection)
             assert review["analysis_submission"] and not review["sent"] and review["cost"] == 0
-            assert review["steps"] == 7 and len(review["inputs"]) == 2 and len(review["operators"]) == 4
+            assert review["steps"] == 6 and len(review["inputs"]) == 2 and len(review["operators"]) == 4
             peer.shell("test ! -e Operon/workspace/data/incoming", label="no plan before confirmation")
             first = _ask(call, "delegate", **selection, confirmation=review["confirmation"], request_id="first")
             failed = first["run_id"]
@@ -121,12 +121,12 @@ def test_native_client_collects_seven_steps_after_peer_only_asset_repair(tmp_pat
             bundle = _execute(web, "analysis.export", capsule=cap, run=run, format="json")
             _verify(result, bundle)
             web.post("/api/auth/logout", json={}).raise_for_status()
-        dest = tmp_path / "七项结果"
+        dest = tmp_path / "双分支结果"
         saved = local("analysis", "export", "--capsule", cap, "--run", run, "--format", "json",
                       "--output-dir", str(dest))
         files = verify_saved(saved, dest, bundle)
         usage = local("remote", "check", "lab")["quota"]["usage"]
-        assert usage == dict(accepted_runs=2, queued=0, running=0, recorded_steps=7, interrupted_steps=0,
+        assert usage == dict(accepted_runs=2, queued=0, running=0, recorded_steps=6, interrupted_steps=0,
                              reserved_steps=0, stored_plan_bytes=len(before))
         assert before == plan.read_bytes()
         expected = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [plan, *directory.glob("*.json")]}
@@ -136,7 +136,7 @@ def test_native_client_collects_seven_steps_after_peer_only_asset_repair(tmp_pat
                            "sha256sum incoming/*/capsules/*/plan.json incoming/*/capsules/*/runs/*.json",
                            label="compare frozen plan and both records").stdout.splitlines()
         assert len(proof) == 3 and {line.rsplit("/", 1)[1]: line.split()[0] for line in proof} == expected
-    record_property("installed_seven", _json(dict(
+    record_property("installed_six", _json(dict(
         platform=source.proof["platform"], transport="HTTPS via SSH loopback", root=pin, capsule=cap,
         revision=revision, failed_run=failed, missing_asset_steps=len(failure["steps"]), peer_only_asset=digest,
         operators_installed_during_execution=0, steps=[step["id"] for step in result["steps"]],

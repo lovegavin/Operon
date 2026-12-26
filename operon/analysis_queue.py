@@ -8,7 +8,8 @@ import uuid
 
 from .accounts import AccountsError, _peer_generation
 from .analysis import (AnalysisError, Workspace, _CAPSULE, _REQUEST, _REVISION, _RUN, _create, _digest,
-                       _id, _local_paths, _publish, _read, _retire_cache, _run_cache, _valid_resume, _worker_lease)
+                       _id, _local_paths, _publish, _read, _retention, _retire_cache, _run_cache, _valid_resume,
+                       _worker_lease)
 from .nodes import placement_fields
 
 
@@ -61,7 +62,11 @@ def _ticket(path, owner):
     entry = obj.get('entry')
     fields = {'key', 'owner', 'generation', 'capsule_id', 'run_id', 'revision', 'submitted'}
     if (not isinstance(entry, dict)
-            or entry.keys() not in (fields, fields | {'resume'})
+            or not fields <= entry.keys() <= fields | {'resume', 'retain_forms', 'checkpoint_scope'}
+            or ('checkpoint_scope' in entry and (not isinstance(entry['checkpoint_scope'], str)
+                                                  or not _REVISION.fullmatch(entry['checkpoint_scope'])
+                                                  or 'retain_forms' not in entry))
+            or type(entry.get('retain_forms', False)) is not bool
             or entry['key'] != path.parent.name or entry['owner'] != owner
             or type(entry['submitted']) is not int or entry['submitted'] < 0
             or not all(isinstance(entry[k], str) and pattern.fullmatch(entry[k])
@@ -87,6 +92,7 @@ def _action(job, entry):
 def _failure(entry, code, message):
     record = {'capsule_id': entry['capsule_id'], 'run_id': entry['run_id'], 'revision': entry['revision'],
               'status': 'failed', 'steps': [], 'error': {'code': code, 'message': message}}
+    record.update(_retention(entry.get('retain_forms', False)))
     if 'resume' in entry:
         record.update(resume_from=entry['resume']['run_id'], resume_sha256=entry['resume']['sha256'], reused_steps=0)
     return {'record': record, 'sha256': _digest(record)}
@@ -121,13 +127,13 @@ def _queue_entry(workspace, run, *, entry=None):
 class LocalQueue:
     def __init__(self, accounts, account):
         self.accounts = accounts
-        self.workspace = Workspace(accounts.data_root, account)
+        self.workspace = Workspace(accounts.data_root, account, root=accounts.execution_root)
         self.base = self.workspace.base
 
     def _generation(self, *, initialize=False):
         account = self.accounts._peer_account(self.workspace.username, initialize=initialize)
         generation = _peer_generation(account)
-        if Workspace(self.accounts.data_root, account).base != self.base:
+        if Workspace(self.accounts.data_root, account, root=self.accounts.execution_root).base != self.base:
             raise AnalysisError('permission_denied', 'Local account changed')
         return _digest([self.base.name, generation]) if generation else None
 
@@ -140,7 +146,8 @@ class LocalQueue:
         return _queue_entry(self.workspace, run, entry=entry)
 
     @_api
-    def submit(self, capsule, request_id, resume_from=None):
+    def submit(self, capsule, request_id, resume_from=None, *, retain_forms=False):
+        retention = _retention(retain_forms)
         if resume_from is not None:
             _id(_RUN, resume_from)
         _id(_REQUEST, request_id)
@@ -159,17 +166,20 @@ class LocalQueue:
             path = job / 'queue.json'
             if _present(path):
                 entry = _ticket(path, self.base.name)
-                if entry['capsule_id'] != capsule or entry.get('resume', {}).get('run_id') != resume_from:
+                if (entry['capsule_id'] != capsule or entry.get('resume', {}).get('run_id') != resume_from
+                        or entry.get('retain_forms', False) is not retain_forms):
                     raise AnalysisError('request_conflict', 'Request ID already used with a different run request')
                 return self._status(self._lookup(entry['run_id'], entry=entry))
             if _present(job / 'action.json') or _present(job / 'cancel.json'):
                 _damaged()
             verified = self.workspace._verified(capsule)
             graph = verified[0]
-            resume = self.workspace._resume(capsule, resume_from, verified)
+            resume = self.workspace._resume(capsule, resume_from, verified, **retention)
+            self.workspace._ensure_checkpoint_scope(resume)
             run = 'run_' + uuid.uuid4().hex
             entry = {'key': key, 'owner': self.base.name, 'generation': generation,
-                     'capsule_id': capsule, 'run_id': run, 'revision': _digest(graph), 'submitted': time.time_ns()}
+                     'capsule_id': capsule, 'run_id': run, 'revision': _digest(graph), 'submitted': time.time_ns(),
+                     'retain_forms': retain_forms, 'checkpoint_scope': self.workspace._checkpoint_scope}
             if resume is not None:
                 entry['resume'] = resume
             if (self.base / 'pending').is_symlink() or (self.base / 'queue').is_symlink():
@@ -239,7 +249,8 @@ class LocalQueue:
                 state = 'cancel_requested'
             else:
                 state = 'started'
-        status = {'capsule_id': capsule, 'run_id': run, 'state': state, **placement}
+        status = {'capsule_id': capsule, 'run_id': run, 'state': state, **placement,
+                  **_retention(entry.get('retain_forms', False))}
         if include_progress and state in ('started', 'cancel_requested') and self.workspace._progress(run).exists():
             if details is None:
                 graph, _, operators = self.workspace._verified(capsule)
@@ -269,6 +280,7 @@ class LocalQueue:
         if _present(index):
             _damaged()
         status = {'capsule_id': capsule, 'run_id': run, 'state': 'unconfirmed', 'collected': False,
+                  **_retention(request.get('retain_forms', False)),
                   'target': {key: target[key] for key in ('root_id', 'account')}}
         # A saved progress receipt is a last observation, never a live remote status.
         if not _present(result):
@@ -377,6 +389,8 @@ class LocalQueue:
             try:
                 job = self._job(index.name)
                 entry = _ticket(job / 'queue.json', self.base.name)
+                if entry.get('checkpoint_scope', self.workspace._checkpoint_scope) != self.workspace._checkpoint_scope:
+                    continue
                 if _read(index) != {'key': index.name}:
                     _damaged()
                 if _present(job / 'action.json'):
@@ -449,6 +463,7 @@ class LocalQueue:
                 environment = _run_cache(cache, binding, fresh=True)
                 obj = self.workspace._execute(capsule, run, *verified, environment,
                                               binding=binding, resume=entry.get('resume'),
+                                              **_retention(entry.get('retain_forms', False)),
                                               data=self.accounts.data_root, cancelled=lambda: self._stop(entry))
         if action == 'start':
             staged = self.workspace._stage(cache, binding, obj)

@@ -850,26 +850,77 @@ function elementBinding({dataset}) {
   return {library_id: dataset.library, library_version: dataset.version, operator_id: dataset.operator};
 }
 
-const TABLE_RELEASE = "1.1.0";
+const TABLE_RELEASE = "1.2.0";
 
 function tableOperator(op, id) {
-  return [TABLE_RELEASE, "1.0.2"].some(library_version =>
+  return [TABLE_RELEASE, "1.1.0", "1.0.2"].some(library_version =>
     sameBinding(op, {library_id:"tables", library_version, operator_id:id}));
 }
 
-// A display filter for the reviewed implementations in docs/protocol/operator.md.
-// It never enters an operator declaration or determines whether the root can run it.
+const groupingOperator = op => tableOperator(op, "table.group") || tableOperator(op, "table.m49_region");
+
+// Read the declaration directly. See docs/protocol/operator.md and graph.md.
+function formCounts(op) {
+  const count = ports => Object.values(ports || {}).filter(type => type === "form").length;
+  return {inputs:count(op?.inputs), outputs:count(op?.outputs)};
+}
+
 function catalogRole(op) {
-  if (op.library_id === "operon-seed" &&
-      ["2.0.0","2.0.1","2.0.2","2.0.3","2.1.0","2.2.0","2.3.0","2.3.1","2.3.2","2.3.3","2.4.0","2.4.1"].includes(op.library_version)) {
-    if (op.operator_id === "operon-seed.read_table") return "reader";
-    if (op.operator_id === "operon-seed.to_csv") return "writer";
+  const {inputs, outputs} = formCounts(op);
+  const raw = Object.values(op?.inputs || {});
+  const values = Object.values(op?.outputs || {});
+  if (!raw.length || raw.some(t => t !== (inputs ? "form" : "text")) ||
+      values.some(t => !["form", "json", "text"].includes(t))) return "invalid";
+  if (values.includes("text")) return inputs && !outputs ? "writer" : "invalid";
+  if (!outputs) return "invalid";
+  return inputs ? "compute" : "reader";
+}
+
+function formLabel(op) {
+  const {inputs, outputs} = formCounts(op);
+  return L(`Form 输入 ${inputs} · 输出 ${outputs}`, `Form inputs ${inputs} · outputs ${outputs}`);
+}
+
+function fileOutputs(graph, operators) {
+  const files = new Map();
+  const specs = new Map(graph.nodes.map(node =>
+    [node.id, operators.find(op => sameBinding(op, node.operator))?.metadata]));
+  for (const node of graph.nodes) {
+    const spec = specs.get(node.id);
+    if (catalogRole(spec) === "invalid" || Object.keys(node.inputs).length !== Object.keys(spec.inputs).length) return null;
+    for (const [name, ref] of Object.entries(node.inputs)) {
+      const [source, port, extra] = ref.split(".");
+      if (extra !== undefined || !port || (source === "input"
+        ? spec.inputs[name] !== "text" || graph.inputs[port]?.type !== "text"
+        : spec.inputs[name] !== "form" || specs.get(source)?.outputs[port] !== "form")) return null;
+    }
+    if (catalogRole(spec) !== "writer") continue;
+    for (const [port, type] of Object.entries(spec.outputs)) {
+      if (type !== "text") continue;
+      const source = node.id + "." + port;
+      const aliases = Object.keys(graph.outputs).filter(key => graph.outputs[key] === source);
+      for (const name of aliases.length ? aliases : [source]) files.set(name, source);
+    }
   }
-  return "compute";
+  return Object.keys(graph.outputs).every(name => files.get(name) === graph.outputs[name]) ? Object.fromEntries(files) : null;
+}
+
+function checkedFileOutputs(plan) {
+  if (plan.run_supported === false || plan.operators.some(op => {
+    const counts = formCounts(op.metadata);
+    return counts.inputs !== op.form_counts?.inputs || counts.outputs !== op.form_counts?.outputs;
+  })) return null;
+  const files = fileOutputs(plan.graph, plan.operators);
+  const listed = plan.writer_outputs;
+  if (!files || !listed || typeof listed !== "object" || Array.isArray(listed) ||
+      Object.keys(files).length !== Object.keys(listed).length ||
+      !Object.keys(files).every(key => Object.hasOwn(listed, key) && listed[key] === files[key])) return null;
+  return listed;
 }
 
 function installedGroup(catalog, op) {
-  return operatorUnsupported(catalog, op) ? "build" : catalogRole(op);
+  const role = catalogRole(op);
+  return role !== "invalid" && operatorUnsupported(catalog, op) ? "build" : role;
 }
 
 function inCatalogGroup(catalog, view, op) {
@@ -955,6 +1006,7 @@ function executionUnavailable() {
 }
 
 function operatorScope(catalog, op) {
+  if (catalogRole(op) === "invalid") return L("端口不兼容，仅供查看", "Incompatible ports · View only");
   return operatorUnsupported(catalog, op) ? L("可打包，未获准运行", "Execution unavailable") : "";
 }
 
@@ -1000,10 +1052,10 @@ function catalogSource(prefix, catalog, view, redraw) {
   const search = $("#" + prefix + "-search");
   const index = officialCatalog(catalog);
   const installed = (catalog?.operators || []).filter(op => !view.version || libraryLabel(op) === view.version);
-  const counts = {reader:0, compute:0, writer:0, build:0};
+  const counts = {reader:0, compute:0, writer:0, build:0, invalid:0};
   for (const op of installed) counts[installedGroup(catalog, op)]++;
   if (!catalog || (!index && ["operators","readers"].includes(view.source)) ||
-      (view.source === "build" && !counts.build)) Object.assign(view, catalogDefaults());
+      (["build","invalid"].includes(view.source) && !counts[view.source])) Object.assign(view, catalogDefaults());
   const browsing = view.source === "operators" || view.source === "readers";
   const reader = view.source === "readers";
   box.hidden = !catalog;
@@ -1037,7 +1089,9 @@ function catalogSource(prefix, catalog, view, redraw) {
       ${label} <strong>${count}</strong></button>`).join("")}</div>
     <div class="catalog-actions">${tools.join("")}</div>${!browsing && counts.build ?
       `<div class="catalog-actions">${action("build", L(`仅打包 ${counts.build} · 当前根不可运行`,
-        `Build only · ${counts.build} cannot run here`))}</div>` : ""}`;
+        `Build only · ${counts.build} cannot run here`))}</div>` : ""}
+      ${!browsing && counts.invalid ? `<div class="catalog-actions">${action("invalid",
+        L(`端口不兼容 ${counts.invalid} · 仅供查看`, `Incompatible ports · ${counts.invalid} view only`))}</div>` : ""}`;
   box.onclick = event => {
     const btn = event.target.closest("button[data-source]");
     if (!btn || btn.dataset.source === view.source) return;
@@ -1101,7 +1155,8 @@ function renderOperatorList() {
     <li data-operator="${esc(op.operator_id)}" data-library="${esc(op.library_id)}" data-version="${esc(op.library_version)}" title="${esc(bindingLabel(op))}" role="button" tabindex="0">
       ${operatorIconHtml({id: op.operator_id})}
       <span class="id" data-no-i18n>${esc(op.operator_id)}</span>
-      <span class="muted">${esc(operatorDescription(catalog, op)?.[currentLanguage()])}</span>
+      <span class="muted">${esc(operatorDescription(catalog, op)?.[currentLanguage()])}
+        <small class="form-counts">${formLabel(op)}</small></span>
       <span class="badge">${esc([libraryLabel(op), operatorScope(catalog, op)].filter(Boolean).join(" · "))}</span>
     </li>`).join("");
   if (!index && all.length && !matched.length) {
@@ -1193,8 +1248,10 @@ function renderOperatorDetail() {
     <p class="eyebrow">${L("算子详情", "Operator details")}</p>
     <h3 data-no-i18n>${esc(op.operator_id)} <span class="badge">${esc(libraryLabel(op))}</span></h3>
     <p class="muted">${esc(selected.description?.[currentLanguage()])}</p>
-    ${operatorUnsupported(operatorView.catalog, op) ? `<p>${esc(L(...operatorBindingIssue(operatorView.catalog, [op]).message))}</p>` : ""}
+    ${catalogRole(op) === "invalid" ? `<p>${esc(operatorScope(operatorView.catalog, op))}</p>` :
+      operatorUnsupported(operatorView.catalog, op) ? `<p>${esc(L(...operatorBindingIssue(operatorView.catalog, [op]).message))}</p>` : ""}
     <dl class="operator-detail-meta">
+      <div><dt>Form</dt><dd class="form-counts">${formLabel(op)}</dd></div>
       <div><dt>${L("输入", "Inputs")}</dt><dd>${esc(ports(op.inputs))}</dd></div>
       <div><dt>${L("输出", "Outputs")}</dt><dd>${esc(ports(op.outputs))}</dd></div>
       ${op.python_runtime ? `<div><dt>Python</dt><dd>${esc(op.python_runtime.version)} · ${esc(op.python_runtime.asset)}</dd></div>` : ""}
@@ -2146,6 +2203,7 @@ function renderVerifiedCapsule() {
     ${inputs.map(input => `<p><code data-no-i18n>${esc(input.id)}</code> · ${input.bytes} B</p>`).join("")}
     <h4>${L("冻结算子", "Frozen operators")}</h4>
     ${operators.map(op => `<div class="frozen-operator"><code data-no-i18n>${esc(bindingLabel(op))}</code>
+      <small class="form-counts">${formLabel(op.metadata)}</small>
       ${frozenDocumentation(op)}</div>`).join("")}
     <p class="muted">${data.unsupported_operators?.length ? executionUnavailable() :
       L("可在分析页检查所需资产和查询运行结果。",
@@ -3933,7 +3991,10 @@ async function loadModules() {
 
 
 // ---------------------------------------------------------------- canvas (node editor)
-const checkpointErrors = new Set(["step_failed", "step_timeout", "worker_interrupted", "cancelled", "compute_node_unavailable"]);
+const checkpointErrors = new Set([
+  "step_failed", "step_timeout", "worker_interrupted", "cancelled", "compute_node_unavailable",
+  "checkpoint_failed", "cancellation_check_failed", "cancellation_cleanup_failed", "cleanup_failed",
+]);
 const canvasState = {
   originalName: null,
   nodes: [], edges: [], seq: 1, drag: null, link: null, selected: null,
@@ -4194,11 +4255,12 @@ function renderCanvasPalette() {
   host.innerHTML = `<button type="button" class="ghost" data-add-input>${L("添加原始输入", "Add raw input")}</button>
     <p class="muted small">${L("保存仅记录图。打包才会将所有输入发送到当前工作空间。", "Save stores the graph only. Building sends all inputs to this workspace.")}</p>
     ${canvasState.catalog?.ambiguous_operators?.length ? `<p class="error-text small">${esc(operatorConflict(canvasState.catalog))}</p>` : ""}
-    ${visible.map(op => `<button type="button" class="palette-item" draggable="true" data-operator="${esc(op.operator_id)}"
+    ${visible.map(op => `<button type="button" class="palette-item" ${catalogRole(op) === "invalid" ? "disabled" : 'draggable="true"'} data-operator="${esc(op.operator_id)}"
       data-library="${esc(op.library_id)}" data-version="${esc(op.library_version)}"
       title="${esc([bindingLabel(op),op.description?.[currentLanguage()]].filter(Boolean).join(" · "))}">
       <span class="palette-head">${operatorIconHtml(op)}<span class="palette-name" data-no-i18n>${esc(catalogName(op.library_id, op.operator_id))}</span></span>
-      <span class="palette-id">${esc([libraryLabel(op), operatorScope(canvasState.catalog, op)].filter(Boolean).join(" · "))}</span></button>`).join("") ||
+      <span class="palette-id">${esc([libraryLabel(op), operatorScope(canvasState.catalog, op)].filter(Boolean).join(" · "))}</span>
+      <small class="form-counts">${formLabel(op)}</small></button>`).join("") ||
       `<p class="muted small">${empty}</p>`}`;
   host.querySelector("[data-add-input]").onclick = canvasAddInput;
   for (const button of host.querySelectorAll("[data-operator]")) {
@@ -4242,6 +4304,7 @@ function canvasNextPoint() {
 async function canvasAddNode(operator, point) {
   const spec = canvasSpec({operator});
   if (!spec) return canvasStatus("请先选择已安装的算子。", "Choose an installed operator.");
+  if (catalogRole(spec) === "invalid") return canvasStatus("端口不兼容，仅供查看。", "Incompatible ports. View only.");
   canvasPushHistory();
   let key;
   do { key = "n" + canvasState.seq++; } while (canvasState.nodes.some(n => n.key === key));
@@ -4258,7 +4321,9 @@ function canvasSource(node, port) {
 }
 
 function canvasSources(node, input) {
-  const kind = canvasSpec(node)?.inputs[input];
+  const spec = canvasSpec(node), kind = spec?.inputs[input];
+  const role = catalogRole(spec);
+  if (role === "invalid" || (role === "reader" ? kind !== "text" : kind !== "form")) return new Map();
   const descendants = new Set([node.key]);
   const queue = [node.key];
   for (const key of queue) {
@@ -4271,8 +4336,10 @@ function canvasSources(node, input) {
   }
   const choices = new Map();
   for (const other of canvasState.nodes) {
-    if (descendants.has(other.key)) continue;
-    const outputs = other.raw ? {"": "text"} : canvasSpec(other)?.outputs;
+    if (descendants.has(other.key) || !!other.raw !== (kind === "text")) continue;
+    const source = canvasSpec(other);
+    if (!other.raw && catalogRole(source) === "invalid") continue;
+    const outputs = other.raw ? {"": "text"} : source?.outputs;
     for (const [output, type] of Object.entries(outputs || {})) {
       if (type === kind) choices.set(canvasSource(other, output), {from: other.key, output});
     }
@@ -4343,12 +4410,14 @@ function renderCanvas() {
       <div class="output-row">
         ${outputs.length ? outputs.map(port => `<div class="node-port-row">
           <span class="port-label" data-no-i18n>${esc(port || "text")}</span>
-          <span class="canvas-handle source port-out" data-out="${esc(node.key)}" data-port="${esc(port)}" title="${esc(port || node.key)}"></span>
+          ${node.raw || spec.outputs[port] === "form" ? `<span class="canvas-handle source port-out" data-out="${esc(node.key)}"
+            data-port="${esc(port)}" title="${esc(port || node.key)}"></span>` :
+            `<small class="terminal-port">${spec.outputs[port] === "json" ? L("日志","Log") : L("文件","File")}</small>`}
         </div>`).join("") : `<div class="node-port-row">${L("算子不可用","Unavailable")}</div>`}
       </div>
     </div>`;
   }).join("");
-  // Each declared port has its own drag target. Use layout pixels, independent of canvas zoom.
+  // Use layout pixels for connectable handles, independent of canvas zoom.
   const anchors = new Map();
   for (const port of host.querySelectorAll(".canvas-handle")) {
     const {node, input, out, port: output} = port.dataset;
@@ -4602,7 +4671,8 @@ function renderCanvasInspector() {
   const host = $("#canvas-inspector");
   const node = canvasState.nodes.find(row => row.key === canvasState.selected);
   if (!node) {
-    host.innerHTML = `<p class="muted small">${L("先添加原始输入和算子，再选择节点设置连接、参数和最终输出。", "Add raw inputs and operators. Select a node to set connections, parameters and final outputs.")}</p>`;
+    host.innerHTML = `<p class="muted small">${L("原始文件接读取器，算子之间只传 Form。添加写出器生成结果文件。没有写出器时，可查看 JSON 计算日志。",
+      "Connect raw files to readers. Only Forms flow between operators. Add writers for result files. Without a writer, inspect the JSON computation log.")}</p>`;
     return;
   }
   const header = `<div class="inspector-head"><strong data-no-i18n>${esc(node.title)}</strong>
@@ -4661,17 +4731,26 @@ function renderCanvasInspector() {
   });
   const fields = Object.entries(spec.parameters).map(([name, field]) =>
     canvasFieldHtml(node, name, field, field.required, spec.description?.parameter_help?.[name]));
-  const outputs = Object.entries(spec.outputs).map(([name,type]) =>
-    `<label class="field">${esc(name)} · ${esc(type)}
-    <input data-final="${esc(name)}" value="${esc(node.finals[name] || "")}" autocomplete="off"></label>`);
+  const outputs = Object.entries(spec.outputs).map(([name,type]) => {
+    if (type !== "text" || catalogRole(spec) !== "writer") {
+      const purpose = type === "json" ? L("仅写入日志","Log only") : L("供下游连接","Connect to later steps");
+      return `<div class="field">${esc(name)} · ${esc(type)} · ${purpose}</div>`;
+    }
+    return `<label class="field">${esc(name)} · ${L("文件别名","File alias")}
+      <input data-final="${esc(name)}" value="${esc(node.finals[name] || "")}" autocomplete="off"
+        placeholder="${esc(canvasSource(node, name))}"></label>`;
+  });
   host.insertAdjacentHTML("beforeend", `<p class="muted small">${esc(spec.description?.[currentLanguage()])}</p>
-    ${operatorUnsupported(canvasState.catalog, spec) ? `<p class="small">${esc(L(...operatorBindingIssue(canvasState.catalog, [spec]).message))}</p>` : ""}
+    <p class="form-counts">${formLabel(spec)}</p>
+    ${catalogRole(spec) === "invalid" ? `<p class="small">${esc(operatorScope(canvasState.catalog, spec))}</p>` :
+      operatorUnsupported(canvasState.catalog, spec) ? `<p class="small">${esc(L(...operatorBindingIssue(canvasState.catalog, [spec]).message))}</p>` : ""}
     <div class="fields">${inputs.join("")}${fields.join("")}
     ${fields.length ? `<details class="canvas-advanced"><summary>${L("用 JSON 编辑参数", "Edit parameters as JSON")}</summary>
       <textarea data-params-json rows="6" spellcheck="false"></textarea>
       <button type="button" data-discard-params class="ghost" hidden>${L("放弃 JSON 草稿", "Discard JSON draft")}</button></details>` : ""}
-    <strong>${L("最终输出", "Final outputs")}</strong>
-    <p class="small muted">${L("给端口命名即可列为图的输出。多个名称用逗号分隔。留空仍记录该步输出。", "Name a port to include it in the graph outputs. Separate aliases with commas. Unnamed outputs remain in the step record.")}</p>
+    <strong>${L("输出端口", "Output ports")}</strong>
+    ${catalogRole(spec) === "writer" ? `<p class="small muted">${L("自动保留所有写出文件。留空使用节点和端口名，多个别名用逗号分隔。",
+      "All writer files are kept. Leave blank to use the node and port name. Separate aliases with commas.")}</p>` : ""}
     ${outputs.join("")}</div>`);
   for (const input of host.querySelectorAll("[data-connection]")) {
     input.onchange = () => canvasConnect(node, input.dataset.connection, input.value);
@@ -4697,7 +4776,7 @@ function renderCanvasInspector() {
     if (input.hasAttribute("data-string")) {
       const raw = canvasParam(node, name, spec.parameters[name]) ?? "";
       const isColumn = (tableOperator(node.operator, "table.group") && (name === "group" || name === "value")) ||
-        (tableOperator(node.operator, "table.m49_region") && name === "column");
+        (tableOperator(node.operator, "table.m49_region") && (name === "column" || name === "value"));
       input.value = raw;
       showStringHint(input, raw, isColumn);
       input.oninput = () => {
@@ -4867,7 +4946,7 @@ function canvasShowUnset(button, node, name) {
 }
 
 function canvasTableLayout(node, key) {
-  return key === "format" && catalogRole(node.operator) === "reader";
+  return key === "format" && catalogRole(canvasSpec(node)) === "reader";
 }
 
 function canvasFieldHtml(node, name, field, required, help) {
@@ -4882,7 +4961,7 @@ function canvasFieldHtml(node, name, field, required, help) {
       choices.unshift(`<option selected disabled>${esc(L("无效选项", "Invalid choice"))} · ${esc(value)}</option>`);
     let prompt = L("请选择", "Choose an option");
     if (canvasTableLayout(node, name)) prompt = L("请选择", "Choose a format");
-    if (name === "representation" && catalogRole(node.operator) === "reader")
+    if (name === "representation" && catalogRole(canvasSpec(node)) === "reader")
       prompt = L("未指定（未知）", "Not set (unknown)");
     control = `<select data-param="${esc(name)}"${required ? " required" : ""}><option value="" disabled${value === undefined ? " selected" : ""}>${prompt}</option>${choices.join("")}</select>`;
   } else if (Array.isArray(field.enum) && field.enum.length) {
@@ -4903,7 +4982,7 @@ function canvasFieldHtml(node, name, field, required, help) {
   const reset = required ? "" : `<button type="button" class="ghost" data-unset="${esc(name)}"
     aria-label="${esc(L("取消指定 " + name, "Unset " + name))}"></button>`;
   const hint = help?.[currentLanguage()] || field.description;
-  const annotation = annotationNameHelp(canvasState.catalog, node.operator, name);
+  const annotation = annotationNameHelp(canvasState.catalog, canvasSpec(node), name);
   return `<div class="canvas-parameter"><label class="field"><span class="field-label">${label}</span>${control}${hint ? `<small class="muted">${esc(hint)}</small>` : ""}</label>${reset}
     ${annotation}${annotation ? formInfoTable(canvasState.catalog) : ""}</div>`;
 }
@@ -4982,6 +5061,17 @@ function canvasDocument() {
 
 function canvasSyncActions() {
   const {busy, saved, nodes, reads, values, conflict} = canvasState;
+  const incompatible = nodes.some(node => {
+    const spec = !node.raw && canvasSpec(node);
+    return spec && (catalogRole(spec) === "invalid" || Object.keys(node.finals).some(port =>
+      node.finals[port] && spec.outputs[port] !== "text"));
+  }) || canvasState.edges.some(edge => {
+    const from = nodes.find(n => n.key === edge.from), to = nodes.find(n => n.key === edge.to);
+    const target = to && canvasSpec(to);
+    if (!from || !target) return false;
+    return from.raw ? target.inputs[edge.to_input] !== "text" :
+      target.inputs[edge.to_input] !== "form" || canvasSpec(from)?.outputs[edge.output] !== "form";
+  });
   const valid = nodes.some(node => !node.raw) &&
     nodes.every(node => node.idDraft === undefined && node.draft === undefined && !Object.keys(node.invalidFields || {}).length &&
       (node.raw || canvasSpec(node)));
@@ -4992,20 +5082,21 @@ function canvasSyncActions() {
   if (!pristine) canvasDiscardBuild();
   const revision = pristine ? saved.revision : "";
   $("#canvas-revision").textContent = $("#canvas-revision").title = revision;
-  $("#canvas-save").disabled = busy || !valid || Boolean(conflict);
+  $("#canvas-save").disabled = busy || !valid || incompatible || Boolean(conflict);
   $("#canvas-compare").hidden = !conflict;
   $("#canvas-compare").disabled = busy;
   $("#canvas-keep").hidden = !conflict?.reviewed;
-  $("#canvas-keep").disabled = busy || !valid || !conflict?.reviewed;
+  $("#canvas-keep").disabled = busy || !valid || incompatible || !conflict?.reviewed;
   const refs = nodes.filter(node => !node.raw).map(node => node.operator);
   const issue = canvasState.catalog && operatorBindingIssue(canvasState.catalog, refs);
   const binding = $("#canvas-binding");
-  binding.hidden = !issue;
-  binding.textContent = issue ? L(...issue.message) : "";
-  $("#canvas-build").disabled = busy || !valid || !pristine || Boolean(issue?.blocked) || Boolean(conflict) || reads.size > 0 ||
+  binding.hidden = !issue && !incompatible;
+  binding.textContent = incompatible ? L("此修订包含旧端口、连线或输出，仅供查看。", "This revision has legacy ports, connections or outputs. View only.") :
+    issue ? L(...issue.message) : "";
+  $("#canvas-build").disabled = busy || !valid || incompatible || !pristine || Boolean(issue?.blocked) || Boolean(conflict) || reads.size > 0 ||
     nodes.some(node => node.raw && !validInputText(values.get(node.inputRef)));
   $("#canvas-use").disabled = busy || !canvasState.capsule;
-  $("#canvas-check").disabled = busy || !pristine || Boolean(conflict) || reads.size > 0;
+  $("#canvas-check").disabled = busy || !pristine || incompatible || Boolean(conflict) || reads.size > 0;
   $("#canvas-submit").disabled = busy || !canvasState.capsule || canvasRuns.pending();
   $("#canvas-document-state").textContent = canvasState.capsule ? L("已打包", "Frozen") :
     canvasState.checked ? L("已检查", "Checked") : pristine ? L("已保存", "Saved") : L("草稿", "Draft");
@@ -5157,7 +5248,7 @@ async function freezeStudioGraph(revision, entries, limit = 1024 * 1024) {
 
 function spatialOutput(step, source, value) {
   if (step.operator.library_id !== "operon-spatial" ||
-      !["1.0.0","1.0.1","1.0.2","1.1.0"].includes(step.operator.library_version)) return;
+      !["1.0.0","1.0.1","1.0.2","1.1.0","1.2.0"].includes(step.operator.library_version)) return;
   const op = step.operator.operator_id;
   const index = (n, end) => Number.isInteger(n) && n >= 0 && n < end;
   const coord = n => index(n, 10000001);
@@ -5173,6 +5264,13 @@ function spatialOutput(step, source, value) {
     return {kind:"domains", title, total:points.length, points, sizes};
   }
   if (op !== "spatial.agreement" || !value) return;
+  if (step.operator.library_version === "1.2.0" && source === step.id + ".comparison") {
+    const {data, info} = value, summary = step.outputs.summary;
+    if (!Array.isArray(data) || data.length !== summary?.total || data.length > 10000 ||
+        !["x","y","spot"].every(key => Array.isArray(info?.[key]) && info[key].length === data.length) ||
+        !data.every(row => Array.isArray(row) && row.length === 2)) return;
+    value = {...summary, points:data.map(([cluster, label], i) => [info.spot[i], info.x[i], info.y[i], cluster, label])};
+  }
   const {ari, total, evaluated, unlabeled, matched, labels, contingency, mapping, points} = value;
   if (!(index(total,10001) && index(evaluated,total+1) && evaluated > 0 && unlabeled === total-evaluated &&
       index(matched,evaluated+1) && Number.isFinite(ari) && ari >= -1 && ari <= 1 &&
@@ -5357,6 +5455,46 @@ function buildCanvas() {
   });
 }
 
+function displayRunLog(element, record) {
+  const text = pretty(record);
+  element.textContent = text;
+  // Avoid laying out a multi-megabyte audit log on every interaction with the receipt.
+  element.closest("details").open = record.status === "succeeded" && !Object.keys(record.result).length &&
+    text.length <= 65536;
+}
+
+function retentionControl(prefix) {
+  return `<div class="form-retention" data-no-i18n>
+    <label><input type="checkbox" autocomplete="off" id="${prefix}-retain-forms" aria-describedby="${prefix}-retention-note">
+      <span>${retentionLabel()}</span></label>
+    <p id="${prefix}-retention-note">${retentionNote()}</p></div>`;
+}
+
+const retentionLabel = () => L("保留每步 Form","Keep every step’s Forms");
+
+function retentionNote() {
+  return L("仅本次生效。开启审计会保留每步全部输出，额外占用空间。普通运行成功后会清理中间值。要补全审计，需从头复算，原记录不变。",
+    "This run only. Auditing saves every step’s outputs and uses extra space. A normal run clears intermediate values on success. For a complete audit, run from the start. The original record stays unchanged.");
+}
+
+const retentionArgs = enabled => enabled ? {retain_forms:true} : {};
+const retentionMatches = (data, enabled) => data?.retain_forms === (enabled ? true : undefined);
+
+// Match writer files and aliases to the frozen graph. Legacy records use their original graph outputs.
+function finalPortNames(record, refs) {
+  if (!refs || Object.keys(refs).length !== Object.keys(record.result).length) return null;
+  const finals = new Map();
+  for (const [name, ref] of Object.entries(refs)) {
+    const [owner, port, extra] = ref.split(".");
+    const step = extra === undefined && record.steps.find(s => s.id === owner);
+    if (!step || !Object.hasOwn(step.outputs, port) || !Object.hasOwn(record.result, name) ||
+        JSON.stringify(step.outputs[port]) !== JSON.stringify(record.result[name]) ||
+        (finals.has(ref) && JSON.stringify(record.result[finals.get(ref)]) !== JSON.stringify(record.result[name]))) return null;
+    finals.set(ref, name);
+  }
+  return finals;
+}
+
 const canvasRuns = (() => {
   const entries = new Set();
   let selected, plan, selection, reviewToken, replay, refreshToken, standalone, resumePlan;
@@ -5430,6 +5568,7 @@ const canvasRuns = (() => {
 
   function validSummary(job) {
     return validJob(job?.state === "unconfirmed" && job.target ? {...job,state:"queued"} : job) &&
+      (job.retain_forms === undefined || job.retain_forms === true) &&
       /^[a-f0-9]{64}$/.test(job.revision) && typeof job.graph_id === "string" && job.graph_id &&
       Number.isSafeInteger(job.total) && job.total > 0 &&
       ((job.resume_from === undefined && job.planned_reuse === undefined) ||
@@ -5472,6 +5611,7 @@ const canvasRuns = (() => {
         const old = existing.get(job.run_id);
         if (old) {
           if (old.capsule !== job.capsule_id || old.revision !== job.revision || old.total !== job.total ||
+              !retentionMatches(job, old.retainForms) ||
               old.source?.run !== job.resume_from || old.source?.completed !== job.planned_reuse ||
               old.row.local !== !job.target || (job.target && (old.row.root_id !== job.target.root_id ||
               old.row.account !== job.target.account))) throw new Error("Invalid job identity");
@@ -5493,7 +5633,7 @@ const canvasRuns = (() => {
         }
         const row = job.target ? {local:false, ...job.target, name:job.target.name || job.target.root_id} : {local:true};
         const source = job.resume_from ? {run:job.resume_from, completed:job.planned_reuse, total:job.total} : null;
-        const item = {job, source, epoch, capsule:job.capsule_id, row, submitted:job.submitted_ms,
+        const item = {job, source, epoch, capsule:job.capsule_id, row, submitted:job.submitted_ms, retainForms:job.retain_forms === true,
           paused:!row.local && !job.collected, progress:job.progress, misses:0};
         addEntry(item, job.graph_id, job.name, job.total, job.revision);
         renderRow(item);
@@ -5520,15 +5660,16 @@ const canvasRuns = (() => {
   }
 
   async function checkedPreview(frozen, id, revision, graphId) {
+    const archive = frozen.run_supported === false && !frozen.asset_plan;
     if (frozen.capsule_id !== id || frozen.revision !== revision || !analysisPage.validPreview(frozen) ||
         !frozen.graph?.graph_id || (graphId !== null && frozen.graph.graph_id !== graphId) ||
         !Array.isArray(frozen.graph.nodes) || !frozen.graph.nodes.length ||
-        !Array.isArray(frozen.files) || !frozen.files.length || !frozen.asset_plan ||
-        frozen.asset_plan.source?.type !== "capsule" || !validAssetBindings(frozen.asset_plan) ||
-        Object.keys(frozen.asset_plan.operators).length !== frozen.operators.length ||
+        !Array.isArray(frozen.files) || !frozen.files.length ||
+        (!archive && (frozen.asset_plan?.source?.type !== "capsule" || !validAssetBindings(frozen.asset_plan) ||
+          Object.keys(frozen.asset_plan.operators).length !== frozen.operators.length)) ||
         !frozen.graph.nodes.every(node => frozen.operators.some(op => sameBinding(op, node.operator))) ||
         !frozen.operators.every(op => sameBinding(op, op.metadata) && op.source_files?.length &&
-          sameBinding(op, frozen.asset_plan.source.implementations[bindingKey(op)]) &&
+          (archive || sameBinding(op, frozen.asset_plan.source.implementations[bindingKey(op)])) &&
           frozen.graph.nodes.some(node => sameBinding(op, node.operator)))) throw new Error("Invalid frozen plan");
     await verifyFrozenDocumentation(frozen);
     return frozen;
@@ -5570,27 +5711,39 @@ const canvasRuns = (() => {
       target.selectedIndex = matches.length === 1 ? locations.indexOf(matches[0]) : -1;
     } else if (locations.includes(local)) target.value = "local";
     target.onchange = () => selectTarget(locations[target.selectedIndex]);
+    const retain = $("#canvas-retain-forms");
+    retain.checked = !!prior?.canRetryRemote && prior.retainForms;
+    retain.disabled = !!prior?.canRetryRemote;
+    if (retain.disabled) $("#canvas-retention-note").textContent =
+      L("按原运行号重试时沿用原审计设置。","A retry keeps the original run’s audit setting.");
+    retain.onchange = () => {
+      if (target.selectedIndex >= 0) target.onchange();
+    };
     $("#canvas-confirm-submit").onclick = submit;
     if (locked && matches.length > 1) {
       $("#canvas-review-note").textContent = L("请选择原计算根和账号的已验证地址。", "Choose a verified address for the original root and account.");
     } else target.onchange();
   }
 
-  function declaredOutputs(graph) {
-    const entries = Object.entries(graph.outputs);
-    return `<div class="canvas-sources"><b>${L("图指定的输出","Graph outputs")} · ${entries.length}</b>
+  function declaredOutputs(frozen) {
+    const files = checkedFileOutputs(frozen);
+    const entries = Object.entries(files || frozen.graph.outputs);
+    if (files && !entries.length) return `<p>${L("没有写出器。本次仅生成 JSON 计算日志。", "No writer. This run will produce a JSON computation log only.")}</p>`;
+    const count = files ? new Set(Object.values(files)).size : entries.length;
+    return `<div class="canvas-sources"><b>${files ? L("结果文件","Result files") : L("历史输出","Historical outputs")} · ${count}</b>
       ${entries.map(([name,ref]) => `<span data-no-i18n><strong>${esc(name)}</strong> ← ${esc(ref)}</span>`).join("")}</div>`;
   }
 
   function frozenDetails(frozen) {
     const names = frozen.operators.map(op => `<li class="frozen-operator"><strong data-no-i18n>${esc(op.operator_id)}</strong> · ${esc(libraryLabel(op))}
+      <small class="form-counts">${formLabel(op.metadata)}</small>
       ${frozenDocumentation(op)}
       ${jsonDetail(L("源码与元数据", "Source files and metadata"), {source_files:op.source_files,metadata:op.metadata})}</li>`);
     return `
       <div class="canvas-review-key"><b>${esc(frozen.graph.name || frozen.graph.graph_id)}</b>
         <span>${frozen.plan_bytes} B</span></div><code>${esc(frozen.capsule_id)}</code>
       <p>${L("修订","Revision")} · <code>${esc(frozen.revision)}</code></p>
-      ${declaredOutputs(frozen.graph)}
+      ${declaredOutputs(frozen)}
       <h3>${L("冻结计划", "Frozen plan")}</h3>
       ${jsonDetail(L(`输入 · ${frozen.inputs.length} 份 / ${frozen.input_bytes} B`, `Inputs · ${frozen.inputs.length} / ${frozen.input_bytes} B`), frozen.inputs)}
       ${jsonDetail(L(`计算图 · ${frozen.graph.nodes.length} 步`, `Graph · ${frozen.graph.nodes.length} steps`), frozen.graph)}
@@ -5602,12 +5755,19 @@ const canvasRuns = (() => {
 
   function renderPreview(frozen, id, revision) {
     const next = resumePlan && frozen.graph.nodes[resumePlan.completed];
-    canvasReviewShell("preview", resumePlan ? L("确认断点续算", "Review checkpoint resume") : L("胶囊预览", "Capsule preview"), `
+    const retry = replay?.canRetryRemote ? replay.job.run_id : null;
+    const heading = retry ? L("核对原运行号重试","Review retry with original run ID") :
+      resumePlan ? L("确认断点续算", "Review checkpoint resume") : L("胶囊预览", "Capsule preview");
+    canvasReviewShell("preview", heading, `
       ${resumePlan ? `<div id="canvas-resume-plan"><b>${L("续算来源", "Source run")}</b> · <code>${esc(resumePlan.run)}</code>
         <p>${L(`重新组装全部环境，核验并复用前 ${resumePlan.completed} / ${resumePlan.total} 步。若断点失效，停止续算。`,
                `Rebuild all environments and verify the first ${resumePlan.completed} of ${resumePlan.total} steps for reuse. Stop if the checkpoint is invalid.`)}</p>
         ${next ? `<p>${L("下一步","Next step")} · <code>${esc(next.id)} · ${esc(next.operator.operator_id)}</code></p>` : ""}
-        <p>${L("将创建新的运行记录，原记录和结果保持不变。","This creates a new run and preserves the original record and results.")}</p></div>` : ""}
+        ${retry ? `<p>${L("待重试运行号","Pending run")} · <code>${esc(retry)}</code><br>
+          ${L("先查询该运行号。仅在远端仍无记录时按原号重发，续算来源保持不变。",
+            "Check this run first. Resend with the same ID and checkpoint only if the remote record is still missing.")}</p>` :
+          `<p>${L("将创建新的运行记录，原记录和结果保持不变。","This creates a new run and preserves the original record and results.")}</p>`}</div>` : ""}
+      ${retentionControl("canvas")}
       ${frozenDetails(frozen)}
       <div class="canvas-transfer"><button type="button" id="canvas-download-plan">${L("准备下载 .operon","Prepare .operon download")}</button>
         <span>${L("包含原始输入和算子源码，不含运行结果。","Includes raw inputs and operator source, without results.")}</span></div>
@@ -5728,6 +5888,12 @@ const canvasRuns = (() => {
       const {capsule_id:id, revision} = frozen;
       await checkedPreview(frozen,id,revision,null);
       if (!current()) return;
+      if (frozen.run_supported === false) {
+        canvasReviewShell("inspect", L("历史胶囊 · 只读","Historical capsule · Read only"), frozenDetails(frozen));
+        $("#canvas-review-note").textContent = L("已核验旧版胶囊。仅供查看，无法导入或运行。",
+          "Historical capsule verified. Read only. Import and execution are unavailable.");
+        return;
+      }
       canvasReviewShell("inspect", L("导入前核对","Review before import"), frozenDetails(frozen),
         `<button id="canvas-import-plan" type="button">${L("确认导入","Confirm import")}</button>`);
       $("#canvas-review-note").textContent = L("仅保存胶囊。提交前还需选择执行根。","Saves only this capsule. Choose an execution root before submission.");
@@ -5779,7 +5945,6 @@ const canvasRuns = (() => {
     const queue = await jobSummaries();
     if (!current()) return;
     const job = queue.jobs.find(entry => entry.run_id === run);
-    if (!job && queue.unavailable_count) throw new Error(historyWarning(queue.unavailable_count));
     if (job && (job.capsule_id !== capsule || job.revision !== revision || !terminal(job))) {
       throw new Error(L("无法核对原运行回执。","Cannot verify the original receipt."));
     }
@@ -5789,6 +5954,7 @@ const canvasRuns = (() => {
     if (job && job.total !== total) throw new Error("Unexpected task length");
     const {record} = await runQuery("analysis.result", {capsule,run,include_failed:true});
     if (!current()) return;
+    // A synchronous run has no queue ticket. Validate the selected record against its plan.
     const origin = job?.target ? {local:false, ...job.target, name:job.target.name || job.target.root_id} : {local:true};
     const parent = job ? job.resume_from : record?.resume_from;
     const reused = job ? job.planned_reuse : record?.reused_steps;
@@ -5797,6 +5963,7 @@ const canvasRuns = (() => {
       throw new Error(L("无法核对续算来源。","Cannot verify the source run."));
     }
     const item = {historical:true, epoch:state.sessionEpoch, job, capsule, revision, plan:frozen, total,
+      retainForms:(job || record)?.retain_forms === true,
       graphId:graph.graph_id, name:graph.name || graph.graph_id, row:origin,
       source:parent ? {run:parent, completed:reused, total} : null};
     await verifyResult(item, run, record, current);
@@ -5905,7 +6072,7 @@ const canvasRuns = (() => {
         box.append(warning);
       }
       for (const row of listing.capsules) {
-        if (row.run_supported === false || !/^cap_[a-f0-9]{64}$/.test(row.capsule_id) ||
+        if (!/^cap_[a-f0-9]{64}$/.test(row.capsule_id) ||
             !/^[a-f0-9]{64}$/.test(row.revision)) continue;
         if (!Array.isArray(row.runs) || new Set(row.runs).size !== row.runs.length ||
             !row.runs.every(run => typeof run === "string" && /^run_[a-f0-9]{32}$/.test(run))) {
@@ -5916,12 +6083,14 @@ const canvasRuns = (() => {
         btn.dataset.frozen = row.capsule_id;
         btn.textContent = row.capsule_id.slice(0,16) + " · " + L("修订 ","Revision ") + row.revision.slice(0,12) +
           L(` · ${row.runs.length} 次运行`, ` · ${row.runs.length} runs`);
+        btn.disabled = row.run_supported === false;
+        if (btn.disabled) btn.textContent += L(" · 仅查看记录"," · History only");
         btn.title = row.capsule_id;
         btn.onclick = () => transfer(btn, current => open(current,row.capsule_id,row.revision,null,true));
         box.append(btn);
         if (row.runs.length) box.append(historyChoices(row));
       }
-      if (!box.childElementCount) box.textContent = L("暂无可运行的胶囊。","No runnable capsules yet.");
+      if (!box.childElementCount) box.textContent = L("暂无胶囊。","No capsules yet.");
     } catch (error) {
       if (!active()) return;
       if (signedOut(error)) return signOutLocal();
@@ -5933,16 +6102,18 @@ const canvasRuns = (() => {
     if (item !== selected || !currentRun(item)) return;
     close();
     canvasReviewShell("export", L("下载胶囊和运行记录","Download capsule and run record"), `
-      <p>${L("两份文件请分开保存。胶囊包含原始输入和算子源码，运行记录包含各步输出和最终结果。请确认接收方有权查看这些内容。",
-        "Save both files separately. The capsule includes raw inputs and operator source. The record includes step outputs and the final result. Share only with authorized recipients.")}</p>
+      <p>${L("两份文件请分开保存。胶囊包含原始输入和算子源码。运行记录包含最终结果、校验值及已保留的步骤输出。请确认接收方有权查看这些内容。",
+        "Save both files separately. The capsule includes raw inputs and operator source. The record includes final results, digests and retained step outputs. Share only with authorized recipients.")}</p>
+      ${item.retainForms ? `<p>${L("本次审计记录包含每步 Form 和其他全部输出。","This audit record contains every step’s Forms and all other outputs.")}</p>` : ""}
       <div id="canvas-downloads" role="status"></div>`,
       `<button type="button" id="canvas-download-plan">${L("重新准备","Prepare again")}</button>`);
     const button = $("#canvas-download-plan");
-    button.onclick = () => prepareExport(item.capsule,item.revision,runId(item));
+    button.onclick = () => prepareExport(item.capsule,item.revision,item);
     button.click();
   }
 
-  function prepareExport(capsule, revision, run) {
+  function prepareExport(capsule, revision, item) {
+    const run = item && runId(item);
     const control = $("#canvas-download-plan");
     return transfer(control, async (current, box) => {
       const doc = await runQuery("analysis.export-capsule", {capsule, run, format:"operon"});
@@ -5954,14 +6125,16 @@ const canvasRuns = (() => {
       let text;
       if (run) {
         text = await verifiedContent(reference, "application/json");
-        const {record} = JSON.parse(text);
+        const {record} = parseAnalysisResult(text);
         if (record?.capsule_id !== capsule || record.run_id !== run ||
-            record.revision !== revision || record.status !== "succeeded") throw new Error("Unexpected record");
+            record.revision !== revision || record.status !== "succeeded" ||
+            record.result_sha256 !== item.record.result_sha256 ||
+            !await validFileDigests(record, null, item.legacy)) throw new Error("Unexpected record");
       }
       if (!current()) return;
       box.replaceChildren();
       appendDownload(box, archive, binary, capsule + ".operon", L("下载胶囊","Download capsule"));
-      if (run) appendDownload(box, reference, text, run + ".json", L("下载运行记录","Download record"));
+      if (run) appendDownload(box, reference, text, run + ".json", L("下载 JSON 计算日志","Download JSON log"));
       control.hidden = true;
     }, $("#canvas-downloads"));
   }
@@ -6030,24 +6203,45 @@ const canvasRuns = (() => {
     host.append(panel);
   }
 
-  function prepareWriterOutput(item, output) {
+  function prepareWriterOutput(item, output, kind) {
     const button = $("#canvas-prepare-output");
     const capsule = item.capsule, run = runId(item);
     button.onclick = () => transfer(button, async (current, box) => {
       const doc = await runQuery("analysis.export", {capsule, run, output});
       if (!current()) return;
-      const file = doc.files?.["result.csv"];
-      const content = await verifiedContent(file, "text/csv");
+      const [filename, media, format] = kind === "csv" ? ["result.csv", "text/csv", "CSV"] :
+        kind === "chart" ? ["result.svg", "image/svg+xml", "SVG"] : ["result.txt", "text/plain", "TXT"];
+      const file = doc.files?.[filename];
+      const content = await verifiedContent(file, media);
       if (!current() || !currentRun(item) || selected !== item) return;
       if (doc.status !== "succeeded" || doc.capsule_id !== capsule || doc.run_id !== run ||
           doc.revision !== item.revision || doc.result_sha256 !== item.record.result_sha256 ||
-          doc.output !== output || Object.keys(doc.files).length !== 1 || content !== item.record.result[output])
+          doc.output !== output || Object.keys(doc.files).length !== 1 || content !== item.record.result[output] ||
+          (!item.legacy && file.sha256 !== item.record.file_sha256[output]))
         throw new Error(L("下载文件核验失败。", "Download verification failed."));
       box.replaceChildren();
-      appendDownload(box, file, content, "result.csv", L("下载 CSV", "Download CSV"));
+      if (kind === "chart") staticChart(content);
+      appendDownload(box, file, content, filename, L("下载 ", "Download ") + format);
       button.hidden = true;
     }, $("#canvas-downloads"));
     button.click();
+  }
+
+  async function matchesComparedResult(record, sources, digest, stored, compatible) {
+    if (Object.keys(sources).length === Object.keys(record.result).length)
+      return stored === undefined && digest === record.result_sha256;
+    // An older run may expose only aliases. Verify the additional files against its retained steps.
+    if (!compatible || stored !== record.result_sha256 || !assetDigest(stored) ||
+        record.steps[0]?.port_sha256 !== undefined ||
+        !Object.keys(record.result).every(key => Object.hasOwn(sources, key))) return false;
+    const files = Object.create(null);
+    for (const [key, ref] of Object.entries(sources)) {
+      const [id, port] = ref.split(".");
+      const value = record.steps.find(step => step.id === id)?.outputs[port];
+      if (typeof value !== "string" || (Object.hasOwn(record.result, key) && value !== record.result[key])) return false;
+      files[key] = value;
+    }
+    return digest === await contentDigest(new TextEncoder().encode(writerResultText(files)));
   }
 
   function compareRun(item) {
@@ -6064,14 +6258,21 @@ const canvasRuns = (() => {
       const data = await runQuery("analysis.compare", {capsule,run,reference});
       if (!current() || selected !== item || !currentRun(item)) return;
       const other = data.reference_run_id;
-      const sources = item.plan.graph.outputs;
+      const compatible = item.plan.run_supported !== false && item.plan.accepts_legacy_records === true;
+      const sources = compatible ? checkedFileOutputs(item.plan) : item.sources;
+      const prior = JSON.parse(reference).record;
+      if (!sources || prior?.run_id !== other || prior.capsule_id !== capsule || prior.revision !== item.revision ||
+          !await matchesComparedResult(item.record, sources, data.result_sha256, data.stored_result_sha256, compatible) ||
+          !await matchesComparedResult(prior, sources, data.reference_result_sha256,
+            data.reference_stored_result_sha256, compatible)) throw new Error("Invalid result digests");
+      if (!current() || selected !== item || !currentRun(item)) return;
       const digest = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
       const count = n => Number.isSafeInteger(n) && n >= 0 && n <= item.total;
       if (data.capsule_id !== capsule || data.run_id !== run || data.revision !== item.revision ||
           data.remote !== !item.row.local || data.reference_authenticated !== false ||
           !/^run_[a-f0-9]{32}$/.test(other) || other === run ||
           !count(data.reference_reused_steps) || data.reused_steps !== (item.record.reused_steps ?? 0) ||
-          data.result_sha256 !== item.record.result_sha256 || !digest(data.reference_result_sha256) ||
+          !digest(data.result_sha256) || !digest(data.reference_result_sha256) ||
           data.result_match !== (data.result_sha256 === data.reference_result_sha256) ||
           !Array.isArray(data.outputs) || data.outputs.length !== Object.keys(sources).length ||
           new Set(data.outputs.map(o => o.name)).size !== data.outputs.length ||
@@ -6084,31 +6285,62 @@ const canvasRuns = (() => {
             return s.id === local.id && sameBinding(s.operator, local.operator) && s.outputs_sha256 === local.outputs_sha256 &&
               digest(s.reference_sha256) && s.match === (s.outputs_sha256 === s.reference_sha256);
           }) || data.match !== (data.result_match && data.steps.every(s => s.match))) throw new Error("Invalid comparison");
-      showComparison(item, data);
+      const changed = new Map();
+      if (!Array.isArray(data.port_differences)) throw new Error("Missing port comparison");
+      for (const row of data.port_differences) {
+        const [id,port,extra] = row.source.split(".");
+        const step = data.steps.find(s => s.id === id);
+        const types = item.plan.operators.find(op => sameBinding(op,step?.operator))?.metadata.outputs;
+        const ports = changed.get(id) || new Map();
+        if (!types || step.match || extra !== undefined || !Object.hasOwn(types,port) || types[port] !== row.type ||
+            ports.has(port) || !digest(row.sha256) || !digest(row.reference_sha256) ||
+            row.sha256 === row.reference_sha256) throw new Error("Invalid port comparison");
+        ports.set(port, row);
+        changed.set(id, ports);
+      }
+      if (data.steps.some(s => s.match === changed.has(s.id)) || data.outputs.some(o => {
+        const [id,port] = o.source.split(".");
+        const diff = changed.get(id)?.get(port);
+        return o.match ? !!diff : !diff || o.sha256 !== diff.sha256 || o.reference_sha256 !== diff.reference_sha256;
+      })) throw new Error("Inconsistent port comparison");
+      showComparison(item, data, changed);
     });
   }
 
-  function showComparison(item, data) {
-    const line = (label, match, actual, expected) => `
+  function showComparison(item, data, changed) {
+    const pair = (actual, expected) => `<pre>${L("本次","Selected")} SHA-256: ${esc(actual)}\n${L("参考","Reference")} SHA-256: ${esc(expected)}</pre>`;
+    const line = (label, match, actual, expected, ports) => `
       <details data-match="${match}"><summary>${esc(label)}
-        <b>${match ? L("一致","Match") : L("有差异","Different")}</b></summary>
-        <pre>${L("本次","Selected")} SHA-256: ${esc(actual)}\n${L("参考","Reference")} SHA-256: ${esc(expected)}</pre></details>`;
+        <b>${match ? L("一致","Match") : L("有差异","Different")}</b>
+        ${ports ? `<span class="changed-ports">${L("差异端口","Changed ports")} · ${esc([...ports.keys()].join(", "))}</span>` : ""}</summary>
+        ${pair(actual, expected)}
+        ${ports ? [...ports.values()].map(p => `<div data-port-difference="${esc(p.source)}"><code>${esc(p.source)} · ${esc(p.type)}</code>
+          ${pair(p.sha256, p.reference_sha256)}</div>`).join("") : ""}</details>`;
     const reused = n => L(`复用 ${n} 步`,`${n} steps reused`);
+    const expanded = data.stored_result_sha256 || data.reference_stored_result_sha256;
     canvasReviewShell("comparison", L("逐步核对","Step comparison"), `
       <b>${esc(item.name)} · ${esc(runTargetLabel(item.row))}</b><br><code>${esc(item.capsule)}</code>
       <p>${L("本次","Selected")} · <code>${esc(data.run_id)}</code> · ${reused(data.reused_steps)}<br>
         ${L("参考","Reference")} · <code>${esc(data.reference_run_id)}</code> · ${reused(data.reference_reused_steps)}</p>
+      ${data.reused_steps || data.reference_reused_steps ?
+        `<p>${L("有运行复用了断点，结果一致也不能证明两次都从头复算。","A run reused a checkpoint. Matching results do not establish two independent runs.")}</p>` : ""}
       ${item.row.local ? "" : `<p>${L("执行根","Execution root")} · <code>${esc(item.row.root_id)}</code></p>`}
+      ${expanded ? `<p id="canvas-comparison-history">${L("本次核对包含从历史步骤中读取的未命名文件。原记录保持不变。",
+        "This comparison includes unnamed files from historical steps. The original records are unchanged.")}</p>
+        ${jsonDetail(L("原记录中的结果摘要","Stored result digests"), {
+          sha256:data.stored_result_sha256 || data.result_sha256,
+          reference_sha256:data.reference_stored_result_sha256 || data.reference_result_sha256})}` : ""}
       <div id="canvas-comparison" data-match="${data.match}"><h3>${L("逐步输出","Step outputs")}</h3>
-      ${data.steps.map(s => line(s.id + " · " + bindingLabel(s.operator), s.match,s.outputs_sha256,s.reference_sha256)).join("")}
-      <h3>${L("图指定的输出","Graph outputs")} · ${data.outputs.length}</h3>
+      ${data.steps.map(s => line(s.id + " · " + bindingLabel(s.operator), s.match,s.outputs_sha256,s.reference_sha256,changed.get(s.id))).join("")}
+      <h3>${item.legacy && !expanded ? L("历史输出","Historical outputs") : L("结果文件","Result files")} · ${data.outputs.length}</h3>
       ${data.outputs.map(o => line(o.name + " ← " + o.source,o.match,o.sha256,o.reference_sha256)).join("")}</div>
       ${jsonDetail(L("全部图输出的摘要","Combined output digests"), {sha256:data.result_sha256, reference_sha256:data.reference_result_sha256})}
       <p>${L("外部记录的来源未经认证。此处仅核对两份记录中的输出，不证明执行来源或过程。",
         "Reference origin is not authenticated. This compares recorded outputs only and does not certify how or where they were produced.")}</p>`,
       `<button type="button" id="canvas-compare-again">${L("更换参考记录","Change reference")}</button>`);
     $("#canvas-review-note").textContent = data.match ? L("所有步骤与最终结果一致。","All steps and final result match.") :
-      L("发现差异。展开对应条目查看摘要。","Differences found. Open a row for digests.");
+      data.result_match ? L("最终结果一致，部分步骤的输出有差异。","Final results match. Some step outputs differ.") :
+        L("最终结果有差异。展开对应条目查看摘要。","Final results differ. Open a row for digests.");
     $("#canvas-compare-again").onclick = () => compareRun(item);
   }
 
@@ -6130,8 +6362,21 @@ const canvasRuns = (() => {
       note.textContent = L("未找到可用的执行根，请重新检查。","No execution root is available. Review again.");
       return;
     }
-    const choice = {row,identity:analysisPage.locationIdentity(row),source:resumePlan};
+    const retainForms = $("#canvas-retain-forms").checked;
+    if (retry && retainForms !== replay.retainForms) return;
+    const choice = {row,identity:analysisPage.locationIdentity(row),source:resumePlan,retainForms};
     summary.textContent = [row.root_id, row.account, row.service_address].filter(Boolean).join(" · ");
+    if (plan.run_supported === false || !checkedFileOutputs(plan)) {
+      note.textContent = L("无法核对写出端口。旧版计划仅供查看。",
+        "Cannot verify the writer ports. Legacy plans are available for viewing only.");
+      return;
+    }
+    if (retainForms && resumePlan && !retry && replay.completed.slice(0, resumePlan.completed).some(step =>
+        Object.keys(step.port_sha256 || {}).some(port => !Object.hasOwn(step.outputs, port)))) {
+      note.textContent = L("断点缺少部分中间值。完整审计需关闭此窗口，选择“从头复算”并勾选“保留每步 Form”。",
+        "Some checkpoint values were discarded. To audit all steps, close this dialog, run from the start and choose to keep every step’s Forms.");
+      return;
+    }
     if (row.local && plan.unsupported_operators?.length) {
       note.textContent = executionUnavailable();
       return;
@@ -6139,10 +6384,10 @@ const canvasRuns = (() => {
     if (!row.local) {
       note.textContent = L("正在核对计算授权，尚未发送胶囊…","Checking access without sending the capsule…");
       try {
-        const data = await runQuery("analysis.review", {capsule:plan.capsule_id, ...targetArgs(row),
+        const data = await runQuery("analysis.review", {capsule:plan.capsule_id, ...targetArgs(row), ...retentionArgs(retainForms),
           ...(resumePlan ? {resume_from:resumePlan.run} : {})});
         if (reviewToken !== token || !isVisible()) return;
-        if (!analysisPage.validReview(data, row, plan.capsule_id, resumePlan) || data.revision !== plan.revision ||
+        if (!analysisPage.validReview(data, row, plan.capsule_id, resumePlan, retainForms) || data.revision !== plan.revision ||
             data.plan_bytes !== plan.plan_bytes || !analysisPage.fitsQuota(data)) {
           note.textContent = L("远端身份、授权或额度未通过核验。","Remote identity, compute access or quota could not be verified.");
           return;
@@ -6185,10 +6430,11 @@ const canvasRuns = (() => {
         (replay ? replay !== selected || !currentRun(replay) :
           standalone ? standalone.epoch !== state.sessionEpoch || standalone.id !== plan.capsule_id ||
             standalone.revision !== plan.revision : plan.capsule_id !== canvasState.capsule)) return;
-    const {row,confirmation,run,source} = selection;
+    const {row,confirmation,run,source,retainForms} = selection;
+    if (retainForms !== $("#canvas-retain-forms").checked || (run && replay?.retainForms !== retainForms)) return;
     if (source !== resumePlan || (source && source.run !==
         (run ? replay?.source?.run : runId(replay)))) return;
-    const continuation = source ? {resume_from:source.run} : {};
+    const continuation = {...retentionArgs(retainForms), ...(source ? {resume_from:source.run} : {})};
     const capsule = plan.capsule_id;
     if (run) {
       if (!replay?.canRetryRemote || replay.busy || replay.job.run_id !== run || !samePeer(row,replay.row)) return;
@@ -6200,7 +6446,7 @@ const canvasRuns = (() => {
     }
     if (replay && !replay.finished) return;
     const extra = row.local ? {} : {...targetArgs(row), confirmation};
-    const item = {capsule, plan, row, source, choice:selection, epoch:state.sessionEpoch,
+    const item = {capsule, plan, row, source, retainForms, choice:selection, epoch:state.sessionEpoch,
       args:{capsule,...extra,...continuation,request_id:newRequestId()}, misses:0};
     addEntry(item, plan.graph.graph_id, plan.graph.name, plan.graph.nodes.length, plan.revision);
     selected?.button?.setAttribute("aria-pressed","false");
@@ -6218,6 +6464,7 @@ const canvasRuns = (() => {
     const p = reply?.progress;
     const terminal = ["succeeded","failed","cancelled"].includes(reply?.state);
     if (!validJob(reply) || reply.capsule_id !== item.capsule || (item.job && reply.run_id !== item.job.run_id) ||
+        !retentionMatches(reply, item.retainForms) ||
         (p !== undefined && (!analysisPage.validProgress(p) || p.total !== item.total ||
           p.reused !== Math.min(p.completed, item.source?.completed ?? 0) ||
           p.completed < (item.progress?.completed || 0) || (p.current !== null &&
@@ -6230,6 +6477,7 @@ const canvasRuns = (() => {
     const known = sending && [...entries].find(i => i !== item && i.job?.run_id === reply.run_id);
     if (known) {
       if (known.capsule !== item.capsule || known.revision !== item.revision || known.row.local !== item.row.local ||
+          known.retainForms !== item.retainForms ||
           known.source?.run !== item.source?.run || known.source?.completed !== item.source?.completed ||
           (!item.row.local && (known.row.root_id !== item.row.root_id || known.row.account !== item.row.account))) {
         throw new Error(L("运行身份不符。","Run identity mismatch."));
@@ -6264,33 +6512,62 @@ const canvasRuns = (() => {
     const {nodes} = item.plan.graph;
     const mismatch = () => new Error(L("结果与冻结计划或回执不符。","Result does not match the frozen plan and receipt."));
     if (record?.capsule_id !== capsule || record.run_id !== run || record.revision !== item.plan.revision ||
+        !retentionMatches(record, item.retainForms) ||
         (item.job && item.job.state !== recordState(record)) ||
         !Array.isArray(record.steps) || record.steps.length > nodes.length) throw mismatch();
-    const completed = [];
-    for (const [index, step] of record.steps.entries()) {
+    const frozenStep = (step, index) => {
       const node = nodes[index];
+      if (!node) throw mismatch();
       const op = item.plan.operators.find(o => sameBinding(o, node.operator));
       if (!op || step?.id !== node.id || !sameBinding(step.operator, op) ||
           step.metadata_sha256 !== op.metadata_file?.sha256 || step.source_sha256 !== op.source_files[0].sha256) {
         throw mismatch();
       }
+      return op;
+    };
+    const completed = [];
+    for (const [index, step] of record.steps.entries()) {
+      const op = frozenStep(step, index);
       if (step.status === "succeeded") {
-        if (!analysisPage.validStepOutputs(step)) throw mismatch();
+        if (!analysisPage.validStepOutputs(step, item.retainForms, op.metadata.outputs) ||
+            (step.port_sha256 && !failed && Object.entries(op.metadata.outputs).some(([port, type]) =>
+              Object.hasOwn(step.outputs, port) !== (item.retainForms || type !== "form"))) ||
+            (index && Boolean(step.port_sha256) !== Boolean(completed[0].port_sha256))) throw mismatch();
         completed.push(step);
       } else if (!failed || step.status !== "failed" || index !== record.steps.length - 1 ||
-          "outputs" in step || "outputs_sha256" in step) throw mismatch();
+          "outputs" in step || "outputs_sha256" in step || "port_sha256" in step) throw mismatch();
     }
-    if (completed.length < (item.progress?.completed || 0) ||
+    const dispatched = record.error?.code === "compute_node_unavailable" && record.compute_node !== undefined;
+    if (dispatched && (typeof record.compute_node !== "string" || !record.compute_node ||
+        (record.interrupted_step === undefined &&
+          (!allowsLegacyRecords(item.plan) || item.retainForms || completed[0]?.port_sha256)))) throw mismatch();
+    if (record.interrupted_step !== undefined) {
+      const step = record.interrupted_step;
+      frozenStep(step, completed.length);
+      if (!failed || (record.error?.code !== "worker_interrupted" && !dispatched) || step.status !== "interrupted" ||
+          completed.length !== record.steps.length || Object.keys(step).length !== 5 ||
+          Object.keys(step.operator).length !== 3) throw mismatch();
+    }
+    // A compatible frozen graph can have both old runs and fresh runs with port digests.
+    const legacy = completed.length > 0 && !completed[0].port_sha256;
+    if ((legacy && !allowsLegacyRecords(item.plan)) ||
+        (completed.length && !legacy && item.plan.run_supported === false) ||
+        completed.length < (item.progress?.completed || 0) ||
         (item.job?.completed != null && completed.length !== item.job.completed) ||
         record.resume_from !== item.source?.run ||
         record.reused_steps !== (item.source ? Math.min(item.source.completed, completed.length) : undefined)) {
       throw mismatch();
     }
-    if (record.checkpoint !== undefined && (!failed || !completed.length || !checkpointErrors.has(record.error?.code) ||
-        record.checkpoint?.completed !== completed.length || record.checkpoint.total !== nodes.length ||
-        record.checkpoint.remote !== !item.row.local)) throw mismatch();
+    if (record.checkpoint !== undefined) {
+      // A failed atomic replacement may have logged one step beyond the durable prefix.
+      const boundary = record.checkpoint?.completed;
+      const previous = record.error?.code === "checkpoint_failed" && boundary === completed.length - 1;
+      if (!failed || !checkpointErrors.has(record.error?.code) || !Number.isSafeInteger(boundary) || boundary < 1 ||
+          (boundary !== completed.length && !previous) || record.checkpoint.total !== nodes.length ||
+          record.checkpoint.remote !== !item.row.local) throw mismatch();
+    }
     if (failed) {
-      if (record.status !== "failed" || "result" in record || "result_sha256" in record ||
+      if (record.status !== "failed" || "result" in record || "result_sha256" in record || "file_sha256" in record ||
           typeof record.error?.code !== "string" || !record.error.code || typeof record.error.message !== "string") throw mismatch();
       item.record = record;
       item.completed = completed;
@@ -6306,13 +6583,12 @@ const canvasRuns = (() => {
         out.revision !== item.plan.revision || file.sha256 !== out.result_sha256 ||
         !analysisPage.matchingSteps(record, {capsule,run,revision:out.revision,result_sha256:file.sha256,outputs}) ||
         completed.length !== nodes.length) throw mismatch();
-    const refs = Object.entries(item.plan.graph.outputs);
-    if (refs.length !== Object.keys(outputs).length || !refs.every(([name, ref]) => {
-      const [owner, port, extra] = ref.split(".");
-      const step = extra === undefined && completed.find(s => s.id === owner);
-      return step && Object.hasOwn(step.outputs, port) && Object.hasOwn(outputs, name) &&
-        JSON.stringify(step.outputs[port]) === JSON.stringify(outputs[name]);
-    })) throw mismatch();
+    if (!await validFileDigests(record, null, legacy)) throw mismatch();
+    if (!current()) return;
+    item.legacy = legacy;
+    item.sources = item.legacy ? item.plan.graph.outputs : checkedFileOutputs(item.plan);
+    item.finals = finalPortNames(record, item.sources);
+    if (!item.finals) throw mismatch();
     item.content = content;
     item.record = record;
     item.completed = completed;
@@ -6380,7 +6656,17 @@ const canvasRuns = (() => {
       item.error = b80ErrorBrief(error);
       item.misses++;
       item.retry = analysisPage.interrupted(error);
-      if (collecting && !item.job.collected && error.code === "not_found") {
+      if (sending && item.row.local && item.source && !item.job && error.code === "resume_unavailable") {
+        // Local admission rejected the checkpoint before creating a run. Keep the error, not a pending job.
+        entries.delete(item);
+        item.button.remove();
+        item.historical = item.rejected = true;
+        item.retry = false;
+        item.error = L("断点已失效，未开始续算。请重新查看该胶囊的运行记录。",
+          "Checkpoint unavailable. Resume did not start. Reopen the run history for this capsule.");
+        renderCount();
+        canvasSyncActions();
+      } else if (collecting && !item.job.collected && error.code === "not_found") {
         item.paused = item.canRetryRemote = true;
         item.retry = false;
         item.error = L("远端没有这条运行记录。请核对原胶囊和目标，再决定是否按原号重试。",
@@ -6426,9 +6712,10 @@ const canvasRuns = (() => {
     if (kind !== "groups" && kind !== "chart") return "";
     const nodes = item.plan.graph.nodes;
     const node = nodes.find(n => n.id === step.id);
-    const source = kind === "groups" ? node : nodes.find(n => node?.inputs.groups === n.id + ".groups");
-    if (!source || !tableOperator(source.operator, "table.group")) return "";
-    const {group, value} = source.params;
+    const source = kind === "groups" ? node : nodes.find(n =>
+      node?.inputs.groups === n.id + ".form" || node?.inputs.groups === n.id + ".groups");
+    if (!source || !groupingOperator(source.operator)) return "";
+    const {group = source.params.column, value} = source.params;
     const metric = L(`${value} 均值 · 按 ${group} 分组`, `Mean of ${value} by ${group}`);
     if (kind === "groups") return metric;
     // Follow this frozen edge even when the graph has several branches or the editor has changed.
@@ -6446,18 +6733,19 @@ const canvasRuns = (() => {
     return metric + " · " + L(`独立刻度 ${range}`, `Independent scale ${range}`);
   }
 
-  function showOutput(item, name, source, step, kind, spatial, caption) {
+  function showOutput(item, name, source, step, kind, spatial, caption, value, file) {
     if (selected !== item || !currentRun(item)) return;
-    const value = item.record.result[name];
     const origin = [source, bindingLabel(step.operator)].join(" · ");
     const csv = kind === "csv";
+    const download = file && (csv || (!item.legacy && ["chart","report"].includes(kind)));
     canvasReviewShell("output", spatial ? spatial.title + " · " + name : name,
-      `<p><b>${L("来源","Source")}</b> · ${esc(origin)}</p>
-       ${csv ? '<div id="canvas-downloads" role="status"></div>' : ""}
+      `<p><b>${file ? L("来源","Source") : L("计算日志","Computation log")}</b> · ${esc(origin)}</p>
+       ${file && !item.legacy ? `<p>${L("文件字节","File bytes")} · <code id="canvas-file-digest">SHA-256 ${esc(item.record.file_sha256[name])}</code></p>` : ""}
+       ${download ? '<div id="canvas-downloads" role="status"></div>' : ""}
        <div id="canvas-output-view" data-no-i18n></div>
        <p><code>${esc(runId(item))}</code></p>`,
-      csv ? `<button type="button" id="canvas-prepare-output">${L("重新准备","Prepare again")}</button>` : "");
-    if (csv) prepareWriterOutput(item, name);
+      download ? `<button type="button" id="canvas-prepare-output">${L("重新准备","Prepare again")}</button>` : "");
+    if (download) prepareWriterOutput(item, name, kind);
     const host = $("#canvas-output-view");
     if (csv) {
       renderCsvPreview(host, value);
@@ -6511,26 +6799,35 @@ const canvasRuns = (() => {
 
   function previewOutputs(item) {
     const raw = $("#canvas-outputs");
-    raw.textContent = item.content;
-    const cards = $("#canvas-output-cards");
+    if (raw) raw.textContent = item.content;
+    const files = $("#canvas-output-cards"), log = $("#canvas-log-cards");
+    const entries = Object.entries(item.sources).map(([name,source]) => ({name,source,data:item.record.result[name],file:true}));
+    for (const step of item.completed) {
+      for (const [name,data] of Object.entries(step.outputs)) {
+        const source = step.id + "." + name;
+        if (!item.finals.has(source)) entries.push({name,source,data,file:false});
+      }
+    }
     let hasImage = false;
-    for (const [name, source] of Object.entries(item.plan.graph.outputs)) {
+    for (const {name, source, data, file} of entries) {
       const owner = source.split(".")[0];
       const step = item.completed.find(s => s.id === owner);
-      const data = item.record.result[name];
       const spatial = spatialOutput(step, source, data);
       const chart = tableOperator(step.operator, "chart.bar") && source === step.id + ".svg" && outputImage(name, data);
-      const groups = tableOperator(step.operator, "table.group") && source === step.id + ".groups" &&
+      const groups = groupingOperator(step.operator) && source === step.id + ".groups" &&
         Array.isArray(data) && data.length && data.every(row => typeof row?.group === "string" &&
           Number.isInteger(row.count) && groupNumber(row.sum) !== undefined && groupNumber(row.mean) !== undefined);
-      const csv = catalogRole(step.operator) === "writer" && source === step.id + ".csv" && typeof data === "string";
-      const kind = chart ? "chart" : groups ? "groups" : csv ? "csv" : "value";
+      const csv = file && step.operator.library_id === "operon-seed" && step.operator.operator_id === "operon-seed.to_csv" &&
+        source === step.id + ".csv" && typeof data === "string";
+      const report = file && tableOperator(step.operator, "report.summary") && source === step.id + ".report";
+      const kind = chart ? "chart" : groups ? "groups" : csv ? "csv" : report ? "report" : "value";
       const caption = groupCaption(item, step, kind);
       const card = document.createElement("button");
       card.type = "button";
-      card.dataset.output = name;
+      if (file) card.dataset.output = name;
       card.dataset.source = source;
-      card.title = L("查看输出","View output") + " · " + name + " ← " + source;
+      card.title = file ? L("查看输出","View output") + " · " + name + " ← " + source :
+        L("查看日志","View log") + " · " + source;
       card.innerHTML = `<span class="canvas-output-label"><b>${esc(name)}</b><small>← ${esc(source)}</small>
         <svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8M10 4H4v16h16v-6"/></svg></span>`;
       if (caption) {
@@ -6567,10 +6864,10 @@ const canvasRuns = (() => {
         hint.textContent = outputHint();
         card.append(hint);
       }
-      card.onclick = () => showOutput(item,name,source,step,kind,spatial,caption);
-      cards.append(card);
+      card.onclick = () => showOutput(item,name,source,step,kind,spatial,caption,data,file);
+      (file ? files : log).append(card);
     }
-    raw.closest("details").open = !hasImage;
+    if (raw) raw.closest("details").open = item.legacy && !hasImage;
   }
 
   function renderCount() {
@@ -6584,6 +6881,8 @@ const canvasRuns = (() => {
   }
 
   function jobLabel(item) {
+    if (item.rejected) return L("未受理","Not accepted");
+    if (item.record?.error?.code === "worker_interrupted") return L("已中断","Interrupted");
     if (item.paused || item.job?.state === "unconfirmed") return L("待查收","To collect");
     if (stale(item)) return L("待更新","Last known");
     if (item.job || item.record) return L(...jobLabels[item.job?.state ?? recordState(item.record)]);
@@ -6615,6 +6914,18 @@ const canvasRuns = (() => {
       <span class="job-status">${esc(jobLabel(item))}<small>${stepsDone(item) ?? "—"} / ${item.total}</small></span>`;
   }
 
+  function stepPorts(item, step) {
+    if (!step.port_sha256) return "";
+    return Object.entries(step.port_sha256).map(([port, sha]) => {
+      const final = item.finals?.get(step.id + "." + port);
+      const kept = Object.hasOwn(step.outputs, port);
+      const status = final ? `<button type="button" data-file="${esc(final)}">${L("查看结果","View result")} · ${esc(final)}</button>` :
+        kept ? L("已保留","Retained") : L("实值未保留","Value not retained");
+      return `<div class="step-port" data-port="${esc(port)}" data-retained="${kept || !!final}">
+        <b>${esc(port)}</b> · ${status}<code>SHA-256 ${esc(sha)}</code></div>`;
+    }).join("");
+  }
+
   function paint(item) {
     renderRow(item);
     renderCount();
@@ -6623,46 +6934,72 @@ const canvasRuns = (() => {
     const {job,record,progress:p,total,completed} = item;
     const done = stepsDone(item);
     const success = record?.status === "succeeded";
+    const files = success ? (item.legacy ? Object.keys(item.sources).length : item.finals.size) : 0;
+    const runnable = item.finished && item.plan && item.plan.run_supported !== false && checkedFileOutputs(item.plan);
     const label = job?.state === "succeeded" && !record ? L("正在核验结果","Verifying result") : jobLabel(item);
     const location = [runTargetLabel(item.row),job?.compute_node || record?.compute_node].filter(Boolean).join(" · ");
-    const failure = record?.steps.find(step => step.status === "failed");
+    const interrupted = record?.interrupted_step;
+    const failure = interrupted || record?.steps.find(step => step.status === "failed");
     const reason = item.error || (record?.error ? [failure?.id, record.error.code, record.error.message].filter(Boolean).join(" · ") : job?.reason);
     card.dataset.capsule = item.capsule;
     card.dataset.run = runId(item) || "";
-    card.dataset.state = !record && job?.state === "succeeded" ? "verifying" : job?.state ?? recordState(record) ?? "submitting";
+    card.dataset.state = item.rejected ? "rejected" :
+      !record && job?.state === "succeeded" ? "verifying" : job?.state ?? recordState(record) ?? "submitting";
     card.innerHTML = `<div class="canvas-run-head"><strong>${esc(label)}</strong>
       <span>${esc(location)}</span><progress id="canvas-progress" max="${total}" ${done === null ? "" : `value="${done}"`}></progress>
       <b>${done ?? "—"} / ${total}</b><span>${esc(stale(item) && done !== null ? L("上次已知","Last known") :
         terminal(job) || stale(item) || !p?.operator ? "" : bindingLabel(p.operator))}</span>
       ${item.row.local && ["queued","started"].includes(job?.state) ?
         `<button type="button" id="canvas-cancel-job" ${item.busy ? "disabled":""}>${L("取消运行","Cancel run")}</button>` : ""}
-      ${item.finished && record?.checkpoint ?
+      ${runnable && record?.checkpoint ?
         `<button id="canvas-resume" type="button">${L("断点续算","Resume")}</button>` : ""}
-      ${item.finished ? `<button id="canvas-rerun" type="button">${record?.checkpoint ?
+      ${runnable ? `<button id="canvas-rerun" type="button">${record?.checkpoint ?
         L("从头复算","Run from start") : L("复算","Recompute")}</button>` :
-        job || item.error ? `<button class="ghost" id="canvas-refresh" type="button" ${item.busy ? "disabled":""}>
+        !item.finished && !item.rejected && (job || item.error) ? `<button class="ghost" id="canvas-refresh" type="button" ${item.busy ? "disabled":""}>
         ${item.paused ? L("继续查收","Collect") : job ? L("刷新回执","Refresh") : L("按原请求号重试","Retry with same ID")}</button>` : ""}
-      ${success ? `<button type="button" id="canvas-export">${L("下载胶囊和记录","Download capsule and record")}</button>
+      ${success ? `<button type="button" id="canvas-export">${L("下载胶囊和计算日志","Download capsule and log")}</button>
         <button type="button" id="canvas-compare-record">${L("核对原记录","Compare record")}</button>` : ""}
       ${item.canRetryRemote ? `<button type="button" id="canvas-retry-remote">${L("核对原号重试","Review retry")}</button>` : ""}
       <button type="button" id="canvas-close-job" aria-label="${L("关闭详情","Close details")}">×</button></div>
       <div class="canvas-run-id"><code>${esc(runId(item) || item.args.request_id)}</code> · <code>${esc(item.capsule)}</code></div>
+      <div id="canvas-run-retention" class="canvas-run-id" data-audit="${item.retainForms}">${item.retainForms ?
+        L("审计 · 保留每步 Form 和其他输出","Audit · Keep every step’s Forms and other outputs") :
+        record?.steps[0]?.status === "succeeded" && !record.steps[0].port_sha256 ?
+          L("历史记录 · 已保留逐步输出","Historical record · Step outputs retained") :
+          L("普通运行 · 保留写出文件、日志和端口校验值","Normal run · Keep writer files, log entries and port digests")}</div>
       ${item.source ? `<div id="canvas-run-source" class="canvas-run-id">${L("续算来源","Source run")} · <code>${esc(item.source.run)}</code>
-        · ${record ? L(`已复用 ${record.reused_steps} 步`, `Reused ${record.reused_steps} steps`) :
+        · ${item.rejected ? L("未复用","Nothing reused") : record ? L(`已复用 ${record.reused_steps} 步`, `Reused ${record.reused_steps} steps`) :
           L(`计划复用 ${item.source.completed} 步`, `Planned reuse: ${item.source.completed} steps`)}</div>` : ""}
       ${reason ? `<p class="error-text">${esc(reason)}</p>` : ""}
+      ${interrupted ? `<details id="canvas-interrupted-step">
+        <summary>${L("中断步骤","Interrupted step")} · ${esc(interrupted.id)} · ${esc(bindingLabel(interrupted.operator))}</summary>
+        <p>${L("此步骤未完成，不计入断点。","This step did not finish and is excluded from the checkpoint.")}</p>
+        <pre>${esc(pretty(interrupted))}</pre></details>` : ""}
       ${job ? jsonDetail(L("运行回执","Run receipt"),job) : ""}
       ${record ? `<div class="canvas-run-body">
          <div id="canvas-steps"><b>${L("逐步输出","Step outputs")}</b>
          ${completed.map((step,i) => `<details data-step="${esc(step.id)}" data-reused="${i < (record.reused_steps ?? 0)}"><summary>${esc(step.id)} · ${esc(step.operator.operator_id)}
             ${item.source ? `<small>${i < record.reused_steps ? L("已复用","Reused") : L("本次执行","Executed now")}</small>` : ""}
-            <small>${esc(libraryLabel(step.operator))}</small></summary><pre>${esc(pretty(step.outputs))}</pre></details>`).join("")}</div>
-         ${success ? `<div id="canvas-final-outputs"><b>${L("图指定的输出","Graph outputs")} · ${Object.keys(item.plan.graph.outputs).length}</b>
-           <div id="canvas-output-cards" data-no-i18n></div>
-           <details><summary>${L("查看全部图输出 · JSON", "All graph outputs · JSON")}</summary><pre id="canvas-outputs"></pre></details></div>` : ""}
+            <small>${esc(libraryLabel(step.operator))}</small></summary>${stepPorts(item,step)}
+            <pre ${Object.keys(step.outputs).length ? "" : "hidden"} data-no-i18n>${esc(pretty(step.outputs))}</pre></details>`).join("")}</div>
+         <div class="canvas-record">
+          ${files ? `<div id="canvas-final-outputs"><b>${item.legacy ? L("历史输出","Historical outputs") : L("结果文件","Result files")} · ${files}</b>
+            <div id="canvas-output-cards" data-no-i18n></div>
+            <details><summary>${L("查看全部结果 · JSON", "All results · JSON")}</summary><pre id="canvas-outputs" data-no-i18n></pre></details></div>`
+            : success ? `<p>${L("没有写出器。此次运行已完成，未生成结果文件。","No writer. The run completed without result files.")}</p>` : ""}
+          <b>${L("计算日志","Computation log")}</b>
+          <div id="canvas-log-cards" data-no-i18n></div>
+          <details><summary>${L("查看 JSON 计算日志","View JSON computation log")}</summary>
+            <pre id="canvas-log-json" data-no-i18n></pre></details>
+         </div>
        </div>` : ""}`;
+    if (record) displayRunLog($("#canvas-log-json"), record);
     if (success) {
       previewOutputs(item);
+      for (const button of card.querySelectorAll("#canvas-steps [data-file]")) {
+        button.onclick = () => [...card.querySelectorAll("#canvas-output-cards [data-output]")]
+          .find(output => output.dataset.output === button.dataset.file)?.click();
+      }
       $("#canvas-export").onclick = () => exportRun(item);
       $("#canvas-compare-record").onclick = () => compareRun(item);
     }
@@ -6671,7 +7008,7 @@ const canvasRuns = (() => {
       renderRow(item);
       renderCount();
       clearDetails();
-      (item.button || $("#canvas-open-capsule")).focus();
+      (item.button?.isConnected ? item.button : $("#canvas-open-capsule")).focus();
     };
     if ($("#canvas-cancel-job")) $("#canvas-cancel-job").onclick = () => read(item,false,true);
     const refresh = $("#canvas-refresh");
@@ -6696,7 +7033,7 @@ const canvasRuns = (() => {
   }
 
   function localize() {
-    for (const hint of document.querySelectorAll("#canvas-output-cards .canvas-output-hint")) hint.textContent = outputHint();
+    for (const hint of document.querySelectorAll("#canvas-receipt .canvas-output-hint")) hint.textContent = outputHint();
   }
 
   return {open, close, reset, review, pending, restore, browse, dropCapsule, localize};
@@ -6947,7 +7284,7 @@ Object.assign(I18N_ZH, {
   "Report values may be rounded. Check the sums and means in the table above.": "报告中的数字可能经过舍入。请用上表核对合计和均值。",
   "Chart preview unavailable. See the table above or download the SVG.": "图表暂时无法显示。请查看上方表格或下载 SVG。",
   "Run steps": "运行步骤", "Execution step": "执行步骤", "Output port": "输出端口",
-  "View each operator's library, version and outputs for this run. Intermediate outputs may include input data.": "可查看本次运行使用的算子、所属库及库版本和各步输出。中间输出可能包含输入数据。",
+  "View each operator's library, version and outputs for this run. Intermediate outputs may include input data.": "可查看本次运行使用的算子、所属库及库版本、校验值和已保留的输出。中间输出可能包含输入数据。",
   "Recorded SHA-256 digests": "记录中的 SHA-256 摘要", "All step outputs": "本步全部输出",
   "Operator source": "算子源码", "Operator metadata": "算子元数据",
   "Build with these inputs": "用当前输入打包", "Open capsule in analysis": "在分析页打开胶囊",
@@ -7326,6 +7663,26 @@ async function contentDigest(bytes) {
   return Array.from(digest, n => n.toString(16).padStart(2, "0")).join("");
 }
 
+function allowsLegacyRecords(plan) {
+  return plan.run_supported === false || plan.accepts_legacy_records === true;
+}
+
+// File digests cover raw UTF-8 bytes. Port digests cover JSON-encoded values.
+async function validFileDigests(record, verified = null, legacy = false) {
+  const hashes = record.file_sha256;
+  if (!Array.isArray(record.steps) || !record.steps.length ||
+      !record.steps.every(step => step?.status === "succeeded" && (step.port_sha256 === undefined) === legacy)) return false;
+  if (legacy) return hashes === undefined && record.retain_forms === undefined && !verified;
+  if (!hashes || typeof hashes !== "object" || Array.isArray(hashes) ||
+      !record.result || Object.keys(hashes).length !== Object.keys(record.result).length) return false;
+  const encoder = new TextEncoder();
+  for (const [name, text] of Object.entries(record.result)) {
+    if (typeof text !== "string" || !Object.hasOwn(hashes, name) || !assetDigest(hashes[name]) ||
+        hashes[name] !== (verified ? verified[name] : await contentDigest(encoder.encode(text)))) return false;
+  }
+  return true;
+}
+
 const CAPSULE_MEDIA_TYPE = "application/vnd.operon.capsule";
 const CAPSULE_ARCHIVE_LIMIT = 9 * 1024 * 1024;
 
@@ -7357,6 +7714,9 @@ function newRequestId() {
 
 function clearGroupedFiles(field) {
   field("result").hidden = true;
+  field("download-groups").hidden = true;
+  field("groups-log").hidden = true;
+  field("groups-log").textContent = "";
   field("chart-notes").replaceChildren();
   field("rows").replaceChildren();
   field("report").textContent = "";
@@ -7413,24 +7773,65 @@ function showChartNotes(box, chart, groups) {
   }
 }
 
-async function showGroupedFiles(record, field, current) {
+function writerResultText(files) {
+  return "{" + Object.keys(files).sort().map(key => JSON.stringify(key) + ":" + JSON.stringify(files[key])).join(",") + "}";
+}
+
+function groupedWriterOutputs(record, chart, report, legacy) {
+  const {writer_names:names = {chart:"chart", report:"report"}, writer_aliases:aliases = {}} = record;
+  const invalid = () => new Error("Invalid writer names");
+  if ((legacy && ("writer_names" in record || "writer_aliases" in record)) ||
+      !names || typeof names !== "object" || Object.keys(names).length !== 2 ||
+      !aliases || typeof aliases !== "object" || Array.isArray(aliases) ||
+      ("writer_aliases" in record && !Object.keys(aliases).length) ||
+      Object.keys(aliases).some(key => key !== "chart" && key !== "report")) throw invalid();
+  const outputs = Object.create(null), hashes = Object.create(null);
+  for (const [role, value, file] of [["chart",chart,"chart.svg"], ["report",report,"report.txt"]]) {
+    const first = names[role], extra = aliases[role];
+    if (typeof first !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_][A-Za-z0-9_-]*)?$/.test(first) ||
+        (extra !== undefined && (!Array.isArray(extra) || !extra.length || first.includes(".")))) throw invalid();
+    let previous;
+    for (const name of [first, ...(extra ?? [])]) {
+      if (Object.hasOwn(outputs, name) || (previous !== undefined &&
+          (typeof name !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(name) || name <= previous))) throw invalid();
+      outputs[name] = value;
+      hashes[name] = record.files[file].sha256;
+      previous = name;
+    }
+  }
+  return {outputs, hashes};
+}
+
+async function showGroupedFiles(record, field, current, log) {
+  const legacy = !log;
   const [table, chart, report] = await Promise.all([
-    verifiedContent(record.files?.["groups.json"], "application/json"),
+    legacy ? verifiedContent(record.files?.["groups.json"], "application/json") : undefined,
     verifiedContent(record.files?.["chart.svg"], "image/svg+xml"),
     verifiedContent(record.files?.["report.txt"], "text/plain"),
   ]);
   if (!current()) return;
-  // Match the frozen result digest using the original group JSON, preserving the
-  // exact decimal spelling (docs/protocol/capsule-run.md).
-  const payload = '{"chart":' + JSON.stringify(chart) + ',"groups":' + table +
-    ',"report":' + JSON.stringify(report) + '}';
-  const resultHash = await contentDigest(new TextEncoder().encode(payload));
+  const {outputs:files, hashes} = groupedWriterOutputs(record, chart, report, legacy);
+  // Preserve historical JSON number tokens in the three-output digest.
+  const payload = legacy
+    ? '{"chart":' + JSON.stringify(chart) + ',"groups":' + table + ',"report":' + JSON.stringify(report) + '}'
+    : writerResultText(files);
+  const digest = await contentDigest(new TextEncoder().encode(payload));
   if (!current()) return;
-  const groups = parseAnalysisResult(table);
-  if (Object.keys(record.files).length !== 3 || resultHash !== record.result_sha256 ||
-      !Array.isArray(groups) || !groups.length) {
+  const outputs = legacy ? {groups:parseAnalysisResult(table), chart, report} : files;
+  const entry = log?.steps?.find(step => groupingOperator(step.operator) &&
+    record.groups_source === step.id + ".groups");
+  const groups = legacy ? outputs.groups : entry?.outputs.groups;
+  if (digest !== record.result_sha256 || Object.keys(record.files).length !== (legacy ? 3 : 2) ||
+      !Array.isArray(groups) || !groups.length ||
+      (!legacy && (!assetDigest(entry.port_sha256?.groups) || !analysisPage.matchingSteps(log, {
+        capsule:record.capsule_id, run:record.run_id, revision:record.revision, result_sha256:digest, outputs
+      }) || !await validFileDigests(log, hashes)))) {
     throw new Error(L("未收到匹配的完整成功记录。", "No matching complete success record."));
   }
+  if (!current()) return;
+  field("download-groups").hidden = !legacy;
+  field("groups-log").hidden = legacy;
+  field("groups-log").textContent = legacy ? "" : record.groups_source + " · SHA-256 " + entry.port_sha256.groups;
   showChartNotes(field("chart-notes"), staticChart(chart), groups);
   for (const row of groups) {
     const tr = field("rows").insertRow();
@@ -7441,6 +7842,7 @@ async function showGroupedFiles(record, field, current) {
   field("report").textContent = report;
   for (const [name, content, type] of [["groups", table, "application/json"],
     ["report", report, "text/plain"], ["chart", chart, "image/svg+xml"]]) {
+    if (content === undefined) continue;
     field(`download-${name}`).href = URL.createObjectURL(new Blob([content], {type: `${type};charset=utf-8`}));
   }
   const image = field("chart"), url = field("download-chart").href;
@@ -7457,7 +7859,7 @@ async function showGroupedFiles(record, field, current) {
   image.src = url;
   image.hidden = false;
   field("result").hidden = false;
-  return {groups, chart, report};
+  return legacy ? {outputs} : {outputs, cached:log};
 }
 
 // A plan may have been uploaded by another user. Only offer the published
@@ -7596,8 +7998,8 @@ const analysisPage = (() => {
   const field = name => $(`#analysis-${name}`);
   let example, graph, revision, capsules, notice, busy, preview;
   // Keep the exact saved column until the user edits that field.
-  const groupParams = () => graph?.nodes.find(node => tableOperator(node.operator, "table.group")).params;
-  const column = name => groupParams()?.[name] ?? field(name).value;
+  const groupParams = () => graph?.nodes.find(node => groupingOperator(node.operator))?.params;
+  const column = name => groupParams()?.[name === "group" && regionNode(graph) ? "column" : name] ?? field(name).value;
   // Match the table operators' Python str.strip(). U+FEFF inside a CSV is part of the column name.
   const columnSpace = /[\p{White_Space}\u001c-\u001f]/u;
   function trimColumn(text) {
@@ -8065,12 +8467,14 @@ const analysisPage = (() => {
 
   function currentReview(row) {
     return row && preview?.target && row === reviewed?.row && row[locationCheck] === reviewed.check &&
+      retentionMatches(preview, field("retain-forms").checked) &&
       preview?.capsule_id === value("capsule") && reviewed.identity === locationIdentity(row) &&
       (!preview.resume_from || preview.resume_from === value("run-id") ||
         preview.pending_runs?.some(run => run.startsWith(value("run-id"))));
   }
 
-  function validReview(data, row, capsule, source = null) {
+  function validReview(data, row, capsule, source = null, retainForms = false) {
+    if (!retentionMatches(data, retainForms)) return false;
     if (source) {
       if (data?.resume_from !== source.run || data.reused_steps !== source.completed ||
           data.steps !== source.total - source.completed || data.pending_runs?.includes(source.run)) return false;
@@ -8289,17 +8693,19 @@ const analysisPage = (() => {
     if (send) {
       const resume = preview.pending_runs?.includes(run);
       let detail = resume ? "\n" + L("按原运行号重试 ", "Retry pending run ") + run : "";
+      if (preview.retain_forms) detail += "\n" + retentionLabel() + " · " + retentionNote();
       if (preview.resume_from) detail += "\n" + resumeDetails(preview.resume_from, preview.reused_steps) +
         L(" · 剩余步骤 ", " · Remaining steps ") + preview.steps;
       const question = L("确认免费发送以下冻结胶囊并运行？将发送全部原始输入、图、算子源码、资产计划及其来源信息，不含资产文件。",
         "Send this frozen capsule and run it for free? This sends all raw inputs, the graph, operator source and the asset plan with its sources. Asset files are excluded.");
       if (!window.confirm(`${question}\n${who}\n${capsule}\n${preview.plan_bytes} B` + detail) || !current() || !canDelegate(row)) return;
-      args = {...target, capsule, confirmation:preview.confirmation};
+      args = {...target, capsule, confirmation:preview.confirmation, ...retentionArgs(preview.retain_forms)};
       if (preview.resume_from) args.resume_from = preview.resume_from;
       if (resume) args.run = run;
       else {
         const source = preview.resume_from;
-        retryRemote = {identity, capsule, source, id:retryRemote && retryRemote.source === source ? retryRemote.id : newRequestId()};
+        const same = retryRemote && retryRemote.source === source && retentionMatches(retryRemote, preview.retain_forms);
+        retryRemote = {identity, capsule, source, ...retentionArgs(preview.retain_forms), id:same ? retryRemote.id : newRequestId()};
         args.request_id = retryRemote.id;
       }
     } else if (cancel && (!window.confirm(L("请求取消这次远端运行？", "Request cancellation of this remote run?") +
@@ -8310,10 +8716,12 @@ const analysisPage = (() => {
       const terminal = ["succeeded", "failed", "cancelled"].includes(reply?.state);
       if (!validJob(reply) || reply.target?.name !== row.name || reply.target.root_id !== row.root_id ||
           reply.target.account !== row.account || reply.capsule_id !== capsule || (args.run && reply.run_id !== args.run) ||
+          (send && !retentionMatches(reply, args.retain_forms)) ||
           (reply.progress !== undefined && !validProgress(reply.progress)) ||
           (action === "collect" && reply.collected !== terminal)) throw new Error("Invalid run receipt");
       if (send) {
         retryRemote = null;
+        field("retain-forms").checked = false;
         clearResult();
         field("run-id").value = reply.run_id;
       }
@@ -8370,6 +8778,7 @@ const analysisPage = (() => {
     const operators = preview.operators.map(bindingLabel).join(", ");
     scope.textContent = [
       ...(preview.unsupported_operators?.length ? [executionUnavailable()] : []),
+      ...(preview.retain_forms ? [retentionLabel()] : []),
       preview.capsule_id,
       ...(preview.target && reviewed?.row.channel === "https" ? [reviewed.row.service_address] : []),
       ...(preview.resume_from ? [resumeDetails(preview.resume_from, preview.reused_steps),
@@ -8519,6 +8928,11 @@ const analysisPage = (() => {
   }
 
   function renderStatus() {
+    const retain = field("retain-forms");
+    retain.nextElementSibling.textContent = retentionLabel();
+    field("retention-note").textContent = retentionNote();
+    retain.disabled = !!pending;
+    if (pending) retain.checked = !!pending.args.retain_forms;
     renderInput();
     renderStepStatus();
     renderRecovery();
@@ -8605,6 +9019,7 @@ const analysisPage = (() => {
 
   function renderStepStatus() {
     const button = field("load-steps");
+    field("log-json").previousElementSibling.textContent = L("查看 JSON 计算日志","View JSON computation log");
     button.disabled = !stepTarget || readingSteps || busy;
     button.setAttribute("aria-expanded", String(Boolean(stepRows)));
     button.textContent = readingSteps ? L("正在读取…", "Loading…") :
@@ -8632,6 +9047,8 @@ const analysisPage = (() => {
   function resetSteps(target = null) {
     stepTarget = target;
     stepRows = stepError = stepReuse = null;
+    field("log-json").textContent = "";
+    field("log-json").closest("details").open = false;
     readingSteps = false;
     for (const key of ["revision", "capsule", "run"]) {
       field("result-" + key).textContent = target?.[key] || "";
@@ -8640,6 +9057,7 @@ const analysisPage = (() => {
     field("step-detail").hidden = true;
     clearChartPreview("step");
     field("step-digests").open = false;
+    field("step-port-digest").textContent = "";
     field("step").replaceChildren();
     field("step-output").replaceChildren();
     for (const name of ["value", "operator", "version", "source-sha256", "metadata-sha256", "outputs-sha256"]) {
@@ -8700,7 +9118,13 @@ const analysisPage = (() => {
   function renderStepOutput() {
     const step = stepRows.find(row => row.id === value("step")), port = field("step-output").value;
     if (!step) return;
-    renderOutputValue("step", step.outputs[port], tableOperator(step.operator, "chart.bar") && port === "svg");
+    const kept = Object.hasOwn(step.outputs, port);
+    const hash = step.port_sha256?.[port];
+    field("step-port-digest").textContent = hash ? "SHA-256 " + hash : "";
+    const data = kept ? step.outputs[port] :
+      L("实值未保留。若需完整审计，请从头复算并勾选“保留每步 Form”。",
+        "Value not retained. For a complete audit, run from the start and choose to keep every step’s Forms.");
+    renderOutputValue("step", data, tableOperator(step.operator, "chart.bar") && port === "svg");
   }
 
   function renderStep() {
@@ -8711,20 +9135,29 @@ const analysisPage = (() => {
     for (const name of ["source", "metadata", "outputs"]) {
       field("step-" + name + "-sha256").textContent = step[name + "_sha256"];
     }
-    field("step-output").replaceChildren(...Object.keys(step.outputs).map(port => new Option(port, port)));
+    field("step-output").replaceChildren(...Object.keys(step.port_sha256 || step.outputs).map(port => new Option(port, port)));
+    if (groupingOperator(step.operator) && Object.hasOwn(step.outputs, "groups")) field("step-output").value = "groups";
+    else if (Object.keys(step.outputs).length) field("step-output").value = Object.keys(step.outputs)[0];
     renderStepOutput();
   }
 
-  function validStepOutputs(step) {
-    return [step.outputs_sha256, step.source_sha256, step.metadata_sha256].every(s =>
-      typeof s === "string" && /^[0-9a-f]{64}$/.test(s)) &&
-      step.outputs && typeof step.outputs === "object" && !Array.isArray(step.outputs) &&
-      Object.keys(step.outputs).length > 0;
+  function validStepOutputs(step, audit, declared) {
+    const map = obj => obj && typeof obj === "object" && !Array.isArray(obj);
+    if (![step.outputs_sha256, step.source_sha256, step.metadata_sha256].every(assetDigest) ||
+        !map(step.outputs)) return false;
+    const hashes = step.port_sha256;
+    if (hashes === undefined ? audit : !map(hashes) || !Object.values(hashes).every(assetDigest)) return false;
+    const ports = Object.keys(hashes || step.outputs);
+    if (!ports.length || (declared && (Object.keys(declared).length !== ports.length ||
+        !ports.every(port => Object.hasOwn(declared, port))))) return false;
+    return (!audit || Object.keys(step.outputs).length === ports.length) &&
+      Object.keys(step.outputs).every(port => ports.includes(port));
   }
 
   // The root verifies the steps against the frozen plan. Bind the reply to the verified export.
   function matchingSteps(record, selected) {
     if (record?.status !== "succeeded" || record.capsule_id !== selected.capsule || record.run_id !== selected.run ||
+        (record.retain_forms !== undefined && record.retain_forms !== true) ||
         record.revision !== selected.revision || record.result_sha256 !== selected.result_sha256 ||
         !record.result || typeof record.result !== "object" || Array.isArray(record.result) ||
         Object.keys(record.result).length !== Object.keys(selected.outputs).length ||
@@ -8740,16 +9173,39 @@ const analysisPage = (() => {
     const text = s => typeof s === "string" && s.length > 0;
     for (const step of record.steps) {
       if (!text(step?.id) || ids.has(step.id) || step.status !== "succeeded" ||
-          !validBinding(step.operator) || !validStepOutputs(step)) return false;
+          !validBinding(step.operator) || !validStepOutputs(step, record.retain_forms) ||
+          Boolean(step.port_sha256) !== Boolean(record.steps[0].port_sha256)) return false;
       ids.add(step.id);
     }
     return !selected.matches || selected.matches.every(id => record.steps.some(step =>
-      step.id === id && tableOperator(step.operator, "table.group") && Array.isArray(step.outputs.groups)));
+      step.id === id && groupingOperator(step.operator) && Array.isArray(step.outputs.groups)));
+  }
+
+  function showSteps(record, selected) {
+    stepRows = record.steps;
+    if (record.resume_from) stepReuse = {run:record.resume_from, count:record.reused_steps};
+    field("step").replaceChildren(...stepRows.map((step, index) =>
+      new Option(`${index + 1} · ${step.id}`, step.id)));
+    const multipleGroups = selected.grouped && !selected.matches &&
+      stepRows.filter(step => groupingOperator(step.operator)).length > 1;
+    if (selected.matches?.length > 1 || multipleGroups) offerChoice(field("step"));
+    else {
+      if (selected.matches?.length === 1) field("step").value = selected.matches[0];
+      renderStep();
+    }
+    displayRunLog(field("log-json"), record);
+    field("step-detail").hidden = false;
+    renderStepStatus();
   }
 
   async function toggleSteps() {
     if (!stepTarget || busy || readingSteps || !state.token) return;
     if (stepRows) return resetSteps(stepTarget);
+    if (stepTarget.cached) {
+      const {cached} = stepTarget;
+      delete stepTarget.cached;
+      return showSteps(cached, stepTarget);
+    }
     const selected = stepTarget, epoch = state.sessionEpoch;
     const {capsule, run} = selected;
     const current = () => epoch === state.sessionEpoch && selected === stepTarget &&
@@ -8760,23 +9216,22 @@ const analysisPage = (() => {
     try {
       const record = await request("result", {capsule, run});
       if (!current()) return;
-      if (!matchingSteps(record, selected)) {
+      let matched = matchingSteps(record, selected);
+      const legacy = matched && record.steps[0].port_sha256 === undefined;
+      if (legacy) {
+        const plan = await request("preview", {capsule, expanded:true});
+        if (!current()) return;
+        matched = plan.capsule_id === capsule && plan.revision === selected.revision &&
+          validPreview(plan) && allowsLegacyRecords(plan);
+      }
+      matched = matched && await validFileDigests(record, null, legacy);
+      if (!current()) return;
+      if (!matched) {
         stepError = ["步骤记录与这次运行不匹配，请重新查询结果。",
           "The steps do not match this run. Look up the result again."];
         return;
       }
-      stepRows = record.steps;
-      if (record.resume_from) stepReuse = {run:record.resume_from, count:record.reused_steps};
-      field("step").replaceChildren(...stepRows.map((step, index) =>
-        new Option(`${index + 1} · ${step.id}`, step.id)));
-      const multipleGroups = selected.grouped && !selected.matches &&
-        stepRows.filter(step => tableOperator(step.operator, "table.group")).length > 1;
-      if (selected.matches?.length > 1 || multipleGroups) offerChoice(field("step"));
-      else {
-        if (selected.matches?.length === 1) field("step").value = selected.matches[0];
-        renderStep();
-      }
-      field("step-detail").hidden = false;
+      showSteps(record, selected);
     } catch (error) {
       if (!current()) return;
       if (error.status === 401 || ["not_logged_in", "unauthorized", "invalid_token"].includes(error.code)) return signOutLocal();
@@ -8807,6 +9262,7 @@ const analysisPage = (() => {
 
   function reset() {
     example = graph = notice = preview = conflict = pending = null;
+    field("retain-forms").checked = false;
     reviewed = retryRemote = receipt = pendingRun = checkpoint = polling = null;
     stopWatch();
     jobNotice = null;
@@ -8845,6 +9301,7 @@ const analysisPage = (() => {
 
   function selectCapsule(id) {
     stopWatch();
+    field("retain-forms").checked = false;
     checkpoint = preview = null;
     setFiles(null);
     clearResult();
@@ -8864,18 +9321,16 @@ const analysisPage = (() => {
   function openGraph(source, saved = "", columns = null) {
     const nodes = source?.nodes;
     const find = name => Array.isArray(nodes) && nodes.find(n => tableOperator(n.operator, name));
-    const group = find("table.group"), plot = find("chart.bar"), report = find("report.summary");
     const region = regionNode(source);
-    const groups = `${group?.id}.groups`;
+    const group = region || find("table.group"), plot = find("chart.bar"), report = find("report.summary");
+    const groups = `${group?.id}.form`;
     const key = csvKey(source);
-    const input = `input.${key}`;
-    if (!key || !group || !plot || !report || nodes.length !== (region ? 4 : 3) ||
-        group.inputs?.csv !== (region ? `${region.id}.csv` : input) ||
-        (region && (region.inputs?.csv !== input || region.params?.column !== group.params?.group)) ||
-        plot.inputs?.groups !== groups || report.inputs?.groups !== groups ||
-        source.outputs?.groups !== groups || source.outputs.chart !== `${plot.id}.svg` ||
-        source.outputs.report !== `${report.id}.report` || Object.keys(source.outputs).length !== 3 ||
-        typeof group.params?.group !== "string" || typeof group.params.value !== "string") {
+    if (!key || !group || !plot || !report || nodes.length !== 3 ||
+        !nodes.every(n => n.operator.library_version === TABLE_RELEASE) ||
+        group.inputs?.csv !== `input.${key}` || plot.inputs?.groups !== groups || report.inputs?.groups !== groups ||
+        source.outputs?.chart !== `${plot.id}.svg` || source.outputs.report !== `${report.id}.report` ||
+        Object.keys(source.outputs).length !== 2 ||
+        typeof group.params?.[region ? "column" : "group"] !== "string" || typeof group.params.value !== "string") {
       throw new Error(L("这里只能编辑 CSV 分组分析图。", "Only CSV group analysis graphs can be edited here."));
     }
     graph = structuredClone(source);
@@ -8889,9 +9344,10 @@ const analysisPage = (() => {
 
   function syncColumns(changes) {
     const params = groupParams();
-    Object.assign(params, changes);
     const region = regionNode(graph);
-    if (region) region.params.column = params.group;
+    for (const [name, value] of Object.entries(changes)) {
+      params[region && name === "group" ? "column" : name] = value;
+    }
     revision = "";
   }
 
@@ -9034,7 +9490,9 @@ const analysisPage = (() => {
       return;
     }
     if (epoch === state.sessionEpoch && capsule === value("capsule") && run === value("run-id")) {
-      resetSteps({capsule, run, ...display, revision: record.revision, result_sha256: record.result_sha256});
+      const {log, ...details} = display;
+      resetSteps({capsule, run, ...details, revision: record.revision, result_sha256: record.result_sha256});
+      if (log) showSteps(log, stepTarget);
       syncResultStatus(capsule, run, "succeeded");
     }
   }
@@ -9058,9 +9516,18 @@ const analysisPage = (() => {
       const outputs = parseAnalysisResult(content);
       if (Object.keys(record.files).length !== 1 || file.sha256 !== record.result_sha256 ||
           !outputs || typeof outputs !== "object" ||
-          Array.isArray(outputs) || !Object.keys(outputs).length ||
-          Object.keys(outputs).some(key => !/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(key))) {
+          Array.isArray(outputs) || Object.keys(outputs).some(key =>
+            !/^[A-Za-z0-9_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_][A-Za-z0-9_-]*)?$/.test(key))) {
         throw new Error(L("输出与运行记录不符。", "Outputs do not match the run record."));
+      }
+      if (!Object.keys(outputs).length) {
+        const log = await request("result", {capsule, run});
+        if (epoch !== state.sessionEpoch) return;
+        if (!matchingSteps(log, {capsule, run, matches, outputs, revision:record.revision, result_sha256:file.sha256}) ||
+            !await validFileDigests(log, {})) throw new Error("Mismatched computation log");
+        if (epoch !== state.sessionEpoch) return;
+        notice = ["没有写出器。已读取本次运行的计算日志。", "No writer. Loaded the computation log for this run."];
+        return {outputs, matches, log};
       }
       namedOutputs = outputs;
       const picker = field("output-names");
@@ -9073,11 +9540,15 @@ const analysisPage = (() => {
       notice = ["已读取图的全部最终输出。", "Loaded all final graph outputs."];
       return {outputs, matches};
     }
-    const outputs = await showGroupedFiles(record, field, () => epoch === state.sessionEpoch);
+    const log = record.files?.["groups.json"] ? undefined : await request("result", {capsule, run});
+    if (epoch !== state.sessionEpoch) return;
+    const display = await showGroupedFiles(record, field, () => epoch === state.sessionEpoch, log);
+    if (log && matches && !matchingSteps(log, {capsule, run, matches, outputs:display.outputs,
+        revision:record.revision, result_sha256:record.result_sha256})) throw new Error("Mismatched log steps");
     if (epoch !== state.sessionEpoch) return;
     field("run-id").value = record.run_id;
     notice = ["已读取成功运行的结果。", "Loaded the successful run result."];
-    return {outputs, matches, grouped:true};
+    return {...display, matches, grouped:true};
   }
 
   async function request(action, args = {}) {
@@ -9167,6 +9638,7 @@ const analysisPage = (() => {
     if (action === "keep" && !conflict?.graph) return;
     if (pending && ["run", "group", "submit"].includes(action)) return;
     const retry = action === "retry";
+    const retainForms = retry ? pending?.args.retain_forms === true : field("retain-forms").checked;
     if (retry) {
       if (!canRetry()) return;
       action = pending.action;
@@ -9315,20 +9787,23 @@ const analysisPage = (() => {
           submission = pending;
         } else {
           const args = action === "group" ? {csv: csvText(), group: value("group"), value: value("value")} : {capsule};
+          if (retainForms) args.retain_forms = true;
           if (source) args.resume_from = source.run;
           args.request_id = newRequestId();
           submission = {action, args, template: action === "group" ? example.graph : null};
         }
+        field("retain-forms").checked = false;
         const record = await request(action, submission.args);
         if (epoch !== state.sessionEpoch) return;
         if (action === "submit") {
-          if (!validJob(record) || record.capsule_id !== capsule) throw new Error("Invalid job");
+          if (!validJob(record) || record.capsule_id !== capsule || !retentionMatches(record, retainForms))
+            throw new Error("Invalid job");
           pending = notice = null;
           acceptJob(record);
           field("queue-panel").open = true;
           return;
         }
-        if (record?.status !== "succeeded" || !/^[0-9a-f]{64}$/.test(record.revision) ||
+        if (record?.status !== "succeeded" || !retentionMatches(record, retainForms) || !/^[0-9a-f]{64}$/.test(record.revision) ||
             !/^run_[0-9a-f]{32}$/.test(record.run_id) || !/^cap_[0-9a-f]{64}$/.test(record.capsule_id) ||
             (action === "run" && record.capsule_id !== capsule)) throw new Error("Invalid run identity");
         pending = null;
@@ -9358,6 +9833,7 @@ const analysisPage = (() => {
         if (action === "review") {
           if (!identity) throw new Error("Select a remote account");
           [args.target, args.expected_root_id, args.expected_account] = JSON.parse(identity);
+          if (retainForms) args.retain_forms = true;
           if (source) args.resume_from = source.run;
         }
         const data = await request(action, args);
@@ -9367,7 +9843,7 @@ const analysisPage = (() => {
           return;
         }
         if (source && (checkpoint !== source || source.run !== value("run-id"))) return;
-        const matches = reviewing ? validReview(data, reviewing, capsule, source) :
+        const matches = reviewing ? validReview(data, reviewing, capsule, source, retainForms) :
           data?.target === null && data.capsule_id === capsule && data.sent === false && data.cost === null &&
           Array.isArray(data.inputs) && Array.isArray(data.operators) && validPreview(data);
         if (!matches) {
@@ -9377,7 +9853,7 @@ const analysisPage = (() => {
           setLocationCheck(reviewing, accessSnapshot(data));
           reviewed = {row:reviewing, identity, check:reviewing[locationCheck]};
           if (!freeCompute(data) || (!data.analysis_submission && data.pending_runs?.length) ||
-              retryRemote?.source !== data.resume_from) retryRemote = null;
+              retryRemote?.source !== data.resume_from || !retentionMatches(retryRemote, retainForms)) retryRemote = null;
           if (data.pending_runs?.length && !data.pending_runs.includes(value("run-id"))) {
             clearResult();
             field("run-id").value = data.pending_runs.length === 1 ? data.pending_runs[0] : "";
@@ -9424,6 +9900,11 @@ const analysisPage = (() => {
       if (epoch !== state.sessionEpoch) return;
       if (error.status === 401 || ["not_logged_in", "unauthorized", "invalid_token"].includes(error.code)) return signOutLocal();
       if (error.status === 403 || ["forbidden", "permission_denied"].includes(error.code)) pending = null;
+      if (error.code === "resume_unavailable" && retainForms) {
+        notice = ["断点无法支持完整审计。请勾选“保留每步 Form”并从头复算。",
+          "This checkpoint cannot provide a full audit. Choose to keep every step’s Forms and run from the start."];
+        return;
+      }
       if (jobAction) {
         if (action === "job-cancel" && watch?.progress && !watch.row && watching(watch) && interrupted(error)) {
           // Ignore any status read started before the cancellation request.
@@ -9639,6 +10120,16 @@ const analysisPage = (() => {
 
   function bind() {
     addLocalFile($('label[for="analysis-file"]'), 'id="analysis-file" accept=".csv,text/csv" aria-describedby="analysis-file-hint"');
+    field("runs").insertAdjacentHTML("afterend", retentionControl("analysis"));
+    field("retain-forms").onchange = () => {
+      preview = notice = null;
+      update();
+    };
+    field("download-groups").closest(".section-heading").insertAdjacentHTML("afterend",
+      '<code id="analysis-groups-log" data-no-i18n hidden></code>');
+    field("step-digests").insertAdjacentHTML("beforebegin", '<code id="analysis-step-port-digest" data-no-i18n></code>');
+    field("step-detail").insertAdjacentHTML("beforeend", `<details><summary></summary>
+      <pre id="analysis-log-json" tabindex="0" data-no-i18n></pre></details>`);
     reset();
     field("source").onchange = () => {
       clearInput();
@@ -9698,6 +10189,7 @@ const analysisPage = (() => {
     field("dismiss").onclick = () => {
       if (busy || !pending) return;
       pending = null;
+      field("retain-forms").checked = false;
       notice = ["已放弃重试。再次运行会使用新请求号。", "Retry dismissed. Another run will use a new request ID."];
       update();
     };

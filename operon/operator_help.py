@@ -3,10 +3,11 @@
 from . import form_info_help
 
 
-_TABLE_VERSION = '1.1.0'
-_TABLE_RELEASES = ('1.0.2', _TABLE_VERSION)
+_TABLE_VERSION = '1.2.0'
+_TABLE_RELEASES = ('1.0.2', '1.1.0', _TABLE_VERSION)
 _REGION = 'table.m49_region'
 _SPATIAL_DESCRIPTIONS = {
+    'spatial.read_reference': ('读取空间点位与参考标签，未标注值保留为空。', 'Read spot IDs and reference labels, preserving missing labels.'),
     'spatial.normalize': ('按样本总计数归一化并取对数。', 'Log-normalize counts by full sample totals.'),
     'spatial.neighbors': ('按六角网格构建空间邻接图。', 'Build a six-neighbor spatial graph on a hexagonal grid.'),
     'spatial.smooth': ('按空间邻接图平滑特征，保留中心点。', 'Smooth features over spatial neighbors including self.'),
@@ -14,7 +15,7 @@ _SPATIAL_DESCRIPTIONS = {
     'spatial.agreement': ('按点位标识对齐分区和参考标签，计算调整兰德指数 ARI。',
                           'Compare assignments by spot ID with reference labels using adjusted Rand index (ARI).'),
 }
-_LAYOUT_RELEASES = ('2.1.0', '2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0', '2.4.1')
+_LAYOUT_RELEASES = ('2.1.0', '2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0', '2.4.1', '2.5.0')
 _MATRIX_RELEASES = ('2.0.0', '2.0.1', '2.0.2', '2.0.3', *_LAYOUT_RELEASES)
 _TABLE_READERS = tuple(('operon-seed', v, 'operon-seed.read_table') for v in _LAYOUT_RELEASES)
 _CSV_WRITERS = {('operon-seed', version, 'operon-seed.to_csv') for version in _MATRIX_RELEASES}
@@ -94,7 +95,7 @@ _PARAMETER_HELP = {
     **{('operon-seed', version, 'operon-seed.read_table'): _EXACT_READER_HELP
        for version in ('2.3.0', '2.3.1', '2.3.2', '2.3.3')},
     **{('operon-seed', version, 'operon-seed.' + name): hints
-       for version in ('2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0', '2.4.1')
+       for version in ('2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0', '2.4.1', '2.5.0')
        for name, hints in (('impute', _IMPUTE_HELP), ('min_max_scale', _TRANSFORM_HELP),
                            ('softmax', _TRANSFORM_HELP))},
     **{('operon-seed', version, 'operon-seed.read_table'): {
@@ -105,15 +106,15 @@ _PARAMETER_HELP = {
                   'Integer values and a total column alone cannot establish this.',
             'choices': [{'value': 'counts', 'zh': '确认是原始计数', 'en': 'Confirmed source counts'}],
         },
-    } for version in ('2.4.0', '2.4.1')},
+    } for version in ('2.4.0', '2.4.1', '2.5.0')},
 }
 
 
 _MATRIX_DESCRIPTIONS = {
     'read_table': ('表格读取器。CSV 和 TSV 首行必须是表头。数字标识和分组列须用 info_columns 保留原文。支持 JSON。',
                    'Table reader. CSV and TSV require a header. Set info_columns for identifiers and groups. Also reads JSON.'),
-    'to_csv': ('CSV 写出器。将数值 Form 和样本注释写成 CSV。将 csv 端口设为最终输出即可预览和下载。',
-               'CSV writer. Encode a numeric Form and sample annotations as CSV. Select csv as a final output to preview and download it.'),
+    'to_csv': ('CSV 写出器。将数值 Form 和样本注释写成 CSV。写出的文件可直接预览和下载。',
+               'CSV writer. Encode a numeric Form and sample annotations as CSV. The file can be previewed and downloaded.'),
     'describe': ('数据概览：描述形状、缺失值和总体统计量。', 'Describe shape, missing values and global statistics.'),
     'missing': ('按缺失率上限筛选样本或特征。', 'Filter samples or features by maximum missing fraction.'),
     'impute': ('填补缺失值，保留原有观测值。可选均值、中位数或全表最小值。',
@@ -140,8 +141,8 @@ _READER_DESCRIPTIONS = {
 }
 _DESCRIPTIONS = {
     'table.group': {
-        'en': 'Group CSV rows by one column. Count, sum and average nonblank measurements in another.',
-        'zh': '按一列对 CSV 分组，计算另一列非空数值的数量、合计和均值。',
+        'en': 'Read CSV as a grouped Form with count, sum and mean of nonblank measurements.',
+        'zh': '按指定分组列读取 CSV，生成含有效值数量、合计和均值的 Form。',
     },
     'chart.bar': {
         'en': 'Draw an SVG bar chart of the mean for each group.',
@@ -152,9 +153,9 @@ _DESCRIPTIONS = {
         'zh': '生成各组计数、合计和均值的纯文本汇总报告。',
     },
     _REGION: {
-        'en': 'Replace three-digit UN M49 region codes in a CSV column with English region names. '
+        'en': 'Read CSV by three-digit UN M49 region code and summarize each region in a Form. '
               'Requires m49-regions.csv in the local asset library. Country codes are unsupported.',
-        'zh': '将 CSV 一列中的联合国 M49 三位地区代码转换成英文大区名称。需要本地资产库中的 '
+        'zh': '按 CSV 中的联合国 M49 三位地区代码读取分组统计 Form。需要本地资产库中的 '
               'm49-regions.csv，不支持国家代码。',
     },
 }
@@ -171,7 +172,13 @@ def reviewed(key):
             labels = _READER_DESCRIPTIONS[key]
         elif library == 'operon-seed' and version in _MATRIX_RELEASES:
             labels = _MATRIX_DESCRIPTIONS.get(name.removeprefix('operon-seed.'))
-        elif library == 'operon-spatial' and version in ('1.0.0', '1.0.1', '1.0.2', '1.1.0'):
+        elif library == 'operon-spatial' and version in ('1.0.0', '1.0.1', '1.0.2', '1.1.0', '1.2.0'):
             labels = _SPATIAL_DESCRIPTIONS.get(name)
+            if version == '1.2.0' and name == 'spatial.neighbors':
+                labels = ('按六角网格生成六列邻居行号 Form，缺位留空。',
+                          'Build a six-column Form of neighbor row indices on a hexagonal grid, leaving missing slots empty.')
+            if version == '1.2.0' and name == 'spatial.smooth':
+                labels = ('用六列邻居行号 Form 平滑特征，均值包含中心点。',
+                          'Smooth features with a six-column neighbor index Form, including each spot in its own mean.')
         description = {'zh': labels[0], 'en': labels[1]} if labels else None
     return description, form_info_help.description(key), _PARAMETER_HELP.get(key, {})

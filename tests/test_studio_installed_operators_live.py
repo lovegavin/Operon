@@ -39,7 +39,8 @@ def test_version_titles_and_exact_search_keep_metadata_separate(releases):
         selected = analysis.discover(query=title, data=releases.data)
         ref = dict(library_id=library, library_version=version, operator_id="prices.count")
         exact = analysis.discover(**ref, data=releases.data)
-        assert names[library, version] == {**ref, "zh": title, "en": title}
+        assert names[library, version] == {**ref, "zh": title, "en": title,
+                                            "form_counts": {"inputs": 0, "outputs": 1}}
         assert exact == selected
         assert exact["operator_descriptions"] == [names[library, version]]
         operator, = exact["operators"]
@@ -90,8 +91,8 @@ CHOICE = HEAD + r"""
   check(operator('2.0.0').innerText.includes('按商品计数') && operator('3.0.0').innerText.includes(title), 'titles');
   check(operator('3.0.0').innerText.includes('未获准运行'), 'capability');
   const group = name => q('#operator-sources [data-source="' + name + '"]');
-  check(group('build').innerText.includes('仅打包 6') && group('reader').innerText.includes('0') &&
-    group('writer').innerText.includes('0'), 'separate execution limits');
+  check(group('build').innerText.includes('仅打包 6') && group('reader').innerText.includes('2') &&
+    group('compute').innerText.includes('0') && group('writer').innerText.includes('2'), 'separate execution limits');
   group('compute').click();
   check(!operator('3.0.0') && !operator('2.0.0'), 'build-only declarations excluded from running counts');
   group('build').click();
@@ -118,7 +119,7 @@ CHOICE = HEAD + r"""
   check(q('#canvas-inspector').innerText.includes('Execution unavailable'), 'inspector');
   change('[data-connection="csv"]','input.csv1','change');
   change('[data-param="limit"]','9');
-  change('[data-final="rows"]','items');
+  check(!q('[data-final="rows"]'), 'build-only reader cannot declare a Form file');
   const save = q('#canvas-save'), build = q('#canvas-build');
   check(!save.disabled, 'authoring stays available');
   save.click();
@@ -205,7 +206,7 @@ def test_exact_implementation_can_be_saved_and_frozen_without_authorizing_execut
     graph, = result["saved"]
     assert graph["nodes"][0]["operator"] == {"library_id": "prices", "library_version": "3.0.0",
                                                "operator_id": "prices.count"}
-    assert graph["nodes"][0]["params"] == {"limit": 9} and graph["outputs"] == {"items": "n1.rows"}
+    assert graph["nodes"][0]["params"] == {"limit": 9} and graph["outputs"] == {}
     assert result["commands"].count("analysis.build") == 2
     alice, = accounts.list(only="alice")
     current = analysis.Workspace(releases.data, alice)
@@ -234,7 +235,7 @@ def test_exact_implementation_can_be_saved_and_frozen_without_authorizing_execut
 
 @pytest.fixture
 def conflict(ws, monkeypatch):
-    folder, manifest = make_package(ws.data.parent, library="tables", version="1.1.0")
+    folder, manifest = make_package(ws.data.parent, library="tables", version="1.2.0")
     manifest["operators"][0]["id"] = "table.group"
     (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(LibraryError) as refused:
@@ -246,7 +247,7 @@ def conflict(ws, monkeypatch):
 
     def prior_conflict(*args, **kwargs):
         catalog, titles, conflicts = available(*args, **kwargs)
-        key = ("tables", "1.1.0", "table.group")
+        key = ("tables", "1.2.0", "table.group")
         catalog.pop(key, None)
         return catalog, titles, conflicts | {key}
 
@@ -261,7 +262,7 @@ CONFLICT = HEAD + r"""
   check(!q('#operator-list [data-operator="table.group"]') && status.innerText.includes('冲突') &&
     status.innerText.includes('table.group'), 'conflict');
   lang('en');
-  check(status.innerText.includes('conflict') && status.innerText.includes('tables@1.1.0'), 'version');
+  check(status.innerText.includes('conflict') && status.innerText.includes('tables@1.2.0'), 'version');
   await go('canvas');
   await wait('palette', () => q('#canvas-palette [data-operator="chart.bar"]'));
   const list = q('#canvas-palette');

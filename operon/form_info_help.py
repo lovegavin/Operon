@@ -6,8 +6,8 @@ _MATRIX = {
         "写入 info.missing_code=null。info_columns 指定的列按原名写入 info，绑定 axis_info.sample。空注释与 JSON null 都写为空文本。不推断处理状态。",
         "Writes info.missing_code=null. Columns selected by info_columns keep their names in info and bind to axis_info.sample. Blank annotations and JSON null become empty text. No processing state is inferred."),
     "to_csv": (
-        "按特征名写数值，缺失值留空。写出 axis_info.sample 绑定的注释。隐式行标签、特征注释和整表属性（含 info.transform）不会写入 CSV。输入不变。",
-        "Writes measurements under feature names, blanks for missing cells and annotations bound to axis_info.sample. CSV omits implicit row labels, feature annotations and Form-wide properties including info.transform. Input is unchanged."),
+        "按特征名写数值，缺失值留空。写出 axis_info.sample 绑定的注释。样本标签 labels.sample（含组名）、特征注释和整表属性（含 info.transform）不会写入 CSV。输入不变。",
+        "Writes measurements under feature names, blanks for missing cells and annotations bound to axis_info.sample. CSV omits sample labels (labels.sample, including group names), feature annotations and Form-wide properties including info.transform. Input is unchanged."),
     "describe": (
         "将 info 和 axis_info 原样复制到 JSON 摘要，不产生新 Form。",
         "Copies info and axis_info into the JSON summary without producing another Form."),
@@ -72,16 +72,35 @@ def _derived(fields):
 
 
 def _spatial(version, name):
+    if version == "1.2.0":
+        if name == "spatial.read_reference":
+            return ("按原序写入样本轴 info.spot。用 info.encoders.feature.label 将参考标签编码为数字，空标签使用 info.missing_code=null。",
+                    "Writes info.spot on the sample axis in file order. Encodes reference labels using "
+                    "info.encoders.feature.label and uses info.missing_code=null for empty labels.")
+        if name == "spatial.neighbors":
+            return ("样本轴需要唯一的 info.spot 和网格坐标 info.row、info.col。邻居行号矩阵按原序保留这三项，缺位使用 info.missing_code=null。",
+                    "Requires unique info.spot and lattice coordinates info.row and info.col on the sample axis. "
+                    "The neighbor index Form keeps these three in order and uses info.missing_code=null for empty slots.")
+        if name == "spatial.agreement":
+            return ("按样本轴 info.spot 对齐。比较矩阵保留分区的 info.spot、info.x、info.y 与参考标签的 info.encoders.feature.label 和 info.missing_code。",
+                    "Aligns on sample-axis info.spot. The comparison Form keeps info.spot, info.x and info.y from the "
+                    "partition and info.encoders.feature.label and info.missing_code from the reference.")
     if name in _SPATIAL:
         return _SPATIAL[name]
     if name not in ("spatial.normalize", "spatial.smooth"):
         return None
     normalize = name == "spatial.normalize"
     zh, en = _NORMALIZE if normalize else _SMOOTH
+    if not normalize and version == "1.2.0":
+        zh = ("两个 Form 的样本轴必须按相同顺序记录 info.spot、info.row 和 info.col。"
+              "网格坐标须为非负整数，可用十进制文本表示，位置唯一且行列之和同奇偶。保留特征 Form 的原始坐标写法。")
+        en = ("Both Forms must agree in order on sample-axis info.spot, info.row and info.col. "
+              "Coordinates must be nonnegative integers, optionally in decimal text, with distinct positions "
+              "and a common row-plus-column parity. Keeps original coordinate spelling from the feature Form. ")
     if version == "1.0.1":
         return (zh + "此版本原样传递 info，已有的 info.transform 等属性可能失效。",
                 en + "This version copies info unchanged. Previous properties such as info.transform may be stale.")
-    if normalize and version == "1.1.0":
+    if normalize and version in ("1.1.0", "1.2.0"):
         return zh + _COUNTS[0], en + _COUNTS[1]
     if normalize:
         zh += "拒绝带 info.transform 的输入，若提供 info.representation 则只接受 counts。CSV 重读会丢失处理标记，请核实计数来源。"
@@ -93,37 +112,52 @@ def _spatial(version, name):
 
 def _updates(version, name):
     fields = _UPDATES[name]
-    if not fields and version in ("2.3.3", "2.4.0", "2.4.1"):
+    if not fields and version in ("2.3.3", "2.4.0", "2.4.1", "2.5.0"):
         return ("info.transform=" + name,)
     return fields
 
 
 def description(binding):
     library, version, operator = binding
-    if library == "operon-seed" and version in ("2.3.2", "2.3.3", "2.4.0", "2.4.1") and operator.startswith("operon-seed."):
+    if library == "operon-seed" and version in ("2.3.2", "2.3.3", "2.4.0", "2.4.1", "2.5.0") and operator.startswith("operon-seed."):
         name = operator.removeprefix("operon-seed.")
         if name in _UPDATES:
             pair = _derived(_updates(version, name))
         else:
             pair = _MATRIX.get(name)
-        if name == "read_table" and version in ("2.4.0", "2.4.1"):
+        if name == "read_table" and version in ("2.4.0", "2.4.1", "2.5.0"):
             pair = pair[0] + _READ_COUNTS[0], pair[1] + _READ_COUNTS[1]
-        if name == "to_csv" and version in ("2.4.0", "2.4.1"):
+        if name == "to_csv" and version in ("2.4.0", "2.4.1", "2.5.0"):
             pair = (pair[0] + "CSV 也不保留 info.representation，重读时无法据此确认原始计数。",
                     pair[1] + " CSV also loses info.representation. A reread cannot establish source counts.")
-        if name == "read_table" and version == "2.4.1":
+        if name == "read_table" and version in ("2.4.1", "2.5.0"):
             pair = (pair[0] + "保留长文本注释。确认原始计数后，以精确整数保存可能被浮点简写改变的计数。",
                     pair[1] + " Keeps long text annotations and preserves confirmed counts as exact integers when "
                               "short float notation would change their decimal value.")
-        if name == "to_csv" and version == "2.4.1":
+        if name == "to_csv" and version in ("2.4.1", "2.5.0"):
             pair = (pair[0] + "浮点简写会改变整数值时，写出该数值的完整十进制整数。",
                     pair[1] + " Writes the full decimal integer when short float notation would change its value.")
-    elif library == "operon-spatial" and version in ("1.0.1", "1.0.2", "1.1.0"):
+        if name == "describe" and version == "2.5.0":
+            pair = ("汇总矩阵仅写入 info.missing_code=null。输入的 info 和 axis_info 原样记入 JSON 摘要。",
+                    "The summary matrix writes only info.missing_code=null. The JSON log copies input info and axis_info.")
+    elif library == "tables" and version == "1.2.0":
+        if operator in ("table.group", "table.m49_region"):
+            pair = ("组名作为样本标签，特征为计数、总和与均值。仅写入 info.missing_code=null。",
+                    "Uses group names as sample labels and count, sum and mean as features. Writes only info.missing_code=null.")
+        elif operator == "chart.bar":
+            pair = ("按样本标签和 mean 列绘图，不写入其他列、注释或属性。输入不变。",
+                    "Plots sample labels and the mean column only. Omits annotations and properties. Input is unchanged.")
+        elif operator == "report.summary":
+            pair = ("按样本标签与 count、sum、mean 列写出报告，不写入其他注释或属性。输入不变。",
+                    "Reports sample labels, count, sum and mean. Omits annotations and properties. Input is unchanged.")
+        else:
+            return None
+    elif library == "operon-spatial" and version in ("1.0.1", "1.0.2", "1.1.0", "1.2.0"):
         pair = _spatial(version, operator)
     else:
         return None
     if pair:
-        if operator != "operon-seed.read_table":
+        if operator not in ("operon-seed.read_table", "spatial.read_reference", "table.group", "table.m49_region"):
             return {"zh": "输入矩阵使用 info.missing_code=null。" + pair[0],
                     "en": "Input matrices use info.missing_code=null. " + pair[1].strip()}
         return {"zh": pair[0], "en": pair[1].strip()}
@@ -146,10 +180,12 @@ def usage(binding):
         if local == "read_table":
             # Rejecting column-name collisions is independent of reading a property.
             writes.add("missing_code")
-            if version in ("2.4.0", "2.4.1"):
+            if version in ("2.4.0", "2.4.1", "2.5.0"):
                 writes.add("representation")
         else:
             depends.add("missing_code")
+        if local == "describe" and version == "2.5.0":
+            writes.add("missing_code")
         if local == "missing" or local in _UPDATES:
             depends.add("encoders")
             updates.add("encoders")
@@ -159,22 +195,36 @@ def usage(binding):
             writes.update(field.split("=")[0].removeprefix("info.") for field in _updates(version, local))
             if writes:
                 writes.add("missing_code")
+    elif library == "tables":
+        if name in ("table.group", "table.m49_region"):
+            writes.add("missing_code")
+        else:
+            depends.add("missing_code")
+    elif name == "spatial.read_reference":
+        writes.update(("spot", "missing_code", "encoders"))
     elif name in ("spatial.partition", "spatial.agreement"):
         depends.update(("spot", "x", "y"))
         if name == "spatial.partition":
             writes.update(depends | {"missing_code"})
         else:
             depends.add("missing_code")
+            if version == "1.2.0":
+                depends.add("encoders")
+                writes.update(depends)
     else:
+        if version == "1.2.0" and name == "spatial.neighbors":
+            writes.update(("spot", "row", "col", "missing_code"))
+        if version == "1.2.0" and name == "spatial.smooth":
+            depends.add("missing_code")
         depends.update({"total"} if name == "spatial.normalize" else {"spot", "row", "col"})
-        if version in ("1.0.2", "1.1.0") and name in ("spatial.normalize", "spatial.smooth"):
+        if version in ("1.0.2", "1.1.0", "1.2.0") and name in ("spatial.normalize", "spatial.smooth"):
             depends.add("encoders")
             updates.add("encoders")
             removes.update((_CLEARED - {"transform"}) | {"encoders"})
             writes.add("transform")
             if name == "spatial.normalize":
                 depends.update(("representation", "transform"))
-                if version == "1.1.0":
+                if version in ("1.1.0", "1.2.0"):
                     parameters = {"method", "normal_score", "lower", "upper"}
                     depends.update(parameters)
                     removes.difference_update(parameters)

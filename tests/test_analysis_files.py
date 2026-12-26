@@ -33,10 +33,10 @@ def put(workspace, path, data=SALES):
 def save(workspace, *keys):
     graph = analysis.discover()['example']['graph']
     graph['inputs'] = {key: {'file': key + '.csv', 'type': 'text'} for key in keys}
-    graph['nodes'] = [{'id': 'group_' + key, 'operator': {'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': 'table.group'},
+    graph['nodes'] = [{'id': 'group_' + key, 'operator': {'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'table.group'},
                        'inputs': {'csv': 'input.' + key}, 'params': {'group': 'group', 'value': 'value'}}
                       for key in keys]
-    graph['outputs'] = {key: 'group_' + key + '.groups' for key in keys}
+    graph['outputs'] = {}
     return workspace.save(json.dumps(graph))['revision']
 
 
@@ -107,7 +107,8 @@ def test_list_inspect_freeze_and_run_preserve_original_files_only_in_plan(ws, mo
     costs.unlink()
     monkeypatch.setattr(analysis, 'TABLES', ws.data / 'uninstalled')
     record = ws.run(capsule)
-    assert record['result'] == {
+    assert record['result'] == {}
+    assert {step['id'].removeprefix('group_'): step['outputs']['groups'] for step in record['steps']} == {
         'sales': [{'group': '西,一', 'count': 2, 'sum': 6, 'mean': 3}],
         'cost': [{'group': 'A', 'count': 2, 'sum': 11, 'mean': 5.5}],
     }
@@ -258,7 +259,7 @@ def test_import_preserves_exact_bytes_and_freezes_on_build(ws):
     built = analysis_files.build(ws, save(ws, 'csv'), {'csv': expected})
     source.unlink()
     assert ws._verified(built['capsule_id'])[1] == {'csv': SALES.decode()}
-    assert ws.run(built['capsule_id'])['result']['csv'][0]['sum'] == 6
+    assert ws.run(built['capsule_id'])['steps'][0]['outputs']['groups'][0]['sum'] == 6
 
 
 def test_import_checks_strict_raw_byte_budget_before_creating_any_directory(ws):

@@ -13,7 +13,7 @@ from .analysis import AnalysisError, _MATRIX_RELEASES
 from .assets import AssetError, library_files
 from .bytecode import io_path
 from .capsules.sources import SourceTree, collect, entry_text
-from .graphs.bindings import _identity, operator_ref
+from .graphs.bindings import _identity, form_counts, operator_ref
 from .libraries.installer import INDEX_FILE, _index_records, _parse_version, _unavailable
 from .libraries.manifest import (
     LIBRARY_MANIFEST_FILE, LibraryError, operator_entries, parse_manifest,
@@ -200,7 +200,7 @@ def operator_rows(data, library, library_version, *, operator_id=None):
                 and not analysis._supported(key, pair)):
             continue
         declaration, _ = pair
-        row = {**operator_ref(key), "title": titles.get(key, identifier),
+        row = {**operator_ref(key), "title": titles.get(key, identifier), "form_counts": form_counts(declaration),
                "entry": entry_points.get(key, "run"), "parameters": declaration["parameters"]}
         if operator_id is not None:
             row["declaration"] = declaration

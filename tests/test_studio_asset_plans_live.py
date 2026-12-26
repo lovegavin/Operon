@@ -424,7 +424,7 @@ EXTRACT = CHOOSE + r"""
   const failed = field('run-id').value;
   check(failed && field('result').hidden, 'initial failure');
   await assets(0);
-  check(el('plan-capsule').value === capsule && el('plan-capsule').selectedOptions[0].text.includes('4 '),
+  check(el('plan-capsule').value === capsule && el('plan-capsule').selectedOptions[0].text.includes('3 '),
         'own frozen graph');
   const selector = el('operators').querySelector('input[value="table.m49_region"]');
   check(selector && el('operators').querySelectorAll('input').length === 4, 'actual catalog');
@@ -454,7 +454,7 @@ EXTRACT = CHOOSE + r"""
   const plan = other.dataset.planId;
   check(!el('verification').querySelector('li'), 'new selection');
   await inspect('alice', 'missing');
-  check(doc.querySelectorAll('[data-asset-dep-view]').length === 4 && el('plan-run').disabled,
+  check(doc.querySelectorAll('[data-asset-dep-view]').length === 3 && el('plan-run').disabled,
         'all frozen operators');
   await switchTo('Bob');
   await assets(0);
@@ -522,7 +522,7 @@ EXTRACT = CHOOSE + r"""
   await click('run');
   const success = await result();
   check(success.run !== failed && success.capsule === capsule, 'fresh run');
-  for (const kind of ['groups','chart','report']) field('download-' + kind).click();
+  for (const kind of ['chart','report']) field('download-' + kind).click();
   await observe({...success, checks});
 """
 
@@ -556,7 +556,7 @@ def test_extract_from_library_and_capsule_approve_deployment_then_recover(publis
     assert len(command_tasks.list_tasks(data)) == 1
     plans = {doc["plan_id"]: doc for doc in list_plans(data)}
     assert set(plans) == {first["plan"], first["library"]}
-    assert list(plans[first["library"]]["operators"]) == ["tables@1.1.0:table.m49_region"]
+    assert list(plans[first["library"]]["operators"]) == ["tables@1.2.0:table.m49_region"]
     saved = plans[first["plan"]]
     assert saved["created_by"]["username"] == "alice" and saved["capsule_id"] == first["capsule"]
     assert saved["entries"][0]["sources"][0]["path"] == "基础数据/大区.csv"

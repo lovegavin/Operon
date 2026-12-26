@@ -8,6 +8,8 @@ from xml.etree import ElementTree
 
 import pytest
 
+from operon.accounts import Accounts
+from operon.analysis import Workspace
 from operon.capsules.exchange import pack
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_canvas_exchange_live import FILES
@@ -18,7 +20,8 @@ from test_studio_input_preservation_live import _studio_script
 VIEWS = r"""
   win.frameElement.width = 1350;
   win.frameElement.height = 920;
-  const card = key => q('#canvas-output-cards [data-output="' + key + '"]');
+  const card = key => q('#canvas-output-cards [data-output="' + key + '"]') ||
+    (key === 'groups' && q('#canvas-log-cards [data-source="n1.groups"]'));
   const cells = body => Array.from(body.rows, tr => Array.from(tr.cells, td => td.innerText));
   async function readHistory({capsule, run}) {
     win.location.hash = '#/analysis';
@@ -29,7 +32,12 @@ VIEWS = r"""
     const history = await result();
     history.visible = cells(field('rows'));
     history.notes = field('chart-notes').innerText;
-    history.table = await (await win.fetch(field('download-groups').href)).text();
+    if (field('download-groups').hasAttribute('href')) {
+      history.table = await (await win.fetch(field('download-groups').href)).text();
+    } else {
+      await groupLog();
+      history.table = field('step-value').textContent;
+    }
     return history;
   }
   async function readCards(capsule, version) {
@@ -77,10 +85,10 @@ CURRENT = DRIVER + VIEWS + '  edit(raw(), ' + json.dumps(CSV) + r""");
   edit(port('csv'), 'input.csv1', 'change');
   edit(param('group'), 'id');
   edit(param('value'), 'value');
-  edit(output('groups'), 'groups');
+  check(!output('groups'), 'groups belong to the log');
   for (const [operator, key, name] of [['chart.bar','svg','chart'],['report.summary','report','report']]) {
     op(operator).click();
-    edit(port('groups'), 'n1.groups', 'change');
+    edit(port('groups'), 'n1.form', 'change');
     edit(output(key), name);
   }
   await saveGraph();
@@ -88,7 +96,7 @@ CURRENT = DRIVER + VIEWS + '  edit(raw(), ' + json.dumps(CSV) + r""");
   await wait('preview', () => enabled(c('confirm-submit')));
   const capsule = c('result').textContent.trim();
   c('confirm-submit').click();
-  const seen = await readCards(capsule, '1.1.0');
+  const seen = await readCards(capsule, '1.2.0');
   const history = await readHistory(seen);
   await observe({seen,history});
 """
@@ -103,13 +111,13 @@ def test_studio_exact_integer_captions_and_distinct_group_names(live_studio, tmp
     record = json.loads(path.read_bytes())['record']
     assert seen['run'] == history['run'] == record['run_id']
     assert seen['capsule'] == history['capsule'] == record['capsule_id']
-    assert {step['operator']['library_version'] for step in record['steps']} == {'1.1.0'}
+    assert {step['operator']['library_version'] for step in record['steps']} == {'1.2.0'}
     result = record['result']
     rows = [[key, '1', str(n), str(n)] for key, n in VALUES.items()]
     assert seen['rows'] == history['visible'] == history['rows'] == rows
     assert seen['preview'] == [x for row in rows[:3] for x in (row[0], row[3])]
     assert str(min(VALUES.values())) in seen['scale'] and str(max(VALUES.values())) in seen['scale']
-    assert json.loads(seen['full']) == result and json.loads(history['table']) == result['groups']
+    assert json.loads(seen['full']) == result and json.loads(history['table']) == record['steps'][0]['outputs']['groups']
     assert seen['report'] == history['report'] == result['report']
     assert seen['chart'] == history['chart'] == result['chart']
     assert seen['summary'].rstrip() == result['report'][:350].rstrip()
@@ -125,61 +133,72 @@ def test_studio_exact_integer_captions_and_distinct_group_names(live_studio, tmp
 
 
 def _historical(request):
-    from test_tables_102_replay import _references
+    from test_tables_102_replay import _existing_workspace, _references
 
+    root = request.getfixturevalue('tmp_path')
+    accounts = Accounts(root / 'data', root / 'secrets')
+    actor, = accounts.list(only='alice')
+    workspace = Workspace(root / 'data', actor)
     _, _, records = _references()
     files = []
     for key, (record, data) in records.items():
+        _existing_workspace(workspace, record, data)
         archive = b64encode(pack(data['plan.json'])).decode('ascii')
-        files.append(dict(key=key, id=record['capsule_id'], file=archive, reference=data['record.json'].decode()))
+        files.append(dict(key=key, id=record['capsule_id'], file=archive, run=record['run_id']))
     return DRIVER + VIEWS + r"""
   const dialog = c('review-dialog'), visible = enabled;
   const version = op('table.group').dataset.version;
-  check(version === '1.1.0', 'current library available');
+  check(version === '1.2.0', 'current library available');
   const cases = """ + json.dumps(files).replace('<', r'\u003c') + ';\n' + FILES + r"""
-  const runs = [];
-  for (const {key,id,file,reference} of cases) {
+  const runs = [], commands = [], request = win.fetch;
+  win.fetch = (url, init) => {
+    if (url === '/api/execute') commands.push(JSON.parse(init.body).command);
+    return request(url, init);
+  };
+  for (const {key,id,file,run} of cases) {
     c('open-capsule').click();
     await wait('open exchange', () => view('browse') && canPick());
     selectFile(fromBase64(file), id + '.operon');
     c('read-file').click();
-    await wait('inspect legacy plan', () => view('inspect') && visible(c('import-plan')));
-    check(dialog.innerText.includes(id), 'legacy identity');
-    c('import-plan').click();
-    await wait('preview legacy plan', () => view('preview') && visible(c('confirm-submit')));
+    await wait('inspect historical archive', () => view('inspect') && visible(c('close-review')));
+    check(!c('import-plan') && !c('confirm-submit') && /只读|Read only/.test(dialog.innerText) &&
+      /无法导入或运行|Import and execution are unavailable/.test(c('review-note').innerText),
+      'read only preview without import or execution');
     const operators = dialog.querySelector('details > ul');
     operators.parentElement.querySelector('summary').click();
     check(dialog.innerText.includes(id) && operators.children.length === 3 &&
-      [...operators.children].every(el => el.innerText.includes('tables@1.0.2')), 'legacy preview');
-    c('confirm-submit').click();
-    const item = await readCards(id, '1.0.2');
-    c('compare-record').click();
-    await wait('choose reference', () => view('compare') && canPick());
-    selectFile(reference, 'record.json');
-    c('read-file').click();
-    await wait('reference comparison', () => view('comparison') && c('comparison').dataset.match === 'true');
-    const rows = Array.from(c('comparison').querySelectorAll('details[data-match]'));
-    check(rows.length === 6 && rows.every(row => row.dataset.match === 'true'), 'three steps and outputs');
-    const steps = rows.slice(0, 3).map(row => row.querySelector('summary').innerText);
+      [...operators.children].every(el => el.innerText.includes('tables@1.0.2')), 'historical preview');
     c('close-review').click();
+    c('open-capsule').click();
+    const row = () => q('[data-capsule-run="' + run + '"]');
+    await wait('saved history', () => view('browse') && row());
+    check(choices().find(el => el.dataset.frozen === id).disabled, 'no historical run button');
+    row().closest('details').open = true;
+    row().click();
+    const item = await readCards(id, '1.0.2');
+    check(item.run === run && !c('rerun') && !c('resume') && enabled(c('export')), 'original run only');
+    const steps = [...c('steps').querySelectorAll('summary')].map(el => el.textContent);
     runs.push({...item,key,steps});
     check(op('table.group').dataset.version === version && !revision() && !saves.length && !builds.length,
-      'import preserved the current library and local draft');
+      'preserved the current library and local draft');
   }
   for (const run of runs) run.history = await readHistory(run);
-  await observe({version,runs});
+  await observe({version,runs,commands});
 """
 
 
 @pytest.mark.skipif(not os.getenv('OPERON_TEST_TABLES_102_PEER'), reason='Requires archived 1.0.2 exports')
 @pytest.mark.parametrize('live_studio', [_historical], indirect=True, ids=['tables-102'])
-def test_studio_replays_frozen_groups_with_current_catalog(live_studio, tmp_path, record_property):
+def test_studio_inspects_frozen_groups_without_import_or_execution(live_studio, tmp_path, record_property):
     from test_tables_102_replay import _references
 
     proof, _, records = _references()
     observed = live_studio[0].get(timeout=90)
     assert 'runs' in observed, observed
     assert len(observed['runs']) == len(records) == 3
+    assert observed['commands'].count('analysis.inspect-capsule') == len(records)
+    assert not {'analysis.import-capsule', 'analysis.submit', 'analysis.run', 'analysis.delegate',
+                'analysis.group', 'analysis.build', 'analysis.save'}.intersection(observed['commands'])
     assert {item['key'] for item in observed['runs']} == records.keys()
     evidence = []
     for seen in observed['runs']:
@@ -189,7 +208,7 @@ def test_studio_replays_frozen_groups_with_current_catalog(live_studio, tmp_path
         assert (root / 'plan.json').read_bytes() == data['plan.json']
         path, = (root / 'runs').glob('*.json')
         record = json.loads(path.read_bytes())['record']
-        assert run != original['run_id'] and record == dict(original, run_id=run)
+        assert run == original['run_id'] and record == original and path.read_bytes() == data['record.json']
         result = original['result']
         assert json.loads(seen['full']) == result
         history = seen['history']
@@ -202,9 +221,9 @@ def test_studio_replays_frozen_groups_with_current_catalog(live_studio, tmp_path
         assert seen['legend'] == [g.findtext('{*}title') for g in bars]
         labels = [row['group'] for row in result['groups']]
         assert [row[0] for row in seen['rows']] == [row[0] for row in history['rows']] == labels
-        assert all('tables@1.0.2' in label for label in seen['steps'])
+        assert len(seen['steps']) == 3 and all('tables@1.0.2' in label for label in seen['steps'])
         evidence.append(dict(case=seen['key'], capsule=cap, run=run, original=original['run_id'],
                              steps=seen['steps'], result=record['result_sha256'],
                              plan=sha256(data['plan.json']).hexdigest()))
     record_property('studio_legacy_groups', json.dumps(dict(acceptance=False, script=_studio_script(live_studio),
-                    source=proof['package'], installed=observed['version'], runs=evidence)))
+                    source=proof['package'], installed=observed['version'], runs=evidence, commands=observed['commands'])))

@@ -81,19 +81,24 @@ DRIVER = r"""
   q('#canvas-palette [data-add-input]').click();
   await wait('pasted input', () => node('input.csv2') && find('[data-input-text]'));
   change(find('[data-input-text]'), csv2);
-  async function group(number, column, value, name) {
+  async function group(number, column, value) {
     operator().click();
     await wait('group node ' + number, () => node('n' + number) && find('select[data-connection="csv"]'));
     change(find('select[data-connection="csv"]'), 'input.csv' + number, 'change');
     change(find('[data-param="group"]'), column);
     change(find('[data-param="value"]'), value);
-    change(find('[data-final="groups"]'), name);
+    check(!find('[data-final="groups"]'), 'reader has no file output');
   }
-  await group(1, '门店', '实收', 'sales');
+  await group(1, '门店', '实收');
   await language(startLanguage === 'zh' ? 'en' : 'zh');
   await wait('translated canvas', () => saveLabel !== panel('save').textContent);
   check(node('n1') && panel('graph-id').value === 'store_accounts', 'draft survived language change');
-  await group(2, '部门', '支出', 'costs');
+  await group(2, '部门', '支出');
+  for (const [id, name] of [['n1','sales'],['n2','costs']]) {
+    q('#canvas-palette [data-operator="report.summary"]').click();
+    change(find('select[data-connection="groups"]'), id + '.form', 'change');
+    change(find('[data-final="report"]'), name);
+  }
   check(!commands.includes('analysis.build') && !commands.includes('analysis.save'), 'explicit save only');
   panel('save').click();
   const version = () => panel('revision').textContent.trim();
@@ -114,10 +119,19 @@ DRIVER = r"""
   check(!sentName && !commands.includes('analysis.run') && !commands.includes('analysis.submit') &&
     !receipt.dataset.run, 'no filename transfer or implicit run');
   panel('confirm-submit').click();
-  await wait('completed in canvas', () => receipt.dataset.state === 'succeeded' && enabled(panel('outputs')));
+  await wait('completed in canvas', () => receipt.dataset.state === 'succeeded' && enabled(q('#canvas-output-cards [data-output="sales"]')) &&
+    enabled(q('#canvas-output-cards [data-output="costs"]')));
   const run = receipt.dataset.run, canvasOutputs = JSON.parse(panel('outputs').textContent);
   check(run && !dialog.open && q('#page-analysis').hidden && receipt.dataset.capsule === capsule &&
-    panel('progress').value === 2 && panel('progress').max === 2, 'same capsule and complete receipt');
+    panel('progress').value === 4 && panel('progress').max === 4, 'same capsule and complete receipt');
+  const logs = {};
+  for (const [id, name] of [['n1','sales'],['n2','costs']]) {
+    const el = q('#canvas-log-cards [data-source="' + id + '.groups"]');
+    check(enabled(el), 'reader log visible ' + id);
+    el.click();
+    logs[name] = JSON.parse(panel('output-view').querySelector('pre').textContent);
+    panel('close-review').click();
+  }
   await openHistory();
   check(options('capsules').includes(capsule), 'submitted capsule visible in history');
   input('capsule', capsule);
@@ -129,13 +143,13 @@ DRIVER = r"""
     const data = {};
     for (const key of options('output-names')) {
       change(field('output-names'), key, 'change');
-      data[key] = JSON.parse(field('output-value').textContent);
+      data[key] = field('output-value').textContent;
     }
     return data;
   };
   const outputs = read();
   field('download-outputs').click();
-  await observe({downloading:true, hash, capsule, run, outputs, canvasOutputs});
+  await observe({downloading:true, hash, capsule, run, outputs, canvasOutputs, logs});
   await logout();
   const privateStateGone = () => !saved(hash) && !node('n1') && !node('input.csv1') &&
     panel('graph-id').value !== 'store_accounts' && !panel('revision').textContent.includes(hash) &&
@@ -156,8 +170,10 @@ DRIVER = r"""
   await wait('reloaded graph', () => node('n2') && version() === hash);
   node('n2').click();
   check(find('[data-connection="csv"]').value === 'input.csv2' &&
-    find('[data-param="value"]').value === '支出' && find('[data-final="groups"]').value === 'costs',
-    'reload exact bindings');
+    find('[data-param="value"]').value === '支出' && !find('[data-final="groups"]'), 'reload exact reader');
+  node('n4').click();
+  check(find('[data-connection="groups"]').value === 'n2.form' && find('[data-final="report"]').value === 'costs',
+    'reload exact writer');
   node('input.csv1').click();
   check(!find('[data-input-text]').value && !find('[data-input-file]').files.length, 'graph stores no raw files');
   await openHistory();
@@ -177,7 +193,11 @@ def _scenario(language):
 def test_canvas_two_inputs_run_download_reload_and_switch_account(live_studio, tmp_path, record_property):
     observations, resume, accounts, url = live_studio
     first = observations.get(timeout=50)
-    assert first.get('downloading') and first.get('outputs') == first.get('canvasOutputs') == EXPECTED, first
+    assert first.get('downloading') and first.get('logs') == EXPECTED, first
+    assert first['outputs'] == first['canvasOutputs'] and first['outputs'].keys() == EXPECTED.keys()
+    for name, rows in EXPECTED.items():
+        for row in rows:
+            assert f'"{row["group"]}"：有效值 {row["count"]} 个，合计 {row["sum"]}，均值 {row["mean"]}' in first['outputs'][name]
     revision = first['hash']
     ids = {'capsule': first['capsule'], 'run': first['run']}
     file = tmp_path / 'Downloads/outputs.json'
@@ -185,7 +205,7 @@ def test_canvas_two_inputs_run_download_reload_and_switch_account(live_studio, t
     while not file.is_file() and time.monotonic() < deadline:
         time.sleep(.05)
     data = file.read_bytes()
-    assert json.loads(data) == EXPECTED
+    assert json.loads(data) == first['outputs']
     resume.set()
     seen = observations.get(timeout=45)
     assert seen.get('restored') == ids['run'], seen
@@ -212,14 +232,16 @@ def test_canvas_two_inputs_run_download_reload_and_switch_account(live_studio, t
     graph = saved['graph']
     assert graph['graph_id'] == 'store_accounts'
     assert graph['inputs'] == {key: {'file': key + '.csv', 'type': 'text'} for key in INPUTS}
-    assert graph['outputs'] == {'sales': 'n1.groups', 'costs': 'n2.groups'}
-    assert [node['inputs'] for node in graph['nodes']] == [{'csv': 'input.csv1'}, {'csv': 'input.csv2'}]
+    assert graph['outputs'] == {'sales': 'n3.report', 'costs': 'n4.report'}
+    assert [node['inputs'] for node in graph['nodes']] == [
+        {'csv': 'input.csv1'}, {'csv': 'input.csv2'}, {'groups': 'n1.form'}, {'groups': 'n2.form'}]
     assert cli('analysis', 'build', '--revision', revision, '--inputs-stdin',
                stdin=json.dumps(INPUTS, ensure_ascii=False).encode()) == {'revision': revision, 'capsule_id': ids['capsule']}
     flags = ['--capsule', ids['capsule'], '--run', ids['run']]
     record = cli('analysis', 'result', *flags)
     bundle = cli('analysis', 'export', *flags, '--format', 'json')
-    assert record['revision'] == revision and record['result'] == EXPECTED
+    assert record['revision'] == revision and record['result'] == first['outputs']
+    assert [step['outputs']['groups'] for step in record['steps'][:2]] == list(EXPECTED.values())
     assert bundle['files']['outputs.json']['content'].encode() == data
     assert record['result_sha256'] == hashlib.sha256(data).hexdigest()
     history = cli('analysis', 'list')

@@ -269,7 +269,8 @@ def test_canvas_queue_switches_details_and_restores_both_runs(live_studio, monke
         assert (record['run_id'], record['capsule_id'], record['revision']) == (run, capsule, preview['saved'])
         assert view['steps'] == [dict(id=s['id'], outputs=s['outputs']) for s in record['steps']]
         assert json.loads(view['content']) == record['result']
-        assert record['result']['sales'] == [{'group': '北店', 'count': 2, 'sum': 12, 'mean': 6}]
+        assert set(record['result']) == {'chart'} and record['result']['chart'].startswith('<svg')
+        assert record['steps'][0]['outputs']['groups'] == [{'group': '北店', 'count': 2, 'sum': 12, 'mean': 6}]
         assert hashlib.sha256(view['content'].encode()).hexdigest() == record['result_sha256']
         digests[run] = record['result_sha256']
 
@@ -359,9 +360,10 @@ def test_canvas_retry_after_queue_reload_merges_the_original_run(live_studio, mo
     folder = queue.workspace.capsules / capsule
     submissions, submit = [], LocalQueue.submit
 
-    def track(self, capsule, request_id, resume_from=None):
+    def track(self, capsule, request_id, resume_from=None, *, retain_forms=False):
+        assert not retain_forms
         submissions.append({'capsule': capsule, 'request_id': request_id})
-        return submit(self, capsule, request_id, resume_from)
+        return submit(self, capsule, request_id, resume_from, retain_forms=retain_forms)
 
     monkeypatch.setattr(LocalQueue, 'submit', track)
     resume.set()

@@ -637,7 +637,7 @@ def operator_show(data, operator_id, *, library, library_version):
 def list_readers(data, library=None):
     """List reviewed readers by their complete identity per docs/protocol/operator.md."""
     from . import analysis
-    from .graphs.bindings import operator_ref
+    from .graphs.bindings import form_counts, operator_ref
     from .libraries import LibraryError, validate_library_name
     from .libraries.installer import _parse_version
 
@@ -647,16 +647,15 @@ def list_readers(data, library=None):
         except LibraryError as error:
             raise MaintenanceError(error.code, str(error), error.detail or None) from None
 
-    requested = {key for key in analysis._READER_DESCRIPTIONS if library is None or key[0] == library}
-    if not requested:
-        return []
     entry_points = {}
-    catalog, titles, _ = analysis._available(Path(data), analysis._catalog(), requested=requested,
-                                            entry_points=entry_points)
+    catalog, titles, _ = analysis._available(Path(data), analysis._catalog(), entry_points=entry_points)
     rows = []
-    for key in requested.intersection(catalog):
-        if not analysis._supported(key, catalog[key]):
+    for key, pair in catalog.items():
+        if library is not None and key[0] != library:
             continue
+        if not analysis._supported(key, pair) or form_counts(pair[0])["inputs"]:
+            continue
+        description, _, _ = analysis.operator_help.reviewed(key)
         # Keep the existing reader-list keys out of the operator declaration.
         rows.append({
             **operator_ref(key),
@@ -665,8 +664,8 @@ def list_readers(data, library=None):
             "kind": "reader",
             "title": titles.get(key, key[2]),
             "category": "",
-            "description": analysis._READER_DESCRIPTIONS[key][1],
-            "entry_point": entry_points.get(key, ""),
+            "description": description["en"] if description else titles.get(key, key[2]),
+            "entry_point": entry_points.get(key, "run"),
             "extensions": [],
         })
     rows.sort(key=lambda row: (row["library"], row["id"], _parse_version(row["library_version"])))

@@ -24,20 +24,20 @@ def selection(tmp_path):
     user = accounts.create("alice", "agent")["account"]
     access = saved.PlanAccess(accounts, user, saved.local_identity(tmp_path, data))
     workspace = analysis.Workspace(data, user)
-    doc = workspace.asset_plan(access.creator(), version="1.1.0", names=[NAME])
+    doc = workspace.asset_plan(access.creator(), version="1.2.0", names=[NAME])
     return data, owner, workspace, access, doc
 
 
 def test_extracted_capsule_survives_library_removal_and_rejects_damage(selection, monkeypatch):
     data, _, workspace, access, _ = selection
-    graph = analysis.discover(library_id="tables", library_version="1.1.0", operator_id=NAME)["example"]["graph"]
+    graph = analysis.discover(library_id="tables", library_version="1.2.0", operator_id=NAME)["example"]["graph"]
     revision = workspace.save(json.dumps(graph))["revision"]
     capsule = workspace.build(revision, json.dumps({"csv": "a,b\nA,1\n"}))["capsule_id"]
     monkeypatch.setattr(analysis, "TABLES", data / "absent")
     with pytest.raises(analysis.AnalysisError, match="unavailable"):
-        workspace.asset_plan(access.creator(), version="1.1.0", names=[NAME])
+        workspace.asset_plan(access.creator(), version="1.2.0", names=[NAME])
     document = workspace.asset_plan(access.creator(), capsule=capsule)
-    assert document["capsule_id"] == capsule and len(document["operators"]) == 4
+    assert document["capsule_id"] == capsule and len(document["operators"]) == 3
     assert "a,b" not in str(document) and "def run" not in str(document)
     with pytest.raises(analysis.AnalysisError) as denied:
         analysis.Workspace(data, {"username": "alice", "created_at": "other"}).asset_plan(
@@ -58,7 +58,7 @@ def test_path_edit_only_and_same_selection_reloads_saved_source(selection):
     changed = deepcopy(imported)
     changed["entries"][0]["sources"][0]["path"] = "新目录/地区.csv"
     current = saved.save_plan(data, changed, access)
-    path = plan.publish_plan(data, workspace.asset_plan(access.creator(), version="1.1.0", names=[NAME]),
+    path = plan.publish_plan(data, workspace.asset_plan(access.creator(), version="1.2.0", names=[NAME]),
                              origin={"kind": "library", "name": "tables"}, publisher="alice")
     assert plan.load_plan(path) == current
     assert plan._plan_files(data) == [path]
@@ -73,10 +73,10 @@ def test_path_edit_only_and_same_selection_reloads_saved_source(selection):
         lambda p: p["entries"][0]["sources"][0].update(path="../data"),
         lambda p: p["entries"][0]["sources"][0].update(path=12),
         lambda p: p["entries"][0]["sources"].append({"kind": "local", "path": "other.csv"}),
-        lambda p: p["operators"].update({"tables@1.1.0:" + NAME: []}),
+        lambda p: p["operators"].update({"tables@1.2.0:" + NAME: []}),
         lambda p: p["entries"].clear(),
         lambda p: p["entries"].append(p["entries"][0]),
-        lambda p: p["source"]["implementations"]["tables@1.1.0:" + NAME].update(library_version="2.0.0"),
+        lambda p: p["source"]["implementations"]["tables@1.2.0:" + NAME].update(library_version="2.0.0"),
         lambda p: p["source"]["files"][0]["selector"].update(sha256="b" * 64),
         lambda p: p["source"].pop("files"),
         lambda p: p.update(source=None),
@@ -132,8 +132,8 @@ def test_deploy_requires_verified_administrator_source_and_budget(selection):
     with pytest.raises(LibraryError) as damaged:
         deploy_assets(data, plan=str(path), account=owner)
     assert damaged.value.code == "asset_store_corrupt"
-    empty = workspace.asset_plan(access.creator(), version="1.1.0", names=["table.group"])
-    assert empty["entries"] == [] and empty["operators"] == {"tables@1.1.0:table.group": []}
+    empty = workspace.asset_plan(access.creator(), version="1.2.0", names=["table.group"])
+    assert empty["entries"] == [] and empty["operators"] == {"tables@1.2.0:table.group": []}
     with pytest.raises(LibraryError) as nothing:
         deploy_assets(data, plan=str(plan.publish_plan(data, empty)), account=owner)
     assert nothing.value.code == "asset_plan_empty"

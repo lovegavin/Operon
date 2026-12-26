@@ -30,10 +30,22 @@ def _graph():
                 nodes=[_node("read_table", "input.table", format="csv_no_header",
                              column_names="id,value", info_columns="id"),
                        _node("impute", "read_table.form", method="mean", dim="feature"),
-                       _node("to_csv", "impute.form"),
-                       {**_node("read_table", "to_csv.csv", format="csv_header",
-                                columns="value", info_columns="id"), "id": "again"}],
-                outputs={"csv_file": "to_csv.csv", "restored": "again.form"})
+                       _node("to_csv", "impute.form")],
+                outputs={"csv_file": "to_csv.csv"})
+
+
+def _reread(call, csv, expected):
+    # A deliberate second import has its own raw file and capsule (docs/protocol/graph.md).
+    graph = dict(graph_id="new_input", inputs={"table": {"type": "text", "file": "result.csv"}},
+                 nodes=[_node("read_table", "input.table", format="csv_header", columns="value", info_columns="id")],
+                 outputs={})
+    revision = _payload(call("save", graph=json.dumps(graph), create_only=True))["revision"]
+    cap = _payload(call("build", revision=revision, inputs=json.dumps({"table": csv})))["capsule_id"]
+    record = _payload(call("run", capsule=cap, retain_forms=True))
+    assert record["result"] == {} and record["retain_forms"] is True
+    form = record["steps"][0]["outputs"]["form"]
+    assert form == expected and type(form["data"][1][0]) is int
+    return record
 
 
 def _check_steps(record, pins):
@@ -44,20 +56,22 @@ def _check_steps(record, pins):
     filled = dict(restored, info=dict(form["info"], representation="impute"))
     summary = dict(method="mean", dim="feature", min_scale=None, n_total=3, n_missing_before=1, n_imputed=1,
                    fill_value=None, per_feature_fill={"value": 9007199254740993}, all_missing_features=[])
-    outputs = [{"form": form}, {"form": filled, "summary": summary}, {"csv": CSV}, {"form": restored}]
+    outputs = [{"form": form}, {"form": filled, "summary": summary}, {"csv": CSV}]
     assert record["status"] == "succeeded"
     assert not {"resume_from", "resume_sha256", "reused_steps"}.intersection(record)
     for step, node, expected in zip(record["steps"], _graph()["nodes"], outputs, strict=True):
         meta, source = pins[node["operator"]["operator_id"]]
         assert step == dict(id=node["id"], operator=node["operator"], status="succeeded",
                             metadata_sha256=meta, source_sha256=source, outputs=expected,
+                            port_sha256={name: analysis._digest(value) for name, value in expected.items()},
                             outputs_sha256=analysis._digest(expected))
         assert analysis._digest(step["outputs"]) == step["outputs_sha256"]
     assert type(record["steps"][1]["outputs"]["form"]["data"][1][0]) is int
-    assert type(record["result"]["restored"]["data"][1][0]) is int
-    result = {"csv_file": CSV, "restored": restored}
+    assert record["retain_forms"] is True
+    result = {"csv_file": CSV}
     assert record["result"] == result
     assert record["result_sha256"] == analysis._digest(record["result"]) == analysis._digest(result)
+    return restored
 
 
 @native_client
@@ -102,10 +116,10 @@ def test_codex_exact_mean_round_trip_without_library(tmp_path, record_property):
             _change(app, "uninstall", installed["name"], installed["version"])
             assert not _payload(call("discover"))["operators"]
             _rejected(call("build", **args), "build_failed")
-            first = _payload(call("run", capsule=cap))
+            first = _payload(call("run", capsule=cap, retain_forms=True))
             assert first["capsule_id"] == cap and first["revision"] == saved["revision"]
             interpreter.verify_record(first, ordered, ops)
-            _check_steps(first, pins["operators"])
+            expected = _check_steps(first, pins["operators"])
             ids = dict(capsule=cap, run=first["run_id"])
             assert _payload(call("result", **ids)) == _execute(alice, "analysis.result", **ids) == first
             bundle = _payload(call("export", **ids, output="csv_file"))
@@ -113,12 +127,17 @@ def test_codex_exact_mean_round_trip_without_library(tmp_path, record_property):
             digest = sha256(CSV.encode()).hexdigest()
             assert bundle["files"] == {"result.csv": dict(content=CSV, bytes=len(CSV.encode()),
                                                           media_type="text/csv", sha256=digest)}
+            _change(app, "install", "--file", str(wheel.resolve()))
+            other = _reread(call, bundle["files"]["result.csv"]["content"], expected)
+            assert other["capsule_id"] != cap
+            _change(app, "uninstall", installed["name"], installed["version"])
+            record_property("separate_reread", json.dumps(other))
 
     app.login("alice", app.analyst)
     dest = tmp_path / "CSV"
     try:
         assert not cli("analysis", "discover")["operators"]
-        again = cli("analysis", "run", "--capsule", cap)
+        again = cli("analysis", "run", "--capsule", cap, "--retain-forms")
         assert again["run_id"] != first["run_id"] and again == dict(first, run_id=again["run_id"])
         interpreter.verify_record(again, ordered, ops)
         _check_steps(again, pins["operators"])

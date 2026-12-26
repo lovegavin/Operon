@@ -24,7 +24,7 @@ from test_install_wheels import check_portable_resources, wheels
 from test_studio_analysis_live import studio_chrome, wait_for_downloads
 
 
-TABLE_BINDINGS = [dict(library_id="tables", library_version="1.1.0", operator_id=op)
+TABLE_BINDINGS = [dict(library_id="tables", library_version="1.2.0", operator_id=op)
                   for op in ("table.group", "chart.bar", "report.summary")]
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = Path(__file__).with_name("studio_restart_live.mjs")
@@ -313,13 +313,13 @@ assert browser.open('http://127.0.0.1/')
                     for key in ("size", "pixels", "svg"):
                         assert reopened_chart[key] == first_chart[key]
                     files = wait_for_downloads(phase)
-                    assert set(exported["files"]) == {"groups.json", "chart.svg", "report.txt"}
+                    assert set(exported["files"]) == {"chart.svg", "report.txt"}
                     downloads = {}
                     for name, item in exported["files"].items():
                         raw = (files / name).read_bytes()
                         assert raw == item["content"].encode("utf-8")
                         downloads[name] = hashlib.sha256(raw).hexdigest()
-                        assert downloads[name] == item["sha256"]
+                        assert downloads[name] == item["sha256"] == record["file_sha256"][Path(name).stem]
                     assert snapshot() == saved
                     replay, tools, denied = _read_and_replay(install, env, web, password, ids, record, exported)
                     expected_runs.add(replay["run_id"])
@@ -513,7 +513,7 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
         for name, item in exported["files"].items():
             received = (files / name).read_bytes()
             assert received == item["content"].encode("utf-8")
-            assert hashlib.sha256(received).hexdigest() == item["sha256"]
+            assert hashlib.sha256(received).hexdigest() == item["sha256"] == record["file_sha256"][Path(name).stem]
         assert api("list") == history
         assert snapshot() == saved
 
@@ -610,15 +610,17 @@ def test_portable_studio_rebuilds_saved_named_input(tmp_path, record_property, s
     assert chart["size"] == [850, 168]
     assert chart["pixels"] == [white, [23, 120, 118, 255], [180, 73, 40, 255], white]
     assert chart["svg"] == result["result"]["chart"] == exported["files"]["chart.svg"]["content"]
-    assert json.loads(exported["files"]["groups.json"]["content"]) == result["result"]["groups"]
+    assert exported["groups_source"] == "grouped.groups"
+    groups = result["steps"][0]["outputs"]["groups"]
+    assert [[str(row[k]) for k in ("group", "count", "sum", "mean")] for row in groups] == seen["rows"]
     assert exported["files"]["report.txt"]["content"] == result["result"]["report"]
     downloads = {}
-    assert set(exported["files"]) == {"groups.json", "chart.svg", "report.txt"}
+    assert set(exported["files"]) == {"chart.svg", "report.txt"}
     for name, item in exported["files"].items():
         raw = (files / name).read_bytes()
         assert raw == item["content"].encode()
         downloads[name] = hashlib.sha256(raw).hexdigest()
-        assert downloads[name] == item["sha256"]
+        assert downloads[name] == item["sha256"] == result["file_sha256"][Path(name).stem]
     record_property("portable_named_input", json.dumps(dict(
         saved=saved, prior=prior, result=result, history=history, displayed=seen, chart=chart, downloads=downloads,
         before=before, after=snapshot(), inputs=[original, replacement],
@@ -674,9 +676,10 @@ def test_grouped_chart_precision_and_downloads(tmp_path, record_property, studio
     assert {r["capsule_id"]: r["runs"] for r in history["capsules"]} == {v["capsule"]: [v["run"]] for v in views.values()}
     assert record["revision"] == seen["revision"] and record["result_sha256"] == bundle["result_sha256"]
     assert [s["operator"] for s in record["steps"]] == TABLE_BINDINGS
-    assert set(hashes) == set(bundle["files"]) == {"groups.json", "chart.svg", "report.txt"}
+    assert set(hashes) == set(bundle["files"]) == {"chart.svg", "report.txt"}
     for name, item in bundle["files"].items():
-        assert hashes[name] == item["sha256"] and (files / name).read_bytes() == item["content"].encode()
+        assert hashes[name] == item["sha256"] == record["file_sha256"][Path(name).stem]
+        assert (files / name).read_bytes() == item["content"].encode()
     assert (files / "chart.svg").read_bytes() == seen["svg"].encode() == record["result"]["chart"].encode()
     assert (files / "report.txt").read_bytes() == seen["report"].encode()
     assert seen["rows"] == [["A", "1", "1", "1"], ["B", "1", "0.000001", "0.000001"],

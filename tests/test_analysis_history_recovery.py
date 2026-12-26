@@ -139,8 +139,11 @@ def test_ssh_history_adds_unverified_saves_and_jobs_without_hiding_other_runs(tm
     assert history == {**ws.list(), 'jobs': [queued], 'unavailable_count': 3}
     assert PRIVATE not in str(history) and rejected['run_id'] not in str(history)
     validate_result('list', {}, history)
-    assert perform(accounts, 'alice', 'export', {'capsule': second['capsule_id'], 'run': second['run_id']}) == (
-        ws.export(second['capsule_id'], second['run_id']))
+    local = ws.export(second['capsule_id'], second['run_id'])
+    assert local['groups_source'] == 'grouped.groups' and local['files'].keys() == {'chart.svg', 'report.txt'}
+    groups = second['steps'][0]['outputs']['groups']
+    remote = perform(accounts, 'alice', 'export', {'capsule': second['capsule_id'], 'run': second['run_id']})
+    assert remote == dict(local, group_log={'groups': groups, 'sha256': analysis._digest(groups)})
     assert snapshot(ws.base) == before
 
 

@@ -64,9 +64,9 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
         names = sorted(o["operator_id"] for o in catalog["operators"])
         assert catalog["table_library"]["state"] == "ready" and len(names) == 4
         requirements = {a["id"]: a for op in catalog["operators"] for a in op["assets"]}
-        graph = _payload(call("discover", library_id="tables", library_version="1.1.0", operator_id=name))["example"]["graph"]
+        graph = _payload(call("discover", library_id="tables", library_version="1.2.0", operator_id=name))["example"]["graph"]
         graph["nodes"][0]["params"]["column"] = "地区"
-        graph["nodes"][1]["params"] = {"group": "地区", "value": "流水"}
+        graph["nodes"][0]["params"]["value"] = "流水"
         revision = _payload(call("save", graph=json.dumps(graph)))["revision"]
         raw = {"csv": "地区,流水,内部备注\n142,8,私有样本\n002,2,私有样本\n142,5,私有样本\n"}
         capsule = _payload(call("build", revision=revision, inputs=json.dumps(raw)))["capsule_id"]
@@ -85,18 +85,18 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
                 tmp_path, error="library_not_installed")
         _detail(call("resolve", capsule=capsule, library="tables", operators=name, save=True),
                 tmp_path, error="invalid_plan")
-        versions = {f"tables@1.1.0:{op}": {"library_id": "tables", "library_version": "1.1.0", "operator_id": op}
+        versions = {f"tables@1.2.0:{op}": {"library_id": "tables", "library_version": "1.2.0", "operator_id": op}
                     for op in names}
-        assert catalog["table_library"]["library_version"] == "1.1.0"
+        assert catalog["table_library"]["library_version"] == "1.2.0"
         refused = _detail(call("resolve", library="tables", operators=",".join(names), version="1.0.1", save=True),
                           tmp_path, error="library_not_installed")
         assert not _detail(call("list"), tmp_path)["plans"]
-        library = _detail(call("resolve", library="tables", version="1.1.0", operators=name, save=True), tmp_path)["plan"]
+        library = _detail(call("resolve", library="tables", version="1.2.0", operators=name, save=True), tmp_path)["plan"]
         frozen = _detail(call("resolve", capsule=capsule, save=True), tmp_path)["plan"]
         assert frozen == _detail(call("resolve", capsule=capsule, save=True), tmp_path)["plan"]
-        full = _detail(call("resolve", library="tables", version="1.1.0", operators=",".join(names), save=True), tmp_path)["plan"]
+        full = _detail(call("resolve", library="tables", version="1.2.0", operators=",".join(names), save=True), tmp_path)["plan"]
         matching = _detail(call("resolve", library="tables", operators=",".join(names), save=True,
-                                version="1.1.0"), tmp_path)["plan"]
+                                version="1.2.0"), tmp_path)["plan"]
         assert full == matching and full["source"]["implementations"] == versions
         record_property("codex_table_selection", json.dumps(dict(versions=versions, plan_id=full["plan_id"],
                         rejected=refused["code"], acceptance=False)))
@@ -109,8 +109,8 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
         assert set(listed["plans"]) == {identifier + ".json" for identifier in ids}
         assert {ref["plan_id"] for ref in listed["verification_refs"]} == ids
         keys, = [ref for ref in listed["verification_refs"] if ref["plan_id"] == full["plan_id"]]
-        assert library["entries"] == frozen["entries"] and len(frozen["operators"]) == 4
-        assert list(library["operators"]) == ["tables@1.1.0:" + name] and "私有样本" not in str(frozen)
+        assert library["entries"] == frozen["entries"] and len(frozen["operators"]) == 3
+        assert list(library["operators"]) == ["tables@1.2.0:" + name] and "私有样本" not in str(frozen)
         assert {p["plan_id"] for p in list_plans(data)} == ids
         assert not (data / "assets/blobs").exists()
     with _codex(config, client / "供给前核对") as (tools, call):
@@ -158,11 +158,11 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
         record = _payload(call("run", capsule=capsule))
         run = record["run_id"]
         assert run != failed_id and record["revision"] == revision
-        assert record["result"]["groups"] == [
+        assert record["steps"][0]["outputs"]["groups"] == [
             {"group": "Africa", "count": 1, "sum": 2, "mean": 2},
             {"group": "Asia", "count": 2, "sum": 13, "mean": 6.5},
         ]
-        assert all(s["status"] == "succeeded" for s in record["steps"]) and len(record["steps"]) == 4
+        assert all(s["status"] == "succeeded" for s in record["steps"]) and len(record["steps"]) == 3
     readonly = cli("mcp-token", "issue", "--account", "alice", "--scope", "@results")
     admin.post("/api/mcp-service", json={"key_id": readonly["key_id"]}).raise_for_status()
     cli("mcp-token", "revoke", key_id)
@@ -176,7 +176,7 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
         assert failed["isError"] and json.loads(failed["content"][0]["text"])["error"] == error
         assert _payload(call("result", capsule=capsule, run=run)) == record
         bundle = _payload(call("export", capsule=capsule, run=run))
-        assert set(bundle["files"]) == {"groups.json", "chart.svg", "report.txt"}
+        assert set(bundle["files"]) == {"chart.svg", "report.txt"}
         for file in bundle["files"].values():
             payload = file["content"].encode()
             assert len(payload) == file["bytes"] and hashlib.sha256(payload).hexdigest() == file["sha256"]
@@ -254,9 +254,9 @@ def test_codex_administrator_verifies_hardlinks_and_requires_fresh_approval(gate
     operators = ["chart.bar", "report.summary", "table.group", "table.m49_region"]
     with _codex(reader, tmp_path / "普通用户", family="asset") as (tools, call):
         assert set(tools) == {"asset__resolve", "analysis__assets"}
-        plan = _detail(call("resolve", library="tables", version="1.1.0", operators=",".join(operators), save=True),
+        plan = _detail(call("resolve", library="tables", version="1.2.0", operators=",".join(operators), save=True),
                        tmp_path)["plan"]
-        assert sorted(plan["operators"]) == ["tables@1.1.0:" + n for n in operators]
+        assert sorted(plan["operators"]) == ["tables@1.2.0:" + n for n in operators]
     entry, = plan["entries"]
     password = "Supply-Test-12345"
     Accounts(data, tmp_path / "secrets").create("supplier", "admin", password=password)
@@ -330,7 +330,7 @@ def _saved_selection(root, user="alice", *, names=("table.m49_region",)):
     accounts = Accounts(data, root / "secrets")
     actor, = accounts.list(only=user)
     access = saved.PlanAccess(accounts, actor, saved.local_identity(root, data))
-    plan = Workspace(data, actor).asset_plan(access.creator(), names=list(names), version="1.1.0")
+    plan = Workspace(data, actor).asset_plan(access.creator(), names=list(names), version="1.2.0")
     return access, saved.import_plan(data, plan, access)
 
 
@@ -554,7 +554,7 @@ def test_codex_refuses_removal_while_only_a_saved_selection_uses_the_file(gatewa
     with _codex(reader, tmp_path / "保存全库", family="asset") as (tools, call):
         assert "asset__remove" not in tools
         names = "chart.bar,report.summary,table.group,table.m49_region"
-        selected = _detail(call("resolve", library="tables", version="1.1.0", operators=names, save=True), tmp_path)["plan"]
+        selected = _detail(call("resolve", library="tables", version="1.2.0", operators=names, save=True), tmp_path)["plan"]
         assert len(selected["operators"]) == 4 and len(selected["entries"]) == 1
         ref, = _detail(call("list"), tmp_path)["verification_refs"]
     data = tmp_path / "data"

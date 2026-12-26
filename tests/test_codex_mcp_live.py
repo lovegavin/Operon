@@ -122,10 +122,19 @@ def _read_groups(record):
     assert record["status"] == "succeeded"
     assert {step["id"]: step["status"] for step in record["steps"]} == {
         "grouped": "succeeded", "chart": "succeeded", "summary": "succeeded"}
-    assert record["result"]["groups"] == [
+    assert record["result"].keys() == {"chart", "report"}
+    grouped, chart, report = record["steps"]
+    assert grouped["outputs"].keys() == {"groups"}
+    groups = grouped["outputs"]["groups"]
+    assert groups == [
         {"group": "杭州", "count": 2, "sum": 44, "mean": 22},
         {"group": "苏州", "count": 1, "sum": 33, "mean": 33},
     ]
+    encoded = json.dumps(groups, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    assert grouped["port_sha256"].keys() == {"form", "groups"}
+    assert grouped["port_sha256"]["groups"] == hashlib.sha256(encoded).hexdigest()
+    assert chart["outputs"] == {"svg": record["result"]["chart"]}
+    assert report["outputs"] == {"report": record["result"]["report"]}
     assert {"杭州: 22", "苏州: 33"} <= set(ElementTree.fromstring(record["result"]["chart"]).itertext())
     assert "共 2 组，3 个有效值" in record["result"]["report"]
     return {"capsule": record["capsule_id"], "run": record["run_id"]}
@@ -228,8 +237,7 @@ def test_codex_client_calls_live_operon(gateway, tmp_path_factory, record_proper
         assert _payload(call("result", **ids)) == result
         bundle = _payload(call("export", **ids))
         assert bundle["result_sha256"] == result["result_sha256"]
-        assert set(bundle["files"]) == {"groups.json", "chart.svg", "report.txt"}
-        assert json.loads(bundle["files"]["groups.json"]["content"]) == result["result"]["groups"]
+        assert bundle["groups_source"] == "grouped.groups" and bundle["files"].keys() == {"chart.svg", "report.txt"}
         assert bundle["files"]["chart.svg"]["content"] == result["result"]["chart"]
         assert bundle["files"]["report.txt"]["content"] == result["result"]["report"]
         for name, item in bundle["files"].items():
@@ -260,10 +268,9 @@ def test_codex_builds_then_recovers_after_admin_supplies_asset(gateway, tmp_path
     with _codex(config, directory / "建图") as (tools, call):
         assert {"analysis__assets", "analysis__save", "analysis__build", "analysis__run"} <= tools.keys()
         assert not {"analysis__link", "analysis__review", "asset__add"}.intersection(tools)
-        catalog = _payload(call("discover", library_id="tables", library_version="1.1.0", operator_id="table.m49_region"))
+        catalog = _payload(call("discover", library_id="tables", library_version="1.2.0", operator_id="table.m49_region"))
         graph = catalog["example"]["graph"]
-        graph["nodes"][0]["params"]["column"] = "大区"
-        graph["nodes"][1]["params"] = {"group": "大区", "value": "实收"}
+        graph["nodes"][0]["params"] = {"column": "大区", "value": "实收"}
         saved = _payload(call("save", graph=json.dumps(graph, ensure_ascii=False)))
         with httpx.Client(base_url=config["url"].removesuffix("/mcp"), trust_env=False) as web:
             login = web.post("/api/auth/login", json={"account": "alice", "password": "Alice-Test-12345"})
@@ -304,14 +311,16 @@ def test_codex_builds_then_recovers_after_admin_supplies_asset(gateway, tmp_path
         assert _payload(call("assets", capsule=capsule))["files"][0]["verified"]
         record = _payload(call("run", capsule=capsule))
         assert record["run_id"] != failed_run and record["revision"] == saved["revision"]
-        assert [s["id"] for s in record["steps"]] == ["regions", "grouped", "chart", "summary"]
-        assert record["result"]["groups"] == [
+        assert [s["id"] for s in record["steps"]] == ["regions", "chart", "summary"]
+        assert record["result"].keys() == {"chart", "report"}
+        assert record["steps"][0]["outputs"]["groups"] == [
             {"group": "Africa", "sum": 11, "count": 1, "mean": 11},
             {"group": "Asia", "sum": 9, "count": 2, "mean": 4.5},
         ]
         read = call("result", capsule=capsule, run=failed_run)
         assert read["isError"] and json.loads(read["content"][0]["text"])["error"] == error
         export = _payload(call("export", capsule=capsule, run=record["run_id"]))
+        assert export["groups_source"] == "regions.groups" and export["files"].keys() == {"chart.svg", "report.txt"}
     cli("mcp-token", "revoke", key_id)
     assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
     cli("logout")

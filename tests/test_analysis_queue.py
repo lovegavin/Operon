@@ -228,8 +228,10 @@ print(count)
                 continue
             assert row['state'] == 'succeeded'
             assert workspace.result(capsule, run) == stored(workspace, capsule, run)
-            files = workspace.export(capsule, run)['files']
-            assert set(files) == {'chart.svg', 'groups.json', 'report.txt'}
+            bundle = workspace.export(capsule, run)
+            files = bundle['files']
+            assert bundle['groups_source'] == 'grouped.groups'
+            assert set(files) == {'chart.svg', 'report.txt'}
             if expected is None:
                 expected = files
             assert files == expected
@@ -424,7 +426,7 @@ work_once(accounts)
     row = {'capsule_id': capsule, 'run_id': run, 'state': 'started'}
     assert queue.jobs() == {'jobs': [row]}
     assert queue.status(run) == {**row, 'progress': dict(completed=0, total=3, current=1,
-                                                         operator={'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': 'table.group'}, reused=0)}
+                                                         operator={'library_id': 'tables', 'library_version': '1.2.0', 'operator_id': 'table.group'}, reused=0)}
     assert snapshot(accounts.data_root) == before
     monkeypatch.setattr(interpreter, 'execute', lambda *a, **k: pytest.fail('must not replay'))
     assert work_once(reopened)
