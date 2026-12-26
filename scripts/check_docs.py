@@ -12,7 +12,7 @@ PROTOCOL = {
     "operator.md": "cf246e6b86c46ce352ec76937409cb310568383df89f19e0a26266b7af21b25e",
     "operator-library.md": "7c1862991adfd65a841a921f8661e394246ec78ba8e22240008de996c641cbc6",
     "graph.md": "dba512199583ea4047a7473ac0b5dc879efcaeb24953a1bd50df5c7a114f8630",
-    "capsule.md": "4d639db2f2caf4bc6c2639f650c8ae607fd32d069870bdf75fbaf54726c40ece",
+    "capsule.md": "fc5df74fbaa4c3f8acd5c7fb1f608f8ae1ea958b17c399849ec1f306ed01cd17",
     "asset-library.md": "93d989f7b4ddc2b630971787954193c3965d1c5abfb06769b49f961ba702b094",
     "asset-plan.md": "699ca3cd3c58a83c2198eec88343df1b9f6917f00fa2fb2c37902d34808ea557",
     "capsule-run.md": "9b2e62a70828ca9c546344862e15d2e14d7086e4beb90d889c21daa6becfa468",
