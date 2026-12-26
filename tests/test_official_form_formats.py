@@ -122,6 +122,40 @@ def test_frozen_adjacent_measurements_after_uninstall(workspace, record_property
                                                result_sha256=run["result_sha256"])))
 
 
+def test_reader_computation_writer_round_trip(workspace, record_property):
+    """Use ordinary ports for all three roles under docs/protocol/operator.md."""
+    raw = '001,2,"甲,乙"\r\n1,6,"丙""丁"\r\n009,,"换\n行"\r\n'
+    expected = 'value,id,note\r\n-1.0,001,"甲,乙"\r\n1.0,1,"丙""丁"\r\n,009,"换\n行"\r\n'
+    graph = dict(graph_id="writer_round_trip", inputs={"table": {"type": "text", "file": "input.csv"}},
+                 nodes=[_node("read_table", "input.table", format="csv_no_header",
+                              column_names="id,value,note", info_columns="id,note"),
+                        _node("scale_features", "read_table.form", dim="sample"),
+                        _node("to_csv", "scale_features.form"),
+                        {**_node("read_table", "to_csv.csv", format="csv_header", info_columns="id,note"),
+                         "id": "again"}],
+                 outputs={"table_csv": "to_csv.csv", "restored": "again.form"})
+    revision = workspace.save(json.dumps(graph))["revision"]
+    capsule = workspace.build(revision, json.dumps({"table": raw}))["capsule_id"]
+    plan = workspace.export_capsule(capsule)
+    record = workspace.run(capsule)
+    reader, scale, writer, again = record["steps"]
+    assert [step["operator"] for step in record["steps"]] == [node["operator"] for node in graph["nodes"]]
+    assert reader["outputs"]["form"]["data"] == [[2], [6], [None]]
+    assert writer["outputs"] == {"csv": expected}
+    assert record["result"] == {"table_csv": expected, "restored": again["outputs"]["form"]}
+    restored = record["result"]["restored"]
+    scaled = scale["outputs"]["form"]
+    assert restored["data"] == scaled["data"] == [[-1], [1], [None]]
+    assert restored["info"]["id"] == ["001", "1", "009"]
+    # CSV carries the cells and annotations, not the transformation history.
+    assert scaled == {**restored, "info": {**restored["info"], "representation": "scaled"}}
+    assert workspace.result(capsule, record["run_id"]) == record
+    assert workspace.export_capsule(capsule) == plan
+    record_property("writer_round_trip", json.dumps(dict(
+        capsule=capsule, run=record["run_id"], revision=revision, result_sha256=record["result_sha256"],
+        csv_sha256=sha256(expected.encode()).hexdigest(), rows=len(restored["data"]), acceptance=False)))
+
+
 def test_identical_form_and_results_across_formats(workspace, official, record_property):
     _, pins = official
     cases = {}

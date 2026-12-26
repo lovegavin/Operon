@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PROTOCOL = {
     "README.md": "eaaf724c50a454a5362bb38d656db0eb0cfe66a651748cc8d6003bf5192e1114",
-    "operator.md": "9e7192dd5e643ab30c75d4bc151ac6e26b33e72ad9b5892cf15fcb16bc28d481",
+    "operator.md": "cf246e6b86c46ce352ec76937409cb310568383df89f19e0a26266b7af21b25e",
     "operator-library.md": "7c1862991adfd65a841a921f8661e394246ec78ba8e22240008de996c641cbc6",
     "graph.md": "dba512199583ea4047a7473ac0b5dc879efcaeb24953a1bd50df5c7a114f8630",
     "capsule.md": "4d639db2f2caf4bc6c2639f650c8ae607fd32d069870bdf75fbaf54726c40ece",

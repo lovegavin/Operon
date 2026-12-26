@@ -19,6 +19,24 @@ two fields. A graph, capsule, or run record identifying an operator must use
 the complete triple. Neither a display name nor a content digest substitutes
 for any of the three fields.
 
+## Roles in a graph
+
+Readers, computation operators, and writers share the same identity rules,
+declaration, and execution contract. These roles describe the work an operator
+performs. There is no operator category field.
+
+- A reader decodes data from an external format and returns values such as a
+  Form through its declared output ports.
+- A computation operator transforms or analyzes its input values and returns
+  the results through its declared output ports.
+- A writer encodes input values in an external file format and returns the
+  file contents through a declared output port.
+
+The graph identifies the final outputs. The executing root records the outputs
+under the [capsule run protocol](capsule-run.md). Saving a copy of a final
+output to a user-selected destination is a separate export action. The writer
+does not choose or write to that destination.
+
 ## Execution contract
 
 The operator adheres to the one fixed operator protocol. It receives only its
