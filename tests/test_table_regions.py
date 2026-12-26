@@ -35,13 +35,13 @@ def test_catalog_search_description_and_complete_examples():
     assert _names(analysis.discover("地区代码")) == {_NAME}
     assert _names(analysis.discover("bar SVG")) == {"chart.bar"}
     assert _names(analysis.discover("报告")) == {"report.summary"}
-    assert _names(analysis.discover(library_version="1.0.2")) == _BASE | {_NAME}
+    assert _names(analysis.discover(library_version="1.1.0")) == _BASE | {_NAME}
     assert _names(analysis.discover(library_version="1.0.1")) == set()
-    exact = analysis.discover("m49 column", operator_id=_NAME, library_version="1.0.2", library_id="tables")
+    exact = analysis.discover("m49 column", operator_id=_NAME, library_version="1.1.0", library_id="tables")
     assert _names(exact) == {_NAME}
     description = exact["operator_descriptions"][0]
     assert all("m49-regions.csv" in description[lang] for lang in ("en", "zh"))
-    assert exact["operators"] == [analysis._catalog()["tables", "1.0.2", _NAME][0]]
+    assert exact["operators"] == [analysis._catalog()["tables", "1.1.0", _NAME][0]]
     assert exact["example"]["graph"] == analysis._region_graph("region", "value")
     assert "source" not in exact["operators"][0]
     description.clear()

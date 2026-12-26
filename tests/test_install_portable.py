@@ -82,9 +82,9 @@ def test_untrusted_or_incomplete_tables_never_replace_a_library(wheels, tmp_path
                             value = {"library_id": "other", "operator_id": "chart.bar", "library_version": "1.0.1"}
                             payload = json.dumps({**json.loads(payload), change: value[change]}).encode()
                     if change == "distribution_version":
-                        name = name.replace("-1.0.2.dist-info/", "-1.0.3.dist-info/")
+                        name = name.replace("-1.1.0.dist-info/", "-1.0.3.dist-info/")
                         if name.endswith("/METADATA"):
-                            payload = payload.replace(b"Version: 1.0.2", b"Version: 1.0.3")
+                            payload = payload.replace(b"Version: 1.1.0", b"Version: 1.0.3")
                     item.writestr(name, payload)
                 if change == "extra":
                     item.writestr("library/tables/data.csv", "x,y\n")

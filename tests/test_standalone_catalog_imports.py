@@ -69,7 +69,7 @@ def test_installed_operator_can_be_discovered_and_frozen_without_site_packages(t
         analysis.TABLES = Path.cwd() / "absent"
         data = Path.cwd() / "data"
         found = analysis.discover(data=data)
-        identity = {"library_id": "tables", "library_version": "1.0.2", "operator_id": "table.group"}
+        identity = {"library_id": "tables", "library_version": "1.1.0", "operator_id": "table.group"}
         op, = found["operators"]
         assert {k: op[k] for k in identity} == identity
         assert not found.get("unsupported_operators")

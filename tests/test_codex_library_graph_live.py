@@ -24,7 +24,7 @@ from test_supplied_library_live import _execute, approved_supply
 
 ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = "tables"
-RELEASE = "1.0.2"
+RELEASE = "1.1.0"
 OPERATOR_IDS = ("table.m49_region", "table.group", "chart.bar", "report.summary")
 
 

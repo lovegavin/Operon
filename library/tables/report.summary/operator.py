@@ -4,6 +4,12 @@ import json
 import math
 
 
+def _display(value):
+    if type(value) is int or value.is_integer():
+        return str(int(value))
+    return str(value) if abs(value) >= 10**11 else format(value, '.12g')
+
+
 def run(inputs, params) -> dict:
     groups = inputs['groups']
     if not isinstance(groups, list) or not groups:
@@ -23,7 +29,7 @@ def run(inputs, params) -> dict:
             raise ValueError('Expected finite numbers for sum and mean')
         observations += count
         name = json.dumps(label, ensure_ascii=False)
-        lines[label] = f'{name}：有效值 {count} 个，合计 {total:.12g}，均值 {mean:.12g}。'
+        lines[label] = f'{name}：有效值 {count} 个，合计 {_display(total)}，均值 {_display(mean)}。'
 
     heading = f'分组汇总：共 {len(lines)} 组，{observations} 个有效值。'
     return {'report': '\n'.join([heading, '', *[lines[key] for key in sorted(lines)]]) + '\n'}

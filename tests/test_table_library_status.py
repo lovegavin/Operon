@@ -26,7 +26,7 @@ def tables(tmp_path, monkeypatch):
 
 
 def status(state='ready', *, operators=ALL, missing=(), invalid=(), portable=None):
-    return {'state': state, 'library_id': 'tables', 'library_version': '1.0.2',
+    return {'state': state, 'library_id': 'tables', 'library_version': '1.1.0',
             'operators': list(operators), 'missing': list(missing),
             'invalid': list(invalid), 'portable': portable}
 

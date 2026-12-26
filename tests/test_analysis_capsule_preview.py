@@ -87,7 +87,7 @@ def test_preview_uses_only_verified_frozen_files(workspace, monkeypatch):
 def test_check_rejects_missing_module_and_preview_lists_real_sources(workspace, monkeypatch):
     graph = analysis._group_graph("team", "amount")
     revision = workspace.save(json.dumps(graph))["revision"]
-    key = ("tables", "1.0.2", "table.group")
+    key = ("tables", "1.1.0", "table.group")
     catalog = analysis._catalog()
     source = SourceTree("count.py", {"count.py": "import helper\ndef run(inputs, params): return {}\n"})
     catalog[key] = catalog[key][0], source

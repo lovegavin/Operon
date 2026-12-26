@@ -24,7 +24,7 @@ from test_install_wheels import check_portable_resources, wheels
 from test_studio_analysis_live import studio_chrome, wait_for_downloads
 
 
-TABLE_BINDINGS = [dict(library_id="tables", library_version="1.0.2", operator_id=op)
+TABLE_BINDINGS = [dict(library_id="tables", library_version="1.1.0", operator_id=op)
                   for op in ("table.group", "chart.bar", "report.summary")]
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = Path(__file__).with_name("studio_restart_live.mjs")
@@ -639,7 +639,7 @@ def test_grouped_chart_precision_and_downloads(tmp_path, record_property, studio
     app = Initiator(tmp_path, record_property)
     if app.proof["mode"] == "portable":
         _tables(app, "install")
-    example = HEADER + MIXED.replace("D,1e-400\nE,5e-324\nE,0\n", "")
+    example = HEADER + MIXED.replace("D,1e-400\nE,4e-324\nE,0\n", "")
     assert hashlib.sha256(example.encode()).hexdigest() == "d62289e2b94554fc0e6a36bdb4548d958f9a9bf0ee204647e444c1e144c82586"
     labels = HEADER + ("A&B: 0123456789甲,1e-12\nA&B: 0123456789乙,-1e-12\n"
                        "Mean,1.234567890123456\n<em>tiny</em>,1.234567890123456e-8\n"

@@ -210,7 +210,7 @@ export async function runCanvas(send, inputs) {
     const comparison = await compare(received, inputs.reference, "29-select-reference", "30-verified");
     return {frames, viewport, received, ...comparison};
   }
-  await wait("default workspace", () => document.querySelector('#canvas-palette [data-library="tables"][data-version="1.0.2"][data-operator="table.group"]')?.checkVisibility());
+  await wait("default workspace", () => document.querySelector('#canvas-palette [data-library="tables"][data-version="1.1.0"][data-operator="table.group"]')?.checkVisibility());
   if (inputs.phase === "canvas-reopen") {
     await click("#canvas-open");
     const load = '[data-canvas-graph-load="' + inputs.revision + '"]';
@@ -270,13 +270,13 @@ export async function runCanvas(send, inputs) {
   await edit("[data-input-name]", "iris.csv");
   await chooseFile();
   await shot("02-input", inputs.file);
-  await click('[data-library="tables"][data-version="1.0.2"][data-operator="table.group"]');
+  await click('[data-library="tables"][data-version="1.1.0"][data-operator="table.group"]');
   await edit('[data-connection="csv"]', "input.csv1");
   await edit('[data-param="group"]', "species");
   await edit('[data-param="value"]', "petal_length");
   await edit('[data-final="groups"]', "groups");
   for (const [operator, port, name] of [["chart.bar", "svg", "plot"], ["report.summary", "report", "report"]]) {
-    await click('[data-library="tables"][data-version="1.0.2"][data-operator="' + operator + '"]');
+    await click('[data-library="tables"][data-version="1.1.0"][data-operator="' + operator + '"]');
     await edit('[data-connection="groups"]', "n1.groups");
     await edit('[data-final="' + port + '"]', name);
   }
@@ -288,7 +288,7 @@ export async function runCanvas(send, inputs) {
   await page(() => {
     const subtitle = document.querySelector('.workflow-node[data-node="n1"] .node-copy p');
     if (!subtitle?.checkVisibility() || subtitle.title !== subtitle.innerText ||
-        subtitle.scrollWidth > subtitle.clientWidth || !subtitle.title.includes("tables@1.0.2"))
+        subtitle.scrollWidth > subtitle.clientWidth || !subtitle.title.includes("tables@1.1.0"))
       throw Error("Missing or clipped operator subtitle");
   });
   await shot("03-graph");

@@ -132,7 +132,7 @@ def test_worker_killed_restart_and_explicit_resume(local, mode, preparing, tmp_p
                 if preparing:
                     assert 'progress' not in status
                 else:
-                    assert status['progress'] == dict(completed=1, total=3, current=2, operator={'library_id': 'tables', 'library_version': '1.0.2', 'operator_id': 'chart.bar'}, reused=0)
+                    assert status['progress'] == dict(completed=1, total=3, current=2, operator={'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': 'chart.bar'}, reused=0)
             assert not work_once(accounts)
             assert not (directory / 'runs' / (run + '.json')).exists()
         finally:
@@ -498,7 +498,7 @@ def test_progress_between_steps(local, monkeypatch, resume, record_property):
     expected = []
     for i, name in enumerate(names):
         if i >= reused:
-            ref = {'library_id': 'tables', 'library_version': '1.0.2', 'operator_id': name}
+            ref = {'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': name}
             expected.append((i, True, dict(completed=i, total=3, reused=reused, current=i + 1, operator=ref)))
         gap = dict(completed=i + 1, total=3, reused=reused, current=None, operator=None)
         expected.append((i + 1, False, gap if i + 1 >= reused else None))

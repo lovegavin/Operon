@@ -15,6 +15,7 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests/fixtures/observations"
 FIELDS = ("sepal_length", "sepal_width", "petal_length", "petal_width")
+TABLE_RELEASE = "1.1.0"
 PORTS = {"groups": "table.group", "svg": "chart.bar", "report": "report.summary"}
 SVG = "{http://www.w3.org/2000/svg}"
 
@@ -27,13 +28,13 @@ def _digest(text):
     return sha256(text.encode()).hexdigest()
 
 
-def _graph():
+def _graph(release=TABLE_RELEASE):
     nodes, outputs = [], {}
     for field in FIELDS:
         for port, name in PORTS.items():
             key = field + "_" + port
             grouped = port == "groups"
-            nodes.append(dict(id=key, operator=dict(library_id="tables", library_version="1.0.2", operator_id=name),
+            nodes.append(dict(id=key, operator=dict(library_id="tables", library_version=release, operator_id=name),
                               inputs={"csv": "input.iris"} if grouped else {"groups": field + "_groups.groups"},
                               params={"group": "species", "value": field} if grouped else {}))
             outputs[key] = key + "." + port
@@ -91,7 +92,7 @@ def _check_groups(actual, expected):
             assert abs(Decimal(value) - exact) <= Decimal(math.ulp(float(exact)))
 
 
-def _verify(directory, evidence):
+def _verify(directory, evidence, *, release=TABLE_RELEASE):
     from operon import analysis, analysis_files
 
     spec = json.loads((DATA / "expected.json").read_bytes())["iris"]
@@ -111,7 +112,8 @@ def _verify(directory, evidence):
     ws = analysis.Workspace(directory / "data", {"username": "iris", "created_at": "test"})
     binding = analysis_files.import_csv(ws, "iris.csv", text)
     assert binding == {"path": "iris.csv", "bytes": len(text.encode()), "sha256": _digest(text)}
-    saved = ws.save(_json(_graph()))
+    graph = _graph(release)
+    saved = ws.save(_json(graph))
     capsule = analysis_files.build(ws, saved["revision"], {"iris": binding})["capsule_id"]
     plan = ws.capsules / capsule / "plan.json"
     evidence.update(input=binding, graph=saved["graph"], capsule_id=capsule,
@@ -127,14 +129,14 @@ def _verify(directory, evidence):
     assert artifact["sha256"] == record["result_sha256"] == _digest(artifact["content"])
     evidence["export_sha256"] = artifact["sha256"]
     steps = {s["id"]: s for s in record["steps"]}
-    assert len(record["steps"]) == 12 and steps.keys() == record["result"].keys() == _graph()["outputs"].keys()
+    assert len(record["steps"]) == 12 and steps.keys() == record["result"].keys() == graph["outputs"].keys()
     for field in FIELDS:
         for port, expected in _expected(reference[field]).items():
             key = field + "_" + port
             step = steps[key]
             name = PORTS[port]
-            folder = ROOT / "library/tables" / name
-            assert step["operator"] == {"library_id": "tables", "library_version": "1.0.2", "operator_id": name}
+            folder = analysis.TABLES / name
+            assert step["operator"] == {"library_id": "tables", "library_version": release, "operator_id": name}
             assert step["status"] == "succeeded"
             assert step["source_sha256"] == sha256((folder / "operator.py").read_bytes()).hexdigest()
             assert step["metadata_sha256"] == _digest(_json(json.loads((folder / "operator.json").read_bytes())))

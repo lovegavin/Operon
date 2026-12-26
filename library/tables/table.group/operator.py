@@ -4,6 +4,21 @@ import csv
 from decimal import Context, Decimal, DecimalException, Inexact, InvalidOperation, Overflow
 import io
 import math
+from sys import float_info
+
+
+def _result(numerator, denominator, field):
+    # Emit exact whole results outside the safe integer range. For a fractional
+    # result, round only once, directly from the accumulated decimal ratio.
+    # A value above the finite limit can still round down to float_info.max.
+    if abs(numerator) > int(float_info.max) * denominator:
+        raise ValueError(f'Group {field} exceeds the finite number range')
+    value = numerator / denominator
+    if not value and numerator:
+        raise ValueError(f'Nonzero group {field} underflows the finite number range')
+    if abs(value) >= 2**53 and numerator % denominator == 0:
+        return numerator // denominator
+    return value
 
 
 def run(inputs, params) -> dict:
@@ -25,8 +40,8 @@ def run(inputs, params) -> dict:
                 continue
             if len(row) != len(header):
                 raise ValueError(f'CSV line {rows.line_num}: unexpected number of fields')
-            key, text = row[key_index].strip(), row[number_index].strip()
-            if not key or not key.isprintable():
+            key, text = row[key_index], row[number_index].strip()
+            if not key.strip() or not key.isprintable():
                 raise ValueError(f'CSV line {rows.line_num}: expected a printable group name')
             if not text:
                 continue
@@ -51,13 +66,8 @@ def run(inputs, params) -> dict:
         raise ValueError('CSV contains no non-blank measurements')
     groups = []
     for key, (count, subtotal) in sorted(buckets.items()):
-        total = float(subtotal)
-        if not math.isfinite(total):
-            raise ValueError('Group sum exceeds the finite number range')
-        if total == 0 and subtotal:
-            raise ValueError('Nonzero group sum underflows the finite number range')
-        mean = total / count
-        if mean == 0 and total:
-            raise ValueError('Nonzero group mean underflows the finite number range')
+        n, d = subtotal.as_integer_ratio()
+        total = _result(n, d, 'sum')
+        mean = _result(n, d * count, 'mean')
         groups.append({'group': key, 'count': count, 'sum': total, 'mean': mean})
     return {'groups': groups}

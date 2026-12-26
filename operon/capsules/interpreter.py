@@ -503,6 +503,22 @@ _APPROVED = {
         "10bb288b88c768afe45921b7648ec4dc5ea2a746dd55f807920ee6cecdf97419",
         "8b3a406a9a8b4eb15ccf9d061f38953b8c5e99890ee956356c4598a726780194",
     ),
+    ("tables", "1.1.0", "chart.bar"): (
+        "60f11d9246d223bb42aff2af86ebd3bf4050464aa78eef98cba61f0d50d0268a",
+        "e277968ddc914a6ad20c7632ed9fca0739e65a0df03a03e3ed1b30281694d8a0",
+    ),
+    ("tables", "1.1.0", "report.summary"): (
+        "d32b1ddefc0d23199d6a4ddd87d8ced0b3ba7fbcd2e54a82bb258e79b1b90cad",
+        "ebd08301bb060ac19310c25e4912d8db5726b782cea77a006acaaa475c8f5510",
+    ),
+    ("tables", "1.1.0", "table.group"): (
+        "491ca1543626bccd2cc800d17678fddab94f9e3a1ba7bdf55c3c7260e4e1834d",
+        "00bb09b98998fe5518d1158b3fa8de7771f605ec42b129b4e60a7e01a8f7e5fc",
+    ),
+    ("tables", "1.1.0", "table.m49_region"): (
+        "5c2ebfbfae506442f23e07a2cee57ca78f0371f201fe8ddc6bdfeb223b92f277",
+        "071c7f7e5ff37ef69a76f80c41dc866db84c2c2929b4857c1e41cb990cd1946a",
+    ),
     ("tables", "1.0.2", "table.group"): (
         "2ff4170cd3bcbb3d678fdf1575318403cfc72cd97a471148ef9f1ed1fda08260",
         "0f32aa562480c808c4b7362dbd83cb1811d00497936e8a151a26e2b83cc2255c",

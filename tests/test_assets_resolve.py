@@ -135,7 +135,7 @@ def test_command_surfaces_do_not_offer_raw_requirements(tmp_path):
     {"requirements": "absent.json"}, {"requirements": _requirements(_require("rows"))},
     _requirements(_require("rows", path_hint="input.csv")), {"capsule": "cap1_" + "a" * 64},
     {"library": "tables", "operators": "table.group"},
-    {"library": "tables", "version": "1.0.2", "operators": "table.group", "requirements": []},
+    {"library": "tables", "version": "1.1.0", "operators": "table.group", "requirements": []},
     {"capsule": "cap_" + "a" * 64, "requirements": []},
 ])
 def test_raw_requests_and_history_do_not_issue_a_plan(tmp_path, payload):

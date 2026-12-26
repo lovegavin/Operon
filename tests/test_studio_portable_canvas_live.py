@@ -22,7 +22,7 @@ def _sha(data):
 
 OUTPUTS = {"groups": "n1.groups", "plot": "n2.svg", "report": "n3.report"}
 IRIS_BINDINGS = {
-    node: dict(library_id="tables", library_version="1.0.2", operator_id=op)
+    node: dict(library_id="tables", library_version="1.1.0", operator_id=op)
     for node, op in (("n1", "table.group"), ("n2", "chart.bar"), ("n3", "report.summary"))
 }
 
@@ -58,7 +58,7 @@ def _check_comparison(ui, record):
     steps = record["steps"]
     assert len(steps) == 3 and record["result"].keys() == OUTPUTS.keys()
     _check_bindings(steps)
-    labels = [step["id"] + "·" + step["operator"]["operator_id"] + "·tables@1.0.2" for step in steps]
+    labels = [step["id"] + "·" + step["operator"]["operator_id"] + "·tables@1.1.0" for step in steps]
     labels.extend(name + "←" + source for name, source in OUTPUTS.items())
     assert ["".join(row.split()) for row in ui["match"]] == [label + "一致" for label in labels]
     digests = [s["outputs_sha256"] for s in steps]

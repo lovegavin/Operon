@@ -79,7 +79,7 @@ BUILD = r"""
 """
 DRIVER = SETUP + CHART + BUILD + r"""
   const subtitle = q('.workflow-node[data-node="n1"] .node-copy p');
-  check(subtitle?.title === subtitle?.textContent && subtitle.title.includes('n1 · tables@1.0.2') &&
+  check(subtitle?.title === subtitle?.textContent && subtitle.title.includes('n1 · tables@1.1.0') &&
     subtitle.title.endsWith('参数 2') && subtitle.scrollWidth <= subtitle.clientWidth,
     'full library and parameter count fits node; hover exposes exact text');
   const sections = Array.from(dialog.querySelectorAll('pre'), el => JSON.parse(el.textContent));

@@ -54,7 +54,7 @@ def sample(tmp_path, monkeypatch):
         "graph_id": "sales",
         "inputs": {"sales": {"type": "text", "file": "sales.csv"}},
         "nodes": [
-            {"id": "totals", "operator": {"library_id": "tables", "library_version": "1.0.2", "operator_id": "table.group"},
+            {"id": "totals", "operator": {"library_id": "tables", "library_version": "1.1.0", "operator_id": "table.group"},
              "params": {"group": "store", "value": "price"}, "inputs": {"csv": "input.sales"}},
             {"id": "names", "operator": {"library_id": key[0], "library_version": key[1], "operator_id": key[2]},
              "params": {}, "inputs": {"groups": "totals.groups"}},

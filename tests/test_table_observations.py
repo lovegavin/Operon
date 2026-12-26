@@ -187,7 +187,7 @@ def test_step(execute, source, field, node, request):
         expected=[[k, n, str(t), str(m)] for k, n, t, m in expected])).decode()))
     step, = [s for s in record["steps"] if s["id"] == node]
     assert step["status"] == "succeeded"
-    assert step["operator"] == {"library_id": "tables", "library_version": "1.0.2", "operator_id": OPERATORS[node]}
+    assert step["operator"] == {"library_id": "tables", "library_version": "1.1.0", "operator_id": OPERATORS[node]}
     folder = ROOT / "library/tables" / OPERATORS[node]
     assert step["source_sha256"] == _sha((folder / "operator.py").read_bytes())
     assert step["metadata_sha256"] == _sha(_encode(json.loads((folder / "operator.json").read_bytes())))

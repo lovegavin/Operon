@@ -53,9 +53,9 @@ def test_graph_digest_is_recomputed_and_tamper_is_rejected_before_build(workspac
 @pytest.mark.parametrize("binding", [
     {"name": "table.group"},
     {"name": "table.group", "version": "1.0.1"},
-    {"operator_id": "table.group", "library_version": "1.0.2"},
+    {"operator_id": "table.group", "library_version": "1.1.0"},
     {"operator_id": "table.group", "library_id": "tables"},
-    {"operator_id": "table.group", "library_id": "tables", "library_version": "1.0.2", "version": "1.0.2"},
+    {"operator_id": "table.group", "library_id": "tables", "library_version": "1.1.0", "version": "1.1.0"},
     {"name": "table.group", "version": "latest"},
     {"name": "table.group", "version": "1.0.0", "library": "tables"},
     {"name": "table.group", "version": "1.0.1", "library": "tables"},
@@ -168,7 +168,7 @@ def test_group_column_missing_only_in_the_input_is_still_a_step_failure(workspac
 
 def test_unapproved_source_with_same_identity_does_not_inherit_column_rules(workspace, monkeypatch):
     catalog = dict(analysis._catalog())
-    key = "tables", "1.0.2", "table.group"
+    key = "tables", "1.1.0", "table.group"
     meta, _ = catalog[key]
     catalog[key] = (meta, "def run(inputs, params):\n    return {'groups': []}\n")
     monkeypatch.setattr(analysis, "_graph_catalog", lambda *args, **kwargs: catalog)

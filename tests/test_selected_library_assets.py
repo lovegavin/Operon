@@ -537,12 +537,12 @@ def test_table_selection_requires_the_same_implementations_when_saving(tmp_path,
     token = accounts.login("selector", user["password"], "test", "cli")["token"]
     data = tmp_path / "data"
     ws = analysis.Workspace(data, user["account"])
-    example = analysis.discover(library_id="tables", library_version="1.0.2", operator_id="table.m49_region")["example"]
+    example = analysis.discover(library_id="tables", library_version="1.1.0", operator_id="table.m49_region")["example"]
     saved_graph = ws.save(json.dumps(example["graph"]))
     capsule = ws.build(saved_graph["revision"], json.dumps(example["inputs"]))["capsule_id"]
     _install(tmp_path, "https://example.invalid")
     selection = ("--library", "tables", "--operators", "table.m49_region,table.group")
-    references = {f"tables@1.0.2:{op}": {"library_id": "tables", "library_version": "1.0.2", "operator_id": op}
+    references = {f"tables@1.1.0:{op}": {"library_id": "tables", "library_version": "1.1.0", "operator_id": op}
                   for op in ("table.group", "table.m49_region")}
     rejected = {}
 
@@ -567,17 +567,17 @@ def test_table_selection_requires_the_same_implementations_when_saving(tmp_path,
 
     ctx = {"root": tmp_path, "data": data, "account": "selector", "role": "agent"}
     legacy = {"module": "asset", "kind": "resolve", "library": "tables", "operators": "table.group",
-              "version": "1.0.2", "expected_implementations": {"table.group": "1.0.1"}, "save": True}
+              "version": "1.1.0", "expected_implementations": {"table.group": "1.0.1"}, "save": True}
     assert root_modules.handle(legacy, ctx)["code"] == "invalid_plan"
     resolve(*selection, case="missing-version", error="invalid_plan")
     resolve(*selection, "--version", "1.0.0", case="wrong-version", error="library_not_installed")
     resolve("--library", NAME, "--version", VERSION, "--operators", "table.group",
             case="other", error="operator_not_found")
-    resolve("--capsule", capsule, "--version", "1.0.2", case="capsule", error="invalid_plan")
-    resolve("--library", "tables", "--version", "1.0.2", "--operators", "table.group,table.group",
+    resolve("--capsule", capsule, "--version", "1.1.0", case="capsule", error="invalid_plan")
+    resolve("--library", "tables", "--version", "1.1.0", "--operators", "table.group,table.group",
             case="duplicate", error="invalid_argument")
     assert not snapshot()
-    current = resolve(*selection, "--version", "1.0.2")
+    current = resolve(*selection, "--version", "1.1.0")
     assert current["source"]["implementations"] == references
     changed = tmp_path / "changed-tables"
     shutil.copytree(analysis.TABLES, changed)
@@ -585,7 +585,7 @@ def test_table_selection_requires_the_same_implementations_when_saving(tmp_path,
     metadata.write_text(json.dumps({**json.loads(metadata.read_bytes()), "library_version": "1.0.1"}),
                         encoding="utf-8")
     monkeypatch.setattr(analysis, "TABLES", changed)
-    resolve(*selection, "--version", "1.0.2", case="changed", error="library_invalid")
+    resolve(*selection, "--version", "1.1.0", case="changed", error="library_invalid")
     frozen = resolve("--capsule", capsule)
     assert all(frozen["source"]["implementations"][key] == value for key, value in references.items())
     assert frozen["entries"] == current["entries"] and frozen["plan_id"] != current["plan_id"]

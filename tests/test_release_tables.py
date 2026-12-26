@@ -111,11 +111,11 @@ def test_legacy_wheel_is_rejected_and_matching_release_preserves_frozen_group(in
                              ignore=shutil.ignore_patterns("table.group", "*.egg-info", "build", "dist", "__pycache__"))
     shutil.copytree(Path(__file__).parent / "fixtures/table_group_1_0_0", source / "table.group")
     project = source / "pyproject.toml"
-    project.write_bytes(project.read_bytes().replace(b'version = "1.0.2"', b'version = "1.0.0"'))
+    project.write_bytes(project.read_bytes().replace(b'version = "1.1.0"', b'version = "1.0.0"'))
     subprocess.run([sys.executable, "-B", "-m", "build", "--no-isolation", "--wheel"], cwd=source,
                    env={**os.environ, "PIP_NO_INDEX": "1"}, stdout=subprocess.DEVNULL, timeout=90, check=True)
     previous = source / "dist/operon_table_library-1.0.0-py3-none-any.whl"
-    assert previous.is_file() and current.name == "operon_table_library-1.0.2-py3-none-any.whl"
+    assert previous.is_file() and current.name == "operon_table_library-1.1.0-py3-none-any.whl"
     password = "Replay-Test-4198"
     install_server.create_admin(root, "alice", password)
     assert _cli(root, "login", "--user", "alice", "--password-stdin", stdin=password + "\n")["logged_in"]
@@ -140,7 +140,7 @@ def test_legacy_wheel_is_rejected_and_matching_release_preserves_frozen_group(in
     assert group("original") == first
     for run in (first, fresh):
         assert [s["operator"] for s in run["steps"]] == [
-            {"library_id": "tables", "library_version": "1.0.2", "operator_id": name}
+            {"library_id": "tables", "library_version": "1.1.0", "operator_id": name}
             for name in ("table.group", "chart.bar", "report.summary")]
         assert run["result"]["groups"] == [dict(group="F", count=2, sum=1.0, mean=0.5)]
     assert first["revision"] == fresh["revision"] and fresh["capsule_id"] == capsule

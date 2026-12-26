@@ -300,7 +300,7 @@ def test_studio_review_delegate_collect_and_revoke(live_studio, receiver, tmp_pa
             receipt = json.loads(path.read_bytes())
             assert receipt['state'] == 'started'
             assert receipt['progress'] == dict(completed=count, total=3, reused=reused, operator=(
-                dict(library_id='tables', library_version='1.0.2', operator_id=operator) if operator else None),
+                dict(library_id='tables', library_version='1.1.0', operator_id=operator) if operator else None),
                 current=count + 1 if operator else None)
             caption = seen['caption']
             assert f'Completed {count}/3 · Reused {reused}' in caption and 'Connection lost' not in caption

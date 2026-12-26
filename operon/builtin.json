@@ -163,7 +163,7 @@
     {
       "name": "analysis.group",
       "kind": "invoke",
-      "description": "Run a local grouped CSV analysis in one call only when both columns are unambiguous. If the requested measure fits multiple columns, first ask which one to use. 多列符合用户描述时，必须先询问并等待选择，不得自行选列或试算。 Saves a standard graph, freezes the supplied CSV and appends a run. Returns counts, sums, means, SVG, report and revision/capsule/run IDs. Skips blank values. tables 库 1.0.2 的 table.group 按十进制原文求和，合计转为浮点数后计算均值，非零值下溢至零会报错。 If a reply is lost without a request_id, check analysis.list before retrying. Not for preview, remote execution or reading history.",
+      "description": "Run a local grouped CSV analysis in one call only when both columns are unambiguous. If the requested measure fits multiple columns, first ask which one to use. 多列符合用户描述时，必须先询问并等待选择，不得自行选列或试算。 Saves a standard graph, freezes the supplied CSV and appends a run. Returns counts, sums, means, SVG, report and revision/capsule/run IDs. Skips blank values. tables 库 1.1.0 的 table.group 按原样区分分组名，按十进制原文求和。合计和均值分别计算，保留大整数，非整数以浮点数表示，非零值下溢至零会报错。 If a reply is lost without a request_id, check analysis.list before retrying. Not for preview, remote execution or reading history.",
       "args": [
         {
           "name": "csv",
@@ -1257,7 +1257,7 @@
           "flag": "--graph",
           "type": "string",
           "required": true,
-          "description": "Graph JSON string. Use an exact library_id, library_version and operator_id from discovery for each node. Replace the graph ID and exact column names in this example. {\"graph_id\":\"grouped_csv\",\"name\":\"Grouped CSV\",\"inputs\":{\"csv\":{\"file\":\"data.csv\",\"type\":\"text\"}},\"nodes\":[{\"id\":\"grouped\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.0.2\",\"operator_id\":\"table.group\"},\"params\":{\"group\":\"category\",\"value\":\"amount\"},\"inputs\":{\"csv\":\"input.csv\"}},{\"id\":\"chart\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.0.2\",\"operator_id\":\"chart.bar\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}},{\"id\":\"summary\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.0.2\",\"operator_id\":\"report.summary\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}}],\"outputs\":{\"groups\":\"grouped.groups\",\"chart\":\"chart.svg\",\"report\":\"summary.report\"}}"
+          "description": "Graph JSON string. Use an exact library_id, library_version and operator_id from discovery for each node. Replace the graph ID and exact column names in this example. {\"graph_id\":\"grouped_csv\",\"name\":\"Grouped CSV\",\"inputs\":{\"csv\":{\"file\":\"data.csv\",\"type\":\"text\"}},\"nodes\":[{\"id\":\"grouped\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.1.0\",\"operator_id\":\"table.group\"},\"params\":{\"group\":\"category\",\"value\":\"amount\"},\"inputs\":{\"csv\":\"input.csv\"}},{\"id\":\"chart\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.1.0\",\"operator_id\":\"chart.bar\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}},{\"id\":\"summary\",\"operator\":{\"library_id\":\"tables\",\"library_version\":\"1.1.0\",\"operator_id\":\"report.summary\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}}],\"outputs\":{\"groups\":\"grouped.groups\",\"chart\":\"chart.svg\",\"report\":\"summary.report\"}}"
         },
         {
           "name": "base_revision",

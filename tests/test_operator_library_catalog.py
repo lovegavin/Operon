@@ -167,11 +167,11 @@ def test_agent_cli_http_mcp_select_the_same_declaration(catalog, record_property
     assert not {"interpreter", "runtime", "source", "path"}.intersection(detail)
     all_rows = _cli(catalog, "list")
     sales = _cli(catalog, "list", "--library", NAME)
-    tables = _cli(catalog, "list", "--library", "tables", "--library-version", "1.0.2")
+    tables = _cli(catalog, "list", "--library", "tables", "--library-version", "1.1.0")
     assert {row["operator_id"] for row in tables["operators"]} == {
         "table.group", "table.m49_region", "chart.bar", "report.summary"}
     assert all_rows["operators"] == sales["operators"] + tables["operators"]
-    group = _cli(catalog, "show", "--library", "tables", "--library-version", "1.0.2",
+    group = _cli(catalog, "show", "--library", "tables", "--library-version", "1.1.0",
                  "--operator-id", "table.group")
     assert group["declaration"]["operator_id"] == "table.group"
     assert {key: value for key, value in group.items() if key != "declaration"} in tables["operators"]
@@ -185,8 +185,8 @@ def test_agent_cli_http_mcp_select_the_same_declaration(catalog, record_property
     cases = [
         ("list", {}, all_rows),
         ("list", {"library": NAME}, sales),
-        ("list", {"library": "tables", "library_version": "1.0.2"}, tables),
-        ("show", {"library": "tables", "library_version": "1.0.2", "operator_id": "table.group"}, group),
+        ("list", {"library": "tables", "library_version": "1.1.0"}, tables),
+        ("show", {"library": "tables", "library_version": "1.1.0", "operator_id": "table.group"}, group),
         ("list", filters, listed),
         ("show", {**filters, "operator_id": row["operator_id"]}, detail),
         ("show", {**filters, "operator_id": NAME + ".count"}, "library_not_installed"),

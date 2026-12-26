@@ -556,7 +556,7 @@ def test_extract_from_library_and_capsule_approve_deployment_then_recover(publis
     assert len(command_tasks.list_tasks(data)) == 1
     plans = {doc["plan_id"]: doc for doc in list_plans(data)}
     assert set(plans) == {first["plan"], first["library"]}
-    assert list(plans[first["library"]]["operators"]) == ["tables@1.0.2:table.m49_region"]
+    assert list(plans[first["library"]]["operators"]) == ["tables@1.1.0:table.m49_region"]
     saved = plans[first["plan"]]
     assert saved["created_by"]["username"] == "alice" and saved["capsule_id"] == first["capsule"]
     assert saved["entries"][0]["sources"][0]["path"] == "基础数据/大区.csv"

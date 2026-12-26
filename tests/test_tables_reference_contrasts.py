@@ -151,7 +151,7 @@ def test_table_reference_contrasts(tmp_path, monkeypatch, request, source, group
     assert record["status"] == "succeeded"
     assert [step["id"] for step in record["steps"]] == [node["id"] for node in graph["nodes"]]
     for step in record["steps"]:
-        assert step["operator"] == {"library_id": "tables", "library_version": "1.0.2",
+        assert step["operator"] == {"library_id": "tables", "library_version": "1.1.0",
                                     "operator_id": OPERATORS[step["id"]]}
     result = record["result"]
     evidence = dict(source=source, url=spec["url"], doi=spec.get("doi"), sha256=spec["sha256"],

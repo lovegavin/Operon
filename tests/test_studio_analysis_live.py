@@ -1309,7 +1309,7 @@ async function exercise() {
     input('query', '地区代码'); input('library_id', 'tables'); input('operator_id', 'table.m49_region'); input('library_version', '2.0.0');
     await click('search');
     check(!options('operator').length && !field('operator-meta').textContent, 'no exact match');
-    input('library_version', '1.0.2'); await click('search');
+    input('library_version', '1.1.0'); await click('search');
     check(options('operator').length === 1 && field('description').textContent.includes('地区代码') &&
           field('operator-meta').textContent.includes('m49-regions.csv'), 'operator details');
     const lang = doc.querySelector('#lang');

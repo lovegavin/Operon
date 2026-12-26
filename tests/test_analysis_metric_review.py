@@ -26,9 +26,9 @@ def _graph(column):
         "graph_id": "department_means",
         "inputs": {"csv": {"type": "text", "file": "departments.csv"}},
         "nodes": [
-            {"id": "grouped", "operator": {"library_id": "tables", "library_version": "1.0.2", "operator_id": "table.group"},
+            {"id": "grouped", "operator": {"library_id": "tables", "library_version": "1.1.0", "operator_id": "table.group"},
              "inputs": {"csv": "input.csv"}, "params": {"group": "部门", "value": column}},
-            {"id": "chart", "operator": {"library_id": "tables", "library_version": "1.0.2", "operator_id": "chart.bar"},
+            {"id": "chart", "operator": {"library_id": "tables", "library_version": "1.1.0", "operator_id": "chart.bar"},
              "inputs": {"groups": "grouped.groups"}, "params": {}},
         ],
         "outputs": {"figure": "chart.svg"},

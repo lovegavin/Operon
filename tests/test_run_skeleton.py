@@ -42,7 +42,7 @@ def test_provenance_contains_only_used_operators_before_and_after_library_remova
     assert len(run['steps']) == len(graph['nodes']) == 3
     for node, step in zip(graph['nodes'], run['steps']):
         assert node['operator'] == step['operator']
-        key = ('tables', '1.0.2', step['operator']['operator_id'])
+        key = ('tables', '1.1.0', step['operator']['operator_id'])
         meta, source = operators[key]
         assert step['source_sha256'] == hashlib.sha256(source.encode()).hexdigest()
         assert step['metadata_sha256'] == analysis._digest(meta)

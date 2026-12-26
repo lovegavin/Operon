@@ -89,7 +89,7 @@ def analysts(tmp_path):
 
 def test_search_and_describe_file_operator_across_surfaces(analysts):
     alice, _ = analysts
-    criteria = dict(query="地区代码", library_id="tables", operator_id="table.m49_region", library_version="1.0.2")
+    criteria = dict(query="地区代码", library_id="tables", operator_id="table.m49_region", library_version="1.1.0")
     expected = alice.cli("discover", **criteria)
     op, = expected["operators"]
     assert op["operator_id"] == criteria["operator_id"] and op["environment"] == ["m49_regions"]
@@ -99,7 +99,7 @@ def test_search_and_describe_file_operator_across_surfaces(analysts):
         assert read("discover", query="--group")["operators"] == []
         assert read("discover", library_version="2.0")["example"] is None
     for read in (alice.cli, alice.http, alice.mcp):
-        assert read("discover", query="tables@1.0.2 m49-regions.csv C6DDCD90") == expected
+        assert read("discover", query="tables@1.1.0 m49-regions.csv C6DDCD90") == expected
     assert alice.cli("list") == {"graphs": [], "capsules": []}
 
 
@@ -139,7 +139,7 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
     graph["nodes"].extend([
         dict(id="write", operator={**criteria, "operator_id": "operon-seed.to_csv"},
              inputs={"form": "reader.form"}, params={}),
-        dict(id="summarize", operator=dict(library_id="tables", library_version="1.0.2",
+        dict(id="summarize", operator=dict(library_id="tables", library_version="1.1.0",
                                            operator_id="table.group"),
              inputs={"csv": "write.csv"}, params={"group": "batch", "value": "value"}),
     ])

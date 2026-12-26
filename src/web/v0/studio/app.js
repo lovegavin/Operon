@@ -844,10 +844,11 @@ function elementBinding({dataset}) {
   return {library_id: dataset.library, library_version: dataset.version, operator_id: dataset.operator};
 }
 
-const TABLE_RELEASE = "1.0.2";
+const TABLE_RELEASE = "1.1.0";
 
 function tableOperator(op, id) {
-  return sameBinding(op, {library_id:"tables", library_version:TABLE_RELEASE, operator_id:id});
+  return [TABLE_RELEASE, "1.0.2"].some(library_version =>
+    sameBinding(op, {library_id:"tables", library_version, operator_id:id}));
 }
 
 // A display filter for the reviewed implementations in docs/protocol/operator.md.

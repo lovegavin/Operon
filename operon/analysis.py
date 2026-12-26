@@ -7,6 +7,7 @@ import errno
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -17,6 +18,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from copy import deepcopy
+from fractions import Fraction
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -281,7 +283,8 @@ def _read(path):
         raise AnalysisError('integrity_error', 'Damaged analysis record') from exc
 
 
-_TABLE_VERSION = '1.0.2'
+_TABLE_VERSION = '1.1.0'
+_TABLE_RELEASES = ('1.0.2', _TABLE_VERSION)
 _REGION = 'table.m49_region'
 _SPATIAL_DESCRIPTIONS = {
     'spatial.normalize': ('按样本总计数归一化并取对数。', 'Log-normalize counts by full sample totals.'),
@@ -752,7 +755,36 @@ def _static_chart(svg):
     return True
 
 
-def _valid_groups(rows):
+def _rounded_groups_agree(total, count, mean):
+    if any(type(x) not in (int, float) or not -sys.float_info.max <= x <= sys.float_info.max
+           or type(x) is int and abs(x) < 2**53 for x in (total, mean)):
+        return False
+    if type(mean) is int:
+        return type(total) is int and mean * count == total
+    if type(total) is int and total % count == 0 and abs(total // count) >= 2**53:
+        return False
+    if not total or not mean:
+        return total == mean
+    if total / count == mean:
+        return True
+    if type(total) is int:
+        return False
+    # A decimal sum and its mean round independently. Check whether a single
+    # unrounded sum could give both floats, including subnormal tie boundaries.
+    left, right = Fraction(total), Fraction(mean) * count
+    direction = math.inf if left < right else -math.inf
+    adjacent = math.nextafter(total, direction)
+    other = math.nextafter(mean, -direction)
+    if not math.isfinite(adjacent) or not math.isfinite(other):
+        return False
+    a = (left + Fraction(adjacent)) / 2
+    b = (right + Fraction(other) * count) / 2
+    if a == b:
+        return float(a) == total and float(a / count) == mean
+    return a > b if left < right else a < b
+
+
+def _valid_groups(rows, *, legacy=False):
     if not isinstance(rows, list) or not rows:
         return False
     previous = ''
@@ -760,14 +792,17 @@ def _valid_groups(rows):
         if not isinstance(row, dict) or row.keys() != {'group', 'count', 'sum', 'mean'}:
             return False
         label, count = row['group'], row['count']
-        if (not isinstance(label, str) or label <= previous or label != label.strip()
-                or not label.isprintable()):
+        if (not isinstance(label, str) or label <= previous or not label.strip()
+                or not label.isprintable() or legacy and label != label.strip()):
             return False
         previous = label
         if type(count) is not int or not 0 < count <= _MAX_INPUT:
             return False
-        # _read already rejects non-finite JSON. table.group emits floats in label order.
-        if type(row['sum']) is not float or type(row['mean']) is not float or row['sum'] / count != row['mean']:
+        total, mean = row['sum'], row['mean']
+        if legacy:
+            if type(total) is not float or type(mean) is not float or total / count != mean:
+                return False
+        elif not _rounded_groups_agree(total, count, mean):
             return False
     return True
 
@@ -782,7 +817,7 @@ def _group_outputs(graph):
     for name, (operator, port) in expected.items():
         owner, output = outputs[name].split('.')
         node = nodes[owner]
-        if _identity(node['operator']) != _table_key(operator) or output != port:
+        if _identity(node['operator']) not in {('tables', v, operator) for v in _TABLE_RELEASES} or output != port:
             return False
         if name != 'groups' and node['inputs']['groups'] != outputs['groups']:
             return False
@@ -814,6 +849,11 @@ def _graph_marker(path):
     return graph_id, revision
 
 
+def _table_group_node(node):
+    library, release, name = _identity(node['operator'])
+    return library == 'tables' and release in _TABLE_RELEASES and name == 'table.group'
+
+
 def _matching_groups(graph, group, value):
     # The verified frozen graph is in dependency order (docs/protocol/graph.md).
     needed = {ref.split('.')[0] for ref in graph['outputs'].values()}
@@ -822,7 +862,7 @@ def _matching_groups(graph, group, value):
         if node['id'] not in needed:
             continue
         needed.update(ref.split('.')[0] for ref in node['inputs'].values())
-        if _identity(node['operator']) == _table_key('table.group'):
+        if _table_group_node(node):
             params = node['params']
             if params['group'].strip() == group and params['value'].strip() == value:
                 matches.append(node['id'])
@@ -834,7 +874,8 @@ def _check_table_columns(graph, catalog):
     for node in graph['nodes']:
         ref = node['operator']
         key = _identity(ref)
-        if key not in (_table_key('table.group'), _table_key(_REGION)) or not _supported(key, catalog[key]):
+        if (key[0] != 'tables' or key[1] not in _TABLE_RELEASES or key[2] not in ('table.group', _REGION)
+                or not _supported(key, catalog[key])):
             continue
         params = node['params']
         if key[2] == _REGION:
@@ -1799,7 +1840,10 @@ class Workspace(_RunStorage):
         else:
             if not _group_outputs(graph):
                 raise AnalysisError('unsupported_export', 'Expected table, chart and report from the same grouping')
-            if not _valid_groups(result['groups']) or not _static_chart(result['chart']) or not result['report'].strip():
+            owner = graph['outputs']['groups'].split('.')[0]
+            release = next(node['operator']['library_version'] for node in graph['nodes'] if node['id'] == owner)
+            if (not _valid_groups(result['groups'], legacy=release == '1.0.2')
+                    or not _static_chart(result['chart']) or not result['report'].strip()):
                 raise AnalysisError('integrity_error', 'Invalid grouped table, static chart or report')
             artifacts = [
                 ('groups.json', 'application/json', _encode(result['groups']).decode('utf-8')),
@@ -1908,7 +1952,7 @@ class Workspace(_RunStorage):
                         continue
                     # Even a standard table, chart and report can come from one of several groups.
                     show_steps = not _group_outputs(graph) or sum(
-                        _identity(node['operator']) == _table_key('table.group') for node in graph['nodes']) > 1
+                        _table_group_node(node) for node in graph['nodes']) > 1
             except (AnalysisError, OSError):
                 unavailable += 1
                 continue

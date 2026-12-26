@@ -17,7 +17,7 @@ def plan():
     for name in ("table.group", "report.summary", "chart.bar"):
         folder = Path(__file__).resolve().parents[1] / "library" / "tables" / name
         metadata = json.loads((folder / "operator.json").read_bytes())
-        operators["tables", "1.0.2", name] = metadata, (folder / "operator.py").read_bytes().decode()
+        operators["tables", "1.1.0", name] = metadata, (folder / "operator.py").read_bytes().decode()
     graph = {
         "graph_id": "sales",
         "inputs": {"sales": {"type": "text", "file": "monthly.csv"}},
@@ -35,7 +35,7 @@ def plan():
 
 
 def _table(operator):
-    return {"library_id": "tables", "library_version": "1.0.2", "operator_id": operator}
+    return {"library_id": "tables", "library_version": "1.1.0", "operator_id": operator}
 
 
 def _digest(data):
@@ -79,7 +79,7 @@ def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path):
         assert step["status"] == "succeeded"
         name = ("table.group", "chart.bar", "report.summary")[index]
         assert step["operator"] == _table(name)
-        metadata, source = operators["tables", "1.0.2", name]
+        metadata, source = operators["tables", "1.1.0", name]
         assert calls[index][1]["source"] == source
         if index:
             assert calls[index][1]["inputs"] == {"groups": groups}
@@ -96,7 +96,7 @@ def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path):
 @pytest.mark.parametrize("change", ["metadata", "source", "identity", "library", "operator", "assets", "environment"])
 def test_reject_before_assembly(plan, change, tmp_path):
     _, _, operators = plan
-    key = ("tables", "1.0.2", "chart.bar")
+    key = ("tables", "1.1.0", "chart.bar")
     metadata, source = operators[key]
     if change == "metadata":
         metadata["outputs"]["svg"] = "json"

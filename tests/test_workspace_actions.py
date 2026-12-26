@@ -1,15 +1,18 @@
 """Destination-local analysis and its restricted transport surface."""
 
 from copy import deepcopy
+from datetime import datetime, timezone
 import hashlib
 import json
-from datetime import datetime, timezone
+import os
+from zipfile import ZipFile
 
 import pytest
 
 from operon import analysis, analysis_files, analysis_queue
 from operon.accounts import Accounts
 from operon.analysis import AnalysisError, Workspace
+from operon.libraries import build_library_wheel, install_library, uninstall_library
 from operon.workspace_actions import perform, validate, validate_result
 
 
@@ -257,7 +260,7 @@ def test_save_requires_exact_table_bindings_on_both_sides(local):
     graph = _graph()
     node = next(row for row in graph['nodes'] if row['id'] == 'grouped')
     ref = node['operator']
-    assert ref == {'library_id': 'tables', 'library_version': '1.0.2', 'operator_id': 'table.group'}
+    assert ref == {'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': 'table.group'}
     for invalid in [
         {'name': ref['operator_id'], 'version': ref['library_version']},
         *({k: v for k, v in ref.items() if k != missing} for missing in ref),
@@ -276,6 +279,144 @@ def test_save_requires_exact_table_bindings_on_both_sides(local):
     saved = _call(accounts, 'save', graph=json.dumps(graph))
     restored = ws.show(saved['revision'])['graph']
     assert next(row for row in restored['nodes'] if row['id'] == 'grouped')['operator'] == ref
+
+
+def _with_releases(*releases):
+    graph = _graph()
+    for node, release in zip(graph['nodes'], releases, strict=True):
+        node['operator']['library_version'] = release
+    return graph
+
+
+def test_preflight_preserves_exact_older_table_bindings_without_substitution(local):
+    accounts, ws, _ = local
+    for graph in [_graph(), analysis._region_graph('类别', '金额')]:
+        for node in graph['nodes']:
+            node['operator']['library_version'] = '1.0.2'
+        args = {'graph': json.dumps(graph)}
+        assert validate('save', args) is None
+        _denied('invalid_graph', _call, accounts, 'save', **args)
+        assert not ws.graphs.exists()
+
+
+def _install_previous_tables(ws, root):
+    # Load the published standalone sources under their original identities.
+    # Only their installed-library packaging changes (docs/protocol/operator-library.md).
+    (root / 'operators').mkdir(parents=True)
+    entries = []
+    with ZipFile(os.environ['OPERON_TEST_TABLES_102_WHEEL']) as wheel:
+        for node in _with_releases('1.0.2', '1.0.2', '1.0.2')['nodes']:
+            ref = node['operator']
+            name = ref['operator_id']
+            prefix = f'library/tables/{name}/operator'
+            metadata = json.loads(wheel.read(prefix + '.json'))
+            assert {key: metadata.pop(key) for key in ref} == ref
+            module = node['id']
+            (root / 'operators' / f'{module}.py').write_bytes(wheel.read(prefix + '.py'))
+            entries.append(dict(metadata, id=name, title=name, entry=f'operators.{module}:run'))
+    manifest = dict(library=dict(name='tables', version='1.0.2'), operators=entries)
+    (root / 'library.json').write_bytes(json.dumps(manifest).encode())
+    install_library(ws.data, build_library_wheel(root))
+
+
+def _checked_export(local, graph, record_property):
+    accounts, ws, source = local
+    cap = _build(accounts, graph)
+    frozen = ws._verified(cap)[0]
+    assert {n['id']: n['operator'] for n in frozen['nodes']} == {n['id']: n['operator'] for n in graph['nodes']}
+    if any(n['operator']['library_version'] == '1.0.2' for n in graph['nodes']):
+        uninstall_library(ws.data, 'tables', '1.0.2')
+    run = _call(accounts, 'submit', capsule=cap, request_id='frozen')['run_id']
+    assert analysis_queue.work_once(accounts)
+    args = {'capsule': cap, 'run': run}
+    bundle = _call(accounts, 'export', **args)
+    assert bundle == ws.export(cap, run)
+    assert validate_result('export', args, bundle) is None
+    record = ws.result(cap, run)
+    assert [s['operator'] for s in record['steps']] == [n['operator'] for n in frozen['nodes']]
+    record_property('grouped_export', json.dumps(dict(csv=source.read_bytes().decode(), graph=frozen,
+                                                       record=record, bundle=bundle, acceptance=False)))
+    return args, bundle
+
+
+def _changed_artifact(result, name, content):
+    changed = deepcopy(result)
+    files = changed['files']
+    data = content.encode()
+    files[name].update(content=content, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+    changed['result_sha256'] = analysis._digest({'groups': json.loads(files['groups.json']['content']),
+                                                'chart': files['chart.svg']['content'],
+                                                'report': files['report.txt']['content']})
+    return changed
+
+
+@pytest.mark.parametrize('rows,visible', [
+    ('A,9007199254740993\nB,9007199254740991\nC,-123456789012345678901234567890\n',
+     ('9007199254740993', '9007199254740991', '-123456789012345678901234567890')),
+    ('A,100000000000.125\nB,1234567890123456.5\n', ('100000000000.125', '1234567890123456.5')),
+    (' A,1\nA ,2\nA  B,3\n 0123456789abcdefghij1234567890 ,4\n', ('␠A', 'A␠', 'A␠␠B', '␠012345678…234567890␠')),
+    ('9007199254740992,1\n9007199254740993,2\n', ('9007199254740992', '9007199254740993')),
+    (' A,1\n␠A,2\nabcdefghijkx,3\nabcdefghijky,4\n', ('1. ␠A', '2. abcdefghij…', '3. abcdefghij…', '4. ␠A')),
+    ('A,0.1\nA,0.1\nA,0.1\nB,5e-324\nB,0\n', ('0.1', '4.94065645841e-324')),
+])
+def test_current_table_export_verifies_every_visible_value(local, record_property, rows, visible):
+    local[2].write_bytes(('类别,金额\n' + rows).encode())
+    args, bundle = _checked_export(local, _graph(), record_property)
+    files = bundle['files']
+    chart = files['chart.svg']['content']
+    for value in visible:
+        token = f'>{value}<'
+        assert token in chart
+        changed = _changed_artifact(bundle, 'chart.svg', chart.replace(token, '>wrong<', 1))
+        _denied('integrity_error', validate_result, 'export', args, changed)
+    report = files['report.txt']['content']
+    forged = _changed_artifact(bundle, 'report.txt', report.replace('均值 ', '均值 -999', 1))
+    _denied('integrity_error', validate_result, 'export', args, forged)
+
+
+@pytest.mark.parametrize('file', ['report.txt', 'chart.svg'])
+def test_exporting_root_checks_whole_artifact_against_its_bound_writer(local, monkeypatch, record_property, file):
+    accounts, _, source = local
+    source.write_bytes('类别,金额\nA,9007199254740991\n'.encode())
+    args, bundle = _checked_export(local, _graph(), record_property)
+    exact = bundle['files'][file]['content']
+    # Both versions support these group values. Even a wholly consistent old
+    # representation is wrong for this frozen graph (docs/protocol/graph.md).
+    rounded = exact.replace('9007199254740991', '9.00719925474e+15')
+    if file == 'chart.svg':
+        rounded = rounded.replace('860', '850')
+    forged = _changed_artifact(bundle, file, rounded)
+    assert validate_result('export', args, forged) is None
+    monkeypatch.setattr(Workspace, 'export', lambda *a: forged)
+    _denied('integrity_error', _call, accounts, 'export', **args)
+
+
+@pytest.mark.skipif(not os.getenv('OPERON_TEST_TABLES_102_WHEEL'), reason='Published tables 1.0.2 wheel required')
+@pytest.mark.parametrize('releases', [
+    ('1.0.2', '1.0.2', '1.0.2'), ('1.0.2', '1.1.0', '1.0.2'),
+    ('1.0.2', '1.0.2', '1.1.0'), ('1.0.2', '1.1.0', '1.1.0'),
+    ('1.1.0', '1.0.2', '1.1.0'), ('1.1.0', '1.1.0', '1.0.2'),
+    ('1.1.0', '1.0.2', '1.0.2'),
+])
+def test_frozen_table_export_uses_each_selected_binding(local, tmp_path, record_property, releases):
+    _, ws, source = local
+    _install_previous_tables(ws, tmp_path / 'previous')
+    source.write_bytes(('类别,金额\n A,9007199254740993\nB,9007199254740991\n'
+                        'abcdefghijkx,1\nabcdefghijky,2\n').encode())
+    args, bundle = _checked_export(local, _with_releases(*releases), record_property)
+    files = bundle['files']
+    first = json.loads(files['groups.json']['content'])[0]
+    legacy = releases[0] == '1.0.2'
+    assert first['group'] == ('A' if legacy else ' A')
+    assert first['mean'] == (9007199254740992.0 if legacy else 9007199254740993)
+    assert type(first['mean']) is (float if legacy else int)
+    for name, release in zip(('chart.svg', 'report.txt'), releases[1:], strict=True):
+        content = files[name]['content']
+        old, exact = '9.00719925474e+15', '9007199254740991'
+        expected, other = (old, exact) if release == '1.0.2' else (exact, old)
+        assert expected in content
+        forged = _changed_artifact(bundle, name, content.replace(expected, other, 1))
+        _denied('integrity_error', validate_result, 'export', args, forged)
 
 
 def test_untrusted_error_codes_details_and_messages_do_not_cross_the_boundary(local, monkeypatch):
@@ -467,11 +608,5 @@ def test_an_internally_checksummed_but_non_grouped_export_is_rejected(local):
         ('chart.svg', '<svg xmlns="http://www.w3.org/2000/svg"><text>not grouped</text></svg>'),
         ('report.txt', 'field,value\nprivate,123\n'),
     ]:
-        forged = deepcopy(result)
-        files = forged['files']
-        data = content.encode()
-        files[name].update(content=content, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
-        forged['result_sha256'] = analysis._digest({'groups': json.loads(files['groups.json']['content']),
-                                                    'chart': files['chart.svg']['content'],
-                                                    'report': files['report.txt']['content']})
+        forged = _changed_artifact(result, name, content)
         _denied('integrity_error', validate_result, 'export', args, forged)

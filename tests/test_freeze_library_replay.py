@@ -110,7 +110,7 @@ def _verify_snapshot(plan, graph, csv, files, record):
     assert set(declarations) == BASE | {REGION}
     assert [step['operator'] for step in record['steps']] == [node['operator'] for node in graph['nodes']]
     for step in record['steps']:
-        assert step['operator']['library_id'] == 'tables' and step['operator']['library_version'] == '1.0.2'
+        assert step['operator']['library_id'] == 'tables' and step['operator']['library_version'] == '1.1.0'
         assert (step['metadata_sha256'], step['source_sha256']) == declarations[step['operator']['operator_id']]
 
 

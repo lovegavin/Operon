@@ -260,7 +260,7 @@ def test_codex_builds_then_recovers_after_admin_supplies_asset(gateway, tmp_path
     with _codex(config, directory / "建图") as (tools, call):
         assert {"analysis__assets", "analysis__save", "analysis__build", "analysis__run"} <= tools.keys()
         assert not {"analysis__link", "analysis__review", "asset__add"}.intersection(tools)
-        catalog = _payload(call("discover", library_id="tables", library_version="1.0.2", operator_id="table.m49_region"))
+        catalog = _payload(call("discover", library_id="tables", library_version="1.1.0", operator_id="table.m49_region"))
         graph = catalog["example"]["graph"]
         graph["nodes"][0]["params"]["column"] = "大区"
         graph["nodes"][1]["params"] = {"group": "大区", "value": "实收"}

@@ -1,6 +1,6 @@
 {
   "library_id": "tables",
-  "library_version": "1.0.2",
+  "library_version": "1.1.0",
   "operator_id": "chart.bar",
   "inputs": {"groups": "json"},
   "outputs": {"svg": "text"},

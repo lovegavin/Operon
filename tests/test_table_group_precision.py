@@ -1,9 +1,12 @@
 """Numeric regressions and frozen implementation identity per docs/protocol/operator-library.md."""
 
+from decimal import Decimal, localcontext
 import hashlib
 import json
 from pathlib import Path
 import shutil
+import sys
+from xml.etree import ElementTree
 
 import pytest
 
@@ -13,9 +16,11 @@ from test_analysis_checkpoints import _fail_at, _parent
 from test_analysis_queue import failure, stored
 
 
+MAX = int(sys.float_info.max)
+TINY = 2.0**-1074
 HEADER = 'group,value\n'
 CANCEL = 'F,9007199254740993\nF,-9007199254740992\n'
-MIXED = 'A,1\nA,   \nB,0.000001\nC,0\nC,\nD,1e-400\nE,5e-324\nE,0\n' + CANCEL + 'G,1.0000000000001\n'
+MIXED = 'A,1\nA,   \nB,0.000001\nC,0\nC,\nD,1e-400\nE,4e-324\nE,0\n' + CANCEL + 'G,1.0000000000001\n'
 
 
 @pytest.fixture
@@ -27,7 +32,7 @@ def ws(tmp_path):
     (CANCEL, 1.0), ('F,-9007199254740992\nF,9007199254740993\n', 1.0),
     ('F,0e-999999999\nF,-0\n', 0.0), ('F,-5e-324\n', -5e-324),
     ('F,0.1\nF,0.2\nF,-0.3\n', 0.0),
-    ('F,1e308\nF,1e308\nF,-1e308\n', 1e308),
+    ('F,1e308\nF,1e308\nF,-1e308\n', 10**308),
     ('F,1e308\nF,0.125\nF,-1e308\n', 0.125),
     ('F,1.0000000000000000000000000000000000000001\nF,-1\n', 1e-40),
     ('F,5e-324\n', 5e-324),
@@ -47,7 +52,9 @@ def test_group_sum_before_float_conversion(ws, rows, expected, record_property):
 @pytest.mark.parametrize('rows,message', [
     (MIXED, 'line 7'), ('D,1e-400\n', 'line 2'), ('D,-1e-400\n', 'line 2'),
     ('D,1e-308\nD,-9.999999999999999e-309\n', 'sum'), ('D,1__2\n', 'line 2'),
-    ('E,5e-324\nE,0\n', 'mean'), ('E,-5e-324\nE,0\n', 'mean'),
+    ('E,4e-324\nE,0\n', 'mean'), ('E,-4e-324\nE,0\n', 'mean'),
+    ('F,1.7976931348623158e308\n', 'sum'), (f'F,{MAX}\nF,1\n', 'sum'),
+    (f'F,-{MAX}\nF,-1\n', 'sum'), (f'F,{MAX}.5\n', 'sum'),
     ('F,1e308\nF,1e308\n', 'sum'), ('F,1e-9999999999999999999999\n', 'line 2'),
 ])
 def test_unrepresentable_group_stops_before_chart_and_report(ws, rows, message, record_property, monkeypatch):
@@ -65,7 +72,79 @@ def test_unrepresentable_group_stops_before_chart_and_report(ws, rows, message, 
     assert failure('step_failed', ws.export, *ids).details == error.details
 
 
-def _group_ref(library='tables', release='1.0.2'):
+@pytest.mark.parametrize('values,total,mean', [
+    (['5e-324', '0'], TINY, TINY), (['-5e-324', '0'], -TINY, -TINY),
+    (['0.1'] * 3, 0.3, 0.1), (['-0.1'] * 3, -0.3, -0.1),
+    ([str(2**53), str(2**53 + 2)], 2**54 + 2, 2**53 + 1),
+    ([str(2**53), str(2**53 + 1)], 2**54 + 1, float(2**53)),
+    ([str(2**52), str(2**52 + 2)], 2**53 + 2, float(2**52 + 1)),
+    ([str(MAX), '1', str(-MAX)], 1.0, 1 / 3),
+    ([str(MAX), '0', '0'], MAX, MAX / 3),
+    ([str(MAX - 2**969) + '.5'] + ['0'] * 22, float(MAX), (2 * (MAX - 2**969) + 1) / 46),
+])
+def test_independently_rounded_group_results_export(ws, values, total, mean, record_property):
+    csv = HEADER + ''.join(f'F,{x}\n' for x in values)
+    run = ws.group(csv, 'group', 'value')
+    files = ws.export(run['capsule_id'], run['run_id'])['files']
+    expected = [dict(group='F', count=len(values), sum=total, mean=mean)]
+    # JSON distinguishes a preserved integer from an equal rounded float.
+    assert json.dumps(json.loads(files['groups.json']['content']), sort_keys=True) == json.dumps(expected, sort_keys=True)
+    record_property('rounded_groups', json.dumps(dict(csv=csv, expected=expected, record=run, acceptance=False)))
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_group_rounding_intervals_respect_subnormal_ties(ws, sign):
+    with localcontext() as context:
+        context.prec = 1200
+        value = Decimal.from_float(sign * TINY) * Decimal('4.5')
+    # Exactly 4.5 units rounds to 4 while the mean of 1.5 units rounds to 2.
+    run = ws.group(HEADER + f'F,{value}\nF,0\nF,0\n', 'group', 'value')
+    files = ws.export(run['capsule_id'], run['run_id'])['files']
+    assert json.loads(files['groups.json']['content']) == [
+        dict(group='F', count=3, sum=4 * sign * TINY, mean=2 * sign * TINY)]
+    # A proposed sum and mean of 1 unit each would require both ties to round to odd.
+    assert not analysis._rounded_groups_agree(sign * TINY, 3, sign * TINY)
+
+
+@pytest.mark.parametrize('total,count,mean', [
+    (0.3, 3, 0.10000000000000003), (0.0, 2, TINY), (TINY, 2, 0.0),
+    (2**54 + 2, 2, float(2**53)), (2**54 + 2, 2, 2**53),
+    (2**54 + 1, 2, 2**53 + 1), (2**54 + 1, 2, float(2**53 + 2)),
+    (MAX + 1, 1, MAX + 1), (float('inf'), 1, float('inf')),
+])
+def test_impossible_group_pairs_fail_export_validation(total, count, mean):
+    assert not analysis._valid_groups([dict(group='F', count=count, sum=total, mean=mean)])
+
+
+def test_group_keys_and_integer_captions_survive_all_exports(ws, record_property):
+    values = {'A': 2**53 - 1, ' A': 2**53, 'A ': 2**53 + 1, ' A ': -(2**53 + 1),
+              'A B': 2**60, 'A  B': 2**60 + 1, '001': -MAX, '1': MAX,
+              '9007199254740992': 1, '9007199254740993': 2}
+    csv = HEADER + ''.join(f'"{name}",{value}\n' for name, value in values.items())
+    run = ws.group(csv, 'group', 'value')
+    files = ws.export(run['capsule_id'], run['run_id'])['files']
+    groups = json.loads(files['groups.json']['content'])
+    assert [row['group'] for row in groups] == sorted(values)
+    report = files['report.txt']['content']
+    chart = ElementTree.fromstring(files['chart.svg']['content'])
+    ns = '{http://www.w3.org/2000/svg}'
+    captions = {}
+    for group, bar in zip(groups, chart.findall(ns + 'g'), strict=True):
+        key = group['group']
+        value = values[key]
+        assert group == dict(group=key, count=1, sum=value, mean=value)
+        assert f'"{key}"：有效值 1 个，合计 {value}，均值 {value}。' in report
+        label, caption = bar.findall(ns + 'text')
+        captions[key] = label.text
+        assert caption.text == str(value)
+        assert int(caption.get('x')) + 9 * len(caption.text) < int(chart.get('width'))
+        assert bar.findtext(ns + 'title') == f'{key}: {value}'
+    assert len(set(' '.join(s.split()) for s in captions.values())) == len(values)
+    assert captions['001'] == '001' and captions['1'] == '1'
+    record_property('keys_and_captions', json.dumps(dict(csv=csv, record=run, acceptance=False)))
+
+
+def _group_ref(library='tables', release='1.1.0'):
     return {'library_id': library, 'library_version': release, 'operator_id': 'table.group'}
 
 
@@ -115,7 +194,8 @@ def test_upgrade_leaves_old_revision_and_frozen_replay_intact(ws, monkeypatch, r
     monkeypatch.setattr(analysis, '_catalog', lambda: pytest.fail('unexpected library lookup'))
     calls = _fail_at(monkeypatch, 100)
     assert ws.run(capsule, 'original') == original and not calls
-    assert ws._current_revision('grouped_csv') == fresh['revision']
+    assert ws._current_revision('grouped_csv') == saved['revision']
+    assert ws.show(fresh['revision'])['graph']['nodes'][0]['operator'] == _group_ref()
     resumed = ws.run(capsule, 'resume', resume_from=parent)
     assert resumed['reused_steps'] == 1 and resumed['resume_from'] == parent
     assert calls == ['chart.bar', 'report.summary']
@@ -203,6 +283,6 @@ def test_same_local_id_does_not_confer_approval_or_change_table_plan(ws):
     _install_group(ws, other)
     found = analysis.discover(data=ws.data, **other)
     assert found['unsupported_operators'] == [other] and found['example'] is None
-    plan = ws.asset_plan({'username': 'alice'}, names=['table.group'], version='1.0.2')
-    assert plan['source']['implementations'] == {'tables@1.0.2:table.group': _group_ref()}
+    plan = ws.asset_plan({'username': 'alice'}, names=['table.group'], version='1.1.0')
+    assert plan['source']['implementations'] == {'tables@1.1.0:table.group': _group_ref()}
     assert ws.group(HEADER + CANCEL, 'group', 'value')['result']['groups'][0]['sum'] == 1.0

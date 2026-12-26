@@ -29,7 +29,7 @@ def _json(value):
 
 
 def _node(name, operator, inputs, **params):
-    ref = {'library_id': 'tables', 'library_version': '1.0.2', 'operator_id': operator}
+    ref = {'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': operator}
     return {'id': name, 'operator': ref, 'inputs': inputs, 'params': params}
 
 
@@ -612,7 +612,7 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
 
     mixed = HEADER + MIXED
     mean_case = mixed.replace('D,1e-400\n', '')
-    raw = mean_case.replace('E,5e-324\nE,0\n', '')
+    raw = mean_case.replace('E,4e-324\nE,0\n', '')
     failures = []
     config, owner, cli, key = gateway
     readers = {'analysis__list', 'analysis__result', 'analysis__export'}
@@ -709,7 +709,7 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
     record_property('native_group_precision', _json(dict(
         synthetic=True, model_judgement=False, acceptance=False, sessions=sessions, analysis_input_csv=raw,
         failures=failures, grouped=grouped, export=bundle, observations=observations, history_unchanged=True)))
-    assert grouped['operator'] == {'library_id': 'tables', 'library_version': '1.0.2', 'operator_id': 'table.group'}
+    assert grouped['operator'] == {'library_id': 'tables', 'library_version': '1.1.0', 'operator_id': 'table.group'}
     assert set(observations) == set('ABCFG')
     assert not any(any(row['differs'].values()) for row in observations.values())
     assert observations['F']['width'] == '230.000' and observations['F']['recorded']['mean'] == '0.5'
@@ -718,4 +718,4 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
     description = sessions['@results']['analysis__result']
     assert '精确' in description and '输入原文' in description and '零宽' in description
     hint = sessions['@analysis']['analysis__group']
-    assert all(term in hint for term in ('tables', '1.0.2', '浮点', '十进制', '下溢'))
+    assert all(term in hint for term in ('tables', '1.1.0', '浮点', '十进制', '下溢'))

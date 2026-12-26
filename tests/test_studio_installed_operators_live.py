@@ -234,7 +234,7 @@ def test_exact_implementation_can_be_saved_and_frozen_without_authorizing_execut
 
 @pytest.fixture
 def conflict(ws, monkeypatch):
-    folder, manifest = make_package(ws.data.parent, library="tables", version="1.0.2")
+    folder, manifest = make_package(ws.data.parent, library="tables", version="1.1.0")
     manifest["operators"][0]["id"] = "table.group"
     (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(LibraryError) as refused:
@@ -246,7 +246,7 @@ def conflict(ws, monkeypatch):
 
     def prior_conflict(*args, **kwargs):
         catalog, titles, conflicts = available(*args, **kwargs)
-        key = ("tables", "1.0.2", "table.group")
+        key = ("tables", "1.1.0", "table.group")
         catalog.pop(key, None)
         return catalog, titles, conflicts | {key}
 
@@ -261,7 +261,7 @@ CONFLICT = HEAD + r"""
   check(!q('#operator-list [data-operator="table.group"]') && status.innerText.includes('冲突') &&
     status.innerText.includes('table.group'), 'conflict');
   lang('en');
-  check(status.innerText.includes('conflict') && status.innerText.includes('tables@1.0.2'), 'version');
+  check(status.innerText.includes('conflict') && status.innerText.includes('tables@1.1.0'), 'version');
   await go('canvas');
   await wait('palette', () => q('#canvas-palette [data-operator="chart.bar"]'));
   const list = q('#canvas-palette');

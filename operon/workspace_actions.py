@@ -12,8 +12,8 @@ from xml.etree import ElementTree
 from . import analysis_files
 from .accounts import Accounts, AccountsError, _peer_generation
 from .analysis import (AnalysisError, Workspace, _CAPSULE, _MAX_GRAPH, _MAX_INPUT, _REQUEST,
-                       _REVISION, _RUN, _digest, _encode, _id, _parse, _static_chart, _table_key, _unique,
-                       _valid_groups)
+                       _REVISION, _RUN, _TABLE_RELEASES, _digest, _encode, _group_outputs, _id, _parse,
+                       _static_chart, _unique, _valid_groups)
 from .analysis_queue import LocalQueue
 from .graphs.bindings import _fields, _filename, _identifier, _mapping, _source, reference_key
 
@@ -66,10 +66,14 @@ def _failure(code):
 
 
 _PORTS = {
-    _table_key('table.group'): ({'group', 'value'}, 'csv'),
-    _table_key('table.m49_region'): ({'column'}, 'csv'),
-    _table_key('chart.bar'): (set(), 'groups'),
-    _table_key('report.summary'): (set(), 'groups'),
+    ('tables', release, name): ports
+    for release in _TABLE_RELEASES
+    for name, ports in {
+        'table.group': ({'group', 'value'}, 'csv'),
+        'table.m49_region': ({'column'}, 'csv'),
+        'chart.bar': (set(), 'groups'),
+        'report.summary': (set(), 'groups'),
+    }.items()
 }
 
 
@@ -235,28 +239,66 @@ def _check_history(result):
         jobs.add(run)
 
 
-def _check_summaries(groups, chart, report):
-    # Only the approved table operators produce this grouped export. Check
-    # their visible labels and values against the table without running code.
+def _number(value, legacy):
+    if legacy:
+        return format(value, '.12g')
+    if type(value) is int or value.is_integer():
+        return str(int(value))
+    return str(value) if abs(value) >= 10**11 else format(value, '.12g')
+
+
+def _bar_label(label, legacy):
+    if not legacy:
+        if label != label.strip() or '  ' in label:
+            marked = label.replace(' ', '␠')
+            return marked if len(marked) <= 22 else marked[:10] + '…' + marked[-10:]
+        if label.isdecimal() and len(label) <= 22:
+            return label
+    return label if len(label) <= 11 else label[:10] + '…'
+
+
+def _chart_matches(groups, root, legacy):
+    # Compare one complete rendering. A label collision changes every caption.
+    if legacy and root.get('width') != '850':
+        return False
+    labels = [_bar_label(row['group'], legacy) for row in groups]
+    numbered = not legacy and len(set(labels)) != len(labels)
+    values = iter(root.itertext())
+    if not next(values, None) == next(values, None) == '各组均值':
+        return False
+    for i, (row, label) in enumerate(zip(groups, labels), 1):
+        mean = _number(row['mean'], legacy)
+        if (next(values, None) != f"{row['group']}: {mean}"
+                or next(values, None) != (f'{i}. {label}' if numbered else label)
+                or next(values, None) != mean):
+            return False
+    return next(values, None) == '0' and next(values, None) is None
+
+
+def _report_matches(groups, lines, legacy):
+    for index, row in enumerate(groups):
+        name = json.dumps(row['group'], ensure_ascii=False)
+        total = _number(row['sum'], legacy)
+        mean = _number(row['mean'], legacy)
+        if lines[index + 2] != f"{name}：有效值 {row['count']} 个，合计 {total}，均值 {mean}。":
+            return False
+    return True
+
+
+def _check_summaries(groups, chart, report, releases):
+    # The destination has the verified graph. The peer sees only the three
+    # artifacts, with no local catalog or graph (docs/protocol/graph.md).
     _require(_static_chart(chart))
-    values = iter(ElementTree.fromstring(chart).itertext())
-    _require(next(values, None) == next(values, None) == '各组均值')
+    root = ElementTree.fromstring(chart)
+    _require(any(_chart_matches(groups, root, version == '1.0.2') for version in releases['chart']))
     count = sum(row['count'] for row in groups)
     lines = report.split('\n')
     _require(len(lines) == len(groups) + 3 and lines[1] == lines[-1] == '')
     _require(lines[0] == f'分组汇总：共 {len(groups)} 组，{count} 个有效值。')
-    for index, row in enumerate(groups):
-        label = row['group']
-        mean = format(row['mean'], '.12g')
-        _require(next(values, None) == f'{label}: {mean}')
-        _require(next(values, None) == (label if len(label) <= 11 else label[:10] + '…'))
-        _require(next(values, None) == mean)
-        name = json.dumps(label, ensure_ascii=False)
-        _require(lines[index + 2] == f"{name}：有效值 {row['count']} 个，合计 {row['sum']:.12g}，均值 {mean}。")
-    _require(next(values, None) == '0' and next(values, None) is None)
+    _require(any(_report_matches(groups, lines, version == '1.0.2') for version in releases['report']))
 
 
-def _check_export(args, result):
+def _check_export(args, result, graph):
     _fields(result, 'export', {'revision', 'capsule_id', 'run_id', 'status', 'result_sha256', 'files'})
     _id(_REVISION, result['revision'])
     _require(result['status'] == 'succeeded' and result['capsule_id'] == args['capsule']
@@ -275,11 +317,18 @@ def _check_export(args, result):
     groups = json.loads(text, object_pairs_hook=_unique)
     chart, report = files['chart.svg']['content'], files['report.txt']['content']
     _require(_valid_groups(groups) and _encode(groups) == text.encode('utf-8'))
-    _check_summaries(groups, chart, report)
+    releases = {'chart': _TABLE_RELEASES, 'report': _TABLE_RELEASES}
+    if graph is not None:
+        _require(_group_outputs(graph) and _digest(graph) == result['revision'])
+        nodes = {n['id']: reference_key(n['operator']) for n in graph['nodes']}
+        releases = {name: (nodes[ref.partition('.')[0]][1],) for name, ref in graph['outputs'].items()}
+        if releases['groups'] == ('1.0.2',):
+            _require(_valid_groups(groups, legacy=True))
+    _check_summaries(groups, chart, report, releases)
     _require(result['result_sha256'] == _digest({'groups': groups, 'chart': chart, 'report': report}))
 
 
-def validate_result(action, arguments, result) -> None:
+def validate_result(action, arguments, result, *, _frozen_graph=None) -> None:
     """Validate both sides of a workspace reply without accessing local state."""
     validate(action, arguments)
     try:
@@ -297,7 +346,7 @@ def validate_result(action, arguments, result) -> None:
         elif action == 'list':
             _check_history(result)
         elif action == 'export':
-            _check_export(arguments, result)
+            _check_export(arguments, result, _frozen_graph)
         else:
             _check_job(result)
             if action == 'submit':
@@ -401,7 +450,8 @@ def perform(accounts: Accounts, username: str, action: str, arguments: dict, *, 
         queue = LocalQueue(accounts, account)
         _check_storage(queue.workspace, action, arguments)
         result = _dispatch(queue, action, arguments)
-        validate_result(action, arguments, result)
+        graph = queue.workspace._verified(arguments['capsule'])[0] if action == 'export' else None
+        validate_result(action, arguments, result, _frozen_graph=graph)
         _check_storage(queue.workspace, action, arguments)
         current = _account(accounts, username, generation)
         if current['created_at'] != created:

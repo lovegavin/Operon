@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -25,7 +24,9 @@ pytestmark = pytest.mark.skipif(
 LAUNCHER = "Operon Studio.exe"
 EXTRAS = {LAUNCHER, ".operon-mvp-install", "Uninstall.exe"}
 PACKAGES = "python/Lib/site-packages"
-TABLE_WHEEL = "operon_table_library-1.0.2-py3-none-any.whl"
+MVP_TABLE_RELEASE = "1.0.2"
+TABLE_WHEEL = f"operon_table_library-{MVP_TABLE_RELEASE}-py3-none-any.whl"
+TABLE_SHA256 = "555a5e6ba5b668ece07983acc2b48775fa2e817a040a72413df60b5dfc1ba314"
 
 
 def _registration():
@@ -144,20 +145,22 @@ def _studio(root, product, options, invoke):
         assert sock.connect_ex(("127.0.0.1", port)) == errno.WSAECONNREFUSED
 
 
-def _iris(root, release, options):
+def _mvp_wheel(release):
     wheel = release / TABLE_WHEEL
-    if not wheel.is_file():
-        # A standalone installer may be tested without the separate library download.
-        source = Path(__file__).resolve().parents[1] / "library/tables"
-        stage = shutil.copytree(source, root.parent / "tables",
-                                ignore=shutil.ignore_patterns("__pycache__", "build", "*.egg-info"))
-        subprocess.run([sys.executable, "-IB", "-m", "build", "--wheel", "--no-isolation",
-                        "--outdir", root.parent, stage], check=True, timeout=120, **options)
-        wheel = root.parent / TABLE_WHEEL
+    assert wheel.is_file(), f"Place the published {TABLE_WHEEL} beside the 2026122614 ZIP"
+    assert _digest(wheel) == TABLE_SHA256
+    return wheel
+
+
+def _iris(root, wheel, options):
     python = [root / "python/python.exe", "-IB", "-X", "utf8"]
     tables = [*python, root / "tables.py"]
     subprocess.run([*tables, "install", wheel], check=True, timeout=60, **options)
     try:
+        with zipfile.ZipFile(wheel) as package:
+            for name in package.namelist():
+                if name.startswith("library/tables/") and not name.endswith("/"):
+                    assert (root / PACKAGES / name).read_bytes() == package.read(name)
         # Reuse the independent SQLite, SVG, report and plan checks without adding
         # the source checkout to the installed interpreter's import path.
         probe = """
@@ -167,15 +170,15 @@ from operon import analysis
 workspace = Path(sys.argv[2])
 assert Path(analysis.__file__).resolve().is_relative_to(workspace.parent / 'python')
 proof = {}
-runpy.run_path(sys.argv[1])['_verify'](workspace, proof)
+runpy.run_path(sys.argv[1])['_verify'](workspace, proof, release=sys.argv[3])
 print(json.dumps({'steps': len(proof['checks']), 'result_sha256': proof['export_sha256']}))
 """
         check = Path(__file__).with_name("test_iris_table_capsule.py").resolve()
-        result = subprocess.run([*python, "-c", probe, check, root / "workspace"],
+        result = subprocess.run([*python, "-c", probe, check, root / "workspace", MVP_TABLE_RELEASE],
                                 check=True, timeout=180, **{**options, "stdout": subprocess.PIPE})
         evidence = json.loads(result.stdout)
         assert evidence["steps"] == 12
-        return {"wheel_sha256": _digest(wheel), **evidence}
+        return {"library_version": MVP_TABLE_RELEASE, "wheel_sha256": TABLE_SHA256, **evidence}
     finally:
         subprocess.run([*tables, "remove"], check=True, timeout=60, **options)
 
@@ -185,6 +188,7 @@ def test_mvp_setup(tmp_path, record_property):
     setup = Path(os.environ["OPERON_TEST_MVP_SETUP"]).resolve(strict=True)
     archive = Path(os.environ["OPERON_TEST_MVP_ZIP"]).resolve(strict=True)
     assert setup.suffix.lower() == ".exe" and archive.suffix.lower() == ".zip"
+    wheel = _mvp_wheel(archive.parent)
     env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR", "COMSPEC", "PATHEXT")}
     env["PATH"] = str(Path(env["SystemRoot"]) / "System32")
     for key in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP"):
@@ -216,9 +220,10 @@ def test_mvp_setup(tmp_path, record_property):
     assert invoke(setup, f"/NOREG /D={root}") == 0
     assert root.resolve(strict=True) == root
     payload, product = _check_files(root, archive)
+    assert product["build"] == 2026122614
     _studio(root, product, options, invoke)
     assert (root / "workspace/data").is_dir()
-    iris = _iris(root, archive.parent, options)
+    iris = _iris(root, wheel, options)
 
     for name in ("workspace/保留.txt", "外部 文件.txt", "python/Lib/用户.txt"):
         with (root / name).open("xb") as stream:
