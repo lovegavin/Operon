@@ -182,9 +182,12 @@ def test_no_recovery_or_dispatch_and_strict_body(pending, monkeypatch):
     monkeypatch.setattr(Inbox, "_terminal", unexpected)
     monkeypatch.setattr(Inbox, "status", unexpected)
     with TestClient(create_app(root, accept_capsules=True), base_url="https://localhost") as client:
-        for extra in ({"plan": plan}, {"files": {}}, {"address": "https://invalid"}, {"actor": "owner"}):
+        # Check forbidden fields independently of the size of the frozen operator sources.
+        small = {"capsule_id": plan["capsule_id"]}
+        for extra in ({"plan": small}, {"files": {}}, {"address": "https://invalid"}, {"actor": "owner"}):
             _call(client, dict(body, **extra), "invalid_request", 400)
-        _call(client, dict(body, request=dict(request, plan=plan)), "invalid_argument")
+        _call(client, dict(body, request=dict(request, plan=small)), "invalid_argument")
+        _call(client, dict(body, plan=plan, padding="x" * 16384), "request_too_large", 413)
         _call(client, body, "asset_request_unavailable")
         assert not (job / "claim.json").exists()
         analysis._publish(job / "claim.json", {"action": "execute"})

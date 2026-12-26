@@ -635,8 +635,10 @@ class Inbox:
             steps = _remaining(base, request, verified)
             if not claimed:
                 _check_claim(base, request)
-                usage['queued'] += 1
-                usage['reserved_steps'] += steps
+                # Read-only history has no dispatchable work (docs/protocol/capsule-run.md).
+                if capsule not in archived:
+                    usage['queued'] += 1
+                    usage['reserved_steps'] += steps
                 continue
             pending.discard(run)
             results.discard((capsule, run))
@@ -646,6 +648,10 @@ class Inbox:
             if obj is None:
                 if _read(job / 'claim.json') == {'action': 'cancel'}:
                     # Cancellation won before execution, even if its record is still pending.
+                    continue
+                if capsule in archived:
+                    # This claim cannot run again, but it may have spent its full budget.
+                    usage['interrupted_steps'] += steps
                     continue
                 usage['running'] += 1
                 usage['reserved_steps'] += steps
