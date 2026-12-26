@@ -307,6 +307,7 @@ function resetSessionView() {
   canvasGraphPool.error = "";
   canvasGraphPool.search = "";
   canvasGraphPool.unavailable = 0;
+  resetRevisionReview();
   canvasState.nodes = [];
   canvasState.edges = [];
   canvasState.history = [];
@@ -4239,7 +4240,75 @@ function resetCanvasSession() {
   canvasUpdateMeta();
 }
 
+const revisionReview = {base: "", selected: "", changes: null, error: "", request: 0};
+
+function resetRevisionReview(base = "") {
+  Object.assign(revisionReview, {base, selected: "", changes: null, error: ""});
+  revisionReview.request++;
+  renderRevisionReview();
+}
+
+function renderRevisionReview() {
+  const panel = $("#canvas-revision-review");
+  const {base, selected, changes, error} = revisionReview;
+  panel.hidden = !base;
+  if (!base) return panel.replaceChildren();
+  const digest = id => `<code title="${esc(id)}">${esc(id.slice(0, 12))}</code>`;
+  const pair = `${L("基准", "Baseline")} ${digest(base)}` +
+    (selected ? ` → ${L("对照", "Selected")} ${digest(selected)}` : "");
+  const status = error || (!selected ? L("选择另一条修订进行对照，画布与输入保持不变。",
+    "Choose another revision. Your canvas and inputs stay unchanged.") :
+    !changes ? L("正在读取修订…", "Loading revisions…") :
+    changes.length ? L(`共 ${changes.length} 处改动`, `${changes.length} changes`) : L("内容一致", "No changes"));
+  const heading = `<div class="revision-review-head"><strong>${pair}</strong><span role="status">${esc(status)}</span>
+    <button type="button" class="ghost" data-review-clear>${L("清除基准", "Clear baseline")}</button></div>`;
+  if (!changes?.length) {
+    panel.innerHTML = heading;
+    return;
+  }
+  const labels = {
+    graph: L("图属性", "Graph"), input: L("原始输入", "Input"), operator: L("算子", "Operator"),
+    parameter: L("参数", "Parameter"), connection: L("连接", "Connection"), output: L("写出文件", "Output"),
+  };
+  const value = (item, side) => {
+    if (!Object.hasOwn(item, side)) return '<span class="muted">—</span>';
+    const v = item[side];
+    if (item.kind === "operator")
+      return `<code>${esc(v.operator_id)}</code><br>${esc(v.library_id)}@${esc(v.library_version)}`;
+    return `<code>${esc(JSON.stringify(v))}</code>`;
+  };
+  panel.innerHTML = heading + `<div class="revision-review-scroll">
+    <table><thead><tr><th>${L("位置", "Field")}</th><th>${L("基准值", "Before")}</th><th>${L("对照值", "After")}</th></tr></thead>
+    <tbody>${changes.map(row => `<tr data-review-kind="${esc(row.kind)}">
+      <th scope="row"><span>${esc(labels[row.kind])}</span><code>${row.node ? esc(row.node) + "." : ""}${esc(row.key)}</code></th>
+      <td>${value(row, "before")}</td><td>${value(row, "after")}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+async function compareSavedRevisions(revision) {
+  const base = revisionReview.base;
+  if (!base || base === revision) return;
+  const epoch = state.sessionEpoch;
+  const request = ++revisionReview.request;
+  const current = () => request === revisionReview.request && epoch === state.sessionEpoch;
+  Object.assign(revisionReview, {selected: revision, changes: null, error: ""});
+  renderRevisionReview();
+  try {
+    const reply = await runQuery("analysis.show", {revision, base_revision: base});
+    if (!current()) return;
+    if (reply.revision !== revision || reply.base_revision !== base || !Array.isArray(reply.changes))
+      throw new Error(L("修订对照结果不完整。", "Incomplete revision comparison."));
+    revisionReview.changes = reply.changes;
+  } catch (error) {
+    if (!current()) return;
+    revisionReview.error = b80ErrorBrief(error);
+  }
+  renderRevisionReview();
+  $("#canvas-revision-review").scrollIntoView({block: "nearest"});
+}
+
 function renderCanvasSavedGraphs() {
+  const base = revisionReview.base;
+  renderRevisionReview();
   const body = $("#canvas-saved-rows");
   const summary = $("#canvas-saved-summary");
   const query = canvasGraphPool.search.toLowerCase().trim();
@@ -4254,7 +4323,10 @@ function renderCanvasSavedGraphs() {
     <td data-no-i18n><strong>${esc(row.name)}</strong> · <code>${esc(row.graph_id)}</code></td>
     <td><code title="${esc(row.revision)}">${esc(row.revision.slice(0,12))}</code> ${row.current ? L("最新","Current") : ""}</td>
     <td>${esc(row.input_count)}</td><td>${esc(row.node_count)} / ${esc(row.edge_count)}</td><td>${esc(row.output_count)}</td>
-    <td><button type="button" class="ghost" data-canvas-graph-load="${esc(row.revision)}">${L("载入","Load")}</button></td>
+    <td class="canvas-saved-actions"><button type="button" class="ghost" data-canvas-graph-load="${esc(row.revision)}">${L("载入","Load")}</button>
+      ${!base || base === row.revision ?
+        `<button type="button" class="ghost" data-canvas-graph-base="${esc(row.revision)}" aria-pressed="${!!base}">${base ? L("已设基准","Baseline") : L("设为基准","Set baseline")}</button>` :
+        `<button type="button" class="ghost" data-canvas-graph-compare="${esc(row.revision)}">${L("对照","Compare")}</button>`}</td>
   </tr>`).join("");
 }
 
@@ -4290,6 +4362,7 @@ async function refreshCanvasGraphPool() {
     canvasGraphPool.loaded = false;
     canvasGraphPool.error = b80ErrorBrief(error);
   }
+  if (revisionReview.base && !canvasGraphPool.rows.some(r => r.revision === revisionReview.base)) resetRevisionReview();
   renderCanvasSavedGraphs();
 }
 
@@ -5013,6 +5086,12 @@ function parseCanvasReply(text, graphOnly = false) {
   const graph = graphOnly ? reply : reply.result?.graph;
   for (const {params} of graph?.nodes || []) {
     for (const [key, token] of sources.get(params) || []) params[key] = canvasNumber(token);
+  }
+  if (!graphOnly && Array.isArray(reply.result?.changes)) {
+    for (const change of reply.result.changes) {
+      if (change.kind !== "parameter") continue;
+      for (const [key, token] of sources.get(change) || []) change[key] = canvasNumber(token);
+    }
   }
   return reply;
 }
@@ -14897,9 +14976,28 @@ for (const [en, zh] of Object.entries(I18N_ZH)) {
       if (summary) summary.textContent = L(`读取已保存的图失败：${assetErrorText(error) || String((error && error.message) || "读取失败")}`, `Could not read saved graphs: ${assetErrorText(error) || String((error && error.message) || "read failed")}`);
     });
   });
+  $("#canvas-revision-review").addEventListener("click", event => {
+    if (!event.target.closest("[data-review-clear]")) return;
+    resetRevisionReview();
+    renderCanvasSavedGraphs();
+  });
+  $("#canvas-saved-pool").addEventListener("beforetoggle", event => {
+    if (event.newState === "closed" && revisionReview.base) {
+      resetRevisionReview();
+      renderCanvasSavedGraphs();
+    }
+  });
   const body = $("#canvas-saved-rows");
   if (body) body.addEventListener("click", (event) => {
     if (!event.target || !event.target.closest) return;
+    const base = event.target.closest("[data-canvas-graph-base]")?.dataset.canvasGraphBase;
+    if (base) {
+      resetRevisionReview(revisionReview.base === base ? "" : base);
+      renderCanvasSavedGraphs();
+      return;
+    }
+    const selected = event.target.closest("[data-canvas-graph-compare]")?.dataset.canvasGraphCompare;
+    if (selected) return compareSavedRevisions(selected);
     const button = event.target.closest("button[data-canvas-graph-load]");
     if (!button) return;
     const loadId = button.getAttribute("data-canvas-graph-load");

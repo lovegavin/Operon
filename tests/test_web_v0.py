@@ -131,7 +131,10 @@ def test_catalog_admin_full_and_agent_role_visibility(env):
     spec = command_catalog.load_catalog()
     expected = {c.id for c in spec.commands if role_allows({"role": "agent", "status": "active"}, c.roles)}
     assert {command["id"] for command in limited.json()["commands"]} == expected
-    assert len(expected) == 80
+    assert len(expected) == 82
+    for name in ("analysis.export-graph", "analysis.import-graph", "analysis.show"):
+        item, = [cmd for cmd in limited.json()["commands"] if cmd["id"] == name]
+        assert item["kind"] == "query" and not item["mutates"] and not item["requires_receipt"]
     assert {"analysis.draft", "analysis.check", "analysis.export-capsule", "analysis.inspect-capsule",
             "analysis.import-capsule", "analysis.compare"} <= expected
     assert {"analysis.delegate", "analysis.collect", "analysis.request-assets", "analysis.cancel-remote"} <= expected
@@ -1005,7 +1008,11 @@ def test_studio_shell_ids_are_defined() -> None:
     html = (studio / "index.html").read_text(encoding="utf-8")
     js = (studio / "app.js").read_text(encoding="utf-8")
     ids = set(re.findall(r'\$\("#([A-Za-z0-9_-]+)"\)', js))
-    missing = sorted(name for name in ids if f'id="{name}"' not in html and f'id="{name}"' not in js)
+    defined = set(re.findall(r'id="([A-Za-z0-9_-]+)"', html + js))
+    template = js.split("function retentionControl(prefix) {", 1)[1].split("\n}", 1)[0]
+    for prefix in re.findall(r'retentionControl\("([A-Za-z0-9_-]+)"\)', js):
+        defined.update(re.findall(r'id="([A-Za-z0-9_-]+)"', template.replace("${prefix}", prefix)))
+    missing = sorted(ids - defined)
     assert not missing, f"app.js references undefined element ids: {missing}"
 
 

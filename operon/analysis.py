@@ -80,6 +80,40 @@ def _digest(obj):
     return hashlib.sha256(_encode(obj)).hexdigest()
 
 
+def _revision_changes(base, selected):
+    """Compare two saved revisions by logical IDs under docs/protocol/graph.md."""
+    changes = []
+
+    def fields(kind, left, right, node=None):
+        for key in sorted(left.keys() | right.keys()):
+            if key in left and key in right and _encode(left[key]) == _encode(right[key]):
+                continue
+            change = {'kind': kind, 'key': key}
+            if node is not None:
+                change['node'] = node
+            if key in left:
+                change['before'] = left[key]
+            if key in right:
+                change['after'] = right[key]
+            changes.append(change)
+
+    def properties(g):
+        return {k: g[k] for k in ('graph_id', 'name') if k in g}
+
+    def operators(g):
+        return {n['id']: n['operator'] for n in g['nodes']}
+
+    fields('graph', properties(base), properties(selected))
+    fields('input', base['inputs'], selected['inputs'])
+    fields('operator', operators(base), operators(selected))
+    old, new = ({n['id']: n for n in g['nodes']} for g in (base, selected))
+    for node in sorted(old.keys() | new.keys()):
+        for kind, key in (('parameter', 'params'), ('connection', 'inputs')):
+            fields(kind, old.get(node, {}).get(key, {}), new.get(node, {}).get(key, {}), node)
+    fields('output', base['outputs'], selected['outputs'])
+    return changes
+
+
 def _unique(pairs):
     obj = dict(pairs)
     if len(obj) != len(pairs):
@@ -1351,12 +1385,16 @@ class Workspace(_RunStorage):
                         {'graph_id': graph_id, 'revision': revision}, replace=True)
         return {'revision': revision, 'graph': obj}
 
-    def show(self, revision):
+    def show(self, revision, base_revision=None):
         _local_paths(self.base.parent, self.base, self.graphs)
         graph = _read(self.graphs / (_id(_REVISION, revision) + '.json'))
         if _digest(graph) != revision:
             raise AnalysisError('integrity_error', 'Graph revision digest mismatch')
-        return {'revision': revision, 'graph': graph}
+        result = {'revision': revision, 'graph': graph}
+        if base_revision is not None:
+            base = self.show(base_revision)['graph']
+            result.update(base_revision=base_revision, changes=_revision_changes(base, graph))
+        return result
 
     def check(self, revision):
         """Recheck a selected revision against the current library per docs/protocol/capsule.md."""

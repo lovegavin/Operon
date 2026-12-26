@@ -395,7 +395,7 @@
     {
       "name": "analysis.show",
       "kind": "query",
-      "description": "Read an exact saved analysis graph for inspection or editing. Save changes as a new revision.",
+      "description": "Read a saved graph. Supply base_revision to compare a saved baseline with the selected revision by logical ID, operator binding, parameter, connection and output. A missing before or after value indicates an addition or removal. Reads no raw data and starts no runs.",
       "args": [
         {
           "name": "revision",
@@ -403,6 +403,13 @@
           "type": "string",
           "required": true,
           "description": "Exact revision from analysis.draft, analysis.save or analysis.list."
+        },
+        {
+          "name": "base_revision",
+          "flag": "--base-revision",
+          "type": "string",
+          "required": false,
+          "description": "Optional saved revision to use as the baseline. Changes show previous and selected values."
         }
       ],
       "roles": [

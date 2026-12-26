@@ -519,7 +519,7 @@ COMMAND_TREE = """Operon root commands:
       Optional local output is one .opgraph file. Its inputs contain no local file names.
   analysis import-graph (--graph-file FILE | --document JSON | --document-stdin)
       Inspect and unbind inputs only. It does not save a workspace revision.
-  analysis show --revision REVISION
+  analysis show --revision REVISION [--base-revision REVISION]
   analysis check --revision REVISION
   analysis build --revision REVISION (--inputs JSON | --inputs-stdin | --csv-stdin)
   analysis preview --capsule ID [--expanded]
@@ -766,6 +766,8 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
             elif field == "output":
                 action.add_argument("--output", metavar="NAME",
                                     help="save one writer file as result.csv, result.svg or result.txt")
+            elif verb == "show" and field == "base_revision":
+                action.add_argument("--base-revision", help="compare this saved baseline with the selected revision")
             elif field == "retain_forms":
                 action.add_argument("--retain-forms", action="store_true",
                                     help="keep every step output including all intermediate Forms for this audit run")
@@ -1274,7 +1276,7 @@ _ANALYSIS_ARGS = {
     "export-graph": ("graph",),
     "import-graph": ("document",),
     "save": ("graph", "base_revision", "create_only"),
-    "show": ("revision",),
+    "show": ("revision", "base_revision"),
     "check": ("revision",),
     "build": ("revision", "inputs"),
     "preview": ("capsule", "expanded"),

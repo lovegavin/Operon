@@ -93,7 +93,7 @@ def _ref_groups(g, raw, record):
     return values
 
 
-def _ref_trees(raw, record):
+def _ref_trees(raw, record, *, tie_method="average"):
     import pandas as pd
     from scipy.stats import rankdata
     from sklearn.preprocessing import StandardScaler
@@ -103,7 +103,7 @@ def _ref_trees(raw, record):
     names = data.pop("rownames").tolist()
     assert len(set(names)) == 31
     values = data.to_numpy()
-    expected = {"read_table": (values, 0, None), "rank_transform": (rankdata(values, axis=0), TOLERANCE["rank"], "ranks"),
+    expected = {"read_table": (values, 0, None), "rank_transform": (rankdata(values, axis=0, method=tie_method), TOLERANCE["rank"], "ranks"),
                 "scale_features": (StandardScaler().fit_transform(values), TOLERANCE["scale"], "scaled")}
     assert set(observed) == set(expected)
     result = {}
@@ -113,7 +113,7 @@ def _ref_trees(raw, record):
         assert form["labels"]["feature"] == {name: i for i, name in enumerate(data.columns)}
         assert form["info"]["rownames"] == names and form["info"]["missing_code"] is None
         if key == "rank_transform":
-            assert form["info"]["method"] == "average" and form["info"]["normal_score"] is False
+            assert form["info"]["method"] == tie_method and form["info"]["normal_score"] is False
         if key == "scale_features":
             assert form["info"]["representation"] == "scaled"
         result[key] = dict(reference=reference.tolist(), errors=_deviation(form["data"], reference, tol))

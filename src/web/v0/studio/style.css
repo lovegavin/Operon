@@ -2185,6 +2185,20 @@ nav#nav a[hidden] { display: none !important; }
 #page-canvas .canvas-saved-summary { color: #8792a3; }
 #page-canvas .canvas-saved-wrap { max-height: min(48vh, 430px); overflow: auto; margin-top: 9px; }
 #page-canvas .canvas-saved-table { font-size: 11px; }
+#page-canvas .canvas-saved-actions [aria-pressed="true"] { background: #dff3ef; color: #13675d; }
+#page-canvas .canvas-saved-pool:has(#canvas-revision-review:not([hidden])) .canvas-saved-wrap { max-height: 23vh; }
+#canvas-revision-review { margin-top: 10px; border-top: 1px solid #e1e7ed; font-size: 12px; }
+#canvas-revision-review .revision-review-head {
+  display: flex; align-items: center; gap: 8px 15px; flex-wrap: wrap; padding: 8px 0;
+}
+#canvas-revision-review .revision-review-head button { margin-left: auto; }
+#canvas-revision-review .revision-review-scroll { max-height: 27vh; overflow: auto; }
+#canvas-revision-review table { table-layout: fixed; width: 100%; font-size: 12px; }
+#canvas-revision-review thead th { position: sticky; top: 0; background: #f3f6fa; text-align: left; }
+#canvas-revision-review th, #canvas-revision-review td { padding: 7px 9px; text-align: left; vertical-align: top; }
+#canvas-revision-review tbody th span { display: block; color: #59738c; font-size: 11px; font-weight: 500; }
+#canvas-revision-review td:last-child { background: #f0faf7; }
+#canvas-revision-review code { white-space: pre-wrap; overflow-wrap: anywhere; }
 #page-canvas .canvas-layout {
   display: grid;
   grid-template-columns: minmax(205px, 232px) minmax(360px, 1fr) minmax(278px, 304px);
