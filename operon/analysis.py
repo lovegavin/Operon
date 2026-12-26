@@ -606,8 +606,16 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
                 labels = None
             if labels:
                 description = {'zh': labels[0], 'en': labels[1]}
-        text = ' '.join([*key, *description.values(), *meta['inputs'],
-                         *meta['outputs'], *meta['parameters'], *meta['environment']]).casefold()
+        terms = [*key, f'{key[0]}@{key[1]}', *description.values(), *meta['inputs'], *meta['outputs'],
+                 *meta['parameters'], *meta['environment']]
+        for asset in meta['assets']:
+            terms.extend((asset['id'], asset['mount'], asset['selector']['sha256']))
+        if approved and key == _TABLE_READER:
+            for help_text in _READER_HELP.values():
+                terms.extend((help_text['zh'], help_text['en']))
+                for choice in help_text.get('choices', ()):
+                    terms.extend(choice.values())
+        text = ' '.join(terms).casefold()
         if all(word in text for word in words):
             operators.append(meta)
             entry = {**operator_ref(key), **description}
@@ -618,7 +626,7 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
                 unsupported.append(operator_ref(key))
 
     example = None
-    if operator_id == _REGION:
+    if operator_id == _REGION or (len(operators) == 1 and _identity(operators[0]) == _table_key(_REGION)):
         graph = _region_graph('region', 'value')
         sample = 'region,value\n002,1\n142,4\n002,3\n'
     else:
@@ -636,7 +644,7 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
     if original:
         result['official_catalog'] = original
     ambiguous = [operator_ref(key) for key in sorted(conflicts)
-                 if matches(key) and all(word in ' '.join(key).casefold() for word in words)]
+                 if matches(key) and all(word in ' '.join((*key, f'{key[0]}@{key[1]}')).casefold() for word in words)]
     if ambiguous:
         result['ambiguous_operators'] = ambiguous
     return result

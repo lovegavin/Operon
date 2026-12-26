@@ -98,6 +98,8 @@ def test_search_and_describe_file_operator_across_surfaces(analysts):
         assert read("discover", **criteria) == expected
         assert read("discover", query="--group")["operators"] == []
         assert read("discover", library_version="2.0")["example"] is None
+    for read in (alice.cli, alice.http, alice.mcp):
+        assert read("discover", query="tables@1.0.2 m49-regions.csv C6DDCD90") == expected
     assert alice.cli("list") == {"graphs": [], "capsules": []}
 
 
@@ -110,6 +112,8 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
     criteria = dict(library_id="operon-seed", library_version="2.1.0", operator_id="operon-seed.read_table")
     listing = alice.mcp("discover", **criteria)
     assert listing == alice.http("discover", **criteria) == alice.cli("discover", **criteria)
+    for read in (alice.cli, alice.http, alice.mcp):
+        assert read("discover", query="operon-seed@2.1.0 无表头 CSV_NO_HEADER") == listing
     description, = listing["operator_descriptions"]
     fields = description["parameter_help"]
     assert fields.keys() == listing["operators"][0]["parameters"].keys()

@@ -903,9 +903,11 @@ function operatorBindingIssue(catalog, refs) {
 }
 
 function operatorSearchText(op, descriptions) {
+  const help = Object.values(descriptions?.parameter_help || {}).flatMap(field =>
+    [field.zh, field.en, ...(field.choices || []).flatMap(choice => [choice.value, choice.zh, choice.en])]);
   return [op.operator_id, libraryLabel(op), descriptions?.zh, descriptions?.en, ...Object.keys(op.inputs),
     ...Object.keys(op.outputs), ...Object.keys(op.parameters), ...op.environment,
-    ...op.assets.map(asset => asset.mount)].join(" ").toLowerCase();
+    ...op.assets.flatMap(asset => [asset.id, asset.mount, asset.selector.sha256]), ...help].join(" ").toLowerCase();
 }
 
 // The original library index is for browsing only. Never merge it into graph bindings.
@@ -5938,7 +5940,28 @@ const canvasRuns = (() => {
     return esc(Number.isFinite(rounded) ? rounded : value);
   }
 
-  function showOutput(item, name, source, step, kind, spatial) {
+  function groupCaption(item, step, kind) {
+    if (kind !== "groups" && kind !== "chart") return "";
+    const nodes = item.plan.graph.nodes;
+    const node = nodes.find(n => n.id === step.id);
+    const source = kind === "groups" ? node : nodes.find(n => node?.inputs.groups === n.id + ".groups");
+    if (!source || !tableOperator(source.operator, "table.group")) return "";
+    const {group, value} = source.params;
+    const metric = L(`${value} 均值 · 按 ${group} 分组`, `Mean of ${value} by ${group}`);
+    if (kind === "groups") return metric;
+    // Follow this frozen edge even when the graph has several branches or the editor has changed.
+    const rows = item.completed.find(s => s.id === source.id)?.outputs.groups;
+    if (!Array.isArray(rows) || !rows.length || !rows.every(row => Number.isFinite(row?.mean))) return metric;
+    let low = 0, high = 0;
+    for (const {mean} of rows) {
+      low = Math.min(low, mean);
+      high = Math.max(high, mean);
+    }
+    const range = low === high ? L("全部为 0", "All zero") : L(`${low} 至 ${high}`, `${low} to ${high}`);
+    return metric + " · " + L(`独立刻度 ${range}`, `Independent scale ${range}`);
+  }
+
+  function showOutput(item, name, source, step, kind, spatial, caption) {
     if (selected !== item || !currentRun(item)) return;
     const value = item.record.result[name];
     const origin = [source, bindingLabel(step.operator)].join(" · ");
@@ -5958,6 +5981,7 @@ const canvasRuns = (() => {
       const chart = outputImage(name, value);
       if (chart) {
         const {image, labels} = chart;
+        if (caption) image.alt = caption + " · " + image.alt;
         const legend = document.createElement("ol");
         legend.className = "canvas-chart-legend";
         legend.setAttribute("aria-label", L("按图中顺序列出的完整分组与均值","Full group names and means in chart order"));
@@ -5972,6 +5996,12 @@ const canvasRuns = (() => {
           image.remove();
         };
       }
+    }
+    if (caption && host.childElementCount) {
+      const label = document.createElement("p");
+      label.className = "canvas-metric";
+      label.textContent = caption;
+      host.prepend(label);
     }
     const sourceText = document.createElement("pre");
     sourceText.textContent = typeof value === "string" ? value : pretty(value);
@@ -6000,6 +6030,7 @@ const canvasRuns = (() => {
         Array.isArray(data) && data.length && data.every(row => typeof row?.group === "string" &&
           Number.isInteger(row.count) && Number.isFinite(row.sum) && Number.isFinite(row.mean));
       const kind = chart ? "chart" : groups ? "groups" : "value";
+      const caption = groupCaption(item, step, kind);
       const card = document.createElement("button");
       card.type = "button";
       card.dataset.output = name;
@@ -6007,6 +6038,15 @@ const canvasRuns = (() => {
       card.title = L("查看输出","View output") + " · " + name + " ← " + source;
       card.innerHTML = `<span class="canvas-output-label"><b>${esc(name)}</b><small>← ${esc(source)}</small>
         <svg viewBox="0 0 24 24" class="ui-icon" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8M10 4H4v16h16v-6"/></svg></span>`;
+      if (caption) {
+        const label = document.createElement("span");
+        label.className = "canvas-metric";
+        label.dataset.noI18n = "";
+        label.textContent = caption;
+        card.append(label);
+        card.title += " · " + caption;
+        if (chart) chart.image.alt = caption + " · " + chart.image.alt;
+      }
       if (spatial) {
         hasImage = true;
         renderSpatial(card, spatial, true);
@@ -6024,7 +6064,7 @@ const canvasRuns = (() => {
         summary.textContent = text.slice(0,350);
         card.append(summary);
       }
-      card.onclick = () => showOutput(item,name,source,step,kind,spatial);
+      card.onclick = () => showOutput(item,name,source,step,kind,spatial,caption);
       cards.append(card);
     }
     raw.closest("details").open = !hasImage;

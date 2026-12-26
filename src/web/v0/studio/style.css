@@ -2402,6 +2402,12 @@ input[type="file"]:hover::file-selector-button { background: #e8eeff; border-col
   background: #fff; color: #263854; font: inherit; padding: 9px 10px; box-shadow: none;
 }
 #page-canvas #canvas-output-cards button:hover { border-color: #b4c2ed; box-shadow: 0 2px 6px rgb(56 77 145 / 8%); }
+#page-canvas #canvas-output-cards button:has(.canvas-metric) { height: 152px; }
+.canvas-metric { color: #335679; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#canvas-output-cards .canvas-metric {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; flex-shrink: 0;
+}
+#canvas-output-view .canvas-metric { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
 .canvas-output-label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .canvas-output-label small, .canvas-output-label b, .canvas-output-groups span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .canvas-output-label small { color: #586b89; font-size: 11px; }

@@ -572,6 +572,13 @@ OFFICIAL_INDEX = r"""/* canvas */
     const ids = () => [...list.querySelectorAll('[data-reference]')].map(el => el.dataset.reference);
     const query = value => change(element('search'), value);
     await wait('official library on ' + prefix, () => tab('operators') && tab('readers'));
+    for (const [terms, id] of [['operon-seed@2.1.0 无表头 CSV_NO_HEADER','operon-seed.read_table'],
+                              ['tables@1.0.2 m49-regions.csv C6DDCD90','table.m49_region']]) {
+      query(terms);
+      const results = list.querySelectorAll('[data-operator]');
+      check(results.length === 1 && results[0].dataset.operator === id, 'only matching operator for ' + terms);
+    }
+    query('');
     const counts = Object.fromEntries(['installed','operators','readers'].map(source =>
       [source, Number(tab(source).querySelector('strong').innerText)]));
     const allowed = list.querySelector('[data-operator="operon-seed.describe"]');

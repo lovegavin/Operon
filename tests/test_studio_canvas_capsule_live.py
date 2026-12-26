@@ -103,9 +103,12 @@ DRIVER = SETUP + CHART + BUILD + r"""
     const image = receipt.querySelector('.canvas-result-chart');
     await wait('static bar chart', () => visible(image) && image.complete && image.naturalWidth === 850);
     check(image.src.startsWith('blob:') && image.alt.includes('北店: 6'), 'chart from this verified output');
+    check(image.alt.includes('金额 均值 · 按 门店 分组 · 独立刻度 0 至 6'), 'frozen metric and range');
     receipt.querySelector('[data-output="chart"]').click();
     const view = c('output-view');
     const legend = view.querySelector('.canvas-chart-legend li');
+    check(view.querySelector('.canvas-metric')?.textContent === '金额 均值 · 按 门店 分组 · 独立刻度 0 至 6',
+      'metric remains visible at full size');
     check(visible(legend) && legend.textContent === '北店: 6' &&
       view.querySelector('pre').textContent === JSON.parse(c('outputs').textContent).chart,
       'readable group legend leaves the original SVG untouched');
@@ -149,6 +152,42 @@ DRIVER = SETUP + CHART + BUILD + r"""
     'identify missing file before building');
   await observe({second, trace});
 """
+
+
+TWO_METRICS = SETUP.replace(json.dumps(CSV), json.dumps("门店,金额,差额\n北店,7,-5\n南店,2,3\n")) + CHART + r"""
+  operator('table.group').click();
+  edit(inspector('[data-connection="csv"]'), 'input.csv1');
+  edit(inspector('[data-param="group"]'), '门店');
+  edit(inspector('[data-param="value"]'), '差额');
+  operator('chart.bar').click();
+  edit(inspector('[data-connection="groups"]'), 'n3.groups');
+  edit(inspector('[data-final="svg"]'), 'second');
+""" + BUILD + r"""
+  press('confirm-submit');
+  await wait('two charts', () => receipt.dataset.state === 'succeeded' &&
+    receipt.querySelectorAll('.canvas-result-chart').length === 2);
+  const captions = {};
+  for (const key of ['chart', 'second']) {
+    const card = receipt.querySelector('[data-output="' + key + '"]');
+    const label = card.querySelector('.canvas-metric');
+    check(visible(label) && label.scrollHeight <= label.clientHeight + 1, 'complete caption ' + key);
+    captions[key] = label.textContent;
+    card.click();
+    check(c('output-view').querySelector('.canvas-metric').textContent === captions[key], 'same metric at full size');
+    press('close-review');
+  }
+  await observe({captions, saved, capsule});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [TWO_METRICS], indirect=True, ids=['two-metrics'])
+def test_chart_captions_follow_their_own_frozen_group_inputs(live_studio, record_property):
+    result = live_studio[0].get(timeout=45)
+    assert result.get('captions') == {
+        'chart': '金额 均值 · 按 门店 分组 · 独立刻度 0 至 7',
+        'second': '差额 均值 · 按 门店 分组 · 独立刻度 -5 至 3',
+    }, result
+    record_property('chart_captions', json.dumps(result, ensure_ascii=False))
 
 
 FAILURE_GRAPH = SETUP + r"""
