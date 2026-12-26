@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
+from operon.capsules.sources import check_imports
 from operon.libraries.manifest import operator_entries, parse_manifest
 from operon.libraries.package import build_library_wheel, canonical_json_bytes, read_library_wheel
 
@@ -60,10 +61,17 @@ def original_index(seed=SEED):
     return result
 
 
-def literal_fields(source, names):
-    """Read only literal port/parameter declarations from the reviewed sources."""
+def stage_operator(source, dest, names):
+    """Check an official entry alone, then stage exactly the source inspected."""
+    text = source.read_text(encoding="utf-8")
+    tree = ast.parse(text, source.name)
+    # These libraries declare no package assets. No sibling modules are provided.
+    try:
+        check_imports(tree, assets=())
+    except ValueError as exc:
+        raise ValueError(f"{source.name}: operator must run independently: {exc}") from exc
     fields = {}
-    for statement in ast.parse(source.read_text(encoding="utf-8")).body:
+    for statement in tree.body:
         if not isinstance(statement, ast.Assign) or len(statement.targets) != 1:
             continue
         target = statement.targets[0]
@@ -73,13 +81,14 @@ def literal_fields(source, names):
             fields[target.id] = ast.literal_eval(statement.value)
     if fields.keys() != set(names):
         raise ValueError(f"missing declarations: {source.stem}")
+    (dest / source.name).write_bytes(text.encode())
     return fields
 
 
-def declaration(source, titles):
+def declaration(source, titles, dest):
     name = source.stem
     key = LIBRARY["name"] + "." + name
-    fields = literal_fields(source, {"PARAMETERS", "OUTPUTS"})
+    fields = stage_operator(source, dest, {"PARAMETERS", "OUTPUTS"})
     return dict(id=key, title=EXTRA[name] if name in EXTRA else titles[key],
                 entry=f"{name}.run", inputs={"text": "text"} if name in READERS else {"form": "form"},
                 outputs=fields["OUTPUTS"], parameters=fields["PARAMETERS"], environment=[], assets=[])
@@ -97,8 +106,7 @@ def build(out):
         dest = Path(tmp)
         operators = []
         for src in sorted(SOURCES.glob("*.py")):
-            operators.append(declaration(src, titles))
-            (dest / src.name).write_bytes(src.read_text(encoding="utf-8").encode())
+            operators.append(declaration(src, titles, dest))
         (dest / INDEX).parent.mkdir()
         (dest / INDEX).write_bytes(canonical_json_bytes(original))
         (dest / "library.json").write_bytes(canonical_json_bytes(dict(library=LIBRARY, operators=operators)))
