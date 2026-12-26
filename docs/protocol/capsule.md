@@ -7,6 +7,7 @@ plan contains:
 - every raw input data file;
 - the complete source and metadata of each operator actually referenced by the
   graph, keyed by its exact `(library_id, library_version, operator_id)`;
+- one frozen Markdown description for each of those operator identities;
 - the environment requirements declared by those operators;
 - the asset requirements declared by those operators;
 - one asset plan combined from the asset plans of those operators;
@@ -23,6 +24,24 @@ are included. Missing or invalid required content makes construction fail.
 The plan is immutable after it is written. Repeated runs append only to that
 capsule's run records. Appending results must not modify the plan or any digest
 covering it.
+
+## Operator descriptions
+
+When building a capsule, place one UTF-8 `operator.md` beside each referenced
+`operator.json` in the plan. Repeated uses of the same identity share that
+file. The description identifies the exact operator, explains its purpose and
+use, and includes the definitions and bindings of the relevant
+[Form info keywords](form-info.md) as they stand at construction. Describe how
+the operator uses these properties and what it preserves or loses. Distinguish
+unconfirmed behavior from documented behavior. State when no keywords apply.
+A link or digest alone cannot replace the definitions.
+
+The manifest covers each description. A set of descriptions must cover all
+and only the referenced identities, with consistent definitions for shared
+keywords. Inspection shows the frozen text. Execution never interprets it or
+consults a current library or keyword table to replace it. Existing capsules
+without descriptions retain their original bytes and identity. Report that
+the descriptions are absent when inspecting them.
 
 ## Single-file exchange
 

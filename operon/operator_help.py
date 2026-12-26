@@ -1,0 +1,168 @@
+"""Display descriptions shared by discovery and construction under docs/protocol/capsule.md."""
+
+from . import form_info_help
+
+
+_TABLE_VERSION = '1.1.0'
+_TABLE_RELEASES = ('1.0.2', _TABLE_VERSION)
+_REGION = 'table.m49_region'
+_SPATIAL_DESCRIPTIONS = {
+    'spatial.normalize': ('按样本总计数归一化并取对数。', 'Log-normalize counts by full sample totals.'),
+    'spatial.neighbors': ('按六角网格构建空间邻接图。', 'Build a six-neighbor spatial graph on a hexagonal grid.'),
+    'spatial.smooth': ('按空间邻接图平滑特征，保留中心点。', 'Smooth features over spatial neighbors including self.'),
+    'spatial.partition': ('用固定随机种子的 K 均值聚类划分样本。', 'Partition features by seeded k-means clustering.'),
+    'spatial.agreement': ('按点位标识对齐分区和参考标签，计算调整兰德指数 ARI。',
+                          'Compare assignments by spot ID with reference labels using adjusted Rand index (ARI).'),
+}
+_LAYOUT_RELEASES = ('2.1.0', '2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3')
+_MATRIX_RELEASES = ('2.0.0', '2.0.1', '2.0.2', '2.0.3', *_LAYOUT_RELEASES)
+_TABLE_READERS = tuple(('operon-seed', v, 'operon-seed.read_table') for v in _LAYOUT_RELEASES)
+_CSV_WRITERS = {('operon-seed', version, 'operon-seed.to_csv') for version in _MATRIX_RELEASES}
+_READER_HELP = {
+    'format': {
+        'zh': '确认首行是否为表头。JSON 支持记录数组或按列存放的对象。',
+        'en': 'Confirm whether the first row is a header. JSON accepts records or columns.',
+        'choices': [
+            {'value': 'csv_header', 'zh': 'CSV · 有表头', 'en': 'CSV · With header'},
+            {'value': 'csv_no_header', 'zh': 'CSV · 无表头', 'en': 'CSV · No header'},
+            {'value': 'tsv_header', 'zh': 'TSV · 有表头', 'en': 'TSV · With header'},
+            {'value': 'tsv_no_header', 'zh': 'TSV · 无表头', 'en': 'TSV · No header'},
+            {'value': 'json', 'zh': 'JSON', 'en': 'JSON'},
+        ],
+    },
+    'column_names': {
+        'zh': '仅用于无表头文件。按原顺序用逗号分隔全部列名，未指定时使用 column_1、column_2 等。',
+        'en': 'Only for files without headers. List all names in order, separated by commas. '
+              'Omit for column_1, column_2, etc.',
+    },
+    'columns': {
+        'zh': '数值测量列，用逗号分隔。未指定时读取所有非注释列。指定后只保留选中的测量列和注释列。',
+        'en': 'Comma-separated numeric measurements. Omit to read all non-annotation columns. '
+              'A selection keeps only these measurements and the annotations.',
+    },
+    'info_columns': {
+        'zh': '填写标识、分组和类别列名，例如 id,batch。保留 001 和 1 的区别。',
+        'en': 'List identifiers, groups and categories here, e.g. id,batch. Keeps 001 distinct from 1.',
+    },
+}
+
+
+_EXACT_READER_HELP = {
+    **_READER_HELP,
+    'column_names': {
+        'zh': _READER_HELP['column_names']['zh'] + '列名中有逗号时用双引号括起，例如 "样本,编号",x。',
+        'en': _READER_HELP['column_names']['en'] + ' Quote names containing commas, e.g. "sample,id",x.',
+    },
+    'columns': {
+        'zh': _READER_HELP['columns']['zh'] + '显式选择测量列可精确保留大整数。含逗号的列名用双引号括起。',
+        'en': _READER_HELP['columns']['en'] + ' Select measurements explicitly to keep large integers exact. '
+              'Quote names containing commas.',
+    },
+    'info_columns': {
+        'zh': _READER_HELP['info_columns']['zh'] + '含逗号的列名用双引号括起。',
+        'en': _READER_HELP['info_columns']['en'] + ' Quote names containing commas.',
+    },
+}
+_TRANSFORM_HELP = {
+    'dim': {
+        'zh': '沿哪个维度计算。对于样本为行、特征为列的矩阵，默认 feature 按行计算。填写 sample 可按列计算。',
+        'en': 'Dimension to operate along. For a sample-by-feature matrix, feature (default) works '
+              'row by row and sample works column by column.',
+    },
+    'sample_dim': {'zh': '样本维度名称，默认为 sample。', 'en': 'Sample dimension name, default sample.'},
+    'feature_dim': {'zh': '特征维度名称，默认为 feature。也用于 dim 的默认值。',
+                    'en': 'Feature dimension name, default feature. Also the default for dim.'},
+}
+_IMPUTE_HELP = {
+    'method': {
+        'zh': '若一整列或一整行均缺失，均值和中位数改用全表统计值，并在摘要中列出对应标签。',
+        'en': 'For an entirely missing group, mean and median use the full matrix statistic '
+              'and report that label in the summary.',
+        'choices': [
+            {'value': 'median', 'zh': '中位数', 'en': 'Median'},
+            {'value': 'mean', 'zh': '均值', 'en': 'Mean'},
+            {'value': 'min', 'zh': '全表最小值乘以倍率', 'en': 'Global minimum times scale'},
+        ],
+    },
+    'dim': {'zh': '填写 feature 按特征填补，或 sample 按样本填补。最小值始终取自全表。',
+            'en': 'Use feature to fill per feature or sample to fill per sample. The minimum is always global.'},
+    'min_scale': {'zh': '仅用于最小值法。填写正数，默认为 1。',
+                  'en': 'Positive multiplier for the minimum method, default 1.'},
+}
+_PARAMETER_HELP = {
+    **dict.fromkeys(_TABLE_READERS, _READER_HELP),
+    **{('operon-seed', version, 'operon-seed.read_table'): _EXACT_READER_HELP
+       for version in ('2.3.0', '2.3.1', '2.3.2', '2.3.3')},
+    **{('operon-seed', version, 'operon-seed.' + name): hints
+       for version in ('2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3')
+       for name, hints in (('impute', _IMPUTE_HELP), ('min_max_scale', _TRANSFORM_HELP),
+                           ('softmax', _TRANSFORM_HELP))},
+}
+
+
+_MATRIX_DESCRIPTIONS = {
+    'read_table': ('表格读取器。CSV 和 TSV 首行必须是表头。数字标识和分组列须用 info_columns 保留原文。支持 JSON。',
+                   'Table reader. CSV and TSV require a header. Set info_columns for identifiers and groups. Also reads JSON.'),
+    'to_csv': ('CSV 写出器。将数值 Form 和样本注释写成 CSV。将 csv 端口设为最终输出即可预览和下载。',
+               'CSV writer. Encode a numeric Form and sample annotations as CSV. Select csv as a final output to preview and download it.'),
+    'describe': ('数据概览：描述形状、缺失值和总体统计量。', 'Describe shape, missing values and global statistics.'),
+    'missing': ('按缺失率上限筛选样本或特征。', 'Filter samples or features by maximum missing fraction.'),
+    'impute': ('填补缺失值，保留原有观测值。可选均值、中位数或全表最小值。',
+               'Impute missing values with the mean, median or global minimum. Preserve observed values.'),
+    'min_max_scale': ('最小最大缩放到 0 至 1。缺失值和常量序列置零。',
+                      'Min-max scaling to [0, 1]. Set missing values and constant vectors to zero.'),
+    'softmax': ('沿指定维度计算 Softmax 概率。缺失值按零参与计算。',
+                'Compute softmax probabilities along one dimension. Treat missing inputs as zero.'),
+    'scale_features': ('按总体标准差标准化，可限制绝对值。', 'Standardize by population deviation, with optional clipping.'),
+    'zscore': ('用样本标准差计算 Z 分数，缺失得分置零。', 'Compute sample z-scores and set missing scores to zero.'),
+    'robust_scale': ('用中位数和四分位距进行稳健标准化。', 'Scale by the median and interquartile range.'),
+    'winsorize': ('按百分位数对各特征缩尾。', 'Winsorize each feature at selected percentiles.'),
+    'rank_transform': ('秩变换，可转换为正态分数。', 'Transform ranks, optionally to normal scores.'),
+    'log_transform': ('加伪计数后做对数变换。', 'Apply a logarithm after adding a pseudocount.'),
+    'transpose': ('转置矩阵，保留各轴标签与注释。', 'Transpose a matrix, retaining axis labels and annotations.'),
+}
+_READER_DESCRIPTIONS = {
+    ('operon-seed', version, 'operon-seed.read_table'): (
+        '表格读取器。读取 CSV、TSV 或 JSON 为数值 Form。请选择表头格式，用 info_columns 保留标识和分组。',
+        'Table reader. Read CSV, TSV or JSON into a numeric Form. Select the header layout and use '
+        'info_columns for identifiers and groups.',
+    ) if version in _LAYOUT_RELEASES else _MATRIX_DESCRIPTIONS['read_table']
+    for version in _MATRIX_RELEASES
+}
+_DESCRIPTIONS = {
+    'table.group': {
+        'en': 'Group CSV rows by one column. Count, sum and average nonblank measurements in another.',
+        'zh': '按一列对 CSV 分组，计算另一列非空数值的数量、合计和均值。',
+    },
+    'chart.bar': {
+        'en': 'Draw an SVG bar chart of the mean for each group.',
+        'zh': '将各组均值绘制成 SVG 条形图。',
+    },
+    'report.summary': {
+        'en': 'Write a plain text report of grouped counts, sums and means.',
+        'zh': '生成各组计数、合计和均值的纯文本汇总报告。',
+    },
+    _REGION: {
+        'en': 'Replace three-digit UN M49 region codes in a CSV column with English region names. '
+              'Requires m49-regions.csv in the local asset library. Country codes are unsupported.',
+        'zh': '将 CSV 一列中的联合国 M49 三位地区代码转换成英文大区名称。需要本地资产库中的 '
+              'm49-regions.csv，不支持国家代码。',
+    },
+}
+
+
+def reviewed(key):
+    """Call only for a verified declaration and source."""
+    library, version, name = key
+    if library == 'tables' and version in _TABLE_RELEASES:
+        description = _DESCRIPTIONS.get(name)
+    else:
+        labels = None
+        if key in _READER_DESCRIPTIONS:
+            labels = _READER_DESCRIPTIONS[key]
+        elif library == 'operon-seed' and version in _MATRIX_RELEASES:
+            labels = _MATRIX_DESCRIPTIONS.get(name.removeprefix('operon-seed.'))
+        elif library == 'operon-spatial' and version in ('1.0.0', '1.0.1', '1.0.2'):
+            labels = _SPATIAL_DESCRIPTIONS.get(name)
+        description = {'zh': labels[0], 'en': labels[1]} if labels else None
+    return description, form_info_help.description(key), _PARAMETER_HELP.get(key, {})

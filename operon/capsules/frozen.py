@@ -10,6 +10,7 @@ from operon.graphs.bindings import (
     OperatorKey, _identity as operator_key, normalize, operator_ref, reference_key, validate_declaration,
 )
 
+from . import documentation
 from .sources import SourceTree, check_imports, collect, entry_text
 
 
@@ -127,6 +128,16 @@ def _manifest(files: dict[str, str]) -> dict[str, str]:
     return {path: _digest(text) for path, text in files.items()}
 
 
+def _descriptions(operators, documents):
+    if documents.keys() != operators.keys():
+        raise ValueError("Incomplete operator descriptions")
+    definitions, entries = {}, {}
+    for key, text in documents.items():
+        documentation.check(key, operators[key][0], text, definitions)
+        entries[f"{_operator_dir(key)}/operator.md"] = text
+    return entries
+
+
 def _identity(manifest: dict[str, str]) -> str:
     return "cap_" + _digest(_json(manifest))
 
@@ -145,6 +156,7 @@ def check_requirements(graph: dict, operators: _Operators, *, sources=None) -> d
     normalized, _, selected = _graph_files(graph, operators)
     if normalized != graph:
         raise ValueError("saved graph is not in dependency order")
+    _descriptions(selected, documentation.build(normalized, selected))
     assets = json.loads(_asset_file(selected, sources))
     return {"operators": [operator_ref(key) for key in selected],
             "asset_count": len(assets["entries"])}
@@ -153,6 +165,7 @@ def check_requirements(graph: dict, operators: _Operators, *, sources=None) -> d
 def freeze(graph: dict, inputs: dict[str, str], operators: _Operators, *, sources=None) -> dict:
     """Snapshot only referenced implementations. The graph digest identifies its revision."""
     graph, files, selected = _graph_files(graph, operators)
+    files.update(_descriptions(selected, documentation.build(graph, selected)))
     files.update(_input_files(graph, inputs))
     files[ASSET_PLAN] = _asset_file(selected, sources)
     manifest = _manifest(files)
@@ -207,8 +220,12 @@ def describe_verified(plan: dict, graph: dict, operators: _Operators) -> dict:
         if isinstance(source, SourceTree):
             sources.extend({"name": name, **inventory[f"{directory}/modules/{name}"]}
                            for name in sorted(source.files) if name != entry)
-        implementations.append({**operator_ref(key), "metadata": metadata,
-                                "metadata_file": inventory[f"{directory}/operator.json"], "source_files": sources})
+        item = {**operator_ref(key), "metadata": metadata,
+                "metadata_file": inventory[f"{directory}/operator.json"], "source_files": sources}
+        description = f"{directory}/operator.md"
+        if description in files:
+            item["documentation"] = {**inventory[description], "markdown": files[description]}
+        implementations.append(item)
     return {"graph": graph, "inputs": inputs, "operators": implementations,
             "asset_plan": json.loads(files[ASSET_PLAN]), "files": list(inventory.values())}
 
@@ -237,6 +254,11 @@ def _verify_contents(files, check_operators, *, archived):
     if check_operators is not None:
         check_operators(operators)
     graph, expected, _ = _graph_files(graph, operators)
+    # Historical plans with no descriptions retain their original identity.
+    documents = {key: files[path] for key in operators
+                 if (path := f"{_operator_dir(key)}/operator.md") in files}
+    if documents:
+        expected.update(_descriptions(operators, documents))
     expected.update(_input_files(graph, inputs))
     if not archived:
         # Only mirror locations and a narrower size can come from the packaged plan.

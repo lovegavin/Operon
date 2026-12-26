@@ -74,6 +74,10 @@ def test_preview_uses_only_verified_frozen_files(workspace, monkeypatch):
         assert operator["metadata"] == json.loads(plan["files"][operator["metadata_file"]["path"]])
         source, = operator["source_files"]
         assert source == {"name": "operator.py", **files[source["path"]]}
+        doc = operator["documentation"]
+        assert doc["path"] == operator["metadata_file"]["path"].removesuffix(".json") + ".md"
+        assert doc == dict(files[doc["path"]], markdown=plan["files"][doc["path"]])
+        assert "No Form.info keywords apply" in doc["markdown"]
     encoded = json.dumps(details, ensure_ascii=False)
     assert "private-输入" not in encoded and "def run(" not in encoded
     assert path.read_bytes() == before and not (directory / "runs").exists()
@@ -118,6 +122,8 @@ def test_check_and_expanded_preview_are_scoped_queries(analysts, tmp_path):
     capsule = alice.cli("build", revision=revision, inputs='{"csv":"private rows"}')["capsule_id"]
     preview = alice.http("preview", capsule=capsule, expanded=True)
     assert preview == alice.mcp("preview", capsule=capsule, expanded=True)
+    assert preview == alice.cli("preview", capsule=capsule, expanded=True)
+    assert all("documentation" in op for op in preview["operators"])
     assert preview["graph"] == saved["graph"]
     bob.http("preview", capsule=capsule, expanded=True, error="not_found")
     for command, args in (("check", {"revision": revision, "inputs": "{}"}),
@@ -131,5 +137,6 @@ def test_check_and_expanded_preview_are_scoped_queries(analysts, tmp_path):
     assert "expanded" not in tool.input_schema["properties"]
     limited = mcp_server.dispatch_tool(tmp_path, key, "analysis.preview", {"capsule": capsule})
     assert limited == alice.cli("preview", capsule=capsule)
+    assert not any("documentation" in op for op in limited["operators"])
     denied = mcp_server.dispatch_tool(tmp_path, key, "analysis.preview", {"capsule": capsule, "expanded": True})
     assert denied["error"]["code"] == "scope_denied"

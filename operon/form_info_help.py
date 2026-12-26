@@ -79,15 +79,19 @@ def _spatial(version, name):
     return zh + update[0], en + update[1]
 
 
+def _updates(version, name):
+    fields = _UPDATES[name]
+    if not fields and version == "2.3.3":
+        return ("info.transform=" + name,)
+    return fields
+
+
 def description(binding):
     library, version, operator = binding
     if library == "operon-seed" and version in ("2.3.2", "2.3.3") and operator.startswith("operon-seed."):
         name = operator.removeprefix("operon-seed.")
         if name in _UPDATES:
-            fields = _UPDATES[name]
-            if not fields and version == "2.3.3":
-                fields = ("info.transform=" + name,)
-            pair = _derived(fields)
+            pair = _derived(_updates(version, name))
         else:
             pair = _MATRIX.get(name)
     elif library == "operon-spatial" and version in ("1.0.1", "1.0.2"):
@@ -99,3 +103,49 @@ def description(binding):
             return {"zh": "输入矩阵使用 info.missing_code=null。" + pair[0],
                     "en": "Input matrices use info.missing_code=null. " + pair[1].strip()}
         return {"zh": pair[0], "en": pair[1].strip()}
+
+
+# These are the obsolete value properties explicitly cleared by the reviewed
+# implementations. Inferring them from the catalog would hide unused entries.
+_CLEARED = frozenset(("representation", "transform", "ploidy", "alphabet",
+                      "method", "normal_score", "lower", "upper"))
+
+
+def usage(binding):
+    """Reviewed semantic uses for docs/protocol/form-info.md, independent of the table."""
+    library, version, name = binding
+    if description(binding) is None:
+        return None
+    depends, writes, updates, removes = set(), set(), set(), set()
+    if library == "operon-seed":
+        local = name.removeprefix("operon-seed.")
+        if local == "read_table":
+            # Rejecting column-name collisions is independent of reading a property.
+            writes.add("missing_code")
+        else:
+            depends.add("missing_code")
+        if local == "missing" or local in _UPDATES:
+            updates.add("encoders")
+            removes.add("encoders")
+        if local in _UPDATES:
+            removes.update(_CLEARED)
+            writes.update(field.split("=")[0].removeprefix("info.") for field in _updates(version, local))
+            if writes:
+                writes.add("missing_code")
+    elif name in ("spatial.partition", "spatial.agreement"):
+        depends.update(("spot", "x", "y"))
+        if name == "spatial.partition":
+            writes.update(depends | {"missing_code"})
+        else:
+            depends.add("missing_code")
+    else:
+        depends.update({"total"} if name == "spatial.normalize" else {"spot", "row", "col"})
+        if version == "1.0.2" and name in ("spatial.normalize", "spatial.smooth"):
+            updates.add("encoders")
+            removes.update((_CLEARED - {"transform"}) | {"encoders"})
+            writes.add("transform")
+            if name == "spatial.normalize":
+                depends.update(("representation", "transform"))
+            else:
+                updates.add("transform")
+    return {"depends": depends, "writes": writes, "updates": updates, "removes": removes}

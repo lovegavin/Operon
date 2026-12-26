@@ -22,7 +22,7 @@ from test_codex_https_portable_transfer_live import _execute
 from test_codex_portable_peer_live import Initiator, _login
 
 
-# Each reviewed (operon-seed, operon-spatial) pair has its own plan.
+# Original plans without descriptions retain their bytes under docs/protocol/capsule.md.
 PLAN_BY_RELEASE = {
     ("2.0.2", "1.0.1"): "c78fa481f39da0820d7cb74e0cb65b1c78904fa77aa91459c0ae8f762b42f677",
     ("2.0.3", "1.0.1"): "a0d3b45a01f4d6e463ab46a6e2c7f387bf9b4e6db9264ff22121ed1e2b4bc58e",
@@ -43,9 +43,26 @@ WRITER_PLAN_BY_RELEASE = {
     ("2.3.2", "1.0.2"): "3e8a31052928aea4dabeeb57a425b8afa4ec823ed6188ebab1c2b4677a82fa65",
     ("2.3.3", "1.0.2"): "f97dc1e8e446bf3874e5cdbced8bbdd6fa1cadc1eb4cf4d0e82a6a5a99ab0c88",
 }
+DOCUMENTED_PLAN_BY_RELEASE = {
+    ("2.3.3", "1.0.2", False): "0ad310b2359d0d0c6f15f40310d237f14feaff370bc44a8e4d3366b13d84fb3d",
+    ("2.3.3", "1.0.2", True): "63f05fbe2ee2ac8c8d93100cfc677716d04b754e1f9cc94ee06e8d29d4cbd03c",
+}
 RESULT_SHA256 = "d370ea163f6aec1cb6a7399bbb749f7c643eb1f787967b82868f5b4a01eb72f1"
 WRITER_RESULT_SHA256 = "45f8a0e76f666127e63ecebaee3b471905cda591cd908c78d94b4bbc3ef95db9"
 CSV_SHA256 = "915d09c45593e248713304037d4ac3cfd6e80ca11536dadd0561803d10af9cdf"
+
+
+def _description_digests(document, operators):
+    files = document["files"]
+    paths = {name for name in files if name.endswith(".md")}
+    if not paths:
+        return {}
+    expected = {f"operators/{_digest(key)}/operator.md": key for key in operators}
+    assert paths == expected.keys()
+    for name, key in expected.items():
+        assert all(value in files[name] for value in key)
+        assert sha256(files[name].encode("utf-8")).hexdigest() == document["manifest"][name]
+    return {name: document["manifest"][name] for name in sorted(paths)}
 
 
 def _reference(folder):
@@ -66,7 +83,10 @@ def _reference(folder):
     seed, = {version for library, version, _ in operators if library == "operon-seed"}
     spatial, = {version for library, version, _ in operators if library == "operon-spatial"}
     writer = studio["entry"] == "writer"
-    expected_plan = (WRITER_PLAN_BY_RELEASE if writer else PLAN_BY_RELEASE)[seed, spatial]
+    if _description_digests(document, operators):
+        expected_plan = DOCUMENTED_PLAN_BY_RELEASE[seed, spatial, writer]
+    else:
+        expected_plan = (WRITER_PLAN_BY_RELEASE if writer else PLAN_BY_RELEASE)[seed, spatial]
     expected_result = WRITER_RESULT_SHA256 if writer else RESULT_SHA256
     assert sha256(plan).hexdigest() == expected_plan == plan_digest
     assert document["capsule_id"] == cap and document["manifest"]["graph.json"] == studio["revision"]

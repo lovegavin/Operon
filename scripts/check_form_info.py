@@ -60,3 +60,59 @@ def check_writes(form, *, inherited=(), selected=()):
             raise ValueError(f"Undocumented official write to info.{key}")
         if axes.get(key) != _KEYS[key]["axis"]:
             raise ValueError(f"Wrong axis for info.{key}")
+
+
+def review_keywords(operators, definitions):
+    """Index exact bindings. Only computation operators determine membership."""
+    from operon import form_info_help
+    from operon.operator_help import _CSV_WRITERS, _TABLE_READERS
+
+    forward, reverse, formats = {}, {}, {}
+    for op in operators:
+        binding = tuple(op[field] for field in ("library_id", "library_version", "operator_id"))
+        identity = "{}@{}:{}".format(*binding)
+        if identity in forward:
+            raise ValueError(f"Duplicate official operator {identity}")
+        uses = form_info_help.usage(binding)
+        has_form = "form" in (*op["inputs"].values(), *op["outputs"].values())
+        if has_form != (uses is not None) or has_form and not any(uses.values()):
+            raise ValueError(f"Check Form keyword review for {identity}")
+        if binding in _TABLE_READERS or binding in _CSV_WRITERS:
+            formats[identity] = {action: sorted(fields) for action, fields in uses.items()}
+            continue
+        forward[identity] = {}
+        for action, fields in (uses or {}).items():
+            forward[identity][action] = sorted(fields)
+            for field in sorted(fields):
+                reverse.setdefault(field, {}).setdefault(identity, []).append(action)
+    missing = reverse.keys() - definitions.keys()
+    unused = definitions.keys() - reverse.keys()
+    if missing or unused:
+        raise ValueError(f"Undefined Form keywords {sorted(missing)}, unused definitions {sorted(unused)}")
+    return {"by_operator": forward, "by_keyword": reverse, "readers_and_writers": formats}
+
+
+def official_review():
+    """Check real releases from this checkout, independent of any user's installed catalog."""
+    import tempfile
+    from pathlib import Path
+
+    from operon import analysis
+    from operon.libraries import install_library
+    from scripts import build_official_library, build_spatial_library
+
+    with tempfile.TemporaryDirectory() as root:
+        folder = Path(root)
+        for library in (build_official_library, build_spatial_library):
+            install_library(folder / "data", library.build(folder / "wheels"))
+        listing = analysis.discover(data=folder / "data")
+        tables = listing["table_library"]
+        if (tables["state"] != "ready" or listing.get("unsupported_operators") or listing.get("ambiguous_operators")
+                or set(tables["operators"]) != {p.parent.name for p in analysis.TABLES.glob("*/operator.json")}):
+            raise ValueError("Incomplete or unverified official catalog")
+        return review_keywords(listing["operators"], catalog())
+
+
+if __name__ == "__main__":
+    import json
+    print(json.dumps(official_review(), sort_keys=True, ensure_ascii=False, indent=2))

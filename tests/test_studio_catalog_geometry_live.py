@@ -101,25 +101,21 @@ PARAMETERS = r"""/* canvas */
     const canvas = view === 'canvas';
     const host = q(canvas ? '#canvas-inspector' : '#operator-detail');
     const panels = host.querySelectorAll('.form-info-help');
-    check(panels.length === Number(name === 'read_table'), 'reserved names only on the reader');
+    const tables = host.querySelectorAll('.form-info-table');
+    check(panels.length === Number(name === 'read_table'), 'annotation rule only on the reader');
+    check(tables.length === Number(!canvas || name === 'read_table'), 'single global table');
     if (!panels.length) return;
-    const panel = panels[0], summary = panel.querySelector('summary');
+    const panel = panels[0], table = tables[0], summary = table.querySelector('summary');
     const owner = canvas ? panel.closest('.canvas-parameter').querySelector('[data-param]').dataset.param :
       panel.closest('tr').cells[0].innerText;
-    check(owner === 'info_columns' && !panel.open && summary.checkVisibility(), 'annotation help starts folded');
+    check(owner === 'info_columns' && panel.checkVisibility() && !panel.children.length, 'plain annotation rule');
+    check(!table.open && summary.checkVisibility(), 'global table starts folded');
+    check(summary.innerText === (locale === 'zh' ? 'Form.info 全局关键字表' : 'Global Form.info keywords'),
+      'global table title');
     summary.click();
-    const names = selector => [...panel.querySelectorAll(selector + ' code')].map(el => el.innerText);
-    const reserved = names('[data-reserved]'), sample = names('[data-sample]');
-    const table = canvas ? null : host.querySelector('.form-info-table');
-    if (!canvas) {
-      check(table && !table.open && table.querySelector('summary').checkVisibility(), 'global table starts folded');
-      check(table.querySelector('summary').innerText ===
-        (locale === 'zh' ? 'Form.info 全局关键字表' : 'Global Form.info keywords'), 'global table title');
-      table.querySelector('summary').click();
-      check(table.querySelector('thead tr').cells[1].textContent ===
-        (locale === 'zh' ? '绑定位置' : 'Binding'), 'binding column');
-    }
-    const definitions = [...table?.querySelectorAll('tbody tr') || []].map(row =>
+    check(table.querySelector('thead tr').cells[1].textContent ===
+      (locale === 'zh' ? '绑定位置' : 'Binding'), 'binding column');
+    const definitions = [...table.querySelectorAll('tbody tr')].map(row =>
       [...row.cells].map(cell => cell.innerText));
     const sizes = [];
     for (const [width, zoom] of [[320,1], [390,1], [1024,1.5], [1280,1]]) {
@@ -127,16 +123,15 @@ PARAMETERS = r"""/* canvas */
       doc.documentElement.style.zoom = zoom;
       await doc.fonts.ready;
       await new Promise(resolve => win.requestAnimationFrame(resolve));
-      const parts = [host, panel, ...panel.querySelectorAll('summary, div, code')];
-      if (table) parts.push(table, ...table.querySelectorAll('summary, table, tbody th, td'));
+      const parts = [host, panel, table, summary, ...table.querySelectorAll('table, tbody th, td')];
       sizes.push({width:win.innerWidth, zoom, visible:parts.every(el => el.checkVisibility() && el.offsetWidth),
         overflow:Math.max(...parts.map(el => el.scrollWidth - el.clientWidth))});
     }
-    annotations.push({view, locale, reserved, sample, definitions, title:summary.innerText, rule:panel.innerText, sizes});
+    annotations.push({view, locale, definitions, title:summary.innerText, rule:panel.innerText, sizes});
     summary.click();
-    table?.querySelector('summary').click();
     if (canvas) {
-      const numeric = reserved[0], custom = [numeric.toUpperCase(), 'id', 'batch', ...sample].join(',');
+      const numeric = definitions.find(row => row[1] === (locale === 'zh' ? '整份 Form' : 'Form'))[0];
+      const custom = [numeric.toUpperCase(), 'id', 'batch', 'spot', 'total'].join(',');
       const field = key => host.querySelector('[data-param="' + key + '"]');
       if (annotations.length === 1) {
         change(field('columns'), numeric, 'input');
@@ -240,22 +235,19 @@ def test_installed_parameters_match_canvas_choices_and_fit(official_library, liv
               'impute': {'method': ['median', 'mean', 'min']}}
     assert len(seen['details']) == 18 and len(seen['controls']) == 15
     keywords = listing['form_info']
-    reserved = sorted(name for name, item in keywords.items() if item['axis'] is None)
-    sample = sorted(name for name, item in keywords.items() if item['axis'] == 'sample')
-    assert len(reserved) == 10 and len(sample) == 6
     assert [(item['view'], item['locale']) for item in seen['annotations']] == [
         (view, locale) for view in ('canvas', 'operator') for locale in ('zh', 'en', 'zh')]
     for item in seen['annotations']:
         locale = item['locale']
-        assert sorted(item['reserved']) == reserved and sorted(item['sample']) == sample
         bindings = {None: '整份 Form', 'sample': '样本轴'} if locale == 'zh' else {None: 'Form', 'sample': 'Sample axis'}
         definitions = sorted([key, bindings.get(entry['axis'], entry['axis']), entry[locale]]
                              for key, entry in keywords.items())
-        assert sorted(item['definitions']) == (definitions if item['view'] == 'operator' else [])
-        assert str(len(reserved)) in item['title'] and ('区分大小写' if locale == 'zh' else 'case-sensitive') in item['title']
-        terms = ('读取器', '计算算子', '注释列', '完全同名', '数值列', '样本注释') if locale == 'zh' else (
-            'Readers', 'computation operators', 'annotation', 'exact matches', 'Numeric columns', 'sample annotations')
-        assert all(term in item['rule'] for term in (*terms, 'Form.info'))
+        assert sorted(item['definitions']) == definitions
+        terms = ('注释列', '整份 Form', '完全同名', '区分大小写', '数值列', '样本注释', '含义和单位') if locale == 'zh' else (
+            'Annotation column', 'Form-wide', 'exactly match', 'case-sensitive', 'Numeric columns',
+            'sample annotations', 'meaning and units')
+        assert all(term in item['rule'] for term in terms)
+        assert not any(term in item['rule'] for term in ('保留名', 'reserved'))
         assert [s['width'] for s in item['sizes']] == [320, 390, 1024, 1280]
         assert all(s['visible'] and s['overflow'] <= 1 for s in item['sizes']), item
     missing, overflow = [], []

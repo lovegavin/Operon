@@ -921,14 +921,10 @@ function operatorDescription(catalog, op) {
   return catalog.operator_descriptions?.find(item => sameBinding(item, op));
 }
 
-function formInfoEntries(catalog) {
-  const entries = Object.entries(catalog?.form_info || {});
-  return entries.every(([key, item]) => key && (item?.axis === null || typeof item?.axis === "string" && item.axis) &&
-    typeof item.zh === "string" && item.zh && typeof item.en === "string" && item.en) ? entries : [];
-}
-
 function formInfoTable(catalog) {
-  const entries = formInfoEntries(catalog);
+  const entries = Object.entries(catalog?.form_info || {}).filter(([key, item]) =>
+    key && (item?.axis === null || typeof item?.axis === "string" && item.axis) &&
+    typeof item.zh === "string" && item.zh && typeof item.en === "string" && item.en);
   if (!entries.length) return "";
   const language = currentLanguage();
   const binding = axis => axis === null ? L("整份 Form", "Form") : axis === "sample" ? L("样本轴", "Sample axis") : axis;
@@ -944,19 +940,10 @@ function formInfoTable(catalog) {
 
 function annotationNameHelp(catalog, op, name) {
   if (name !== "info_columns" || catalogRole(op) !== "reader" || operatorUnsupported(catalog, op)) return "";
-  const entries = formInfoEntries(catalog);
-  if (!entries.length) return "";
-  const names = axis => entries.filter(([, item]) => item.axis === axis).map(([key]) => `<code>${esc(key)}</code>`);
-  const reserved = names(null), sample = names("sample");
-  return `<details class="form-info-help" data-no-i18n>
-    <summary>${L(`${reserved.length} 个保留名（区分大小写）`, `${reserved.length} reserved names (case-sensitive)`)}</summary>
-    <div>${L("读取器和计算算子在 Form.info 中维护以下名称。注释列不能与它们完全同名。数值列不受此限制。",
-      "Readers and computation operators maintain these names in Form.info. Annotation columns cannot use exact matches. Numeric columns may use these names.")}</div>
-    <div data-reserved>${reserved.join(" ")}</div>
-    <div>${L("其余列名可自选，包括以下样本注释。请核对实际含义和单位。",
-      "Other names are allowed, including these sample annotations. Check their meaning and units.")}</div>
-    <div data-sample>${sample.join(" ")}</div>
-  </details>`;
+  return `<div class="form-info-help" data-no-i18n>${L(
+    "注释列不能与整份 Form 的属性完全同名（区分大小写）。数值列不受此限制。使用样本注释时，请核对含义和单位。",
+    "Annotation column names must not exactly match Form-wide properties (case-sensitive). Numeric columns are unrestricted. Check the meaning and units of sample annotations."
+  )}</div>`;
 }
 
 function executionUnavailable() {
@@ -2105,6 +2092,41 @@ function renderCapsulePool() {
       L("未找到可核验的胶囊。", "No verified capsules found.") : L("还没有胶囊。", "No capsules yet.")))}</td></tr>`;
 }
 
+async function verifyFrozenDocumentation(plan) {
+  const invalid = () => new Error(L("胶囊中的算子说明未通过核验。", "Could not verify the packaged operator notes."));
+  if (!Array.isArray(plan.files)) throw invalid();
+  const documents = new Map();
+  for (const file of plan.files) {
+    if (!/^operators\/[0-9a-f]{64}\/operator\.md$/.test(file?.path)) continue;
+    if (documents.has(file.path)) throw invalid();
+    documents.set(file.path, file);
+  }
+  if (documents.size && documents.size !== plan.operators.length) throw invalid();
+  for (const op of plan.operators) {
+    const doc = op.documentation;
+    if (doc === undefined) continue;
+    const file = documents.get(doc?.path);
+    if (!file || op.metadata_file?.path !== doc.path.replace(/\.md$/, ".json") || !sameBinding(op, op.metadata) ||
+        typeof doc.markdown !== "string" || !doc.markdown.trim() || doc.bytes !== file.bytes ||
+        doc.sha256 !== file.sha256 || !/^[0-9a-f]{64}$/.test(doc.sha256)) throw invalid();
+    const bytes = new TextEncoder().encode(doc.markdown);
+    if (bytes.length !== doc.bytes || (crypto.subtle && await contentDigest(bytes) !== doc.sha256)) throw invalid();
+    documents.delete(doc.path);
+  }
+  if (documents.size) throw invalid();
+}
+
+function frozenDocumentation(op) {
+  const doc = op.documentation;
+  if (!doc) return `<span class="frozen-note-missing muted">${L("未封装说明", "No operator notes packaged")}</span>`;
+  return `<details class="frozen-note">
+    <summary>${L("冻结算子说明", "Frozen operator notes")}</summary>
+    <div data-no-i18n><code>${esc(doc.path)}</code> · ${doc.bytes} B</div>
+    <div data-no-i18n>SHA-256 <code>${esc(doc.sha256)}</code></div>
+    <div class="frozen-markdown" tabindex="0" data-no-i18n>${esc(doc.markdown).replaceAll("\r", "&#13;")}</div>
+  </details>`;
+}
+
 function renderVerifiedCapsule() {
   const data = capsulePage.verified;
   if (!data) return;
@@ -2118,7 +2140,8 @@ function renderVerifiedCapsule() {
     <h4>${L("原始输入", "Raw inputs")}</h4>
     ${inputs.map(input => `<p><code data-no-i18n>${esc(input.id)}</code> · ${input.bytes} B</p>`).join("")}
     <h4>${L("冻结算子", "Frozen operators")}</h4>
-    ${operators.map(op => `<p><code data-no-i18n>${esc(bindingLabel(op))}</code></p>`).join("")}
+    ${operators.map(op => `<div class="frozen-operator"><code data-no-i18n>${esc(bindingLabel(op))}</code>
+      ${frozenDocumentation(op)}</div>`).join("")}
     <p class="muted">${data.unsupported_operators?.length ? executionUnavailable() :
       L("可在分析页检查所需资产和查询运行结果。",
       "Open in analysis to check required assets or look up runs.")}</p>`;
@@ -2133,10 +2156,12 @@ async function verifyCapsule(id) {
   output.hidden = false;
   output.textContent = L("正在校验冻结计划…", "Verifying frozen plan…");
   try {
-    const data = await runQuery("analysis.preview", {capsule:id});
+    const data = await runQuery("analysis.preview", {capsule:id, expanded:true});
     if (detail !== capsulePage.detail) return;
     if (data.capsule_id !== id || data.revision !== row.revision || data.sent !== false ||
         !analysisPage.validPreview(data)) throw new Error("Invalid capsule preview");
+    await verifyFrozenDocumentation(data);
+    if (detail !== capsulePage.detail) return;
     capsulePage.verified = data;
     renderVerifiedCapsule();
   } catch (error) {
@@ -4870,8 +4895,9 @@ function canvasFieldHtml(node, name, field, required, help) {
   const reset = required ? "" : `<button type="button" class="ghost" data-unset="${esc(name)}"
     aria-label="${esc(L("取消指定 " + name, "Unset " + name))}"></button>`;
   const hint = help?.[currentLanguage()] || field.description;
+  const annotation = annotationNameHelp(canvasState.catalog, node.operator, name);
   return `<div class="canvas-parameter"><label class="field"><span class="field-label">${label}</span>${control}${hint ? `<small class="muted">${esc(hint)}</small>` : ""}</label>${reset}
-    ${annotationNameHelp(canvasState.catalog, node.operator, name)}</div>`;
+    ${annotation}${annotation ? formInfoTable(canvasState.catalog) : ""}</div>`;
 }
 
 function canvasReadField(input) {
@@ -5477,7 +5503,7 @@ const canvasRuns = (() => {
     return canvasOperation(current => open(current, canvasState.capsule, canvasState.saved.revision));
   }
 
-  function checkedPreview(frozen, id, revision, graphId) {
+  async function checkedPreview(frozen, id, revision, graphId) {
     if (frozen.capsule_id !== id || frozen.revision !== revision || !analysisPage.validPreview(frozen) ||
         !frozen.graph?.graph_id || (graphId !== null && frozen.graph.graph_id !== graphId) ||
         !Array.isArray(frozen.graph.nodes) || !frozen.graph.nodes.length ||
@@ -5488,6 +5514,7 @@ const canvasRuns = (() => {
         !frozen.operators.every(op => sameBinding(op, op.metadata) && op.source_files?.length &&
           sameBinding(op, frozen.asset_plan.source.implementations[bindingKey(op)]) &&
           frozen.graph.nodes.some(node => sameBinding(op, node.operator)))) throw new Error("Invalid frozen plan");
+    await verifyFrozenDocumentation(frozen);
     return frozen;
   }
 
@@ -5540,7 +5567,8 @@ const canvasRuns = (() => {
   }
 
   function frozenDetails(frozen) {
-    const names = frozen.operators.map(op => `<li><strong data-no-i18n>${esc(op.operator_id)}</strong> · ${esc(libraryLabel(op))}
+    const names = frozen.operators.map(op => `<li class="frozen-operator"><strong data-no-i18n>${esc(op.operator_id)}</strong> · ${esc(libraryLabel(op))}
+      ${frozenDocumentation(op)}
       ${jsonDetail(L("源码与元数据", "Source files and metadata"), {source_files:op.source_files,metadata:op.metadata})}</li>`);
     return `
       <div class="canvas-review-key"><b>${esc(frozen.graph.name || frozen.graph.graph_id)}</b>
@@ -5679,7 +5707,8 @@ const canvasRuns = (() => {
       const frozen = await runQuery("analysis.inspect-capsule", {plan:content});
       if (!current()) return;
       const {capsule_id:id, revision} = frozen;
-      checkedPreview(frozen,id,revision,null);
+      await checkedPreview(frozen,id,revision,null);
+      if (!current()) return;
       canvasReviewShell("inspect", L("导入前核对","Review before import"), frozenDetails(frozen),
         `<button id="canvas-import-plan" type="button">${L("确认导入","Confirm import")}</button>`);
       $("#canvas-review-note").textContent = L("仅保存胶囊。提交前还需选择执行根。","Saves only this capsule. Choose an execution root before submission.");

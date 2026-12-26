@@ -11,6 +11,9 @@ from operon.analysis import Workspace
 from operon.capsules.exchange import unpack
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_canvas_capsule_live import BUILD, CHART, SETUP, _digest
+from test_studio_canvas_validation_live import DRIVER as CANVAS
+from test_studio_catalog_geometry_live import _studio_source
+from test_studio_operator_catalog_live import official_library, tables
 
 
 # Keep fractional values exactly representable across Python and browser JSON encoders.
@@ -46,6 +49,154 @@ FILES = r"""
     check(!c('review-note').textContent && visible(c('read-file')), 'new file is ready; old notice cleared');
   }
 """
+
+
+PACKAGED_NOTES = CANVAS + r"""
+  const visible = enabled, dialog = c('review-dialog');
+  const commands = [], api = win.fetch;
+  win.fetch = (url, init) => {
+    if (url === '/api/execute') commands.push(JSON.parse(init.body).command);
+    return api(url, init);
+  };
+  edit(raw(), 'spot,value\n001,7\n');
+  function reader(source) {
+    op('operon-seed.read_table').click();
+    edit(port('text'), source, 'change');
+    edit(param('format'), 'csv_header');
+    edit(param('columns'), 'value');
+    edit(param('info_columns'), 'spot');
+  }
+  reader('input.csv1');
+  op('operon-seed.to_csv').click();
+  edit(port('form'), 'n1.form', 'change');
+  reader('n2.csv');
+  edit(output('form'), 'reread');
+  await saveGraph();
+  await perform('build');
+  await wait('local preview', () => enabled(c('confirm-submit')));
+  const capsule = c('result').textContent.trim();
+""" + FILES + r"""
+  const snapshots = [];
+  const digest = async text => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+    new TextEncoder().encode(text))), byte => byte.toString(16).padStart(2, '0')).join('');
+  const paths = plan => Object.keys(plan.files).filter(name => name.endsWith('/operator.md'));
+  async function snapshot(stage, host, plan) {
+    const rows = [...host.querySelectorAll('.frozen-operator')];
+    check(rows.length === 2 && host.textContent.includes(plan.capsule_id) && !host.querySelector('.form-info-table'),
+      'one row per exact identity and no live definitions');
+    if (host === dialog) rows[0].closest('details').querySelector('summary').click();
+    const lang = q('#lang').value, notes = {}, sizes = [];
+    for (const row of rows) {
+      const note = row.querySelector('.frozen-note'), absent = row.querySelector('.frozen-note-missing');
+      if (!paths(plan).length) {
+        check(!note && enabled(absent) && absent.innerText ===
+          (lang === 'zh' ? '未封装说明' : 'No operator notes packaged'), 'explicit absence on legacy plan');
+        continue;
+      }
+      const summary = note.querySelector('summary');
+      check(!absent && !note.open && enabled(summary) && summary.innerText ===
+        (lang === 'zh' ? '冻结算子说明' : 'Frozen operator notes'), 'collapsed summary');
+      summary.click();
+      const [path, hash] = Array.from(note.querySelectorAll('code'), item => item.innerText);
+      const body = note.querySelector('.frozen-markdown'), bytes = new TextEncoder().encode(body.textContent);
+      const meta = JSON.parse(plan.files[path.replace(/\.md$/, '.json')]);
+      check(row.firstElementChild.textContent.includes(meta.operator_id) && enabled(body) && !body.childElementCount &&
+        body.textContent === plan.files[path] && !notes[path] && note.innerText.includes(bytes.length + ' B') &&
+        hash === plan.manifest[path] && hash === await digest(body.textContent), 'verbatim plain text and digest');
+      notes[path] = {sha256:hash, bytes:bytes.length, operator:meta.operator_id};
+    }
+    for (const width of [320, 1280]) {
+      win.frameElement.width = width;
+      await doc.fonts.ready;
+      await new Promise(resolve => win.requestAnimationFrame(resolve));
+      const parts = host.querySelectorAll('.frozen-operator, .frozen-note, .frozen-note div, .frozen-note-missing');
+      sizes.push({width:win.innerWidth, overflow:Math.max(...Array.from(parts, el => el.scrollWidth - el.clientWidth))});
+    }
+    snapshots.push({stage, lang, capsule:plan.capsule_id, notes, sizes});
+  }
+  const exported = await win.runQuery('analysis.export-capsule', {capsule});
+  const plan = JSON.parse(exported.files['plan.json'].content);
+  await snapshot('local', dialog, plan);
+  c('download-plan').click();
+  await wait('archive', () => links().length === 1);
+  const archive = await (await win.fetch(links()[0].href)).arrayBuffer();
+  c('close-review').click();
+  await workspacePage('profile');
+  edit(q('#lang'), 'en', 'change');
+  await workspacePage('canvas');
+  async function inspect(content, name) {
+    c('open-capsule').click();
+    selectFile(content, name);
+    c('read-file').click();
+    await wait('inspect ' + name, () => view('inspect') && enabled(c('import-plan')));
+  }
+  await inspect(archive, 'snapshot.operon');
+  await snapshot('archive', dialog, plan);
+  c('close-review').click();
+
+  const changed = structuredClone(plan), legacy = structuredClone(plan), [path] = paths(plan);
+  const lines = changed.files[path].split('\n');
+  lines[4] = '说明 <em>原文</em> & ![图](./image.png) [更多](./more)';
+  changed.files[path] = lines.join('\n');
+  changed.manifest[path] = await digest(changed.files[path]);
+  for (const key of paths(legacy)) {
+    delete legacy.files[key];
+    delete legacy.manifest[key];
+  }
+  for (const incoming of [changed, legacy]) {
+    incoming.capsule_id = 'cap_' + await digest(JSON.stringify(incoming.manifest));
+    const kind = incoming === changed ? 'edited' : 'legacy';
+    await inspect(JSON.stringify(incoming), kind + '.json');
+    await snapshot(kind + '-inspect', dialog, incoming);
+    c('import-plan').click();
+    await wait('import ' + kind, () => view('preview') && enabled(c('confirm-submit')));
+    await snapshot(kind + '-imported', dialog, incoming);
+    c('close-review').click();
+  }
+  await workspacePage('profile');
+  edit(q('#lang'), 'zh', 'change');
+  await workspacePage('capsules');
+  const detail = q('#capsule-detail');
+  for (const entry of [plan, changed, legacy]) {
+    const row = () => q('#capsule-rows [data-capsule="' + entry.capsule_id + '"]');
+    await wait('listed', row);
+    row().click();
+    await wait('verified', () => detail.textContent.includes(entry.capsule_id) && detail.querySelector('.frozen-operator'));
+    await snapshot('saved', detail, entry);
+  }
+  await observe({capsule, snapshots, commands});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [PACKAGED_NOTES], indirect=True, ids=["frozen-operator-notes"])
+def test_studio_shows_only_packaged_operator_notes(official_library, live_studio, tmp_path, record_property):
+    seen = live_studio[0].get(timeout=60)
+    assert 'snapshots' in seen, seen
+    paths = (tmp_path / 'data/analysis').glob('*/capsules/*/plan.json')
+    entries = {p.parent.name: json.loads(p.read_bytes()) for p in paths}
+    assert len(entries) == 3 and not list((tmp_path / 'data/analysis').glob('*/capsules/*/runs/*.json'))
+    assert seen['commands'].count('analysis.import-capsule') == 2
+    assert not {'analysis.submit', 'analysis.delegate', 'analysis.run'}.intersection(seen['commands'])
+    assert [row['stage'] for row in seen['snapshots']] == [
+        'local', 'archive', 'edited-inspect', 'edited-imported', 'legacy-inspect', 'legacy-imported', *['saved'] * 3]
+    for row in seen['snapshots']:
+        plan = entries[row['capsule']]
+        assert 'cap_' + _digest(plan['manifest']) == plan['capsule_id'] == row['capsule']
+        assert [s['width'] for s in row['sizes']] == [320, 1280] and max(s['overflow'] for s in row['sizes']) <= 1, row
+        names = {path for path in plan['files'] if path.endswith('/operator.md')}
+        assert row['notes'].keys() == names
+        if not names:
+            continue
+        assert len(names) == 2 and len(json.loads(plan['files']['graph.json'])['nodes']) == 3
+        for path, entry in row['notes'].items():
+            text = plan['files'][path]
+            assert '| `spot` | sample |' in text
+            assert len(text.encode()) == entry['bytes']
+            assert sha256(text.encode()).hexdigest() == entry['sha256'] == plan['manifest'][path]
+    record_property('studio_packaged_notes', json.dumps(dict(
+        **_studio_source(live_studio[3]), wheel=official_library[1]['sha256'], **seen), ensure_ascii=False))
+
+
 EXCHANGE = SETUP + r"""
   edit(inspector('[data-final="groups"]'), '');
   q('.workflow-node[data-node="input.csv1"]').click();
@@ -421,11 +572,32 @@ VERIFICATION = SETUP + CHART + BUILD + FILES + r"""
     file => file.content = '!' + file.content.slice(1),
     file => file.content = (file.content.startsWith('A') ? 'B' : 'A') + file.content.slice(1),
   ];
-  let defect;
+  const noteDefects = [
+    plan => plan.operators[0].documentation.bytes++,
+    plan => plan.operators[0].documentation.sha256 = '0'.repeat(64),
+    plan => plan.operators[0].documentation.markdown = '!' + plan.operators[0].documentation.markdown.slice(1),
+    plan => delete plan.operators[0].documentation,
+    plan => {
+      const {documentation} = plan.operators[0];
+      plan.files = plan.files.filter(item => item.path !== documentation.path);
+      delete plan.operators[0].documentation;
+    },
+    plan => {
+      const [a,b] = plan.operators;
+      [a.documentation, b.documentation] = [b.documentation, a.documentation];
+    },
+  ];
+  let defect, noteDefect;
   win.fetch = async (url, init) => {
     const reply = await api(url, init);
-    if (url !== '/api/execute' || JSON.parse(init.body).command !== 'analysis.export-capsule' || !defect)
-      return reply;
+    if (url !== '/api/execute') return reply;
+    const {command} = JSON.parse(init.body);
+    if (command === 'analysis.inspect-capsule' && noteDefect) {
+      const body = await reply.json();
+      noteDefect(body.result);
+      return win.Response.json(body);
+    }
+    if (command !== 'analysis.export-capsule' || !defect) return reply;
     const body = await reply.json();
     defect(body.result.files['capsule.operon']);
     return new win.Response(JSON.stringify(body), {headers:{'Content-Type':'application/json'}});
@@ -463,6 +635,13 @@ VERIFICATION = SETUP + CHART + BUILD + FILES + r"""
   press('read-file');
   await wait('reject truncated archive', () => canPick() && visible(c('read-file')) && c('review-note').innerText);
   check(view('browse') && !c('import-plan') && !calls('import-capsule').length, 'failed inspection is retryable');
+  for (noteDefect of noteDefects) {
+    drop(area, file);
+    press('read-file');
+    await wait('reject inconsistent operator note', () => canPick() && visible(c('read-file')) && c('review-note').innerText);
+    check(view('browse') && !c('import-plan') && !dialog.querySelector('.frozen-note'), 'no partial review');
+  }
+  noteDefect = null;
   drop(area, file);
   press('read-file');
   await wait('verified', () => view('inspect') && visible(c('import-plan')));
@@ -475,8 +654,9 @@ VERIFICATION = SETUP + CHART + BUILD + FILES + r"""
   press('read-file');
   await wait('legacy', () => view('inspect') && visible(c('import-plan')));
   check(dialog.innerText.includes(capsule) && !calls('import-capsule').length && !calls('submit').length &&
-    !calls('run').length && calls('inspect-capsule').length === 3, 'legacy review is read only');
-  await observe({capsule, saved, rejected: defects.length, bytes:blob.size, filename:link.download});
+    !calls('run').length && calls('inspect-capsule').length === 3 + noteDefects.length, 'legacy review is read only');
+  await observe({capsule, saved, rejected: defects.length, rejectedNoteReplies:noteDefects.length,
+    bytes:blob.size, filename:link.download});
 """
 
 
@@ -485,6 +665,7 @@ def test_studio_capsule_download_integrity_drop_limits_and_legacy_review(live_st
     seen = live_studio[0].get(timeout=45)
     assert "filename" in seen, seen
     assert seen["filename"] == seen["capsule"] + ".operon" and seen["rejected"] == 6
+    assert seen["rejectedNoteReplies"] == 6
     plan, = (tmp_path / "data/analysis").glob("*/capsules/*/plan.json")
     assert plan.parent.name == seen["capsule"] and not list((plan.parent / "runs").glob("*.json"))
     downloaded = tmp_path / "Downloads" / seen["filename"]

@@ -132,6 +132,14 @@ def replay_cli(app, original, plan, reference, *, capsule_file=None):
     assert preview["asset_plan"] == json.loads(frozen["files"]["asset-plan.json"])
     assert {file["path"]: file["sha256"] for file in preview["files"]} == frozen["manifest"]
     assert preview["operators"] and all(op["metadata"] and op["source_files"] for op in preview["operators"])
+    for item in preview["operators"]:
+        path = item["metadata_file"]["path"].removesuffix(".json") + ".md"
+        if path in frozen["files"]:
+            markdown = frozen["files"][path]
+            assert item["documentation"] == dict(path=path, markdown=markdown, bytes=len(markdown.encode()),
+                                                  sha256=sha256(markdown.encode()).hexdigest())
+        else:
+            assert "documentation" not in item
     assert analysis_cli(app, "list") == before and not list(target.glob(f"*/capsules/{capsule}"))
 
     saved = analysis_cli(app, "import-capsule", *source, *location, stdin=payload)

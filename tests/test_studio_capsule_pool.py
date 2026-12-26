@@ -105,6 +105,7 @@ def test_capsule_pool_never_deletes_a_different_store_and_verifies_by_frozen_id(
     assert 'data-capsule-remove' not in APP and 'runQuery("capsule.remove"' not in APP
     assert 'data-capsule-open=' in render and 'data-capsule=' in render
     body = _function_prefix("verifyCapsule")
-    assert 'runQuery("analysis.preview", {capsule:id})' in body
+    assert 'runQuery("analysis.preview", {capsule:id, expanded:true})' in body
+    assert 'await verifyFrozenDocumentation(data)' in body
     assert 'data.capsule_id !== id' in body and 'data.revision !== row.revision' in body
     assert 'data.sent !== false' in body and 'detail !== capsulePage.detail' in body

@@ -47,8 +47,9 @@ class FrozenTests(unittest.TestCase):
 
     def test_deterministic_exact_snapshot_and_no_execution(self):
         self.assertEqual(self.plan, repack(self.files))
-        self.assertEqual(len(self.files), 6)
-        self.assertEqual(len({path.casefold() for path in self.files}), 6)
+        self.assertEqual(len(self.files), 7)
+        self.assertEqual(len({path.casefold() for path in self.files}), 7)
+        self.assertIn("prices@1.0.0:table.copy", self.files[self.meta.removesuffix(".json") + ".md"])
         self.assertEqual(json.loads(self.files["asset-plan.json"])["operators"], {"prices@1.0.0:table.copy": []})
         self.assertEqual(self.files[self.meta], canonical(self.metadata))
         self.assertEqual(self.files[self.source], SOURCE)
@@ -111,7 +112,8 @@ class FrozenTests(unittest.TestCase):
             "other@1.0.0:table.copy": refs[0], "prices@1.0.0:table.copy": refs[1]})
         for item, ref in zip(preview["operators"], refs, strict=True):
             self.assertEqual({k: v for k, v in item.items() if k not in (
-                "metadata", "metadata_file", "source_files")}, ref)
+                "metadata", "metadata_file", "source_files", "documentation")}, ref)
+            self.assertIn(ref["library_id"] + "@1.0.0:table.copy", item["documentation"]["markdown"])
             self.assertEqual({k: item["metadata"][k] for k in ref}, ref)
 
     def test_legacy_or_forged_reference_rejected_despite_recalculated_digests(self):
@@ -175,6 +177,12 @@ class FrozenTests(unittest.TestCase):
 
     def test_reject_missing_extra_or_aliased_paths_even_with_new_digests(self):
         for path in self.files:
+            if path.endswith("/operator.md"):
+                # All descriptions absent is the historical plan, with a different identity.
+                old = repack({k: v for k, v in self.files.items() if k != path})
+                self.assertNotEqual(old["capsule_id"], self.plan["capsule_id"])
+                self.assertEqual(verify(old), verify(self.plan))
+                continue
             with self.subTest(missing=path), self.assertRaises(ValueError):
                 verify(repack({k: v for k, v in self.files.items() if k != path}))
         for path in ["../graph.json", "./graph.json", "/graph.json", "Graph.json", "runs/out.txt",

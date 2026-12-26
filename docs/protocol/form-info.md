@@ -7,14 +7,33 @@ It is never selected, loaded or negotiated by a running capsule.
 
 ## Maintenance
 
+The current entries in this one table are exactly the union of the keys
+that current official computation operators specifically check or act on
+by meaning. This includes dependencies, writes, updates, selective retention
+and removal. Passing through arbitrary fields, aligning annotations by
+position, parameter names and examples alone do not establish such use.
+
+Readers, computation operators and writers all follow the existing definitions.
+Readers and writers may preserve original metadata outside the table.
+Reading or writing a format alone never adds a key. Register the meaning
+when an official computation operator first needs it.
+
+Check both directions before merging. Every such use by a computation
+operator must have a current definition. Each current definition must be
+traceable to at least one such operator. Review affected readers, computation
+operators and writers when a definition changes. When the last computation
+use ends, strike through the key in its existing row and retain the original
+definition and binding. Exclude retired keys from the current set and never
+reuse their names. Frozen capsules keep their own definitions.
+
 Before adding a key, look for the same meaning, unit and binding in this table.
 Reuse the spelling when the meaning matches. Keep the meaning of an existing
 key stable. Resolve conflicting proposals against the current official table
 before merging branches. Give distinct concepts distinct names. A branch or
 an installed library cannot change the official vocabulary.
 
-When accepting or updating an official operator, register any new shared key
-or meaning in the same change as its first official use. Review its spelling,
+When accepting or updating an official computation operator, register any new
+key in the same change as its first use. Review its spelling,
 type, unit, binding, source and validity conditions with the maintainers.
 Update affected operator descriptions and tests together. Check for duplicate
 names, synonyms and conflicts with existing annotations. User-selected column

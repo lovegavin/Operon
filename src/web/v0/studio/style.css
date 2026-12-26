@@ -1333,27 +1333,26 @@ select#theme, select#lang {
 .operator-detail-meta dt { color: var(--muted); font-size: .82em; }
 .operator-detail-meta dd { margin: 3px 0 0; overflow-wrap: anywhere; }
 .operator-form-info p { margin: 0; line-height: 1.5; }
-.operator-detail-view table { width: 100%; border-collapse: collapse; font-size: .9em; }
-.operator-detail-view td:last-child { width: 55%; }
-.operator-detail-view :is(th, td) { padding: 8px 10px; text-align: left; vertical-align: top; border-top: 1px solid var(--line-soft); }
-.operator-detail-view thead th { color: var(--muted); font-weight: 600; }
+:is(.operator-detail-view, .form-info-table) table { width: 100%; border-collapse: collapse; font-size: .9em; }
+:is(.operator-detail-view, .form-info-table) td:last-child { width: 55%; }
+:is(.operator-detail-view, .form-info-table) :is(th, td) { padding: 8px 10px; text-align: left; vertical-align: top; border-top: 1px solid var(--line-soft); }
+:is(.operator-detail-view, .form-info-table) thead th { color: var(--muted); font-weight: 600; }
 .operator-param-choices { list-style: none; padding: 0; margin: 8px 0 0; }
 .operator-param-choices li { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; padding: 2px 0; }
 .operator-param-choices span { min-width: min(10em, 100%); }
 .form-info-help, .form-info-table { margin-top: 6px; border: 0; padding: 0; line-height: 1.5; overflow-wrap: anywhere; }
-.form-info-help > summary, .form-info-table > summary { color: var(--accent); }
-.form-info-help div { margin-top: 5px; }
-.form-info-help [data-reserved], .form-info-help [data-sample] { display: flex; flex-wrap: wrap; gap: 0 10px; }
-#canvas-inspector .form-info-help { font-size: 11px; }
+.form-info-table { container-type: inline-size; }
+.form-info-table > summary { color: var(--accent); }
+#canvas-inspector :is(.form-info-help, .form-info-table) { font-size: 11px; }
 .form-info-table table { margin-top: 8px; }
 .form-info-table tbody th { text-transform: none; letter-spacing: normal; color: var(--accent); font-size: 12.5px; }
 .form-info-table td:first-of-type { color: var(--muted); }
 @container (max-width: 620px) {
-  .operator-detail-view :is(table, tbody) { display: block; }
-  .operator-detail-view thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .operator-detail-view tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
-  .operator-detail-view :is(th, td) { padding: 0; border: 0; }
-  .operator-detail-view td:last-child { width: 100%; }
+  :is(.operator-detail-view, .form-info-table) :is(table, tbody) { display: block; }
+  :is(.operator-detail-view, .form-info-table) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  :is(.operator-detail-view, .form-info-table) tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+  :is(.operator-detail-view, .form-info-table) :is(th, td) { padding: 0; border: 0; }
+  :is(.operator-detail-view, .form-info-table) td:last-child { width: 100%; }
 }
 .operator-raw-details { margin-top: 14px; }
 .operator-raw-details summary { cursor: pointer; color: var(--muted); }
@@ -1599,6 +1598,14 @@ button.asset-file-name.ghost:hover { background: var(--accent-soft) !important; 
 .capsule-detail-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 16px; padding: 12px 0 4px; }
 .capsule-detail-meta > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .capsule-detail h4 { margin: 16px 0 8px; }
+.frozen-operator { margin: 8px 0; min-width: 0; overflow-wrap: anywhere; }
+.frozen-note { margin: 4px 0; border: 0; padding: 0; font-size: 13px; }
+.frozen-note-missing { display: block; font-size: 12px; }
+.frozen-markdown {
+  max-height: min(45vh, 30rem); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  margin-top: 6px; padding: 10px; border: 1px solid var(--line-soft); border-radius: 6px;
+  font: 12px/1.6 ui-monospace, Consolas, monospace;
+}
 .capsule-checks { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 6px 0 4px; padding: 0; list-style: none; }
 .capsule-check { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
 .capsule-check-mark { font-weight: 700; }

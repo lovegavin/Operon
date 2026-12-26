@@ -54,7 +54,8 @@ def _verify_build(tmp_path, revisions, inputs, record_property):
     path, = (tmp_path / 'data/analysis').glob('*/capsules/*/plan.json')
     plan = json.loads(path.read_bytes())
     files = plan['files']
-    assert len(files) == 12 and files['graph.json'] == _json(old['graph'])
+    assert len(files) == 16 and files['graph.json'] == _json(old['graph'])
+    assert sum(name.endswith('/operator.md') for name in files) == 4
     assert json.loads(files['asset-plan.json'])['schema'] == 'asset-plan'
     assert _digest(files['graph.json']) == old['revision']
     assert {key: files['inputs/' + _digest(key) + '.txt'] for key in inputs} == inputs

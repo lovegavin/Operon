@@ -1,0 +1,120 @@
+"""Portable operator help and declared identities under docs/protocol/operator.md."""
+
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+from zipfile import ZipFile
+
+import httpx
+import pytest
+
+from operon import _form_info
+from operon.libraries.package import canonical_json_bytes, wheel_filename
+from scripts import build_official_library as seed, build_spatial_library as spatial
+from test_codex_library_graph_live import RELEASE, _application, _change
+from test_codex_mcp_live import _codex, _payload, native_client
+from test_codex_portable_peer_live import _login
+from test_codex_queue_live import _select
+from test_codex_sync_recovery_live import _tables
+from test_portable_reader_inventory import _identity
+from test_supplied_library_live import _execute
+
+
+def _digest(value):
+    return sha256(canonical_json_bytes(value)).hexdigest()
+
+
+def _install(app):
+    folder = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"]).resolve().parent
+    sums = {name: digest for digest, name in (line.split() for line in (folder / "SHA256SUMS").read_text().splitlines())}
+    wheels, pins = {}, {}
+    for library in (seed.LIBRARY, spatial.LIBRARY):
+        name, version = library["name"], library["version"]
+        wheel = folder / wheel_filename(name, version)
+        proof = seed.inspect_wheel(wheel, index=None)
+        assert proof["sha256"] == sums[wheel.name]
+        installed = _change(app, "install", "--file", str(wheel))
+        assert (installed["name"], installed["version"], installed["digest"]) == (name, version, proof["sha256"])
+        wheels[wheel.name] = proof["sha256"]
+        pins[name, version] = proof["operators"]
+
+    tables = folder / f"operon_table_library-{RELEASE}-py3-none-any.whl"
+    _tables(app, "install")
+    wheels[tables.name] = sums[tables.name]
+    pins["tables", RELEASE] = {}
+    with ZipFile(tables) as bundle:
+        for path in bundle.namelist():
+            if path.endswith("/operator.json"):
+                meta = json.loads(bundle.read(path))
+                assert _identity(meta)[:2] == ("tables", RELEASE)
+                source = bundle.read(path.removesuffix("json") + "py")
+                pins["tables", RELEASE][meta["operator_id"]] = [_digest(meta), sha256(source).hexdigest()]
+    assert {name: len(rows) for (name, _), rows in pins.items()} == {"operon-seed": 14, "operon-spatial": 5, "tables": 4}
+    return wheels, pins
+
+
+def _review(app, web, operator, analysis, pins):
+    terms = _form_info.catalog()
+    found_keys, rows, discovery = set(), [], {}
+    for (library, version), expected in pins.items():
+        # Scoped discovery omits the historical source index.
+        filters = dict(library_id=library, library_version=version)
+        result = app.call("analysis", "discover", "--library-id", library, "--library-version", version)
+        assert result == _execute(web, "analysis.discover", **filters) == _payload(analysis("discover", **filters))
+        assert result["form_info"] == terms and "official_catalog" not in result
+        assert not result.get("ambiguous_operators") and not result.get("unsupported_operators")
+        assert sorted(_identity(m) for m in result["operators"]) == sorted((library, version, k) for k in expected)
+        discovery[library] = _digest(result)
+        for meta, description in zip(result["operators"], result["operator_descriptions"], strict=True):
+            name = meta["operator_id"]
+            args = dict(library=library, library_version=version, operator_id=name)
+            row = app.call("operator", "show", "--library", library, "--library-version", version, "--operator-id", name)
+            http = _execute(web, "operator.show", **args)
+            mcp = _payload(operator("show", **args))
+            assert row == http == mcp
+            assert _identity(row) == _identity(description) == _identity(meta)
+            assert row["declaration"] == meta and row["parameters"] == meta["parameters"]
+            assert _digest(meta) == expected[name][0]
+            keys = set()
+            if "form" in (*meta["inputs"].values(), *meta["outputs"].values()):
+                help_text = row["form_info"]
+                assert help_text == description["form_info"] and help_text.keys() == {"zh", "en"}
+                assert re.search(r"[\u4e00-\u9fff]", help_text["zh"]) and re.search("[A-Za-z]", help_text["en"])
+                keys, english = (set(re.findall(r"(?<![A-Za-z_])info\.([a-z][a-z0-9_]*)", help_text[lang]))
+                                 for lang in ("zh", "en"))
+                assert keys == english and "missing_code" in keys and keys <= terms.keys()
+                found_keys.update(keys)
+            else:
+                assert "form_info" not in row and "form_info" not in description
+            rows.append(dict(detail=row, keywords=sorted(keys), metadata_sha256=expected[name][0],
+                             source_sha256=expected[name][1], sha256=dict(cli=_digest(row), http=_digest(http),
+                                                                          codex_mcp=_digest(mcp))))
+    assert len(rows) == 23 and sum(bool(r["keywords"]) for r in rows) == 19
+    assert found_keys == terms.keys()
+    return dict(operators=rows, discovery_sha256=discovery, form_info=terms, form_info_sha256=_digest(terms))
+
+
+@native_client
+@pytest.mark.skipif(not os.getenv("OPERON_TEST_INITIATOR_ARCHIVE"), reason="Requires the portable archive and wheels")
+def test_portable_operator_help_on_all_interfaces(tmp_path, record_property):
+    app = _application(tmp_path, record_property)
+    assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
+    wheels, pins = _install(app)
+    with app.serve() as owner, httpx.Client(base_url=owner.base_url, trust_env=False, timeout=30) as alice:
+        _login(owner, "owner", app.owner)
+        _login(alice, "alice", app.analyst)
+        build = owner.get("/api/status").raise_for_status().json()["product"]["build"]
+        config, key = _select(app.call, owner, "operator.show,analysis.discover")
+        try:
+            with (_codex(config, tmp_path / "operator", family="operator") as (tools, operator),
+                  _codex(config, tmp_path / "analysis") as (other, analysis)):
+                assert set(tools) == set(other) == {"operator__show", "analysis__discover"}
+                proof = _review(app, alice, operator, analysis, pins)
+        finally:
+            app.call("mcp-token", "revoke", key)
+        assert owner.post("/mcp", headers=config["headers"], json={}).status_code == 401
+    app.call("logout")
+    record_property("operator_help", json.dumps(dict(
+        acceptance=False, build=build, package=app.proof, wheels=wheels, **proof), ensure_ascii=False))

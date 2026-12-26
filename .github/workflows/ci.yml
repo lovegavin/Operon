@@ -10,17 +10,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Check Form info definitions against the pull request base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python scripts/check_docs.py --strict --base "$BASE_SHA"
       # The automatic-pool acceptance executes the real CsvReader, whose
       # scientific dependency is intentionally absent from the management core.
       - run: python -m pip install -e ".[dev]" "pandas>=2.0" "biopython>=1.81"
       - name: Check official Form keywords and connected operators
         run: >-
           python -m pytest -q tests/test_documentation_policy.py tests/test_form_info.py
+          tests/test_frozen.py tests/test_frozen_operator_documentation.py
           tests/test_official_info_columns.py tests/test_spatial_operators.py
           tests/test_spatial_capsule.py::test_two_disconnected_pairs_and_a_missing_annotation
+          tests/test_official_seed_replay.py::test_spatial_writer_adds_only_its_own_description
       - run: python -m pytest tests/test_managed_pool.py tests/test_engine_artifact_existing.py -q
       - run: python -m pytest tests/test_engine_cache_environment.py tests/test_engine_state.py tests/test_engine_pool.py tests/test_engine_environment_gate.py tests/test_pool_service.py tests/test_pool_scientific_product.py tests/test_unified_pool_entry.py tests/test_remote_concurrency.py -q
       - run: python -m pytest tests/test_format_adaptation.py tests/test_static_format_migration.py -q
