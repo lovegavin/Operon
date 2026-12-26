@@ -1,0 +1,278 @@
+{
+  "source_sha256": "e685fda5f26396810fa338f4d3ae1987fd4213410197ae6e9fb6673de92eaf01",
+  "cases": [
+    {
+      "input": {
+        "source": "Synthetic 4 by 3 matrix fixture with text IDs and nulls",
+        "inputs": {
+          "form": {
+            "dims": [
+              "sample",
+              "feature"
+            ],
+            "data": [
+              [
+                1.0,
+                null,
+                -1.5
+              ],
+              [
+                1.0,
+                2.5,
+                -0.5
+              ],
+              [
+                0.5,
+                -1.0,
+                null
+              ],
+              [
+                0.0,
+                1.0,
+                2.0
+              ]
+            ],
+            "labels": {
+              "sample": {
+                "s0": 0,
+                "s1": 1,
+                "s2": 2,
+                "s3": 3
+              },
+              "feature": {
+                "a": 0,
+                "b": 1,
+                "β": 2
+              }
+            },
+            "axis_info": {
+              "sample": [
+                "id",
+                "batch"
+              ],
+              "feature": [
+                "unit"
+              ]
+            },
+            "info": {
+              "missing_code": null,
+              "representation": "scaled",
+              "id": [
+                "001",
+                "1",
+                "００１",
+                "q,2"
+              ],
+              "batch": [
+                "A",
+                "A",
+                "B",
+                "C"
+              ],
+              "unit": [
+                "u",
+                "v",
+                "w"
+              ],
+              "encoders": {
+                "sample": {
+                  "batch": {
+                    "A": 0,
+                    "B": 1,
+                    "C": 2
+                  }
+                },
+                "feature": {
+                  "a": {},
+                  "b": {}
+                }
+              },
+              "unbound": "source note"
+            }
+          }
+        }
+      },
+      "parameters": {
+        "sample_key": "id",
+        "samples": "[\"q,2\", \"001\", \"００１\"]",
+        "features": "[\"β\", \"a\"]"
+      },
+      "reference": {
+        "implementation": "pandas.DataFrame.loc",
+        "version": "2.3.3"
+      },
+      "expected": {
+        "form": {
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "labels": {
+            "sample": {
+              "s3": 0,
+              "s0": 1,
+              "s2": 2
+            },
+            "feature": {
+              "β": 0,
+              "a": 1
+            }
+          },
+          "axis_info": {
+            "sample": [
+              "id",
+              "batch"
+            ],
+            "feature": [
+              "unit"
+            ]
+          },
+          "info": {
+            "missing_code": null,
+            "representation": "scaled",
+            "id": [
+              "q,2",
+              "001",
+              "００１"
+            ],
+            "batch": [
+              "C",
+              "A",
+              "B"
+            ],
+            "unit": [
+              "w",
+              "u"
+            ],
+            "encoders": {
+              "sample": {
+                "batch": {
+                  "A": 0,
+                  "B": 1,
+                  "C": 2
+                }
+              },
+              "feature": {
+                "a": {}
+              }
+            },
+            "unbound": "source note"
+          },
+          "data": [
+            [
+              2.0,
+              0.0
+            ],
+            [
+              -1.5,
+              1.0
+            ],
+            [
+              null,
+              0.5
+            ]
+          ]
+        },
+        "summary": {
+          "input_shape": [
+            4,
+            3
+          ],
+          "output_shape": [
+            3,
+            2
+          ]
+        }
+      },
+      "observed": {
+        "form": {
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "data": [
+            [
+              2.0,
+              0.0
+            ],
+            [
+              -1.5,
+              1.0
+            ],
+            [
+              null,
+              0.5
+            ]
+          ],
+          "labels": {
+            "sample": {
+              "s3": 0,
+              "s0": 1,
+              "s2": 2
+            },
+            "feature": {
+              "β": 0,
+              "a": 1
+            }
+          },
+          "axis_info": {
+            "sample": [
+              "id",
+              "batch"
+            ],
+            "feature": [
+              "unit"
+            ]
+          },
+          "info": {
+            "missing_code": null,
+            "representation": "scaled",
+            "id": [
+              "q,2",
+              "001",
+              "００１"
+            ],
+            "batch": [
+              "C",
+              "A",
+              "B"
+            ],
+            "unit": [
+              "w",
+              "u"
+            ],
+            "unbound": "source note",
+            "encoders": {
+              "sample": {
+                "batch": {
+                  "A": 0,
+                  "B": 1,
+                  "C": 2
+                }
+              },
+              "feature": {
+                "a": {}
+              }
+            }
+          }
+        },
+        "summary": {
+          "input_shape": [
+            4,
+            3
+          ],
+          "output_shape": [
+            3,
+            2
+          ]
+        }
+      },
+      "metric": "exact",
+      "tolerance": 0,
+      "deviation": 0,
+      "scope": "Reorder and subset two axes, with missing cells and aligned annotations.",
+      "limitations": "Small synthetic matrices with distinct text IDs and sample rows. No claim for unverified units or population comparability.",
+      "conclusion": "pass"
+    }
+  ]
+}

@@ -91,7 +91,27 @@ _IMPUTE_HELP = {
     'min_scale': {'zh': '仅用于最小值法。填写正数，默认为 1。',
                   'en': 'Positive multiplier for the minimum method, default 1.'},
 }
+_SAMPLE_ID = {
+    'zh': '样本轴上记录唯一非空文本标识的注释列名。读取表格时请用 info_columns 指定该列。',
+    'en': 'Sample annotation containing unique nonempty text IDs. When reading a table, include it in info_columns.',
+}
+_SCORE_STATE = {
+    'zh': '预期的标准化状态。比较前请核对计算维度、样本范围及截断设置。',
+    'en': 'Expected score state. Check the scaling dimension, sample population and clipping before comparing.',
+    'choices': [{'value': 'scaled', 'zh': '总体标准差缩放', 'en': 'Population scaling'},
+                {'value': 'zscore', 'zh': '样本标准差缩放', 'en': 'Sample z-score'}],
+}
 _PARAMETER_HELP = {
+    ('operon-matrix', '1.0.0', 'matrix.select'): {
+        'sample_key': _SAMPLE_ID,
+        'samples': {'zh': '按顺序填写样本标识 JSON 数组，如 ["001","1"]。留空保留全部。',
+                    'en': 'Ordered JSON array of sample IDs, such as ["001","1"]. Omit to keep all samples.'},
+        'features': {'zh': '按顺序填写特征名 JSON 数组，如 ["x","y"]。留空保留全部。',
+                     'en': 'Ordered JSON array of feature names, such as ["x","y"]. Omit to keep all features.'},
+    },
+    ('operon-matrix', '1.0.0', 'matrix.score_difference'): {
+        'sample_key': _SAMPLE_ID, 'left_state': _SCORE_STATE, 'right_state': _SCORE_STATE,
+    },
     **dict.fromkeys(_TABLE_READERS, _READER_HELP),
     **{('operon-seed', version, 'operon-seed.read_table'): _EXACT_READER_HELP
        for version in ('2.3.0', '2.3.1', '2.3.2', '2.3.3')},
@@ -171,6 +191,12 @@ def reviewed(key):
         labels = None
         if key in _READER_DESCRIPTIONS:
             labels = _READER_DESCRIPTIONS[key]
+        elif (library, version) == ('operon-matrix', '1.0.0'):
+            labels = {
+                'matrix.select': ('按样本标识和特征名筛选并重排矩阵。', 'Select and reorder matrix rows and columns by ID.'),
+                'matrix.score_difference': ('按样本标识和特征名对齐，逐格计算左侧标准分减右侧标准分。',
+                                            'Align by sample ID and feature name. Subtract right standardized scores from left.'),
+            }.get(name)
         elif library == 'operon-seed' and version in _MATRIX_RELEASES:
             labels = _MATRIX_DESCRIPTIONS.get(name.removeprefix('operon-seed.'))
         elif library == 'operon-spatial' and version in ('1.0.0', '1.0.1', '1.0.2', '1.1.0', '1.2.0', '1.3.0'):

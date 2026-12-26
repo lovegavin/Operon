@@ -1,0 +1,342 @@
+{
+  "source_sha256": "e01b309f9b6d83d214ff7af8696b758b4d182cf4bb5c517ca6514e4cf976c659",
+  "cases": [
+    {
+      "input": {
+        "source": "Synthetic 4 by 3 matrix fixture with text IDs and nulls",
+        "inputs": {
+          "left": {
+            "dims": [
+              "sample",
+              "feature"
+            ],
+            "data": [
+              [
+                1.0,
+                null,
+                -1.5
+              ],
+              [
+                1.0,
+                2.5,
+                -0.5
+              ],
+              [
+                0.5,
+                -1.0,
+                null
+              ],
+              [
+                0.0,
+                1.0,
+                2.0
+              ]
+            ],
+            "labels": {
+              "sample": {
+                "s0": 0,
+                "s1": 1,
+                "s2": 2,
+                "s3": 3
+              },
+              "feature": {
+                "a": 0,
+                "b": 1,
+                "β": 2
+              }
+            },
+            "axis_info": {
+              "sample": [
+                "id",
+                "batch"
+              ],
+              "feature": [
+                "unit"
+              ]
+            },
+            "info": {
+              "missing_code": null,
+              "representation": "scaled",
+              "id": [
+                "001",
+                "1",
+                "００１",
+                "q,2"
+              ],
+              "batch": [
+                "A",
+                "A",
+                "B",
+                "C"
+              ],
+              "unit": [
+                "u",
+                "v",
+                "w"
+              ],
+              "encoders": {
+                "sample": {
+                  "batch": {
+                    "A": 0,
+                    "B": 1,
+                    "C": 2
+                  }
+                }
+              },
+              "unbound": "source note"
+            }
+          },
+          "right": {
+            "dims": [
+              "sample",
+              "feature"
+            ],
+            "data": [
+              [
+                1.0,
+                1.25,
+                2.0
+              ],
+              [
+                0.25,
+                0.75,
+                null
+              ],
+              [
+                -1.0,
+                0.0,
+                1.5
+              ],
+              [
+                null,
+                2.25,
+                0.5
+              ]
+            ],
+            "labels": {
+              "sample": {
+                "t0": 0,
+                "t1": 1,
+                "t2": 2,
+                "t3": 3
+              },
+              "feature": {
+                "β": 0,
+                "b": 1,
+                "a": 2
+              }
+            },
+            "axis_info": {
+              "sample": [
+                "id"
+              ]
+            },
+            "info": {
+              "missing_code": null,
+              "transform": "zscore",
+              "id": [
+                "1",
+                "q,2",
+                "001",
+                "００１"
+              ]
+            }
+          }
+        }
+      },
+      "parameters": {
+        "sample_key": "id",
+        "left_state": "scaled",
+        "right_state": "zscore"
+      },
+      "reference": {
+        "implementation": "pandas.DataFrame.sub",
+        "version": "2.3.3"
+      },
+      "expected": {
+        "form": {
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "data": [
+            [
+              -0.5,
+              null,
+              -0.5
+            ],
+            [
+              -1.0,
+              1.25,
+              -1.5
+            ],
+            [
+              0.0,
+              -3.25,
+              null
+            ],
+            [
+              null,
+              0.25,
+              1.75
+            ]
+          ],
+          "labels": {
+            "sample": {
+              "s0": 0,
+              "s1": 1,
+              "s2": 2,
+              "s3": 3
+            },
+            "feature": {
+              "a": 0,
+              "b": 1,
+              "β": 2
+            }
+          },
+          "axis_info": {
+            "sample": [
+              "id",
+              "batch"
+            ],
+            "feature": [
+              "unit"
+            ]
+          },
+          "info": {
+            "missing_code": null,
+            "id": [
+              "001",
+              "1",
+              "００１",
+              "q,2"
+            ],
+            "batch": [
+              "A",
+              "A",
+              "B",
+              "C"
+            ],
+            "unit": [
+              "u",
+              "v",
+              "w"
+            ],
+            "encoders": {
+              "sample": {
+                "batch": {
+                  "A": 0,
+                  "B": 1,
+                  "C": 2
+                }
+              }
+            },
+            "transform": "score_difference"
+          }
+        },
+        "summary": {
+          "samples": 4,
+          "features": 3,
+          "samples_reordered": true,
+          "features_reordered": true,
+          "missing": 3
+        }
+      },
+      "observed": {
+        "form": {
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "data": [
+            [
+              -0.5,
+              null,
+              -0.5
+            ],
+            [
+              -1.0,
+              1.25,
+              -1.5
+            ],
+            [
+              0.0,
+              -3.25,
+              null
+            ],
+            [
+              null,
+              0.25,
+              1.75
+            ]
+          ],
+          "labels": {
+            "sample": {
+              "s0": 0,
+              "s1": 1,
+              "s2": 2,
+              "s3": 3
+            },
+            "feature": {
+              "a": 0,
+              "b": 1,
+              "β": 2
+            }
+          },
+          "axis_info": {
+            "sample": [
+              "id",
+              "batch"
+            ],
+            "feature": [
+              "unit"
+            ]
+          },
+          "info": {
+            "id": [
+              "001",
+              "1",
+              "００１",
+              "q,2"
+            ],
+            "batch": [
+              "A",
+              "A",
+              "B",
+              "C"
+            ],
+            "unit": [
+              "u",
+              "v",
+              "w"
+            ],
+            "missing_code": null,
+            "transform": "score_difference",
+            "encoders": {
+              "sample": {
+                "batch": {
+                  "A": 0,
+                  "B": 1,
+                  "C": 2
+                }
+              }
+            }
+          }
+        },
+        "summary": {
+          "samples": 4,
+          "features": 3,
+          "samples_reordered": true,
+          "features_reordered": true,
+          "missing": 3
+        }
+      },
+      "metric": "exact",
+      "tolerance": 0,
+      "deviation": 0,
+      "scope": "Subtract matched standardized scores with reordered rows, columns and nulls.",
+      "limitations": "Small synthetic matrices with distinct text IDs and sample rows. No claim for unverified units or population comparability.",
+      "conclusion": "pass"
+    }
+  ]
+}

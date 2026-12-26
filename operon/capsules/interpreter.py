@@ -19,6 +19,14 @@ from ..graphs.bindings import OperatorKey, _identity, normalize, validate_declar
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-matrix", "1.0.0", "matrix.score_difference"): (
+        "ffd154c21e1ff8e48158ddb5ccccff0399f8cebd214c41a15b3b23c5760b48ee",
+        "e01b309f9b6d83d214ff7af8696b758b4d182cf4bb5c517ca6514e4cf976c659",
+    ),
+    ("operon-matrix", "1.0.0", "matrix.select"): (
+        "4b486c8bd4eea985727651d7ef0c2e2354169b9b408efa6131432d7732b438c5",
+        "e685fda5f26396810fa338f4d3ae1987fd4213410197ae6e9fb6673de92eaf01",
+    ),
     ("operon-seed", "2.6.0", "operon-seed.describe"): (
         "f95c2f55727c9d0802f8e38c9027f0e19b9806da0a20718e7aa3ddc735f4b5f6",
         "eb237bada4f97b2f5d55820a49a127e7669ddb4e8db810a6837042bb7e60cff5",

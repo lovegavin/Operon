@@ -165,6 +165,23 @@ def description(binding):
                     "Omits other columns, annotations and properties. Input is unchanged.")
         else:
             return None
+    elif (library, version) == ("operon-matrix", "1.0.0"):
+        if operator == "matrix.select":
+            pair = ("输入维度依次为 sample 和 feature。按所选顺序同步筛选标签与轴注释。保持数值和整表属性，移除 info.encoders 中失效的目标。",
+                    "Requires sample rows and feature columns. Reorders and subsets labels and axis annotations together. "
+                    "Keeps values and Form-wide properties, dropping obsolete targets from info.encoders.")
+        elif operator == "matrix.score_difference":
+            pair = ("两侧的样本标识和特征名集合须一致。分别核对 info.representation=scaled 或 info.transform=zscore，"
+                    "拒绝缺失或冲突的处理标记及残留的 info.method、info.normal_score、info.lower、info.upper。"
+                    "任一侧缺失则该格为空。按左侧顺序返回，保留左侧标签、轴注释及其 info.encoders，"
+                    "舍弃右侧注释、旧数值编码和其他整表属性。写入 info.transform=score_difference。处理标记不能证明两侧缩放维度相同。",
+                    "Requires identical sets of sample IDs and feature names. Checks info.representation=scaled or "
+                    "info.transform=zscore on each branch. Rejects missing or conflicting states and stale info.method, "
+                    "info.normal_score, info.lower or info.upper. A missing value on either side gives null. Keeps left "
+                    "order, labels, axis annotations and their info.encoders. Drops right annotations, value encodings and "
+                    "other Form-wide properties. Sets info.transform=score_difference. State markers cannot prove identical scaling axes.")
+        else:
+            return None
     elif library == "operon-spatial" and version in ("1.0.1", "1.0.2", "1.1.0", "1.2.0", "1.3.0"):
         pair = _spatial(version, operator)
     else:
@@ -208,6 +225,14 @@ def usage(binding):
             writes.update(field.split("=")[0].removeprefix("info.") for field in _updates(version, local))
             if writes:
                 writes.add("missing_code")
+    elif library == "operon-matrix":
+        depends.update(("missing_code", "encoders"))
+        updates.add("encoders")
+        removes.add("encoders")
+        if name == "matrix.score_difference":
+            depends.update(("representation", "transform", "method", "normal_score", "lower", "upper"))
+            writes.update(("missing_code", "transform"))
+            removes.add("representation")
     elif library == "tables":
         if name in ("table.group", "table.m49_region"):
             writes.add("missing_code")

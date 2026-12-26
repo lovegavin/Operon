@@ -136,3 +136,32 @@ def test_all_legacy_entry_points_match_files_and_current_evidence_is_not_inherit
         with Path(path).open("xb") as stream:
             stream.write(payload)
     record_property("source_and_release_counts", json.dumps(dict(summary, sha256=sha256(payload).hexdigest())))
+
+
+def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_property):
+    from scripts import build_matrix_library as matrix
+
+    base = list(_wheels(tmp_path))
+    add_on = matrix.build(tmp_path / "new")
+    released = _delivered(base)
+    combined = _delivered([*base, add_on])
+    extra = {k for k in combined if k not in released}
+    assert {key: combined[key] for key in released} == released
+    assert extra == {("operon-matrix", "1.0.0", "matrix.select"),
+                     ("operon-matrix", "1.0.0", "matrix.score_difference")}
+    assert len(released) == 24 and len(combined) == 26
+    assert sum(len(v["comparisons"]) for v in released.values()) == 28
+    assert sum(len(v["comparisons"]) for v in combined.values()) == 30
+    report = _census([*base, add_on])
+    assert report["current_roles"] == {"reader": 4, "computation": 19, "writer": 3}
+    assert not any(x["evidence_in_current_wheels"] for x in report["original"])
+    original = report.pop("original")
+    registered = report.pop("registered")
+    report.update(stage="development", mvp_identities=len(released), additional=[combined[k] for k in sorted(extra)],
+                  original_sha256=sha256(json.dumps(original, sort_keys=True).encode()).hexdigest(),
+                  registered_sha256=sha256(json.dumps(registered, sort_keys=True).encode()).hexdigest())
+    if path := os.getenv("OPERON_DEVELOPMENT_CENSUS"):
+        with Path(path).open("xb") as stream:
+            stream.write(json.dumps(dict(report, original=original, registered=registered), sort_keys=True,
+                                    ensure_ascii=False, indent=2, allow_nan=False).encode())
+    record_property("development_census", json.dumps(report))
