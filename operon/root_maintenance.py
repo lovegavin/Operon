@@ -635,51 +635,39 @@ def operator_show(data, operator_id, *, library, library_version):
 
 
 def list_readers(data, library=None):
-    """List reader descriptors bundled in installed library payloads."""
-    import json as _json
+    """List reviewed readers by their complete identity per docs/protocol/operator.md."""
+    from . import analysis
+    from .graphs.bindings import operator_ref
+    from .libraries import LibraryError, validate_library_name
+    from .libraries.installer import _parse_version
 
-    rows = []
-    seen = set()
-    for operator in operator_list(data, library=library):
-        version = operator["library_version"]
-        key = (operator["library_id"], version)
-        if key in seen:
-            continue
-        seen.add(key)
-        payload = (
-            Path(data)
-            / "libraries"
-            / operator["library_id"]
-            / version
-            / "operon_library"
-            / operator["library_id"]
-        )
-        packages_path = payload / "operon" / "builtin_packages.json"
-        if not packages_path.is_file():
-            continue
+    if library is not None:
         try:
-            packages = _json.loads(packages_path.read_text(encoding="utf-8")).get("packages", [])
-        except (OSError, ValueError):
+            validate_library_name(library, "library")
+        except LibraryError as error:
+            raise MaintenanceError(error.code, str(error), error.detail or None) from None
+
+    requested = {key for key in analysis._READER_DESCRIPTIONS if library is None or key[0] == library}
+    if not requested:
+        return []
+    entry_points = {}
+    catalog, titles, _ = analysis._available(Path(data), analysis._catalog(), requested=requested,
+                                            entry_points=entry_points)
+    rows = []
+    for key in requested.intersection(catalog):
+        if not analysis._supported(key, catalog[key]):
             continue
-        for package in packages:
-            for descriptor in package.get("descriptors", []) or []:
-                if descriptor.get("kind") != "reader":
-                    continue
-                short = descriptor.get("id") or ""
-                if not short:
-                    continue
-                rows.append(
-                    {
-                        "id": operator["library_id"] + "." + short,
-                        "library": operator["library_id"],
-                        "library_version": version,
-                        "kind": "reader",
-                        "title": descriptor.get("title") or short,
-                        "category": descriptor.get("category") or "",
-                        "description": descriptor.get("description") or "",
-                        "entry_point": descriptor.get("entry_point") or "",
-                        "extensions": descriptor.get("extensions") or [],
-                    }
-                )
-    rows.sort(key=lambda row: (row["library"], row["id"]))
+        # Keep the existing reader-list keys out of the operator declaration.
+        rows.append({
+            **operator_ref(key),
+            "id": key[2],
+            "library": key[0],
+            "kind": "reader",
+            "title": titles.get(key, key[2]),
+            "category": "",
+            "description": analysis._READER_DESCRIPTIONS[key][1],
+            "entry_point": entry_points.get(key, ""),
+            "extensions": [],
+        })
+    rows.sort(key=lambda row: (row["library"], row["id"], _parse_version(row["library_version"])))
     return rows

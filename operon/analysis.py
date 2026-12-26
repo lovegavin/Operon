@@ -326,7 +326,7 @@ _READER_HELP = {
 
 _TRANSFORM_HELP = {
     'dim': {
-        'zh': '沿哪个维度计算。默认 feature，逐行计算。填写 sample 可逐列计算。',
+        'zh': '沿哪个维度计算。对于样本为行、特征为列的矩阵，默认 feature 按行计算。填写 sample 可按列计算。',
         'en': 'Dimension to operate along. For a sample-by-feature matrix, feature (default) works '
               'row by row and sample works column by column.',
     },
@@ -393,6 +393,14 @@ _MATRIX_DESCRIPTIONS = {
     'rank_transform': ('秩变换，可转换为正态分数。', 'Transform ranks, optionally to normal scores.'),
     'log_transform': ('加伪计数后做对数变换。', 'Apply a logarithm after adding a pseudocount.'),
     'transpose': ('转置矩阵，保留各轴标签与注释。', 'Transpose a matrix, retaining axis labels and annotations.'),
+}
+_READER_DESCRIPTIONS = {
+    ('operon-seed', version, 'operon-seed.read_table'): (
+        '表格读取器。读取 CSV、TSV 或 JSON 为数值 Form。请选择表头格式，用 info_columns 保留标识和分组。',
+        'Table reader. Read CSV, TSV or JSON into a numeric Form. Select the header layout and use '
+        'info_columns for identifiers and groups.',
+    ) if version in _LAYOUT_RELEASES else _MATRIX_DESCRIPTIONS['read_table']
+    for version in _MATRIX_RELEASES
 }
 _DESCRIPTIONS = {
     'table.group': {
@@ -638,10 +646,8 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
         description = (_DESCRIPTIONS[key[2]] if approved and key == _table_key(key[2]) and key[2] in _DESCRIPTIONS
                        else {'en': title, 'zh': title})
         if approved:
-            if key in _TABLE_READERS:
-                labels = ('表格读取器。读取 CSV、TSV 或 JSON 为数值 Form。请选择表头格式，用 info_columns 保留标识和分组。',
-                          'Table reader. Read CSV, TSV or JSON into a numeric Form. Select the header layout and use '
-                          'info_columns for identifiers and groups.')
+            if key in _READER_DESCRIPTIONS:
+                labels = _READER_DESCRIPTIONS[key]
             elif key[0] == 'operon-seed' and key[1] in _MATRIX_RELEASES:
                 labels = _MATRIX_DESCRIPTIONS.get(key[2].removeprefix('operon-seed.'))
             elif key[0] == 'operon-spatial' and key[1] in ('1.0.0', '1.0.1'):

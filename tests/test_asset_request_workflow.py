@@ -78,7 +78,11 @@ def _check_implementation(plan, record, envelope):
                              "metadata_sha256"}
         operator = node["operator"]
         assert (step["id"], step["operator"]) == (node["id"], operator)
-        directory = "operators/" + _sha(_json([operator["name"], operator["version"]]).encode())
+        assert set(operator) == {"library_id", "library_version", "operator_id"}
+        key = [operator["library_id"], operator["library_version"], operator["operator_id"]]
+        directory = "operators/" + _sha(_json(key).encode())
+        metadata = json.loads(files[directory + "/operator.json"])
+        assert {field: metadata[field] for field in operator} == operator
         assert step["metadata_sha256"] == manifest[directory + "/operator.json"]
         assert step["source_sha256"] == manifest[directory + "/operator.py"]
     return graph

@@ -1100,12 +1100,18 @@ function renderOperatorDetail() {
   const none = L("无", "None");
   const join = lines => lines.join(L("、", ", ")) || none;
   const ports = obj => join(Object.entries(obj).map(([key, kind]) => `${key} · ${kind}`));
-  const rows = Object.entries(op.parameters).map(([name, spec]) => `
+  const parameterHelp = selected.description?.parameter_help || {};
+  const rows = Object.entries(op.parameters).map(([name, spec]) => {
+    const help = parameterHelp[name]?.[currentLanguage()] || spec.description || none;
+    return `
     <tr><td><code>${esc(name)}</code></td><td>${esc(spec.type)}</td>
-    <td>${spec.required ? L("必填", "Required") : L("可选", "Optional")}</td></tr>`).join("");
+    <td>${spec.required ? L("必填", "Required") : L("可选", "Optional")}</td>
+    <td>${esc(help)}</td></tr>`;
+  }).join("");
   const params = rows
     ? `<table class="operator-param-table"><thead><tr><th>${L("参数", "Parameter")}</th>
-       <th>${L("类型", "Type")}</th><th>${L("是否必填", "Required")}</th></tr></thead><tbody>${rows}</tbody></table>`
+       <th>${L("类型", "Type")}</th><th>${L("是否必填", "Required")}</th>
+       <th>${L("说明", "Description")}</th></tr></thead><tbody>${rows}</tbody></table>`
     : `<p class="muted">${L("此算子没有声明参数。", "This operator declares no parameters.")}</p>`;
   const assets = op.assets.map(asset => `<div><dt>${esc(asset.id)}</dt><dd>${esc(asset.mount)}
     <br>SHA-256 <code>${esc(asset.selector.sha256)}</code></dd></div>`).join("");

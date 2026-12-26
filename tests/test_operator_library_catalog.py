@@ -1,19 +1,27 @@
 """Installed declarations across the interfaces in docs/protocol/operator-library.md."""
 
 import asyncio
+import contextlib
+import io
 import json
 import os
 import socket
 import subprocess
 import sys
+from hashlib import sha256
+from pathlib import Path
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.shared.memory import create_connected_server_and_client_session
 
+from operon import entry, mcp_server
 from operon.accounts import Accounts
-from operon.libraries import LibraryError, build_library_wheel, install_library, list_operators, show_operator
+from operon.libraries import (LibraryError, build_library_wheel, install_library, list_operators,
+                              read_library_wheel, show_operator)
 from src.web.v0 import create_app
 from sales_library import NAME, _install, _source
 from test_studio_analysis_live import _serve_studio
@@ -229,3 +237,98 @@ def test_agent_cli_http_mcp_select_the_same_declaration(catalog, record_property
     record_property("operator_selection", json.dumps(filters | {"operator_id": COUNT}))
     total = len(cases) + len(invalid)
     record_property("transport_cases", json.dumps({"http": total, "mcp_stdio": total}))
+
+
+def test_readers_project_exact_approved_bindings_across_surfaces(tmp_path):
+    """Keep reader roles as a projection of approved complete identities."""
+    from scripts.build_official_library import build
+
+    current = build(tmp_path / "current")
+    previous_value = os.environ.get("OPERON_SEED_210")
+    prior_value = os.environ.get("OPERON_PREVIOUS_SEED")
+    if not previous_value or not prior_value:
+        pytest.skip("OPERON_SEED_210 and OPERON_PREVIOUS_SEED must point to verified release wheels")
+    previous, prior = Path(previous_value), Path(prior_value)
+    assert previous.is_file() and prior.is_file()
+    assert sha256(previous.read_bytes()).hexdigest() == "923873eee08787d4c4094212512aeaf4793c87092c2a2858fbd56ca519380978"
+    assert sha256(prior.read_bytes()).hexdigest() == "b761f3ecbfca2d977f09dcd6f586c5fbd60d5a3105d530eeb5864a409abbfbbf"
+    assert prior.name == "operon_library-operon-seed-2.0.3-py3-none-any.whl"
+
+    data = tmp_path / "data"
+    versions = {"2.1.0", "2.2.0"}
+    install_library(data, previous)
+    install_library(data, current)
+    install_library(data, prior)
+    versions.add("2.0.3")
+
+    # The same operator ID in an unapproved release must not become a reader.
+    package = read_library_wheel(current)
+    declared = next(row for row in package["manifest"]["operators"]
+                    if row["id"] == "operon-seed.read_table")
+    impostor = tmp_path / "impostor"
+    impostor.mkdir()
+    (impostor / "read_table.py").write_bytes(package["files"]["read_table.py"])
+    (impostor / "library.json").write_text(json.dumps({
+        "library": {"name": "operon-seed", "version": "3.0.0"},
+        "operators": [declared],
+    }), encoding="utf-8")
+    install_library(data, build_library_wheel(impostor))
+
+    accounts = Accounts(data, tmp_path / "secrets")
+    accounts.create("reader", "agent", password="Reader-Catalog-12345")
+    login = accounts.login("reader", "Reader-Catalog-12345", "test", "local")
+    token = login["token"]
+    server = mcp_server.build_server(tmp_path, accounts.issue_mcp_key("reader")["key"])
+    expected_identities = [
+        ("operon-seed", version, "operon-seed.read_table")
+        for version in sorted(versions, key=lambda value: tuple(map(int, value.split("."))))
+    ]
+
+    def cli(library=None):
+        argv = ["--root", str(tmp_path), "--json", "--token", token, "operator", "readers"]
+        if library is not None:
+            argv.extend(["--library", library])
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = entry.main(argv)
+        assert code == 0, err.getvalue()
+        return json.loads(out.getvalue())
+
+    with TestClient(create_app(tmp_path)) as client:
+        http_login = client.post("/api/auth/login", json={
+            "account": "reader", "password": "Reader-Catalog-12345",
+        })
+        http_login.raise_for_status()
+
+        def http(library=None):
+            args = {} if library is None else {"library": library}
+            response = client.post("/api/execute", headers={
+                "Authorization": "Bearer " + http_login.json()["token"],
+            }, json={"command": "operator.readers", "args": args})
+            response.raise_for_status()
+            body = response.json()
+            assert body["ok"], body
+            return body["result"]
+
+        async def mcp(library=None):
+            args = {} if library is None else {"library": library}
+            async with create_connected_server_and_client_session(server) as session:
+                reply = await session.call_tool("operator__readers", args)
+            assert not reply.isError, reply.content
+            return json.loads(reply.content[0].text)
+
+        for library in (None, "operon-seed", "uninstalled-library"):
+            rows_cli = cli(library).get("readers")
+            rows_http = http(library).get("readers")
+            rows_mcp = asyncio.run(mcp(library)).get("readers")
+            assert rows_cli == rows_http == rows_mcp
+            if library == "uninstalled-library":
+                assert rows_cli == []
+            else:
+                assert [
+                    (row["library_id"], row["library_version"], row["operator_id"])
+                    for row in rows_cli
+                ] == expected_identities
+                assert all(row["kind"] == "reader" for row in rows_cli)
+                assert all(row["entry_point"] == "read_table.run" for row in rows_cli)
+                assert all(row["library_version"] != "3.0.0" for row in rows_cli)

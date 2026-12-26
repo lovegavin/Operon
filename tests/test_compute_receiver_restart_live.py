@@ -30,10 +30,11 @@ def _serve(peer, port, control, pause):
         raise AssertionError("Receiver was not stopped")
 
     def tracked(*args):
-        if pause == "prefix" and args[1][0]["name"] == "chart.bar":
+        operator_id = args[1][0]["operator_id"]
+        if pause == "prefix" and operator_id == "chart.bar":
             stop()
         with (peer / "steps").open("a", encoding="utf-8") as steps:
-            print(args[1][0]["name"], file=steps)
+            print(operator_id, file=steps)
         result = run(*args)
         if pause == "step":
             stop()
@@ -229,8 +230,10 @@ def test_resume_after_https_receiver_restart(restart_case, tmp_path, record_prop
         assert control.poll(30) and control.recv() == pause
         busy = alice.cli("collect", run=old, **dest)
         assert busy["state"] == "started" and not busy["collected"]
+        current = (dict(library_id="tables", library_version="1.0.2", operator_id=expected[count])
+                   if remaining else None)
         assert busy["progress"] == dict(completed=count, total=3, current=count + 1 if remaining else None,
-                                         operator=expected[count] if remaining else None, reused=0)
+                                         operator=current, reused=0)
         assert (outgoing / (old + ".progress")).is_file()
         assert not (local_runs / (old + ".json")).exists()
 

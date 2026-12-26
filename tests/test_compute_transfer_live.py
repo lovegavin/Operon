@@ -218,7 +218,7 @@ def test_cancel_between_steps_over_https(analysts, service, tmp_path, monkeypatc
 
     def after_first_step(*args):
         result = original(*args)
-        calls.append(args[1][0]["name"])
+        calls.append(args[1][0]["operator_id"])
         if len(calls) == 1:
             reached.set()
             assert resume.wait(30)

@@ -652,6 +652,15 @@ OFFICIAL_INDEX = r"""/* canvas */
     change(q('#lang'), 'zh');
     check(!ids().length && list.querySelector('[data-operator="operon-seed.describe"]') &&
       element('category').hidden, 'back to installed');
+    if (prefix === 'operator') {
+      query('operon-seed@2.2.0 中位数 MEDIAN');
+      list.querySelector('[data-operator="operon-seed.impute"]').click();
+      await wait('parameter descriptions', () => q('#operator-detail .operator-param-table'));
+      check(q('#operator-detail').innerText.includes('一整列或一整行均缺失'), 'Chinese parameter help');
+      change(q('#lang'), 'en');
+      check(q('#operator-detail').innerText.includes('entirely missing group'), 'English parameter help');
+      change(q('#lang'), 'zh');
+    }
     observations[prefix] = {counts, heading, page_size:page1.length, reader};
   }
   await observe(observations);

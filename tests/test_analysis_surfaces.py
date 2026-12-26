@@ -172,6 +172,9 @@ def test_transform_chain_and_failed_imputation_across_surfaces(analysts, tmp_pat
         assert op["outputs"] == {"form": "form", "summary": "json"}
         assert not entry.get("unsupported_operators")
         assert desc["parameter_help"].keys() == op["parameters"].keys()
+        if name in {"min_max_scale", "softmax"}:
+            assert "样本为行、特征为列" in desc["parameter_help"]["dim"]["zh"]
+            assert "sample-by-feature" in desc["parameter_help"]["dim"]["en"]
         for read in clients:
             assert read("discover", query=terms) == entry
     graph = dict(graph_id="transforms", inputs={"raw": {"type": "text", "file": "measure.tsv"}},

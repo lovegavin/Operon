@@ -33,7 +33,7 @@ def library(analysts, tmp_path):
     account, = accounts.list(only="alice")
     access = saved.PlanAccess(accounts, account, saved.local_identity(tmp_path, data))
     ws = analysis.Workspace(data, account)
-    original = ws.asset_plan(access.creator(), names=["table.m49_region"])
+    original = ws.asset_plan(access.creator(), names=["table.m49_region"], version="1.0.2")
     return alice, bob, accounts, access, original
 
 

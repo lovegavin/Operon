@@ -77,7 +77,11 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
         failed_id = error["details"]["run_id"]
 
     with _codex(config, client / "提取", family="asset") as (_, call):
-        _detail(call("resolve", library="tables", operators=name, version="9", save=True),
+        _detail(call("resolve", library="tables", operators=name, save=True),
+                tmp_path, error="invalid_plan")
+        _detail(call("resolve", library="tables", operators=name, version="not-a-version", save=True),
+                tmp_path, error="library_version_invalid")
+        _detail(call("resolve", library="tables", operators=name, version="9.0.0", save=True),
                 tmp_path, error="library_not_installed")
         _detail(call("resolve", capsule=capsule, library="tables", operators=name, save=True),
                 tmp_path, error="invalid_plan")
@@ -326,7 +330,7 @@ def _saved_selection(root, user="alice", *, names=("table.m49_region",)):
     accounts = Accounts(data, root / "secrets")
     actor, = accounts.list(only=user)
     access = saved.PlanAccess(accounts, actor, saved.local_identity(root, data))
-    plan = Workspace(data, actor).asset_plan(access.creator(), names=list(names))
+    plan = Workspace(data, actor).asset_plan(access.creator(), names=list(names), version="1.0.2")
     return access, saved.import_plan(data, plan, access)
 
 

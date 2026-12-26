@@ -134,7 +134,8 @@ def test_command_surfaces_do_not_offer_raw_requirements(tmp_path):
 @pytest.mark.parametrize("payload", [
     {"requirements": "absent.json"}, {"requirements": _requirements(_require("rows"))},
     _requirements(_require("rows", path_hint="input.csv")), {"capsule": "cap1_" + "a" * 64},
-    {"library": "tables", "operators": "table.group", "requirements": []},
+    {"library": "tables", "operators": "table.group"},
+    {"library": "tables", "version": "1.0.2", "operators": "table.group", "requirements": []},
     {"capsule": "cap_" + "a" * 64, "requirements": []},
 ])
 def test_raw_requests_and_history_do_not_issue_a_plan(tmp_path, payload):
@@ -157,7 +158,7 @@ def test_asset_resolution_requires_access_to_installed_library(tmp_path):
 
     from operon.accounts import Accounts
 
-    request = {"module": "asset", "kind": "resolve", "library": "demo",
+    request = {"module": "asset", "kind": "resolve", "library": "demo", "version": "1.0.0",
                "operators": ["example"], "save": True}
     assert root_modules.handle(request, agent)["code"] == "permission_denied"
     accounts = Accounts(data, root / "secrets")

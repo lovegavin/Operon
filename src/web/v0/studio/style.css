@@ -1332,6 +1332,7 @@ select#theme, select#lang {
 .operator-detail-meta dt { color: var(--muted); font-size: .82em; }
 .operator-detail-meta dd { margin: 3px 0 0; overflow-wrap: anywhere; }
 .operator-param-table { width: 100%; border-collapse: collapse; font-size: .9em; }
+.operator-param-table td:last-child { min-width: 15em; }
 .operator-param-table th, .operator-param-table td { padding: 8px 10px; text-align: left; vertical-align: top; border-top: 1px solid var(--line-soft); }
 .operator-param-table th { color: var(--muted); font-weight: 600; }
 .operator-param-table td code { display: block; width: fit-content; margin-top: 3px; font-size: .86em; }
