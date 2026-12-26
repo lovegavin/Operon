@@ -17,6 +17,7 @@ import pytest
 
 from operon.analysis import _digest
 from operon.capsules import exchange, frozen, interpreter
+from test_analysis_exchange_flow import analysis_cli
 from test_codex_https_portable_transfer_live import _execute
 from test_codex_portable_peer_live import Initiator, _login
 
@@ -303,7 +304,7 @@ def test_portable_https_spatial(record_property):
             assert source.call("analysis", "list") == {"graphs": [], "capsules": []}
             file = path / (cap + ".operon")
             assert sha256(file.read_bytes()).hexdigest() == studio["files"][file.name]
-            inspected = source.call("analysis", "inspect-capsule", "--capsule-file", str(file))
+            inspected = analysis_cli(source, "inspect-capsule", "--capsule-file", str(file))
             assert inspected["capsule_id"] == cap and _execute(web, "analysis.jobs", expanded=True) == {"jobs": []}
             saved = source.call("analysis", "import-capsule", "--capsule-file", str(file), "--capsule", cap)
             assert saved == dict(capsule_id=cap, revision=reference["revision"])
