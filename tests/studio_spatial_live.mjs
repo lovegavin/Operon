@@ -140,10 +140,10 @@ export async function runSpatial(send, inputs) {
   await click("#login-form button");
   await wait("blank workspace", () => document.querySelector("#canvas-open")?.checkVisibility() &&
     document.querySelector("#canvas-palette [data-operator]") && !document.querySelector(".workflow-node"));
+  const roles = await page(() => Object.fromEntries(
+    [...document.querySelectorAll("#canvas-sources .catalog-choices [data-source]")]
+      .map(el => [el.dataset.source, Number(el.querySelector("strong").innerText)])));
   if (inputs.writer) {
-    const counts = await page(() => [...document.querySelectorAll("#canvas-sources .catalog-choices strong")]
-      .map(el => Number(el.innerText)));
-    if (counts.join() !== "1,18,1") throw Error("Unexpected installed roles " + counts);
     await click('#canvas-sources [data-source="writer"]');
     await point('#canvas-palette [data-operator="operon-seed.to_csv"]');
   }
@@ -431,5 +431,5 @@ export async function runSpatial(send, inputs) {
   if (reopened.run !== first.run || reopened.result_sha256 !== first.result_sha256)
     throw Error("Wrong record reopened");
   await capture("original");
-  return {first, replay, comparison, frames, viewport};
+  return {first, replay, comparison, frames, viewport, roles};
 }

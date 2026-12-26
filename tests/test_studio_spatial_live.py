@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import subprocess
 import time
 
 import pytest
@@ -74,11 +75,27 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
         installed = install_library(app.root / "data", wheel)
         assert installed["digest"] == digest(wheel)
         libs[wheel.name] = installed["digest"]
+    portable = app.proof["mode"] == "portable"
+    tables = os.getenv("OPERON_TEST_TABLE_WHEEL") if portable and writer else None
+    if tables:
+        wheel = Path(tables).resolve()
+        libs[wheel.name] = digest(wheel)
+        assert libs[wheel.name] == os.environ["OPERON_TEST_TABLE_SHA256"]
+        manager = app.root.parent / ("tables.cmd" if os.name == "nt" else "tables")
+        subprocess.run([manager, "install", wheel], cwd=app.cwd, env=app.env, check=True, timeout=30)
     spec = graph(annotated=True, name=TITLE, writer=writer)
     step_count = len(spec["nodes"])
     app.login("alice", app.analyst)
     try:
         assert app.call("analysis", "list") == {"graphs": [], "capsules": []}
+        catalog = app.call("analysis", "discover")
+        entries = catalog["operators"]
+        expected_sizes = {"operon-seed": 11, "operon-spatial": 5}
+        if tables or not portable:
+            expected_sizes["tables"] = 4
+        ids = [item["library_id"] for item in entries]
+        assert {name: ids.count(name) for name in set(ids)} == expected_sizes
+        assert not catalog.get("unsupported_operators") and not catalog.get("ambiguous_operators")
         revision = analysis._digest(spec)
         if entry != "blank":
             saved = app.call("analysis", "save", "--graph-stdin", stdin=json.dumps(spec, ensure_ascii=False))
@@ -100,6 +117,7 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
                         author=spec if entry == "blank" else None, writer=writer,
                         name=TITLE, files={key: str(path) for key, path in paths.items()})
 
+    assert ui["roles"] == {"reader": 1, "compute": len(entries) - 2, "writer": 1}
     first, replay = ui["first"], ui["replay"]
     revision_file, = (app.root / "data/analysis").glob(f"*/graphs/{revision}.json")
     path, = (app.root / "data/analysis").glob("*/capsules/*/plan.json")
@@ -199,7 +217,8 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     assert [row["run"] for row in shots[-1]["queue"] if row["selected"]] == [first["run"]]
     proof = dict(acceptance=False, entry=entry, package=app.proof, build=build, studio_assets=assets,
                  supplied_wheels=bool(external),
-                 wheels=libs, revision=revision, input_sha256=INPUT_DIGEST, metrics=original["result"]["metrics"],
+                 wheels=libs, installed=expected_sizes, revision=revision, input_sha256=INPUT_DIGEST,
+                 metrics=original["result"]["metrics"],
                  revision_sha256=digest(revision_file), files={name: digest(p) for name, p in downloads.items()},
                  elapsed_seconds=round(time.monotonic() - started, 3), **ui)
     with (frames / "spatial.json").open("x", encoding="utf-8") as output:
