@@ -262,8 +262,44 @@ def test_numbers_that_would_change_are_not_marked_saved(numeric_library, live_st
     record_property('rejected_numbers', json.dumps(seen))
 
 
+HEADERLESS = DRIVER + r"""
+  edit(raw(), '001,2\n1,8\n001,4\n');
+  op('operon-seed.read_table').click();
+  edit(port('text'), 'input.csv1', 'change');
+  edit(output('form'), 'measurements');
+  check(param('format').tagName === 'SELECT' && param('format').value === '' &&
+    param('format').selectedOptions[0].disabled && c('inspector').innerText.includes('001'),
+    'format requires a choice and identifiers have a hint');
+  check([...param('format').options].slice(1).map(o => o.value).join() ===
+    'csv_header,csv_no_header,tsv_header,tsv_no_header,json', 'declared layouts');
+  if (enabled(c('save'))) await perform('save');
+  check(saves.length === 0 && builds.length === 0, 'no implicit header');
+  edit(param('format'), 'csv_no_header');
+  edit(param('column_names'), 'batch,value');
+  edit(param('info_columns'), 'batch');
+  const saved = await saveGraph(), capsule = await build();
+  await observe({saved, capsule});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [HEADERLESS], indirect=True, ids=['headerless'])
+def test_canvas_reader_requires_layout_and_keeps_text_ids(official_library, live_studio, record_property):
+    observed, _, _, url = live_studio
+    seen = observed.get(timeout=45)
+    assert 'capsule' in seen, seen
+    with _alice(url) as api:
+        node, = api('show', revision=seen['saved'])['graph']['nodes']
+        assert node['params'] == {'format': 'csv_no_header', 'column_names': 'batch,value',
+                                  'info_columns': 'batch'}
+        run = api('run', capsule=seen['capsule'])
+    form = run['result']['measurements']
+    assert form['data'] == [[2], [8], [4]] and form['info']['batch'] == ['001', '1', '001']
+    record_property('headerless_canvas', json.dumps(dict(**seen, result=run['result_sha256'])))
+
+
 NUMERIC_PREVIEW = DRIVER + r"""
   op('operon-seed.read_table').click();
+  edit(param('format'), 'csv_header');
   edit(port('text'), 'input.csv1', 'change');
   edit(param('columns'), '金额');
   op('operon-seed.scale_features').click();
@@ -482,6 +518,7 @@ FORM_LINKS = LINKS + r"""
   edit(raw(), '门店,金额\n甲,1\n乙,2\n丙,3\n');
   group();
   op('operon-seed.read_table').click();
+  edit(param('format'), 'csv_header');
   edit(port('text'), 'input.csv1', 'change');
   edit(param('columns'), '金额');
   op('operon-seed.describe').click();

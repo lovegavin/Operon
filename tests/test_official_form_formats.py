@@ -4,7 +4,10 @@ import csv
 from hashlib import sha256
 from io import StringIO
 import json
+import os
+from pathlib import Path
 from statistics import pstdev
+from zipfile import ZipFile
 
 import pytest
 
@@ -30,14 +33,14 @@ def _inputs():
         writer = csv.DictWriter(stream, fieldnames=fields, delimiter=delimiter)
         writer.writeheader()
         writer.writerows(ROWS)
-        yield kind, kind, ("\ufeff" if kind == "csv" else "") + stream.getvalue()
+        yield kind, kind + "_header", ("\ufeff" if kind == "csv" else "") + stream.getvalue()
     yield "records", "json", json.dumps(ROWS, ensure_ascii=False)
     columns = {field: [row[field] for row in ROWS] for field in ("y", "batch", "label", "x")}
     yield "columns", "json", json.dumps(columns)
 
 
 def _node(name, source, **params):
-    ref = {"library_id": "operon-seed", "library_version": "2.0.3", "operator_id": "operon-seed." + name}
+    ref = {"library_id": "operon-seed", "library_version": "2.1.0", "operator_id": "operon-seed." + name}
     port = "text" if name == "read_table" else "form"
     return dict(id=name, operator=ref, inputs={port: source}, params=params)
 
@@ -100,14 +103,14 @@ def test_frozen_adjacent_measurements_after_uninstall(workspace, record_property
 
     names = ("scale_features", "robust_scale", "zscore")
     graph = dict(graph_id="offset", inputs={"table": {"type": "text", "file": "offset.csv"}},
-                 nodes=[_node("read_table", "input.table"),
+                 nodes=[_node("read_table", "input.table", format="csv_header"),
                         *[_node(name, "read_table.form", dim="sample") for name in names]],
                  outputs={name: name + ".form" for name in names})
     text = f"x\n{2**53}\n{2**53 + 2}\n"
     revision = workspace.save(json.dumps(graph))["revision"]
     capsule = workspace.build(revision, json.dumps({"table": text}))["capsule_id"]
     frozen = workspace.export_capsule(capsule)
-    uninstall_library(workspace.data, "operon-seed", "2.0.3")
+    uninstall_library(workspace.data, "operon-seed", "2.1.0")
     run = workspace.run(capsule)
     assert run["status"] == "succeeded" and not run.get("reused_steps")
     assert run["steps"][0]["outputs"]["form"]["data"] == [[2**53], [2**53 + 2]]
@@ -152,8 +155,8 @@ def test_identical_form_and_results_across_formats(workspace, official, record_p
 
 
 @pytest.mark.parametrize("kind,text", [
-    ("csv", "x,y,label,batch\n1,2,A\n"),
-    ("tsv", "x\ty\tlabel\tbatch\n1\tbad\tA\t1\n"),
+    ("csv_header", "x,y,label,batch\n1,2,A\n"),
+    ("tsv_header", "x\ty\tlabel\tbatch\n1\tbad\tA\t1\n"),
     ("json", '[{"x":1,"y":2,"y":3,"label":"A","batch":"1"}]'),
     ("json", '{"x":[1],"y":[2,3],"label":["A"],"batch":["1"]}'),
 ])
@@ -171,3 +174,76 @@ def test_invalid_input_stops_at_reader(workspace, kind, text, record_property):
     record_property("official_invalid_format", json.dumps(dict(
         acceptance=False, format=kind, input_sha256=sha256(text.encode()).hexdigest(),
         capsule=capsule, run=record["run_id"], step=step, error=record["error"]), allow_nan=False))
+
+
+@pytest.mark.skipif(not os.getenv("OPERON_ABALONE_ARCHIVE"), reason="Local UCI Abalone archive required")
+def test_abalone_all_rows_and_layouts(workspace, record_property):
+    # Nash et al., UCI Abalone (10.24432/C55C7W). No source data stored in the repository.
+    with ZipFile(os.environ["OPERON_ABALONE_ARCHIVE"]) as archive:
+        raw = archive.read("abalone.data")
+    checksum = sha256(raw).hexdigest()
+    assert checksum == "de37cdcdcaaa50c309d514f248f7c2302a5f1f88c168905eba23fe2fbc78449f"
+    text = raw.decode("ascii")
+    rows = [line.split(",") for line in text.splitlines()]
+    assert len(rows) == 4177 and all(len(row) == 9 for row in rows)
+    names = "category,length,diameter,height,whole,shucked,viscera,shell,rings"
+    values = [[float(item) for item in row[1:]] for row in rows]
+    groups = [row[0] for row in rows]
+    assert [groups.count(key) for key in ("F", "I", "M")] == [1307, 1342, 1528]
+    cases = {}
+    for label, source, options in [
+        ("numeric", "".join(",".join(row[1:]) + "\n" for row in rows), {"format": "csv_no_header"}),
+        ("original", text, {"format": "csv_no_header", "column_names": names}),
+        ("csv", names + "\n" + text, {"format": "csv_header"}),
+        ("tsv", text.replace(",", "\t"), {"format": "tsv_no_header", "column_names": names}),
+        ("json", json.dumps(dict(zip(names.split(","), zip(*rows), strict=True))), {"format": "json"}),
+    ]:
+        if label != "numeric":
+            options["info_columns"] = "category"
+        graph = dict(graph_id="abalone", inputs={"table": {"type": "text", "file": "abalone.txt"}},
+                     nodes=[_node("read_table", "input.table", **options),
+                            _node("to_csv", "read_table.form")],
+                     outputs={"matrix": "read_table.form", "export": "to_csv.csv"})
+        revision = workspace.save(json.dumps(graph))["revision"]
+        capsule = workspace.build(revision, json.dumps({"table": source}))["capsule_id"]
+        run = workspace.run(capsule)
+        assert run["status"] == "succeeded" and not run.get("reused_steps")
+        form = run["result"]["matrix"]
+        assert form["data"] == values
+        exported = list(csv.reader(StringIO(run["result"]["export"])))
+        assert len(exported) == 4178
+        assert [[float(v) for v in row[:8]] for row in exported[1:]] == values
+        if label != "numeric":
+            assert form["info"]["category"] == groups == [row[-1] for row in exported[1:]]
+        cases[label] = dict(revision=revision, capsule=capsule, run=run["run_id"],
+                            rows=len(form["data"]), result=run["result_sha256"])
+    assert len({case["result"] for key, case in cases.items() if key != "numeric"}) == 1
+    record_property("abalone", json.dumps(dict(source_sha256=checksum, cases=cases, acceptance=False)))
+
+
+@pytest.mark.skipif(not os.getenv("OPERON_PREVIOUS_SEED"), reason="Local 2.0.3 release wheel required")
+def test_prior_graph_and_capsule_keep_their_binding(workspace, record_property):
+    from operon.libraries import uninstall_library
+
+    wheel = Path(os.environ["OPERON_PREVIOUS_SEED"])
+    assert sha256(wheel.read_bytes()).hexdigest() == "b761f3ecbfca2d977f09dcd6f586c5fbd60d5a3105d530eeb5864a409abbfbbf"
+    install_library(workspace.data, wheel)
+    node = _node("read_table", "input.table", format="csv", info_columns="batch")
+    node["operator"]["library_version"] = "2.0.3"
+    graph = dict(graph_id="historical", inputs={"table": {"type": "text", "file": "data.csv"}},
+                 nodes=[node], outputs={"matrix": "read_table.form"})
+    revision = workspace.save(json.dumps(graph))["revision"]
+    inputs = json.dumps({"table": "batch,value\n001,2\n1,4\n"})
+    cap = workspace.build(revision, inputs)["capsule_id"]
+    frozen = workspace.export_capsule(cap)
+    first = workspace.run(cap)
+    assert first["result"]["matrix"]["info"]["batch"] == ["001", "1"]
+    uninstall_library(workspace.data, "operon-seed", "2.0.3")
+    with pytest.raises(analysis.AnalysisError):
+        workspace.build(revision, inputs)
+    replay = workspace.run(cap)
+    assert replay["steps"] == first["steps"] and replay["steps"][0]["operator"] == node["operator"]
+    assert replay["run_id"] != first["run_id"] and not replay.get("reused_steps")
+    assert workspace.export_capsule(cap) == frozen
+    record_property("prior_seed", json.dumps(dict(capsule=cap, runs=[first["run_id"], replay["run_id"]],
+                                                 result=first["result_sha256"])))

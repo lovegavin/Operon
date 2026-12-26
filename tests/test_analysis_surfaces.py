@@ -101,6 +101,49 @@ def test_search_and_describe_file_operator_across_surfaces(analysts):
     assert alice.cli("list") == {"graphs": [], "capsules": []}
 
 
+def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path, record_property):
+    from operon.libraries import install_library
+    from scripts.build_official_library import build
+
+    alice, _ = analysts
+    install_library(tmp_path / "data", build(tmp_path / "dist"))
+    criteria = dict(library_id="operon-seed", library_version="2.1.0", operator_id="operon-seed.read_table")
+    listing = alice.mcp("discover", **criteria)
+    assert listing == alice.http("discover", **criteria) == alice.cli("discover", **criteria)
+    description, = listing["operator_descriptions"]
+    fields = description["parameter_help"]
+    assert fields.keys() == listing["operators"][0]["parameters"].keys()
+    assert {choice["value"] for choice in fields["format"]["choices"]} == {
+        "csv_header", "csv_no_header", "tsv_header", "tsv_no_header", "json"}
+    assert "001" in fields["info_columns"]["en"] and "001" in fields["info_columns"]["zh"]
+    example = listing["example"]
+    graph = example["graph"]
+    assert graph["nodes"][0]["operator"] == criteria
+    revision = alice.mcp("save", graph=json.dumps(graph))["revision"]
+    cap = alice.cli("build", revision=revision, inputs=json.dumps(example["inputs"]))["capsule_id"]
+    form = alice.http("run", capsule=cap)["result"]["measurements"]
+    assert form["info"]["batch"] == ["001", "1", "001"] and form["data"] == [[2], [4], [6]]
+
+    graph["nodes"].extend([
+        dict(id="write", operator={**criteria, "operator_id": "operon-seed.to_csv"},
+             inputs={"form": "reader.form"}, params={}),
+        dict(id="summarize", operator=dict(library_id="tables", library_version="1.0.2",
+                                           operator_id="table.group"),
+             inputs={"csv": "write.csv"}, params={"group": "batch", "value": "value"}),
+    ])
+    graph["outputs"]["groups"] = "summarize.groups"
+    revision = alice.http("save", graph=json.dumps(graph))["revision"]
+    cap = alice.mcp("build", revision=revision, inputs=json.dumps({"source": "001,2\n1,8\n001,4\n"}))["capsule_id"]
+    result = alice.cli("run", capsule=cap)
+    assert result["result"]["groups"] == [
+        {"group": "001", "count": 2, "sum": 6, "mean": 3},
+        {"group": "1", "count": 1, "sum": 8, "mean": 8},
+    ]
+    assert result["steps"] == alice.http("run", capsule=cap)["steps"]
+    record_property("group_identity", json.dumps(dict(capsule=cap, revision=revision,
+                    groups=result["result"]["groups"], result_sha256=result["result_sha256"])))
+
+
 def test_missing_asset_admin_supply_and_same_capsule_recovery(analysts, tmp_path, monkeypatch):
     from operon import analysis
 

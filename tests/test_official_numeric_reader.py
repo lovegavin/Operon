@@ -15,7 +15,7 @@ run = runpy.run_path(str(READER))["run"]
 
 def _tables(number, label="0"):
     for name, sep in (("csv", ","), ("tsv", "\t")):
-        yield name, f"x{sep}label\n{number}{sep}{label}\n"
+        yield name + "_header", f"x{sep}label\n{number}{sep}{label}\n"
     for token in (number, json.dumps(number)):
         yield "json", f'[{{"x":{token},"label":{label}}}]'
         yield "json", f'{{"x":[{token}],"label":[{label}]}}'
@@ -82,3 +82,42 @@ def test_invalid_json_scalars_cannot_become_numbers_or_annotations(token):
 def test_decoded_duplicate_columns_are_rejected(text):
     with pytest.raises(ValueError, match="Duplicate JSON column"):
         _read("json", text)
+
+
+@pytest.mark.parametrize("kind,delimiter", [("csv", ","), ("tsv", "\t")])
+def test_layout_choice_keeps_first_observation_and_allows_numeric_headers(kind, delimiter):
+    source = {"text": "\ufeff1,2\r\n3,4\r\n".replace(",", delimiter)}
+    for params in ({}, {"format": kind}):
+        with pytest.raises(ValueError, match="Choose a format"):
+            run(source, params)
+    explicit = run(source, {"format": kind + "_header"})["form"]
+    assert explicit["labels"]["feature"] == {"1": 0, "2": 1}
+    assert explicit["data"] == [[3, 4]]
+    params = {"format": kind + "_no_header"}
+    inferred = run(source, params)["form"]
+    assert inferred["data"] == [[1, 2], [3, 4]]
+    assert inferred["labels"]["feature"] == {"column_1": 0, "column_2": 1}
+    one = run({"text": "3,3".replace(",", delimiter)}, {**params, "column_names": "x, y"})["form"]
+    assert one["labels"]["feature"] == {"x": 0, "y": 1} and one["data"] == [[3, 3]]
+    for invalid in ("x,x", "x", "x, ", "x,y,z"):
+        with pytest.raises(ValueError):
+            run(source, {**params, "column_names": invalid})
+    with pytest.raises(ValueError, match="column_names"):
+        run(source, {"format": kind + "_header", "column_names": "x,y"})
+
+
+@pytest.mark.parametrize("a,b", [("001", "1"), ("1", "001"), ("01", "02"), ("1", "1.0"),
+                                  ("1e0", "1"), ("+1", "1"), ("-0", "0"), ("1.1", "1.10")])
+def test_ambiguous_labels_require_an_explicit_role_in_every_layout(a, b):
+    for kind, text in [
+        ("csv_header", f"batch,value\n{a},10\n{b},40\n"),
+        ("tsv_header", f"batch\tvalue\n{a}\t10\n{b}\t40\n"),
+        ("json", json.dumps([{"batch": a, "value": 10}, {"batch": b, "value": 40}])),
+        ("json", json.dumps({"batch": [a, b], "value": [10, 40]})),
+    ]:
+        with pytest.raises(ValueError, match="batch.*info_columns"):
+            run({"text": text}, {"format": kind})
+        form = run({"text": text}, {"format": kind, "info_columns": "batch"})["form"]
+        assert form["info"]["batch"] == [a, b] and form["data"] == [[10], [40]]
+        numeric = run({"text": text}, {"format": kind, "columns": "batch,value"})["form"]
+        assert numeric["data"] == [[float(a), 10], [float(b), 40]]

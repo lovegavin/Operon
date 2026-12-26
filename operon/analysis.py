@@ -16,6 +16,7 @@ import tempfile
 import time
 import uuid
 from contextlib import contextmanager
+from copy import deepcopy
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -290,9 +291,54 @@ _SPATIAL_DESCRIPTIONS = {
     'spatial.agreement': ('按点位标识对齐分区和参考标签，计算调整兰德指数 ARI。',
                           'Compare assignments by spot ID with reference labels using adjusted Rand index (ARI).'),
 }
+_TABLE_READER = ('operon-seed', '2.1.0', 'operon-seed.read_table')
+_READER_HELP = {
+    'format': {
+        'zh': '确认首行是否为表头。JSON 支持记录数组或按列存放的对象。',
+        'en': 'Confirm whether the first row is a header. JSON accepts records or columns.',
+        'choices': [
+            {'value': 'csv_header', 'zh': 'CSV · 有表头', 'en': 'CSV · With header'},
+            {'value': 'csv_no_header', 'zh': 'CSV · 无表头', 'en': 'CSV · No header'},
+            {'value': 'tsv_header', 'zh': 'TSV · 有表头', 'en': 'TSV · With header'},
+            {'value': 'tsv_no_header', 'zh': 'TSV · 无表头', 'en': 'TSV · No header'},
+            {'value': 'json', 'zh': 'JSON', 'en': 'JSON'},
+        ],
+    },
+    'column_names': {
+        'zh': '仅用于无表头文件。按原顺序用逗号分隔全部列名，未指定时使用 column_1、column_2 等。',
+        'en': 'Only for files without headers. List all names in order, separated by commas. '
+              'Omit for column_1, column_2, etc.',
+    },
+    'columns': {
+        'zh': '数值测量列，用逗号分隔。未指定时读取所有非注释列。指定后只保留选中的测量列和注释列。',
+        'en': 'Comma-separated numeric measurements. Omit to read all non-annotation columns. '
+              'A selection keeps only these measurements and the annotations.',
+    },
+    'info_columns': {
+        'zh': '填写标识、分组和类别列名，例如 id,batch。保留 001 和 1 的区别。',
+        'en': 'List identifiers, groups and categories here, e.g. id,batch. Keeps 001 distinct from 1.',
+    },
+}
+
+
+def _reader_example():
+    return {
+        'graph': {
+            'graph_id': 'read_measurements',
+            'inputs': {'source': {'file': 'measurements.csv', 'type': 'text'}},
+            'nodes': [{'id': 'reader', 'operator': operator_ref(_TABLE_READER),
+                       'inputs': {'text': 'input.source'},
+                       'params': {'format': 'csv_no_header', 'column_names': 'batch,value',
+                                  'info_columns': 'batch', 'columns': 'value'}}],
+            'outputs': {'measurements': 'reader.form'},
+        },
+        'inputs': {'source': '001,2\n1,4\n001,6\n'},
+    }
+
+
 _MATRIX_DESCRIPTIONS = {
-    'read_table': ('读取 CSV、TSV 或 JSON 表格，生成数值 Form；注释列用 info_columns 指定。',
-                   'Read a CSV, TSV or JSON table into a numeric Form. Set info_columns for annotations.'),
+    'read_table': ('CSV 和 TSV 首行必须是表头。数字标识和分组列须用 info_columns 保留原文。支持 JSON。',
+                   'CSV and TSV require a header. Set info_columns for identifiers and groups. Also reads JSON.'),
     'to_csv': ('将数值 Form 和样本注释导出为 CSV。', 'Write a numeric Form and sample annotations to CSV.'),
     'describe': ('数据概览：描述形状、缺失值和总体统计量。', 'Describe shape, missing values and global statistics.'),
     'missing': ('按缺失率上限筛选样本或特征。', 'Filter samples or features by maximum missing fraction.'),
@@ -548,7 +594,11 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
         description = (_DESCRIPTIONS[key[2]] if approved and key == _table_key(key[2]) and key[2] in _DESCRIPTIONS
                        else {'en': title, 'zh': title})
         if approved:
-            if key[0] == 'operon-seed' and key[1] in ('2.0.0', '2.0.1', '2.0.2', '2.0.3'):
+            if key == _TABLE_READER:
+                labels = ('读取 CSV、TSV 或 JSON 为数值 Form。请选择表头格式，用 info_columns 保留标识和分组。',
+                          'Read CSV, TSV or JSON into a numeric Form. Select the header layout and use '
+                          'info_columns for identifiers and groups.')
+            elif key[0] == 'operon-seed' and key[1] in ('2.0.0', '2.0.1', '2.0.2', '2.0.3', '2.1.0'):
                 labels = _MATRIX_DESCRIPTIONS.get(key[2].removeprefix('operon-seed.'))
             elif key[0] == 'operon-spatial' and key[1] in ('1.0.0', '1.0.1'):
                 labels = _SPATIAL_DESCRIPTIONS.get(key[2])
@@ -560,7 +610,10 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
                          *meta['outputs'], *meta['parameters'], *meta['environment']]).casefold()
         if all(word in text for word in words):
             operators.append(meta)
-            descriptions.append({**operator_ref(key), **description})
+            entry = {**operator_ref(key), **description}
+            if approved and key == _TABLE_READER:
+                entry['parameter_help'] = deepcopy(_READER_HELP)
+            descriptions.append(entry)
             if not approved:
                 unsupported.append(operator_ref(key))
 
@@ -574,6 +627,8 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
     required = {_identity(node['operator']) for node in graph['nodes']}
     if required <= supported and any(_identity(op) in required for op in operators):
         example = {'graph': graph, 'inputs': {'csv': sample}}
+    elif _TABLE_READER in supported and any(_identity(op) == _TABLE_READER for op in operators):
+        example = _reader_example()
     result = {'operators': operators, 'operator_descriptions': descriptions, 'target': 'local',
               'max_inputs_json_bytes': _MAX_INPUT, 'example': example, 'table_library': tables.public()}
     if unsupported:

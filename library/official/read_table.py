@@ -3,12 +3,15 @@
 import csv
 from decimal import Decimal, InvalidOperation
 import io
+from itertools import chain
 import json
 import math
+import re
 
 
 PARAMETERS = {
-    "format": {"type": "string", "required": False},
+    "format": {"type": "string", "required": True},
+    "column_names": {"type": "string", "required": False},
     "columns": {"type": "string", "required": False},
     "info_columns": {"type": "string", "required": False},
 }
@@ -26,7 +29,9 @@ def _nonfinite(token):
     raise ValueError(f"Non-finite JSON number: {token}")
 
 
-def _records(text, kind):
+def _records(text, kind, column_names):
+    if column_names is not None and kind not in ("csv_no_header", "tsv_no_header"):
+        raise ValueError("Use column_names only for csv_no_header or tsv_no_header")
     if kind == "json":
         # Defer conversion until column selection: int("-0") loses its sign and
         # float("1e-500") loses even the distinction between zero and nonzero.
@@ -39,10 +44,16 @@ def _records(text, kind):
             if all(isinstance(row, dict) and row.keys() == obj[0].keys() for row in obj):
                 return names, ([row[k] for k in names] for row in obj)
         raise ValueError("Expected records or columns with identical fields and lengths")
-    if kind not in ("csv", "tsv"):
-        raise ValueError("format must be csv, tsv or json")
-    rows = csv.reader(io.StringIO(text, newline=""), delimiter="," if kind == "csv" else "\t", strict=True)
-    return next(rows, []), rows
+    if kind not in ("csv_header", "csv_no_header", "tsv_header", "tsv_no_header"):
+        raise ValueError("Choose a format: csv_header, csv_no_header, tsv_header, tsv_no_header or json")
+    rows = csv.reader(io.StringIO(text, newline=""), delimiter="," if kind.startswith("csv") else "\t",
+                      strict=True)
+    first = next(rows, [])
+    if kind.endswith("_no_header"):
+        header = ([name.strip() for name in column_names.split(",")] if column_names is not None
+                  else [f"column_{i + 1}" for i in range(len(first))])
+        return header, chain((first,), rows)
+    return first, rows
 
 
 def _fields(value, available):
@@ -79,7 +90,7 @@ def _number(cell):
 def run(inputs, params):
     text = inputs["text"].removeprefix("\ufeff")
     try:
-        header, rows = _records(text, params.get("format", "csv").lower())
+        header, rows = _records(text, params.get("format", "").lower(), params.get("column_names"))
         if (not header or len(set(header)) != len(header)
                 or any(not name.strip() or name != name.strip() for name in header)):
             raise ValueError("Expected distinct nonempty column names without surrounding whitespace")
@@ -94,12 +105,25 @@ def run(inputs, params):
         index = {name: pos for pos, name in enumerate(header)}
         info = {field: [] for field in fields}
         data = []
+        # Do not guess whether "001" and "1" are distinct group keys or the same
+        # measurement. Explicit numeric selections opt into numeric conversion.
+        spellings = {} if "columns" not in params else None
         for row in rows:
             if len(row) != len(header):
                 raise ValueError("Unexpected number of columns")
             if len(data) >= 50000 or (len(data) + 1) * len(header) > 200000:
                 raise ValueError("Input exceeds the tabular Form size limit")
-            data.append([_number(row[index[name]]) for name in names])
+            values = []
+            for name in names:
+                cell = row[index[name]]
+                value = _number(cell)
+                if spellings is not None and value is not None:
+                    previous = spellings.setdefault((name, value), cell)
+                    if previous != cell or re.match(r"^[+-]?0[0-9]", cell.strip()):
+                        raise ValueError(f"Ambiguous column {name!r}. For identifiers or groups use "
+                                         "info_columns. For measurements explicitly select columns.")
+                values.append(value)
+            data.append(values)
             for field in fields:
                 cell = row[index[field]]
                 if cell is not None and not isinstance(cell, str):

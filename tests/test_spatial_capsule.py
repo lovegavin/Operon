@@ -23,7 +23,7 @@ def graph(*, annotated, clusters=7, name="人脑皮层 · 空间分区 151673"):
     inputs = {"counts": {"file": "counts.csv", "type": "text"}}
     nodes = [
         node("matrix", "operon-seed.read_table", {"text": "input.counts"},
-             info_columns="spot,row,col,x,y,total", format="csv"),
+             info_columns="spot,row,col,x,y,total", format="csv_header"),
         node("depth", "spatial.normalize", {"form": "matrix.form"}, target=10000),
         node("lattice", "spatial.neighbors", {"form": "matrix.form"}),
         node("scale", "operon-seed.scale_features", {"form": "depth.form"}, dim="sample", max_value=5),

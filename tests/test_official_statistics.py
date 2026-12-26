@@ -441,12 +441,12 @@ def test_frozen_iris_statistics(tmp_path, record_property, built):
     csv_text = "\n".join(lines) + "\n"
 
     def ref(name):
-        return {"library_id": "operon-seed", "library_version": "2.0.3", "operator_id": "operon-seed." + name}
+        return {"library_id": "operon-seed", "library_version": "2.1.0", "operator_id": "operon-seed." + name}
 
     opts = {"missing": {"dim": "sample", "threshold": 0.25}, "scale_features": {"max_value": 1.2},
             "rank_transform": {"normal_score": True}, "zscore": {"dim": "sample"}}
     nodes = [dict(id="reader", operator=ref("read_table"), inputs={"text": "input.csv"},
-                  params={"info_columns": "species"})]
+                  params={"format": "csv_header", "info_columns": "species"})]
     outputs = {}
     for name in OPERATORS:
         nodes.append(dict(id=name, operator=ref(name), inputs={"form": "reader.form"}, params=opts.get(name, {})))
@@ -459,7 +459,7 @@ def test_frozen_iris_statistics(tmp_path, record_property, built):
     plan_hash = sha256(plan.read_bytes()).hexdigest()
     first = ws.run(cap, "installed")
     assert first["status"] == "succeeded"
-    uninstall_library(ws.data, "operon-seed", "2.0.3")
+    uninstall_library(ws.data, "operon-seed", "2.1.0")
     repeat = ws.run(cap, "replay")
     assert first["run_id"] != repeat["run_id"]
     assert first["steps"] == repeat["steps"] and first["result"] == repeat["result"]
