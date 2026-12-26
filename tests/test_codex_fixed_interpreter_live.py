@@ -1,6 +1,7 @@
 """Real Codex and MCP coverage for docs/protocol/README.md and capsule-run.md."""
 
 import asyncio
+from hashlib import sha256
 import json
 import zipfile
 
@@ -89,7 +90,22 @@ def test_codex_retired_slot_calls_leave_no_install_and_analysis_remains_readable
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     assert plan["capsule_id"] == ids["capsule"]
     assert set(plan) == {"capsule_id", "files", "manifest"}
-    assert {path.split("/")[0] for path in plan["files"]} == {"graph.json", "operators", "inputs"}
+    files = plan["files"]
+    assert {path.split("/")[0] for path in files} == {"asset-plan.json", "graph.json", "operators", "inputs"}
+    assert plan["manifest"] == {path: sha256(value.encode()).hexdigest() for path, value in files.items()}
+    graph = json.loads(files["graph.json"])
+    refs = [node["operator"] for node in graph["nodes"]]
+    implementations = {"{library_id}@{library_version}:{operator_id}".format(**ref): ref for ref in refs}
+    assets = json.loads(files["asset-plan.json"])
+    assert assets["source"]["type"] == "capsule"
+    assert assets["source"]["implementations"] == implementations
+    assert assets["entries"] == [] and assets["bytes_total"] == 0
+    assert assets["operators"] == {name: [] for name in implementations}
+    notes = [text for path, text in files.items() if path.endswith("/operator.md")]
+    assert len(notes) == len(implementations) == 3
+    assert {note.splitlines()[0] for note in notes} == {f"# `{name}`" for name in implementations}
+    record_property("asset_plan_sha256", plan["manifest"]["asset-plan.json"])
+    record_property("operator_descriptions", len(notes))
 
     cli("logout")
     cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
