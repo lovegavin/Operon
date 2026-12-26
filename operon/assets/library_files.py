@@ -372,5 +372,5 @@ def stage_downloads(missing, folder, local, max_bytes, budget_bytes):
             if path is not None:
                 blob_store.check_selector(requirement["selector"], sizes[digest], media_type)
             rows.append({"requirement_id": target["id"], "sha256": digest, "size": sizes[digest],
-                         "media_type": media_type, "path": str(path), "placement": target["placement"]})
+                         "media_type": media_type, "path": str(path)})
     return rows

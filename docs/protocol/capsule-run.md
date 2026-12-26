@@ -2,7 +2,8 @@
 
 The executing root embeds the only operator interpreter. It is fixed, has no
 version identifier, and cannot be installed, replaced, selected, or upgraded. All
-operators run through this interpreter.
+operators run through this interpreter. It enforces the Operon execution
+contract across all Python runtimes.
 
 ## Admission and ordering
 
@@ -16,6 +17,11 @@ For an accepted capsule, the first runtime action is:
 2. Assemble all of those operator environments and place them in a cache belonging
    only to this run. Artifacts required for assembly are obtained and verified
    through the installed asset library carrying out the asset plan.
+3. For each operator that declares a Python version, use its verified runtime
+   asset and check that it provides the required version. Check dependencies
+   against that operator's environment. Other operators may use different
+   Python and dependency versions in the same run. The root must never
+   substitute its own Python for a missing or incompatible declared runtime.
 
 No operator may execute until every operator environment has been assembled and
 cached successfully. If any environment cannot be assembled, the run fails before
@@ -58,5 +64,6 @@ digests, and the success status. A failed run records its real failure state ins
 
 When the run finishes, whether it succeeded or failed, the root deletes the
 environment cache assembled for that run. The cache is never retained for a later
-run. Run outputs and records are stored in the capsule and are not part of the
+run. Verified assets remain available in the asset library. Run outputs and
+records are stored in the capsule and are not part of the
 environment cache. The capsule plan and all digests covering it remain unchanged.

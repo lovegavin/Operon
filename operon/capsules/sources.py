@@ -61,16 +61,29 @@ def _loader_targets(tree):
 def _dependencies(assets):
     # A file requirement alone (e.g. rates.csv) doesn't declare a Python package.
     # This checks only the declaration, never wheel contents or the host environment.
-    return {item["id"] for item in assets if item["mount"].endswith(".whl")}
+    names = set()
+    for item in assets:
+        filename = item["mount"]
+        if filename.endswith(".whl"):
+            from packaging.utils import InvalidWheelFilename, parse_wheel_filename
+
+            names.add(item["id"])
+            try:
+                project, _, _, _ = parse_wheel_filename(filename)
+            except InvalidWheelFilename:
+                continue  # An existing declaration may use a short mount such as ledger_rates.whl.
+            names.add(project.replace("-", "_"))
+    return names
 
 
-def check_imports(tree, assets, *, package=(), local=frozenset()):
+def check_imports(tree, assets, *, package=(), local=frozenset(), available=None,
+                  stdlib_names=sys.stdlib_module_names):
     """Resolve absolute names the same way on the builder and the receiving root."""
     external = _dependencies(assets)
 
     def library(name):
         root = name.partition(".")[0]
-        if root in sys.stdlib_module_names:
+        if root in stdlib_names:
             return False
         if root in local:
             if root in external:
@@ -78,6 +91,8 @@ def check_imports(tree, assets, *, package=(), local=frozenset()):
             return True
         if root not in external:
             raise ValueError("missing source or undeclared external module")
+        if available is not None and name not in available:
+            raise ValueError("missing module in operator environment")
         return False
 
     for name in _loader_targets(tree):

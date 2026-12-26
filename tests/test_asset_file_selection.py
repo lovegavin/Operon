@@ -170,7 +170,7 @@ def test_equal_bytes_in_unregistered_file_are_not_a_verified_hardlink(selection,
     entry, = doc["entries"]
     path = plan.publish_plan(data, doc)
     source = data / "workspaces/owner" / SOURCE.name
-    target = data / entry["placement"]
+    target = data / "assets/blobs" / entry["sha256"]
     for file in (source, target):
         file.parent.mkdir(parents=True)
         file.write_bytes(SOURCE.read_bytes())
@@ -212,5 +212,5 @@ def test_concurrent_approved_installers_count_a_new_blob_once(selection, monkeyp
     assert sum(r["bytes_skipped"] for r in results) == 3 * source.stat().st_size
     assert sorted(len(r["installed"]) for r in results) == [0, 0, 0, 1]
     assert all(len(r["installed"]) + len(r["skipped"]) == 1 for r in results)
-    assert source.samefile(data / doc["entries"][0]["placement"])
+    assert source.samefile(data / "assets/blobs" / doc["entries"][0]["sha256"])
     assert len(blob_store.list_assets(data)) == 1

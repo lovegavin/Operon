@@ -283,7 +283,7 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
             assert receipt["plan_sha256"] == ref["content_sha256"]
             linked, = receipt["artifacts"]
             assert linked["mode"] == "hardlink" and linked["id"] == entry["id"]
-            assert (data / entry["placement"]).samefile(data / "workspaces/owner" / source)
+            assert (data / "assets/blobs" / entry["sha256"]).samefile(data / "workspaces/owner" / source)
             verified = _payload(call("verify_assets", **ref))
             assert verified["verified_count"] == 1 and verified["entries"][0]["sha256"] == entry["sha256"]
             assert not (plan.parent / "runs").exists() and plan.read_bytes() == before

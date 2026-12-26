@@ -96,7 +96,7 @@ def validate_files(entries: list) -> None:
 def validate_declaration(metadata: dict) -> None:
     """Reject incomplete declarations and requirements this executor cannot honor."""
     _fields(metadata, "declaration", {*_IDENTITY_FIELDS, "inputs", "outputs", "parameters",
-                                      "environment", "assets"})
+                                      "environment", "assets"}, {"python_runtime"})
     _, _, name = _identity(metadata)
     validate_files(metadata["assets"])
     environment = metadata["environment"]
@@ -104,6 +104,17 @@ def validate_declaration(metadata: dict) -> None:
             or len(environment) != len(metadata["assets"])
             or set(environment) != {item["id"] for item in metadata["assets"]}):
         raise ValueError(f"{name}.environment: expected each declared file id exactly once")
+    if "python_runtime" in metadata:
+        runtime = metadata["python_runtime"]
+        _fields(runtime, f"{name}.python_runtime", {"asset", "version"})
+        asset = next((item for item in metadata["assets"] if item["id"] == runtime["asset"]), None)
+        if asset is None or not asset["mount"].lower().endswith(".zip"):
+            raise ValueError(f"{name}.python_runtime: expected a declared Python runtime ZIP asset")
+        if any(item["mount"].casefold() == ".python" for item in metadata["assets"]):
+            raise ValueError(f"{name}.python_runtime: conflicting asset mount")
+        version = runtime["version"]
+        if not isinstance(version, str) or not re.fullmatch(r"3[.](?:0|[1-9][0-9]?)(?:[.](?:0|[1-9][0-9]{0,2}))?", version):
+            raise ValueError(f"{name}.python_runtime: expected a Python 3 minor or patch version")
     for field in ("inputs", "outputs"):
         ports = _mapping(metadata[field], f"{name}.{field}")
         if field == "outputs" and not ports:

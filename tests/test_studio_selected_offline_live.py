@@ -200,7 +200,7 @@ def test_studio_subset_deploys_only_selected_downloads(two_versions, live_studio
     assert reference(published) == reference(document)
     assert json.dumps(str(dest), ensure_ascii=False)[1:-1] not in json.dumps(published, ensure_ascii=False)
     for item, source in zip(document["entries"], (dest / "prices/prices.csv", local), strict=True):
-        assert (data / item["placement"]).samefile(source)
+        assert (data / "assets/blobs" / item["sha256"]).samefile(source)
     receipts = {row["request_id"]: row for row in ReceiptStore(data).list() if row["command"] == DEPLOY_ASSETS}
     assert set(receipts) == {missing["failed"], final["done"]}
     assert receipts[missing["failed"]]["state"] == "failed"

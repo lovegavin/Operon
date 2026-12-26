@@ -2313,6 +2313,8 @@ nav#nav a[hidden] { display: none !important; }
   border: 1px solid #dfe5ee; border-radius: 10px; overflow: hidden;
 }
 #canvas-queue.has-detail { grid-template-columns: clamp(248px, 24%, 365px) minmax(0, 1fr); }
+#canvas-queue.record-only { grid-template-columns: minmax(0, 1fr); }
+#canvas-queue.record-only .canvas-jobs { display: none; }
 .canvas-jobs { display: flex; flex-direction: column; min-height: 0; padding: 10px; gap: 7px; max-height: min(31dvh, 292px); }
 .canvas-jobs-head { display: flex; gap: 8px; align-items: center; padding: 0 5px; }
 .canvas-jobs-head strong { font-size: 13px; }
@@ -2414,6 +2416,11 @@ input[type="file"]:hover::file-selector-button { background: #e8eeff; border-col
 #canvas-capsule-drop.dragging { border-color: #465dc8; background: #eaf0ff; }
 #canvas-available-plans { display: grid; gap: 5px; max-height: 202px; overflow-y: auto; }
 #canvas-available-plans button { text-align: left; }
+#canvas-available-plans details { margin: -3px 0 3px 12px; }
+#canvas-available-plans details button {
+  width: 100%; margin-top: 3px; height: auto; overflow-wrap: anywhere;
+  white-space: normal; font: 12px/1.5 Consolas, monospace;
+}
 #canvas-available-plans[inert] { opacity: .6; }
 #canvas-available-plans button:hover, .canvas-transfer button:hover { background: #eaf0ff; }
 #canvas-downloads a, #canvas-downloads code { display: block; }
@@ -2456,7 +2463,11 @@ input[type="file"]:hover::file-selector-button { background: #e8eeff; border-col
 .canvas-output-label small, .canvas-output-label b, .canvas-output-groups span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .canvas-output-label small { color: #586b89; font-size: 11px; }
 .canvas-output-label .ui-icon { width: 13px; height: 13px; margin-left: auto; color: #546bbb; }
-.canvas-output-text { line-height: 1.55; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; }
+.canvas-output-text {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+  line-height: 1.55; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden;
+}
+.canvas-output-hint { flex-shrink: 0; margin-top: auto; color: #4057bd; font-size: 11px; line-height: 1.4; }
 .canvas-output-groups { display: grid; grid-template-columns: minmax(0, 1fr) minmax(42px, auto); gap: 3px; font-size: 11px; font-variant-numeric: tabular-nums; }
 .canvas-output-groups .group-key-spaces { white-space: pre; }
 .canvas-output-groups span:nth-child(even) { text-align: right; }

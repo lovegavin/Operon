@@ -79,7 +79,7 @@ def _supply(app, cli, plan, original, source):
     body = json.loads(original)
     assert {k: saved[k] for k in body} == body
     asset, = body["entries"]
-    assert asset["id"] == "m49_regions" and asset["placement"] == "assets/blobs/" + REGION_DIGEST
+    assert asset["id"] == "m49_regions" and "placement" not in asset
     assert asset["size"] == REGION_SIZE and asset["sha256"] == REGION_DIGEST
     location, = asset["sources"]
     assert location == dict(kind="local", mode="hardlink", path=REGION_FILE)
@@ -87,7 +87,7 @@ def _supply(app, cli, plan, original, source):
     assert verification["plan_id"] == saved["plan_id"]
     check = ("verify-assets", "--plan-id", saved["plan_id"], "--content-sha256", verification["content_sha256"])
     stage = ("stage-file", "--path", location["path"], "--sha256", asset["sha256"], "--csv-stdin")
-    blob = app.root / "data" / asset["placement"]
+    blob = app.root / "data" / "assets/blobs" / asset["sha256"]
     cli(*stage, stdin=source.replace(b"Africa", b"Europe"), error="asset_mismatch")
     assert cli(*stage, stdin=source) == dict(created=True, path=REGION_FILE, bytes=REGION_SIZE, sha256=REGION_DIGEST)
     before = cli(*check)

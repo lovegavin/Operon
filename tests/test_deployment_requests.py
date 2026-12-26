@@ -87,7 +87,7 @@ def test_only_one_dispatch_after_approval_and_lost_response(site, tmp_path, reco
     assert final["state"] == "succeeded" and final["result"]["network_downloads"] == 0
     assert final["correlation"] == REQUEST and final["plan_ref"] == request["plan_ref"]
     assert final["result"]["installed"][0]["sha256"] == DIGEST
-    assert source.samefile(data / doc["entries"][0]["placement"])
+    assert source.samefile(data / "assets/blobs" / doc["entries"][0]["sha256"])
     assert not final["result"]["skipped"]
     receipt_id = final["receipt_id"]
     store = ReceiptStore(data)
@@ -179,7 +179,7 @@ def test_changed_material_after_queue_is_not_deployed(site, monkeypatch, record_
         release.set()
     final = _wait(client, auth, task["task_id"])
     assert final["state"] == "failed" and final["error"]["code"] == "asset_plan_changed"
-    assert not (accounts.data_root / doc["entries"][0]["placement"]).exists()
+    assert not (accounts.data_root / "assets/blobs" / doc["entries"][0]["sha256"]).exists()
     assert lookup(client, auth) == [final]
     receipt = ReceiptStore(accounts.data_root).get(final["receipt_id"])
     assert receipt["state"] == "failed" and receipt["plan_sha256"] == request["plan_ref"]["content_sha256"]
@@ -249,7 +249,7 @@ def test_one_approval_matches_only_the_unchanged_request(site, change):
     task = submit(client, auth, other)
     failed = _wait(client, auth, task["task_id"])
     assert failed["state"] == "failed" and failed["error"]["code"] == "ticket_binding_mismatch"
-    assert not (accounts.data_root / doc["entries"][0]["placement"]).exists()
+    assert not (accounts.data_root / "assets/blobs" / doc["entries"][0]["sha256"]).exists()
     assert not any(row["used_at"] for row in accounts.list_elevated("alice"))
     if change in {"unbound", "different-request"}:
         accepted = submit(client, auth, signed)
@@ -313,6 +313,6 @@ def test_different_processes_share_the_deployment_claim(site, tmp_path, record_p
     task, = command_tasks.list_tasks(data)
     receipt, = [item for item in ReceiptStore(data).list() if item["command"] == DEPLOY_ASSETS]
     assert rows[0] == [task["task_id"], "succeeded", receipt["receipt_id"]]
-    assert source.samefile(data / doc["entries"][0]["placement"])
+    assert source.samefile(data / "assets/blobs" / doc["entries"][0]["sha256"])
     assert lookup(client, auth) == [task]
     record_property("deployment_processes", json.dumps(rows))

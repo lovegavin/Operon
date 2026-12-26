@@ -11,6 +11,7 @@ from ..graphs.bindings import _filename, _identity, operator_ref, reference_key,
 from . import blob_store, requirements as requirement_lib, resolver
 from .canonical import canonical_bytes
 from .errors import AssetError
+from .manifest import acquisition_entries, has_historical_placement
 
 
 def _checked(document: dict) -> dict:
@@ -91,7 +92,7 @@ def _local_entry(data, workspace, item, hint):
     except (AnalysisError, ValueError) as exc:
         raise AssetError("asset_path_denied", "Expected a workspace file") from exc
     return {"requirement_id": item["id"], "path": str(source), "size": info.st_size,
-            "media_type": media, "sha256": digest, "placement": f"{resolver.ASSET_DIR}/{resolver.BLOBS_DIR}/{digest}",
+            "media_type": media, "sha256": digest,
             "sources": [{"kind": "local", "mode": "hardlink", "path": str(source)}]}
 
 
@@ -228,7 +229,6 @@ def _entry(item, path):
     digest = selector["sha256"]
     entry = {"kind": "resource", "id": item["id"], "version": digest,
              "platform": "any", "unpack": "none", "sha256": digest,
-             "placement": f"{resolver.ASSET_DIR}/{resolver.BLOBS_DIR}/{digest}",
              "sources": [{"kind": "local", "path": path, "mode": "hardlink"}]}
     if selector.get("min_bytes") == selector.get("max_bytes") and "min_bytes" in selector:
         entry["size"] = selector["min_bytes"]
@@ -288,7 +288,7 @@ def validate_selection(document):
 
     if packaged:
         library_files.validate_origin(source)
-    for item, entry in zip(files, document["entries"], strict=True):
+    for item, entry in zip(files, acquisition_entries(document["entries"]), strict=True):
         if packaged or source["type"] == "capsule":
             library_files.validate_sources(item, entry, frozen=source["type"] == "capsule")
             continue
@@ -301,14 +301,14 @@ def validate_selection(document):
         validate_path(path)
 
 
-def _fetched_paths(workspace, directory, entries):
-    from .fetch import _plan_files
+def _fetched_paths(workspace, directory, document):
+    from .fetch import _file_limits, _plan_files
 
     try:
         folder = Path(directory).absolute()
         if folder.resolve() != folder or not folder.is_relative_to(workspace):
             raise ValueError
-        downloads, _ = _plan_files(entries, folder)
+        downloads, _ = _plan_files(document["entries"], folder, limits=_file_limits(document))
         if not downloads:
             raise AssetError("invalid_argument", "This library only requires workspace links")
         return {item["entry"]: Path(item["target"]).relative_to(workspace).as_posix() for item in downloads}
@@ -318,7 +318,8 @@ def _fetched_paths(workspace, directory, entries):
 
 def _planned_files(document):
     """Check narrower packaged sizes without changing the operator declaration."""
-    for item, entry in zip(document["source"]["files"], document["entries"], strict=True):
+    entries = acquisition_entries(document["entries"])
+    for item, entry in zip(document["source"]["files"], entries, strict=True):
         if "size" in entry:
             selector = {**item["selector"], "min_bytes": entry["size"], "max_bytes": entry["size"]}
             item = {**item, "selector": selector}
@@ -330,6 +331,7 @@ def check_capsule_copy(document, original):
     from .library_files import source_choices
 
     if (any(document.get(key) != original[key] for key in ("capsule_id", "source", "operators", "bytes_total"))
+            or has_historical_placement(document["entries"]) != has_historical_placement(original["entries"])
             or source_choices(document) != source_choices(original)):
         raise AssetError("asset_plan_changed", "Saved selection differs from the frozen asset plan")
     return document["entries"] != original["entries"]
@@ -398,7 +400,7 @@ def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_byte
     elif document["source"].get("packaged"):
         library_files.check_provenance(data, document)
     workspace = resolver._workspace_root(data, actor, created_at=account["created_at"])
-    fetched = {} if fetched_dir is None else _fetched_paths(workspace, fetched_dir, document["entries"])
+    fetched = {} if fetched_dir is None else _fetched_paths(workspace, fetched_dir, document)
     needed, paths, skipped, remote = [], {}, [], []
     for item, entry in _planned_files(document):
         selector = item["selector"]
@@ -436,8 +438,8 @@ def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_byte
         with directory as folder:
             downloaded = library_files.stage_downloads(remote, Path(folder) if folder else None,
                                                        local, max_bytes, budget_bytes)
-            result["entries"] = [{"id": row["requirement_id"], "size": row["size"], "sha256": row["sha256"],
-                                  "placement": row["placement"]} for row in [*checked["entries"], *downloaded]]
+            result["entries"] = [{"id": row["requirement_id"], "size": row["size"], "sha256": row["sha256"]}
+                                 for row in [*checked["entries"], *downloaded]]
             if dry_run:
                 blob_store.link_assets(data, checked["entries"], dry_run=True)
             elif needed or remote:

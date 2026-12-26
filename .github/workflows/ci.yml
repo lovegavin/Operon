@@ -32,6 +32,11 @@ jobs:
           tests/test_official_info_columns.py tests/test_spatial_operators.py tests/test_spatial_branches.py
           tests/test_spatial_capsule.py::test_two_disconnected_pairs_and_a_missing_annotation
           tests/test_official_seed_replay.py::test_spatial_writer_adds_only_its_own_description
+      - name: Check asset plans and independent Python environments
+        run: >-
+          python -m pytest -q tests/test_asset_placement_history.py tests/test_frozen_asset_plan.py
+          tests/test_frozen_wheel_contents.py tests/test_frozen_wheel_environments.py
+          tests/test_operator_python_runtime.py -k "not test_adjacent_runtime_assets"
       - run: python -m pytest tests/test_managed_pool.py tests/test_engine_artifact_existing.py -q
       - run: python -m pytest tests/test_engine_cache_environment.py tests/test_engine_state.py tests/test_engine_pool.py tests/test_engine_environment_gate.py tests/test_pool_service.py tests/test_pool_scientific_product.py tests/test_unified_pool_entry.py tests/test_remote_concurrency.py -q
       - run: python -m pytest tests/test_format_adaptation.py tests/test_static_format_migration.py -q
@@ -129,6 +134,11 @@ jobs:
       - run: dotnet build installer/OperonSetup.csproj -v quiet
       # Source-library refresh probes HDF5 and sklearn classes as well as the SDK.
       - run: python -m pip install -c constraints-py311-windows.txt -e ".[analysis,agent,dev]" "h5py>=3.10" "scikit-learn>=1.4" "biopython>=1.81" "hictkpy>=1.4,<2"
+      - name: Check asset plans and independent Python environments
+        run: >-
+          python -m pytest -q tests/test_asset_placement_history.py tests/test_frozen_asset_plan.py
+          tests/test_frozen_wheel_contents.py tests/test_frozen_wheel_environments.py
+          tests/test_operator_python_runtime.py -k "not test_adjacent_runtime_assets"
       - run: python -m pytest tests/test_managed_pool.py tests/test_engine_artifact_existing.py -q
       - run: python -m pytest tests/test_format_adaptation.py tests/test_static_format_migration.py -q
       - run: python -m pytest tests/test_agent_guidance.py tests/test_agent_canvas_loop.py tests/test_artifact_remote.py tests/test_environments.py tests/test_dependencies.py tests/test_dependency_processes.py tests/test_bytecode_cancel.py tests/test_smoke_route.py -q

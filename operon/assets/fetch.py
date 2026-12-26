@@ -88,8 +88,8 @@ def _download_layout(entries):
     return layout
 
 
-def _entry_files(entry: dict[str, Any], *, layout=None) -> list[dict[str, Any]]:
-    return supply_files(entry, layout=layout)[0]
+def _entry_files(entry: dict[str, Any], *, layout=None, single_file=False) -> list[dict[str, Any]]:
+    return supply_files(entry, layout=layout, single_file=single_file)[0]
 
 
 def _file_target(destination: Path, item: dict[str, Any]) -> Path:
@@ -660,7 +660,7 @@ def _plan_files(entries: list[dict], dest: Path, *, layout=None, limits=None) ->
     targets = set()
     link_files = 0
     for entry in entries:
-        files, links = supply_files(entry, layout=layout)
+        files, links = supply_files(entry, layout=layout, single_file=entry["id"] in (limits or {}))
         link_files += len(links)
         if not files and not links:
             raise AssetError("asset_source_missing", f"{entry['id']}: no download source")
@@ -955,7 +955,7 @@ def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
             for entry in entries:
                 if entry in selected:
                     continue
-                for other in _entry_files(entry, layout=layout):
+                for other in _entry_files(entry, layout=layout, single_file=entry["id"] in limits):
                     other.update(limits.get(entry["id"], {}))
                     key = _payload_key(other)
                     if key not in pending or key in available:

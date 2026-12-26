@@ -1059,8 +1059,9 @@ def deploy_assets(
     if fetched_dir is not None:
         from ..assets.sources import supply_files
 
+        single_file = "files" in document["source"]
         payload["unverified"] = any(not item.get("sha256") for entry in document["entries"]
-                                    for group in supply_files(entry) for item in group)
+                                    for group in supply_files(entry, single_file=single_file) for item in group)
     return payload
 
 
@@ -1110,7 +1111,7 @@ def verify_library_assets(
         raise LibraryError(error.code, str(error), "plan") from error
     for entry in entries:
         try:
-            files, links = supply_files(entry, layout=layout)
+            files, links = supply_files(entry, layout=layout, single_file=entry["id"] in limits)
             link_files += len(links)
         except AssetError as error:
             raise LibraryError(error.code, str(error), "plan") from error

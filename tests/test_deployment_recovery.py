@@ -95,7 +95,7 @@ def test_restarting_one_gateway_cannot_take_over_live_or_repeat_dead_worker(site
     auth, request, doc, source = material(site)
     signed = approve(site, request, auth)
     data = accounts.data_root
-    target = data / doc["entries"][0]["placement"]
+    target = data / "assets/blobs" / doc["entries"][0]["sha256"]
     path = Path(request["args"]["plan"])
     if point == "failed":
         source.write_bytes(b"changed")

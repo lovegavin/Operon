@@ -400,6 +400,7 @@ function resetSessionView() {
   hideMcpClientConfig();
   refreshRootSelectors();
   toggleProfileMenu(false);
+  $("#workspace-navigation").open = false;
   paintStatus(state.statusOutcome);
 }
 
@@ -879,6 +880,8 @@ function validOperator(op) {
   return validBinding(op) && op.inputs && op.outputs &&
     op.parameters && Object.values(op.parameters).every(p => typeof p?.type === "string" && typeof p.required === "boolean") &&
     Array.isArray(op.environment) && Array.isArray(op.assets) &&
+    (op.python_runtime === undefined || (typeof op.python_runtime?.version === "string" &&
+      op.assets.some(asset => asset?.id === op.python_runtime.asset))) &&
     op.assets.every(asset => typeof asset?.mount === "string" && typeof asset.selector?.sha256 === "string");
 }
 
@@ -987,6 +990,7 @@ function operatorSearchText(op, descriptions) {
   return [op.operator_id, libraryLabel(op), descriptions?.zh, descriptions?.en,
     descriptions?.form_info?.zh, descriptions?.form_info?.en,
     ...Object.keys(op.inputs), ...Object.keys(op.outputs), ...Object.keys(op.parameters), ...op.environment,
+    ...(op.python_runtime ? ["Python", op.python_runtime.version] : []),
     ...op.assets.flatMap(asset => [asset.id, asset.mount, asset.selector.sha256]), ...help].join(" ").toLowerCase();
 }
 
@@ -1193,6 +1197,7 @@ function renderOperatorDetail() {
     <dl class="operator-detail-meta">
       <div><dt>${L("输入", "Inputs")}</dt><dd>${esc(ports(op.inputs))}</dd></div>
       <div><dt>${L("输出", "Outputs")}</dt><dd>${esc(ports(op.outputs))}</dd></div>
+      ${op.python_runtime ? `<div><dt>Python</dt><dd>${esc(op.python_runtime.version)} · ${esc(op.python_runtime.asset)}</dd></div>` : ""}
       <div><dt>${L("环境要求", "Environment requirements")}</dt><dd>${esc(join(op.environment))}</dd></div>
     </dl>
     ${formInfo ? `<div class="operator-form-info" data-no-i18n><h4>Form.info</h4><p>${esc(formInfo)}</p></div>` : ""}
@@ -5357,7 +5362,10 @@ const canvasRuns = (() => {
   let selected, plan, selection, reviewToken, replay, refreshToken, standalone, resumePlan;
   const downloads = new Set();
   const pending = (id = canvasState.capsule) => [...entries].some(item => item.capsule === id && !item.job && (item.busy || item.retry));
-  const currentRun = item => entries.has(item) && item.epoch === state.sessionEpoch && state.token;
+  const currentRun = item => (entries.has(item) || (item.historical && item === selected)) &&
+    item.epoch === state.sessionEpoch && state.token;
+  const runId = item => item?.job?.run_id ?? item?.record?.run_id;
+  const recordState = record => record?.status === "failed" && record.error?.code === "cancelled" ? "cancelled" : record?.status;
   const terminal = job => ["succeeded","failed","cancelled"].includes(job?.state);
   const stepsDone = item => item.completed?.length ?? (item.job?.state === "succeeded" ? item.total :
     item.job?.completed ?? item.progress?.completed ?? (item.job?.target ? null : 0));
@@ -5412,8 +5420,8 @@ const canvasRuns = (() => {
   }
 
   function choose(item) {
-    if (!currentRun(item)) return;
-    selected?.button.setAttribute("aria-pressed","false");
+    if (!item.historical && !currentRun(item)) return;
+    selected?.button?.setAttribute("aria-pressed","false");
     selected = item;
     $("#canvas-receipt").scrollTop = 0;
     paint(item);
@@ -5436,6 +5444,14 @@ const canvasRuns = (() => {
         job.collected === terminal(job)));
   }
 
+  async function jobSummaries() {
+    const data = await runQuery("analysis.jobs", {expanded:true});
+    if (!Array.isArray(data.jobs) || !data.jobs.every(validSummary) ||
+        new Set(data.jobs.map(job => job.run_id)).size !== data.jobs.length) throw new Error("Invalid job list");
+    unavailableHistory(data);
+    return data;
+  }
+
   async function restore() {
     if (!state.token) return;
     const token = refreshToken = {};
@@ -5447,10 +5463,8 @@ const canvasRuns = (() => {
     reload.textContent = L("刷新","Refresh");
     $("#canvas-queue-title").textContent = L("运行队列","Run queue");
     try {
-      const data = await runQuery("analysis.jobs", {expanded:true});
+      const data = await jobSummaries();
       if (!current()) return;
-      if (!Array.isArray(data.jobs) || !data.jobs.every(validSummary) ||
-          new Set(data.jobs.map(job => job.run_id)).size !== data.jobs.length) throw new Error("Invalid job list");
       const existing = new Map([...entries].filter(i => i.job).map(i => [i.job.run_id, i]));
       const submitting = new Set([...entries].filter(i => !i.job && i.busy).map(i => i.capsule));
       for (const job of data.jobs) {
@@ -5495,7 +5509,6 @@ const canvasRuns = (() => {
     } finally {
       if (current()) {
         reload.disabled = false;
-        $("#canvas-queue").hidden = !entries.size && note.hidden;
         renderCount();
       }
     }
@@ -5536,7 +5549,7 @@ const canvasRuns = (() => {
     const checkpoint = prior?.record?.checkpoint;
     if (resume && (!checkpoint || !prior.finished || prior.capsule !== id ||
         checkpoint.total !== frozen.graph.nodes.length || checkpoint.remote !== !prior.row.local)) return;
-    const source = resume ? {run:prior.job.run_id, completed:checkpoint.completed, total:checkpoint.total} :
+    const source = resume ? {run:runId(prior), completed:checkpoint.completed, total:checkpoint.total} :
       prior?.canRetryRemote ? prior.source : null;
     const locked = !!source || !!prior?.canRetryRemote;
     const original = row => prior.row.local ? row.local :
@@ -5582,7 +5595,7 @@ const canvasRuns = (() => {
       ${jsonDetail(L(`输入 · ${frozen.inputs.length} 份 / ${frozen.input_bytes} B`, `Inputs · ${frozen.inputs.length} / ${frozen.input_bytes} B`), frozen.inputs)}
       ${jsonDetail(L(`计算图 · ${frozen.graph.nodes.length} 步`, `Graph · ${frozen.graph.nodes.length} steps`), frozen.graph)}
       <details><summary>${L("引用算子", "Referenced operators")} · ${names.length}</summary><ul>${names.join("")}</ul></details>
-      ${jsonDetail(L("环境需求","Environment requirements"), frozen.operators.map(op => ({...operatorBinding(op),environment:op.metadata.environment})))}
+      ${jsonDetail(L("环境需求","Environment requirements"), frozen.operators.map(op => ({...operatorBinding(op),environment:op.metadata.environment,python_runtime:op.metadata.python_runtime})))}
       ${jsonDetail(L("组合资产计划","Combined asset plan"), frozen.asset_plan)}
       ${jsonDetail(L("文件与摘要","Files and digests"), frozen.files)}`;
   }
@@ -5757,6 +5770,56 @@ const canvasRuns = (() => {
     field.onchange();
   }
 
+  // A stored record may come from a direct run with no queue ticket, or from a collected job.
+  async function inspectRun(current, row, run) {
+    const {capsule_id:capsule, revision} = row;
+    const queue = await jobSummaries();
+    if (!current()) return;
+    const job = queue.jobs.find(entry => entry.run_id === run);
+    if (!job && queue.unavailable_count) throw new Error(historyWarning(queue.unavailable_count));
+    if (job && (job.capsule_id !== capsule || job.revision !== revision || !terminal(job))) {
+      throw new Error(L("无法核对原运行回执。","Cannot verify the original receipt."));
+    }
+    const frozen = await loadPlan(capsule, revision, job?.graph_id ?? null);
+    if (!current()) return;
+    const {graph} = frozen, total = graph.nodes.length;
+    if (job && job.total !== total) throw new Error("Unexpected task length");
+    const {record} = await runQuery("analysis.result", {capsule,run,include_failed:true});
+    if (!current()) return;
+    const origin = job?.target ? {local:false, ...job.target, name:job.target.name || job.target.root_id} : {local:true};
+    const parent = job ? job.resume_from : record?.resume_from;
+    const reused = job ? job.planned_reuse : record?.reused_steps;
+    if (parent !== undefined && (typeof parent !== "string" || !/^run_[a-f0-9]{32}$/.test(parent) ||
+        parent === run || !Number.isSafeInteger(reused) || reused < 0 || reused > total)) {
+      throw new Error(L("无法核对续算来源。","Cannot verify the source run."));
+    }
+    const item = {historical:true, epoch:state.sessionEpoch, job, capsule, revision, plan:frozen, total,
+      graphId:graph.graph_id, name:graph.name || graph.graph_id, row:origin,
+      source:parent ? {run:parent, completed:reused, total} : null};
+    await verifyResult(item, run, record, current);
+    if (!current()) return;
+    item.finished = true;
+    close();
+    choose(item);
+    $("#canvas-close-job").focus();
+  }
+
+  function historyChoices(row) {
+    const group = document.createElement("details");
+    const title = document.createElement("summary");
+    title.textContent = L("查看运行记录与结果","View run records and results") + " · " + row.runs.length;
+    group.append(title);
+    for (const run of row.runs) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.capsuleRun = run;
+      button.textContent = run;
+      button.onclick = () => transfer(button, current => inspectRun(current, row, run));
+      group.append(button);
+    }
+    return group;
+  }
+
   async function listCapsules(box) {
     const active = () => box.isConnected && isVisible();
     box.textContent = L("正在读取…","Loading…");
@@ -5774,6 +5837,10 @@ const canvasRuns = (() => {
       for (const row of listing.capsules) {
         if (row.run_supported === false || !/^cap_[a-f0-9]{64}$/.test(row.capsule_id) ||
             !/^[a-f0-9]{64}$/.test(row.revision)) continue;
+        if (!Array.isArray(row.runs) || new Set(row.runs).size !== row.runs.length ||
+            !row.runs.every(run => typeof run === "string" && /^run_[a-f0-9]{32}$/.test(run))) {
+          throw new Error(L("运行列表无效。","Invalid run list."));
+        }
         const btn = document.createElement("button");
         btn.type = "button";
         btn.dataset.frozen = row.capsule_id;
@@ -5782,6 +5849,7 @@ const canvasRuns = (() => {
         btn.title = row.capsule_id;
         btn.onclick = () => transfer(btn, current => open(current,row.capsule_id,row.revision,null,true));
         box.append(btn);
+        if (row.runs.length) box.append(historyChoices(row));
       }
       if (!box.childElementCount) box.textContent = L("暂无可运行的胶囊。","No runnable capsules yet.");
     } catch (error) {
@@ -5800,7 +5868,7 @@ const canvasRuns = (() => {
       <div id="canvas-downloads" role="status"></div>`,
       `<button type="button" id="canvas-download-plan">${L("重新准备","Prepare again")}</button>`);
     const button = $("#canvas-download-plan");
-    button.onclick = () => prepareExport(item.capsule,item.revision,item.job.run_id);
+    button.onclick = () => prepareExport(item.capsule,item.revision,runId(item));
     button.click();
   }
 
@@ -5894,7 +5962,7 @@ const canvasRuns = (() => {
 
   function prepareWriterOutput(item, output) {
     const button = $("#canvas-prepare-output");
-    const capsule = item.capsule, run = item.job.run_id;
+    const capsule = item.capsule, run = runId(item);
     button.onclick = () => transfer(button, async (current, box) => {
       const doc = await runQuery("analysis.export", {capsule, run, output});
       if (!current()) return;
@@ -5915,7 +5983,7 @@ const canvasRuns = (() => {
   function compareRun(item) {
     if (item !== selected || !currentRun(item)) return;
     close();
-    const capsule = item.capsule, run = item.job.run_id;
+    const capsule = item.capsule, run = runId(item);
     canvasReviewShell("compare", L("核对原记录","Compare with reference"), `
       <b>${esc(item.name)} · ${esc(runTargetLabel(item.row))}</b>
       <p><code>${esc(capsule)}</code><br><code>${esc(run)}</code></p>
@@ -6049,7 +6117,7 @@ const canvasRuns = (() => {
             standalone.revision !== plan.revision : plan.capsule_id !== canvasState.capsule)) return;
     const {row,confirmation,run,source} = selection;
     if (source !== resumePlan || (source && source.run !==
-        (run ? replay?.source?.run : replay?.job?.run_id))) return;
+        (run ? replay?.source?.run : runId(replay)))) return;
     const continuation = source ? {resume_from:source.run} : {};
     const capsule = plan.capsule_id;
     if (run) {
@@ -6065,7 +6133,7 @@ const canvasRuns = (() => {
     const item = {capsule, plan, row, source, choice:selection, epoch:state.sessionEpoch,
       args:{capsule,...extra,...continuation,request_id:newRequestId()}, misses:0};
     addEntry(item, plan.graph.graph_id, plan.graph.name, plan.graph.nodes.length, plan.revision);
-    selected?.button.setAttribute("aria-pressed","false");
+    selected?.button?.setAttribute("aria-pressed","false");
     selected = item;
     $("#canvas-job-list").scrollTop = 0;
     $("#canvas-receipt").scrollTop = 0;
@@ -6113,14 +6181,20 @@ const canvasRuns = (() => {
   }
 
   async function fetchResult(item) {
-    const capsule = item.capsule, run = item.job.run_id;
+    const capsule = item.capsule, run = runId(item);
     const failed = item.job.state !== "succeeded";
     const reply = await runQuery("analysis.result", failed ? {capsule,run,include_failed:true} : {capsule,run});
     if (!currentRun(item)) return;
-    const record = failed ? reply?.record : reply;
+    await verifyResult(item, run, failed ? reply?.record : reply, () => currentRun(item));
+  }
+
+  async function verifyResult(item, run, record, current) {
+    const {capsule} = item;
+    const failed = record?.status !== "succeeded";
     const {nodes} = item.plan.graph;
     const mismatch = () => new Error(L("结果与冻结计划或回执不符。","Result does not match the frozen plan and receipt."));
     if (record?.capsule_id !== capsule || record.run_id !== run || record.revision !== item.plan.revision ||
+        (item.job && item.job.state !== recordState(record)) ||
         !Array.isArray(record.steps) || record.steps.length > nodes.length) throw mismatch();
     const completed = [];
     for (const [index, step] of record.steps.entries()) {
@@ -6137,7 +6211,7 @@ const canvasRuns = (() => {
           "outputs" in step || "outputs_sha256" in step) throw mismatch();
     }
     if (completed.length < (item.progress?.completed || 0) ||
-        (item.job.completed != null && completed.length !== item.job.completed) ||
+        (item.job?.completed != null && completed.length !== item.job.completed) ||
         record.resume_from !== item.source?.run ||
         record.reused_steps !== (item.source ? Math.min(item.source.completed, completed.length) : undefined)) {
       throw mismatch();
@@ -6147,18 +6221,17 @@ const canvasRuns = (() => {
         record.checkpoint.remote !== !item.row.local)) throw mismatch();
     if (failed) {
       if (record.status !== "failed" || "result" in record || "result_sha256" in record ||
-          typeof record.error?.code !== "string" || !record.error.code || typeof record.error.message !== "string" ||
-          (record.error.code === "cancelled") !== (item.job.state === "cancelled")) throw mismatch();
+          typeof record.error?.code !== "string" || !record.error.code || typeof record.error.message !== "string") throw mismatch();
       item.record = record;
       item.completed = completed;
       return;
     }
     const out = await runQuery("analysis.export", {capsule,run,format:"json"});
-    if (!currentRun(item)) return;
+    if (!current()) return;
     const file = out.files?.["outputs.json"];
     const content = await verifiedContent(file, "application/json");
     const outputs = parseAnalysisResult(content);
-    if (!currentRun(item)) return;
+    if (!current()) return;
     if (out.status !== "succeeded" || out.capsule_id !== capsule || out.run_id !== run ||
         out.revision !== item.plan.revision || file.sha256 !== out.result_sha256 ||
         !analysisPage.matchingSteps(record, {capsule,run,revision:out.revision,result_sha256:file.sha256,outputs}) ||
@@ -6312,7 +6385,7 @@ const canvasRuns = (() => {
       `<p><b>${L("来源","Source")}</b> · ${esc(origin)}</p>
        ${csv ? '<div id="canvas-downloads" role="status"></div>' : ""}
        <div id="canvas-output-view" data-no-i18n></div>
-       <p><code>${esc(item.job.run_id)}</code></p>`,
+       <p><code>${esc(runId(item))}</code></p>`,
       csv ? `<button type="button" id="canvas-prepare-output">${L("重新准备","Prepare again")}</button>` : "");
     if (csv) prepareWriterOutput(item, name);
     const host = $("#canvas-output-view");
@@ -6363,6 +6436,8 @@ const canvasRuns = (() => {
       host.append(more);
     }
   }
+
+  const outputHint = () => L("摘要 · 查看完整输出","Summary · View full output");
 
   function previewOutputs(item) {
     const raw = $("#canvas-outputs");
@@ -6417,6 +6492,10 @@ const canvasRuns = (() => {
         summary.className = "canvas-output-text";
         summary.textContent = text.slice(0,350);
         card.append(summary);
+        const hint = document.createElement("span");
+        hint.className = "canvas-output-hint";
+        hint.textContent = outputHint();
+        card.append(hint);
       }
       card.onclick = () => showOutput(item,name,source,step,kind,spatial,caption);
       cards.append(card);
@@ -6426,18 +6505,23 @@ const canvasRuns = (() => {
 
   function renderCount() {
     const active = [...entries].filter(i => !terminal(i.job)).length;
-    $("#canvas-queue").classList.toggle("has-detail", !!selected);
+    const queue = $("#canvas-queue");
+    const empty = !entries.size && $("#canvas-queue-note").hidden;
+    queue.hidden = empty && !selected;
+    queue.classList.toggle("record-only", empty && !!selected);
+    queue.classList.toggle("has-detail", !!selected);
     $("#canvas-job-count").textContent = L(`${active} 待完成 · 共 ${entries.size} 条`, `${active} pending · ${entries.size} total`);
   }
 
   function jobLabel(item) {
     if (item.paused || item.job?.state === "unconfirmed") return L("待查收","To collect");
     if (stale(item)) return L("待更新","Last known");
-    if (item.job) return L(...jobLabels[item.job.state]);
+    if (item.job || item.record) return L(...jobLabels[item.job?.state ?? recordState(item.record)]);
     return item.error ? L("提交未确认","Unconfirmed") : L("提交中","Submitting");
   }
 
   function renderRow(item) {
+    if (item.historical) return;
     const {button,job} = item, run = job?.run_id || "";
     const id = run ? run.slice(4,12) : item.args.request_id.slice(0,8);
     const place = item.row.local ? L("本机","Local") : item.row.name;
@@ -6474,8 +6558,8 @@ const canvasRuns = (() => {
     const failure = record?.steps.find(step => step.status === "failed");
     const reason = item.error || (record?.error ? [failure?.id, record.error.code, record.error.message].filter(Boolean).join(" · ") : job?.reason);
     card.dataset.capsule = item.capsule;
-    card.dataset.run = job?.run_id || "";
-    card.dataset.state = !record && job?.state === "succeeded" ? "verifying" : job?.state || "submitting";
+    card.dataset.run = runId(item) || "";
+    card.dataset.state = !record && job?.state === "succeeded" ? "verifying" : job?.state ?? recordState(record) ?? "submitting";
     card.innerHTML = `<div class="canvas-run-head"><strong>${esc(label)}</strong>
       <span>${esc(location)}</span><progress id="canvas-progress" max="${total}" ${done === null ? "" : `value="${done}"`}></progress>
       <b>${done ?? "—"} / ${total}</b><span>${esc(stale(item) && done !== null ? L("上次已知","Last known") :
@@ -6492,7 +6576,7 @@ const canvasRuns = (() => {
         <button type="button" id="canvas-compare-record">${L("核对原记录","Compare record")}</button>` : ""}
       ${item.canRetryRemote ? `<button type="button" id="canvas-retry-remote">${L("核对原号重试","Review retry")}</button>` : ""}
       <button type="button" id="canvas-close-job" aria-label="${L("关闭详情","Close details")}">×</button></div>
-      <div class="canvas-run-id"><code>${esc(job?.run_id || item.args.request_id)}</code> · <code>${esc(item.capsule)}</code></div>
+      <div class="canvas-run-id"><code>${esc(runId(item) || item.args.request_id)}</code> · <code>${esc(item.capsule)}</code></div>
       ${item.source ? `<div id="canvas-run-source" class="canvas-run-id">${L("续算来源","Source run")} · <code>${esc(item.source.run)}</code>
         · ${record ? L(`已复用 ${record.reused_steps} 步`, `Reused ${record.reused_steps} steps`) :
           L(`计划复用 ${item.source.completed} 步`, `Planned reuse: ${item.source.completed} steps`)}</div>` : ""}
@@ -6517,7 +6601,7 @@ const canvasRuns = (() => {
       renderRow(item);
       renderCount();
       clearDetails();
-      item.button.focus();
+      (item.button || $("#canvas-open-capsule")).focus();
     };
     if ($("#canvas-cancel-job")) $("#canvas-cancel-job").onclick = () => read(item,false,true);
     const refresh = $("#canvas-refresh");
@@ -6541,7 +6625,11 @@ const canvasRuns = (() => {
       canvasOperation(current => open(current, item.capsule, item.revision, item));
   }
 
-  return {open, close, reset, review, pending, restore, browse, dropCapsule};
+  function localize() {
+    for (const hint of document.querySelectorAll("#canvas-output-cards .canvas-output-hint")) hint.textContent = outputHint();
+  }
+
+  return {open, close, reset, review, pending, restore, browse, dropCapsule, localize};
 })();
 
 async function openCanvas() {
@@ -9788,6 +9876,18 @@ function bind() {
   $("#logout").addEventListener("click", logout);
   const profileLogout = $("#profile-logout");
   if (profileLogout) profileLogout.addEventListener("click", logout);
+  const navigation = $("#workspace-navigation");
+  document.addEventListener("click", event => {
+    if (navigation.open && (!navigation.contains(event.target) || event.target.closest("#nav a"))) {
+      navigation.open = false;
+    }
+  }, true);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && navigation.open) {
+      navigation.open = false;
+      navigation.querySelector("summary").focus();
+    }
+  });
   const profileMenuToggle = $("#profile-menu-toggle");
   if (profileMenuToggle) {
     profileMenuToggle.addEventListener("click", (event) => {
@@ -9951,6 +10051,7 @@ function bind() {
       try { localStorage.setItem(LANGUAGE_KEY, $("#lang").value); } catch (_) { /* ignore */ }
       applyLanguage();
       renderLocalizedSnapshots();
+      canvasRuns.localize();
       if (typeof refreshCanvasStatus === "function") refreshCanvasStatus();
       renderCapsulePool();
       renderVerifiedCapsule();
@@ -10595,7 +10696,7 @@ function assetFailure(error, zh, en) {
     asset_plan_changed: ["计划已更改，请重新载入", "The plan changed. Reopen it to continue"],
     operator_selection_changed: ["算子库或版本已变更，请刷新后重新选择", "Library or version changed. Refresh and select again"],
     asset_plan_exists: ["已有此计划，可从列表中打开", "This plan already exists. Open it from the saved list"],
-    asset_schema_invalid: ["请检查条目，计划中不能指定解释器或运行环境", "Remove interpreter or environment settings from the plan"],
+    asset_schema_invalid: ["请检查资产来源和获取方式，计划不能设置运行环境或存放位置", "Check asset sources and acquisition methods. Omit environment and storage settings."],
     invalid_request: ["请求参数不完整", "Check the request fields"],
     invalid_json: ["请选择有效的 JSON 文件", "Choose a valid JSON file"],
     invalid_plan_file: ["计划文件必须包含一个 JSON 对象", "Choose a file containing one JSON object"],
@@ -10757,7 +10858,9 @@ async function checkedRequestOriginal(frozen, row) {
         !only(file.selector, ["sha256","min_bytes","max_bytes","media_type"]) || !relativeAssetPath(file.mount) ||
         file.mount.includes("/") || typeof entry.id !== "string" || !/^[a-z][a-z0-9_]{1,31}$/.test(entry.id) ||
         !only(entry, ["id","kind","version","sha256","placement","platform","unpack","sources","size"]) ||
-        entry.kind !== "resource" || entry.version !== digest || entry.placement !== "assets/blobs/" + digest ||
+        entry.kind !== "resource" || entry.version !== digest ||
+        (Object.hasOwn(entry, "placement") !== Object.hasOwn(entries[0], "placement")) ||
+        ("placement" in entry && entry.placement !== "assets/blobs/" + digest) ||
         entry.platform !== "any" || entry.unpack !== "none" || !Array.isArray(entry.sources) || !entry.sources.length ||
         ("size" in entry && (!Number.isSafeInteger(entry.size) || entry.size < 0))) return null;
     let local = false;
@@ -11323,7 +11426,6 @@ function deploymentReview(plan, fetchedDir) {
         }
       }
     }
-    if (entry.placement) lines.push(L("位置 ", "Destination ") + entry.placement);
     lines.push(digest);
   }
   return lines.join("\n");

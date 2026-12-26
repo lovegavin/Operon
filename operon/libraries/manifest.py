@@ -138,6 +138,7 @@ def operator_declaration(operator: Mapping[str, Any], library: Mapping[str, str]
     return {
         "library_id": library["name"], "library_version": library["version"],
         "operator_id": operator["id"],
+        **({"python_runtime": operator["python_runtime"]} if "python_runtime" in operator else {}),
         **{key: operator[key] for key in ("inputs", "outputs", "parameters", "environment", "assets")},
     }
 
@@ -164,7 +165,7 @@ def _operators(
         if not isinstance(item, Mapping):
             raise invalid("operator must be an object", field)
         _check_keys(item, {"id", "title", "entry", "inputs", "outputs", "parameters",
-                           "environment", "assets"}, field)
+                           "environment", "assets", "python_runtime"}, field)
         identifier = item.get("id")
         if not isinstance(identifier, str) or not identifier:
             raise invalid("expected an operator ID", f"{field}.id")

@@ -59,9 +59,17 @@ The operator adheres to the one fixed operator protocol. It receives only its
 declared parameters and inputs and returns only its declared outputs. Its outputs
 must match its declaration.
 
-The operator does not choose, declare, carry, or install an interpreter. It does
-not install or modify environments, invoke another operator directly, or modify
-the capsule.
+The operator cannot select, supply or change the root's built-in Operon
+operator interpreter. It does not install or modify environments, invoke
+another operator directly, or modify the capsule.
+
+A reader, computation operator or writer may declare the Python version it
+needs and identify the corresponding Python runtime asset among its own
+requirements. Dependencies and external resources also belong to the individual
+operator. Different operators in one graph may require different versions of
+Python or of the same dependency. A required version cannot be silently
+substituted. A name used inside an operator environment does not determine
+where the asset library stores an artifact.
 
 An operator's source and metadata must be sufficient for the root to execute it
 without an installed operator library.

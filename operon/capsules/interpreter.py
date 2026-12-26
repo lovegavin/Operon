@@ -792,7 +792,20 @@ def _prepare(directory: Path, metadata: dict, data: Path | None = None) -> dict[
             path.chmod(0o400)
         except blob_store.BlobStoreError as exc:
             raise ValueError(f"{key}: {exc.code}: {exc.message}") from exc
-    return {"HOME": str(directory), "TMPDIR": str(directory)}
+    env = {"HOME": str(directory), "TMPDIR": str(directory)}
+    if sys.platform == "win32" and "python_runtime" in metadata:
+        # CPython 3.10 on Windows needs the system directory to initialize.
+        import os
+
+        if not os.environ.get("SystemRoot"):
+            raise ValueError("Windows system directory unavailable")
+        env["SystemRoot"] = os.environ["SystemRoot"]
+    return env
+
+
+def _wheels(metadata: dict) -> dict[str, str]:
+    return {item["mount"]: item["selector"]["sha256"] for item in metadata.get("assets", ())
+            if item["mount"].endswith(".whl")}
 
 
 # Send the checked source in memory, not by reopening a mutable file. Only the
@@ -808,7 +821,23 @@ if node:
     os.environ.update(HOME=sys.argv[2], TMPDIR=sys.argv[2])
 elif os.name == "nt":
     os.chdir(os.environ["HOME"])
+    os.environ.pop("SystemRoot", None)
 request = json.loads(sys.stdin.buffer.read())
+if "python_version" in request:
+    wanted = tuple(map(int, request["python_version"].split(".")))
+    if sys.version_info[:len(wanted)] != wanted:
+        sys.exit("Python runtime changed after preparation")
+if "wheels" in request:
+    import hashlib
+    for mount, expected in request["wheels"].items():
+        path = os.path.join(os.environ["HOME"], mount)
+        with open(path, "rb") as stream:
+            digest = hashlib.sha256()
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+            if digest.hexdigest() != expected:
+                sys.exit("operator wheel changed after preparation")
+        sys.path.append(path)
 module = {"__name__": "frozen_operator"}
 exec(compile(request["source"], "<frozen operator>", "exec"), module)
 try:
@@ -832,14 +861,28 @@ def _unique_fields(pairs):
     return fields
 
 
+def _program(env: dict[str, str], metadata: dict) -> str:
+    if "python_runtime" not in metadata:
+        return sys.executable
+    from .python_runtime import executable
+
+    return str(executable(Path(env["HOME"])))
+
+
 def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: dict, *, node=None) -> dict:
-    _, source = operator
+    metadata, source = operator
+    request = {"source": source, "inputs": inputs, "params": params}
+    if wheels := _wheels(metadata):
+        request["wheels"] = wheels
     directory = env["HOME"]
     # CreateProcessW can reject a deep working directory before Python starts.
     # The isolated worker enters its private cache before reading the request.
     if sys.platform == "win32" and len(directory.encode("utf-16-le")) // 2 >= 259:
         directory = None
-    command = [sys.executable, "-I", "-B", "-S", "-c", _WORKER]
+    program = _program(env, metadata)
+    if "python_runtime" in metadata:
+        request["python_version"] = metadata["python_runtime"]["version"]
+    command = [program, "-I", "-B", "-S", "-c", _WORKER]
     try:
         if node:
             command = nodes.srun_command([*command, node["name"], env["HOME"]], node["name"],
@@ -847,7 +890,7 @@ def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: 
             env = {**env, **nodes.scheduler_environment()}
         process = subprocess.run(
             command, env=env, cwd=directory, timeout=_TIMEOUT_SECONDS, capture_output=True,
-            input=_encode({"source": source, "inputs": inputs, "params": params}),
+            input=_encode(request),
         )
     except (RuntimeError, OSError) as exc:
         if node:
@@ -953,7 +996,8 @@ def _cleanup(cache: tempfile.TemporaryDirectory) -> None:
 
 
 def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_parent: Path,
-            *, data: Path | None = None, cancelled=None, reuse=(), checkpoint=None, on_placement=None) -> dict:
+            *, data: Path | None = None, cancelled=None, reuse=(), checkpoint=None, on_placement=None,
+            runtime_cache: Path | None = None) -> dict:
     """Execute an already verified plan. The caller owns admission and persistence."""
     steps = []
     placement = {}
@@ -970,15 +1014,39 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
 
         code = "environment_failed"
         cache_parent.mkdir(parents=True, exist_ok=True)
+        if runtime_cache is not None:
+            # Only an exclusively created directory can be reclaimed by this lease.
+            runtime_cache.mkdir(mode=0o700)
+            try:
+                (cache_parent / ".runtime").touch(exist_ok=False)
+            except OSError:
+                runtime_cache.rmdir()
+                raise
+            cache_parent = runtime_cache
         cache = tempfile.TemporaryDirectory(dir=cache_parent, prefix="run-")
         environments = {
             key: _prepare(Path(cache.name).absolute() / str(index), metadata, data)
             for index, (key, (metadata, _)) in enumerate(operators.items())
         }
+        for key, (metadata, source) in operators.items():
+            env = environments[key]
+            wheels = _wheels(metadata)
+            if wheels or "python_runtime" in metadata:
+                from .wheels import validate_environment
+
+                options = {}
+                if "python_runtime" in metadata:
+                    from .python_runtime import prepare
+
+                    version, modules, missing = prepare(metadata, env, source, _TIMEOUT_SECONDS)
+                    options.update(python_version=version, stdlib_names=modules, missing_stdlib=missing)
+                validate_environment(Path(env["HOME"]), wheels, metadata["assets"], source, **options)
         run_step = _run
         if data is not None and len(reuse) < len(keys):
             code = "compute_node_unavailable"
-            node = nodes.select_for_run(data, Path(cache.name).absolute())
+            programs = tuple(dict.fromkeys(_program(environments[key], metadata)
+                                           for key, (metadata, _) in operators.items()))
+            node = nodes.select_for_run(data, Path(cache.name).absolute(), programs)
             if node:
                 placement = {"compute_node": node["name"], "compute_node_selection": "auto",
                              "compute_node_score": node["score"]}

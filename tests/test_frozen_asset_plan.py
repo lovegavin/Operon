@@ -127,7 +127,7 @@ def test_exact_empty_plan_and_m49_link(actors):
         if n:
             entry, = body["entries"]
             assert entry["id"] == "m49_regions" and entry["sources"][0]["mode"] == "hardlink"
-            assert entry["placement"] == "assets/blobs/" + entry["sha256"]
+            assert "placement" not in entry
         else:
             assert body["bytes_total"] == 0 and not any(body["operators"].values())
 
@@ -221,7 +221,7 @@ def test_capsule_mirrors_require_exact_approval_and_original(actors, tmp_path, l
     report = deploy_assets(ws.data, **options)
     assert calls == ["/prices.csv"] and {e["id"]: e["mode"] for e in report["installed"]} == {
         "prices": "download", "regions": "hardlink"}
-    assert (ws.data / doc["entries"][1]["placement"]).samefile(local)
+    assert (ws.data / "assets/blobs" / doc["entries"][1]["sha256"]).samefile(local)
     assert not deploy_assets(ws.data, **options)["installed"] and calls == ["/prices.csv"]
     assert before == path.read_bytes()
     record_property("capsule_supply", json.dumps({"capsule": cap, "artifact": result["frozen_asset_plan"]["sha256"],

@@ -19,11 +19,11 @@ def test_protocol_only_documentation_policy():
     assert "sole product specification" in result.stdout
 
 
-def test_protocol_bytes_are_exactly_the_nine_signed_files():
+def test_signed_set_contains_eight_protocols_and_their_index():
     names = {p.name for p in (ROOT / "docs/protocol").iterdir() if p.is_file()}
     assert names == {"README.md", "operator.md", "form-info.md", "operator-library.md", "graph.md",
                      "capsule.md", "asset-library.md", "asset-plan.md", "capsule-run.md"}
-    assert hashlib.sha256((ROOT / "docs/protocol/README.md").read_bytes()).hexdigest() == "e7ad166b0969798bb31b7d20d73f9fbded7a39eb326c207614d9c047c4718557"
+    assert hashlib.sha256((ROOT / "docs/protocol/README.md").read_bytes()).hexdigest() == "603ce222804c89933079e7a01036305348741108e4158ab79451526555c1046a"
 
 
 def test_agent_policy_forbids_recreating_deleted_documents():

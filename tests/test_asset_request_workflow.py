@@ -43,7 +43,7 @@ def _approve_and_deploy(admin, accounts, plan):
         "purpose": DEPLOY_ASSETS, "password": "curator-Test-12345",
         "deployment_sha256": challenge["deployment_sha256"],
     }).raise_for_status().json()
-    blob = data / item["placement"]
+    blob = data / "assets/blobs" / item["sha256"]
     assert not blob.exists()
     approved = dict(request, ticket=approval["ticket"])
     queued = client.post("/api/tasks", headers=headers, json=approved).raise_for_status().json()["task"]

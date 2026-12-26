@@ -57,7 +57,7 @@ def test_selection_is_the_declared_union_for_specific_implementations(tmp_path, 
     assert len(set(doc["operators"][_label("count")]) & set(doc["operators"][_label("total")])) == 1
     assert doc["bytes_total"] == sum(map(len, FILES.values()))
     entries = {entry["id"]: entry for entry in doc["entries"]}
-    assert all(entry["placement"] == "assets/blobs/" + entry["sha256"] for entry in entries.values())
+    assert all("placement" not in entry for entry in entries.values())
     if separate or union:
         assert entries["prices"]["sources"] == [{"kind": "https", "url": "https://example.invalid/prices.csv"}]
         assert entries["regions"]["sources"] == [{"kind": "local", "mode": "hardlink", "path": "现有/regions.csv"}]
@@ -409,7 +409,7 @@ def test_missing_files_require_bound_approval_and_complete_byte_checks(
     assert result["bytes_installed"] == total and result["network_downloads"] == 2
     assert {row["id"]: row["mode"] for row in result["installed"]} == {
         "prices": "download", "regions": "hardlink", "totals": "download"}
-    assert (data / doc["entries"][1]["placement"]).samefile(local)
+    assert (data / "assets/blobs" / doc["entries"][1]["sha256"]).samefile(local)
     assert plan.prepare_store_plan(doc, data / "assets")["status"] == "plan_ready"
     for requirement in doc["source"]["files"]:
         stream = io.BytesIO()
@@ -422,7 +422,7 @@ def test_missing_files_require_bound_approval_and_complete_byte_checks(
     assert not calls and repeat["bytes_skipped"] == total and repeat["network_downloads"] == 0
     assert len(repeat["skipped"]) == 3 and not repeat["installed"]
     assert len(blob_store.list_assets(data)) == 3
-    target = data / doc["entries"][0]["placement"]
+    target = data / "assets/blobs" / doc["entries"][0]["sha256"]
     target.write_bytes(b"!" * target.stat().st_size)
     assert plan.prepare_store_plan(doc, data / "assets")["status"] != "plan_ready"
     with pytest.raises(LibraryError) as damaged:

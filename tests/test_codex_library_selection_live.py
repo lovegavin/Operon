@@ -73,7 +73,7 @@ def test_codex_rechecks_installed_library_version_after_supply(tmp_path, local_m
     url, files, downloads = local_mirror
     files.update({"/" + name + ".csv": raw for name, raw in FILES.items() if name != "regions"})
     target, other = "1.9.0", "1.10.0"
-    names = [NAME + "." + short for short in ("count", "total")]
+    names = ["count", "total"]
     for version in (target, other):
         _install(app.root, url, version=version, separate=False, union=True)
     app.login("owner", app.owner)
@@ -86,8 +86,10 @@ def test_codex_rechecks_installed_library_version_after_supply(tmp_path, local_m
         for version in (target, other):
             item = _execute(analyst, "asset.resolve", library=NAME, version=version,
                             operators=",".join(names), save=True)["plan"]
-            assert item["source"]["library_version"] == version and item["source"]["name"] == NAME
-            assert item["source"]["implementations"] == {name: "1.2.0" for name in names}
+            assert item["source"]["library_version"] == version and item["source"]["library_id"] == NAME
+            assert item["source"]["implementations"] == {
+                f"{NAME}@{version}:{name}": {"library_id": NAME, "library_version": version, "operator_id": name}
+                for name in names}
             assert {entry["id"] for entry in item["entries"]} == set(FILES)
             plans[version] = item
         plan = plans[target]
@@ -102,7 +104,7 @@ def test_codex_rechecks_installed_library_version_after_supply(tmp_path, local_m
         assert len(inventory["library_plans"]) == len(labels) == 2
         for version, document in plans.items():
             assert labels[version] == {"plan_id": document["plan_id"], "library": NAME, "library_version": version,
-                                       "operators": document["source"]["implementations"]}
+                                       "operators": names}
         record_property("catalog", json.dumps({"labels": labels, "references": inventory["verification_refs"]}))
         config, key = _select(app.call, owner, "asset.list,analysis.verify-assets", account="alice")
         checks = []
@@ -159,7 +161,7 @@ def test_codex_rechecks_installed_library_version_after_supply(tmp_path, local_m
                 downloads.clear()
                 files.clear()
             check("批准后", 3)
-            assert stock.samefile(data / next(e["placement"] for e in plan["entries"] if e["id"] == "regions"))
+            assert stock.samefile(data / "assets/blobs" / next(e["sha256"] for e in plan["entries"] if e["id"] == "regions"))
             try:
                 stock.write_bytes(b"!" * len(FILES["regions"]))
                 check("同长改动后", 2)
@@ -167,7 +169,8 @@ def test_codex_rechecks_installed_library_version_after_supply(tmp_path, local_m
                 stock.write_bytes(FILES["regions"])
             single = _execute(analyst, "asset.resolve", library=NAME, version=target, operators=names[0],
                               save=True)["plan"]
-            assert single["source"]["implementations"] == {names[0]: "1.2.0"}
+            key = f"{NAME}@{target}:{names[0]}"
+            assert single["source"]["implementations"] == {key: plan["source"]["implementations"][key]}
             path = plan_path(data, single["plan_id"])
             assert path not in contents
             contents[path] = path.read_bytes()

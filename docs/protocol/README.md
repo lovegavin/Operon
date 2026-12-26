@@ -8,7 +8,9 @@ never selects a protocol variant.
 
 There is no slot protocol and no slot object. Every root embeds one immutable,
 unversioned operator interpreter. It cannot be installed, replaced, selected, or
-upgraded.
+upgraded. It implements the Operon execution contract. Python runtimes used
+to execute individual operators are separate [assets](asset-library.md).
+Their versions do not identify or select the Operon operator interpreter.
 
 The complete set is:
 

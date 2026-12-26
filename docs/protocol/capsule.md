@@ -8,13 +8,16 @@ plan contains:
 - the complete source and metadata of each operator actually referenced by the
   graph, keyed by its exact `(library_id, library_version, operator_id)`;
 - one frozen Markdown description for each of those operator identities;
-- the environment requirements declared by those operators;
+- the environment requirements of each operator, including its Python
+  version and runtime asset reference when declared;
 - the asset requirements declared by those operators;
 - one asset plan combined from the asset plans of those operators;
 - a manifest with digests covering every plan file.
 
-The capsule contains no interpreter, assembled environment, environment cache,
-asset contents, or run results. It contains no slot requirement.
+The capsule carries no Operon operator interpreter, Python runtime binaries,
+assembled environment, environment cache, asset contents or run results.
+It contains no slot requirement. The asset plan specifies acquisition without
+assigning storage locations on a receiving root.
 
 Construction validates the graph, operator references, parameters, ports, inputs,
 and metadata. It collects the required implementation and metadata from the local

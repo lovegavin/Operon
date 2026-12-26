@@ -37,12 +37,12 @@ def _file_name(source):
     return "".join(ch if ch.isalnum() or ch in "._-+~" else "_" for ch in name)
 
 
-def file_groups(entry: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
+def file_groups(entry: Mapping[str, Any], *, single_file=False) -> dict[str, list[dict[str, Any]]]:
     """Mirrors of a file share its name. Each distinct file is required."""
     groups: dict[str, list[dict[str, Any]]] = {}
     sources = entry_sources(entry)
-    if "placement" in entry and sources:
-        # A declared file has a single digest and placement even if mirror names differ.
+    if single_file and sources:
+        # A single declared artifact may have differently named mirrors.
         first = next((s for s in sources if source_kind(s) == "https"), sources[0])
         return {_file_name(first): sources}
     for source in sources:
@@ -55,10 +55,10 @@ def file_groups(entry: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
     return groups
 
 
-def supply_files(entry, *, layout=None):
+def supply_files(entry, *, layout=None, single_file=False):
     """Return downloads and local-only files without reading any local source."""
     downloads, links = [], []
-    groups = file_groups(entry)
+    groups = file_groups(entry, single_file=single_file)
     for name, sources in groups.items():
         key = entry["id"], entry.get("platform", "any"), entry.get("version", "")
         item = {"entry": key[0], "path": name, "directory": key[0] if layout is None else layout[key],

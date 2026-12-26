@@ -27,7 +27,7 @@ def test_codex_pinned_library_scope_and_reuse_across_accounts(tmp_path, local_mi
     files.update({"/" + name + ".csv": raw for name, raw in FILES.items() if name != "regions"})
     installed = _install(app.root, url, union=True)
     _install(app.root, url, version="1.1.0", separate=False)
-    names = [NAME + "." + short for short in ("count", "empty", "total")]
+    names = ["count", "empty", "total"]
     selection = {"library": NAME, "version": VERSION, "operators": ",".join(names), "save": True}
 
     def create(account, role):
@@ -53,7 +53,8 @@ def test_codex_pinned_library_scope_and_reuse_across_accounts(tmp_path, local_mi
             assert not _detail(call("list"), app.root)["verification_refs"]
             first = _detail(call("resolve", **selection), app.root)["plan"]
             assert first["source"]["library_version"] == VERSION
-            assert sorted(first["operators"]) == names and first["operators"][NAME + ".empty"] == []
+            assert sorted(first["operators"]) == [f"{NAME}@{VERSION}:{name}" for name in names]
+            assert first["operators"][f"{NAME}@{VERSION}:empty"] == []
             assert [e["id"] for e in first["entries"]] == sorted(FILES)
             alice_ref, = _detail(call("list"), app.root)["verification_refs"]
             assert alice_ref == _approved(first)
@@ -96,7 +97,7 @@ def test_codex_pinned_library_scope_and_reuse_across_accounts(tmp_path, local_mi
                 assert task["result"]["network_downloads"] == 2 and len(task["result"]["installed"]) == 3
                 assert sorted(calls) == ["/prices.csv", "/totals.csv"]
                 assert command_tasks.list_tasks(data) == [task]
-                assert source.samefile(data / first["entries"][1]["placement"])
+                assert source.samefile(data / "assets/blobs" / first["entries"][1]["sha256"])
                 source.unlink()
                 files.clear()
                 calls.clear()

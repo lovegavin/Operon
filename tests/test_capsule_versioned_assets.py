@@ -128,7 +128,7 @@ def test_extract_supply_and_recheck_two_versions_from_own_capsule(tmp_path, monk
     assert supplied["bytes_installed"] == total and supplied["network_downloads"] == 0
     assert {row["id"] for row in supplied["installed"]} == set(FILES)
     for entry in edited["entries"]:
-        assert (data / entry["placement"]).samefile(directory / entry["sources"][0]["path"])
+        assert (data / "assets/blobs" / entry["sha256"]).samefile(directory / entry["sources"][0]["path"])
     reused = supply(budget_bytes=0)
     assert not reused["installed"] and reused["bytes_skipped"] == total
     verified = inspection.verify(data, **reference, authorize=lambda: access)

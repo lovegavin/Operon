@@ -33,7 +33,7 @@ _NODE_NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}')
 _PLACEMENT = ('compute_node', 'compute_node_selection', 'compute_node_score')
 
 _CACHE: dict[int, tuple[float, list]] = {}
-_READY_CACHE: dict[tuple[str, str, str, str], tuple[float, bool]] = {}
+_READY_CACHE: dict[tuple[str, str, tuple[str, ...], str], tuple[float, bool]] = {}
 _LOCK = threading.Lock()
 
 
@@ -104,20 +104,23 @@ def scheduler_environment() -> dict[str, str]:
     return {'SLURM_CONF': os.path.abspath(config)} if config else {}
 
 
-def _node_ready(name: str, marker: str, partition: str = '', *, directory=None) -> bool:
+def _node_ready(name: str, marker: str | tuple[str, ...], partition: str = '', *, directory=None) -> bool:
     env = scheduler_environment()
-    key = (name, partition, marker, env.get('SLURM_CONF', ''))
+    programs = (marker,) if isinstance(marker, str) else marker
+    key = (name, partition, programs, env.get('SLURM_CONF', ''))
     now = time.monotonic()
     cached = _READY_CACHE.get(key) if directory is None else None
     if cached and cached[0] > now:
         return cached[1]
-    if not _NODE_NAME.fullmatch(name):
+    if not programs or not _NODE_NAME.fullmatch(name):
         return False
     try:
-        check = ['/usr/bin/test', '-x', marker]
+        check = ['/usr/bin/test', '-x', programs[0]]
         if directory is not None:
             # A scheduler-visible executable alone cannot supply the root's private cache.
             check.extend(['-a', '-d', str(directory)])
+        for program in programs[1:]:
+            check.extend(['-a', '-x', program])
         command = srun_command(check, name, partition=partition, immediate=True)
         done = subprocess.run(command, check=False, capture_output=True, env=env,
                               cwd=directory, timeout=PROBE_TIMEOUT)
@@ -155,12 +158,13 @@ def rank_compute(items) -> list:
     return ranked
 
 
-def select_compute_node(items, *, requested: str = '', ready_marker: str | None = None, directory=None) -> dict | None:
+def select_compute_node(items, *, requested: str = '', ready_marker: str | tuple[str, ...] | None = None,
+                        directory=None) -> dict | None:
     """Probe candidates in descending score order until one can run the root's worker."""
     for node in rank_compute(items):
         if not node['selectable'] or (requested and node['name'] != requested):
             continue
-        if node.get('env_ready') is None and ready_marker:
+        if ready_marker and (directory is not None or node.get('env_ready') is None):
             partition = node.get('partition', '').removesuffix('*')
             if not _node_ready(node['name'], ready_marker, partition, directory=directory):
                 continue
@@ -169,14 +173,14 @@ def select_compute_node(items, *, requested: str = '', ready_marker: str | None 
     return None
 
 
-def select_for_run(data: Path, directory: Path) -> dict | None:
+def select_for_run(data: Path, directory: Path, programs: tuple[str, ...] = ()) -> dict | None:
     """Only a root with no scheduler uses the local process directly."""
     inventory = snapshot(data, node_limit=None)['slurm']
     if inventory.get('error'):
         raise ComputeNodeError('Cannot read the compute node inventory')
     if not inventory['available'] and not inventory['nodes']:
         return None
-    chosen = select_compute_node(inventory['nodes'], ready_marker=sys.executable, directory=directory)
+    chosen = select_compute_node(inventory['nodes'], ready_marker=programs or sys.executable, directory=directory)
     if chosen is None:
         raise ComputeNodeError('No eligible compute node is ready')
     return chosen

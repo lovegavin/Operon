@@ -130,7 +130,7 @@ def test_missing_asset_then_verified_local_link_recovery_and_replay(sample, monk
     plan = _plan(sample)
     assert plan["requirements"] == requirements["requirements"] and plan["capsule_id"] == capsule
     entry, = plan["entries"]
-    assert entry["placement"] == "assets/blobs/" + _SHA
+    assert "placement" not in entry and entry["sha256"] == _SHA
     assert entry["sources"] == [{"kind": "local", "path": str(source), "mode": "hardlink"}]
     first = _failure(workspace, capsule, monkeypatch)
     assert not (data / "assets").exists()
@@ -138,7 +138,7 @@ def test_missing_asset_then_verified_local_link_recovery_and_replay(sample, monk
     assert acquired == [dict(requirement_id="labels", sha256=_SHA, size=len(_LABELS),
                              media_type=entry["media_type"])]
     assert local_files.link(data, "alice", requirements, plan) == acquired
-    assert (data / entry["placement"]).samefile(source)
+    assert (data / "assets/blobs" / entry["sha256"]).samefile(source)
     assert blob_store.list_assets(data)[0]["ref_count"] == 1
     with pytest.raises(blob_store.BlobStoreError) as exc:
         blob_store.remove_asset(data, _SHA)

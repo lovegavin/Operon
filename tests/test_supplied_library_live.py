@@ -81,10 +81,12 @@ def test_live_ordinary_selection_then_admin_batch_supply_and_offline_review(tmp_
             return client
 
         analyst, admin, other = map(login, ("analyst", "supplier", "other"))
-        names = [NAME + "." + short for short in ("count", "total", "empty")]
+        names = ["count", "total", "empty"]
         selected = _execute(analyst, "asset.resolve", library=NAME, version=VERSION, operators=",".join(names), save=True)
         document = selected["plan"]
-        assert set(document["operators"]) == set(names) and len(document["entries"]) == len(FILES)
+        assert set(document["operators"]) == {f"{NAME}@{VERSION}:{name}" for name in names}
+        assert len(document["entries"]) == len(FILES)
+        assert all("placement" not in row for row in document["entries"])
         reference, = _execute(analyst, "asset.list")["verification_refs"]
         assert reference["plan_id"] == document["plan_id"]
         before = _execute(analyst, "analysis.verify-assets", **reference)
@@ -108,7 +110,7 @@ def test_live_ordinary_selection_then_admin_batch_supply_and_offline_review(tmp_
         result = task["result"]
         assert result["network_downloads"] == 2 and len(result["installed"]) == 3
         assert sorted(calls) == ["/prices.csv", "/totals.csv"]
-        assert (data / document["entries"][1]["placement"]).samefile(stock)
+        assert (data / "assets/blobs" / document["entries"][1]["sha256"]).samefile(stock)
         receipt = ReceiptStore(data).get(task["receipt_id"])
         assert receipt["plan_sha256"] == reference["content_sha256"]
         assert {item["id"]: item["mode"] for item in receipt["artifacts"]} == {

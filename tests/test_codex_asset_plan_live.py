@@ -141,7 +141,7 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
     assert {r["id"] for r in task["result"]["installed"]} == set(requirements)
     assert not task["result"]["skipped"] and not task["result"]["unverified"]
     assert task["result"]["installed"][0]["sha256"] == digest
-    assert (data / entry["placement"]).samefile(source)
+    assert (data / "assets/blobs" / entry["sha256"]).samefile(source)
     with _codex(config, client / "恢复") as (_, call):
         checked = _payload(call("verify_assets", **keys))
         assert checked["verified_count"] == 1 and checked["entries"][0]["sha256"] == digest
@@ -262,7 +262,7 @@ def test_codex_administrator_verifies_hardlinks_and_requires_fresh_approval(gate
     Accounts(data, tmp_path / "secrets").create("supplier", "admin", password=password)
     config, key = _select(cli, owner, DEPLOY_ASSETS, account="supplier")
     source = data / "workspaces/supplier" / entry["sources"][0]["path"]
-    target = data / entry["placement"]
+    target = data / "assets/blobs" / entry["sha256"]
     source.parent.mkdir(parents=True, exist_ok=True)
     contents = (Path(__file__).parents[1] / "assets/tables/m49-regions.csv").read_bytes()
     source.write_bytes(contents)
@@ -466,7 +466,7 @@ def test_codex_selects_current_plan_bytes_without_provisioning(gateway, tmp_path
                    stdin=RAW)["created"]
         task = _approved_task(admin, path)
         source = data / "workspaces/owner" / local
-        assert source.samefile(data / changed["entries"][0]["placement"])
+        assert source.samefile(data / "assets/blobs" / changed["entries"][0]["sha256"])
         check("改后供给", changed, "verified")
         try:
             source.write_bytes(b"!" + RAW[1:])
@@ -560,7 +560,7 @@ def test_codex_refuses_removal_while_only_a_saved_selection_uses_the_file(gatewa
     data = tmp_path / "data"
     path = plan_path(data, selected["plan_id"])
     source = data / "workspaces/owner/m49-regions.csv"
-    installed = data / selected["entries"][0]["placement"]
+    installed = data / "assets/blobs" / selected["entries"][0]["sha256"]
     stage = cli("analysis", "stage-file", "--path", source.name, "--sha256", DIGEST, "--csv-stdin",
                 stdin=RAW)
     assert stage["created"]

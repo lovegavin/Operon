@@ -3,9 +3,11 @@
 An operator library is an independently installable collection of operators.
 
 Installing a library adds its operators to the local selectable operator catalog.
-The catalog is used to choose operators, author graphs, and build capsules. A
-library owns no interpreter, supplies no assembled environment, and stores no
-run results.
+The catalog is used to choose operators, author graphs, and build capsules.
+A library supplies neither the Operon operator interpreter nor assembled
+environments. It stores no run results. It preserves each operator's own
+Python runtime, dependency and external resource declarations. The asset
+library supplies the actual artifacts.
 
 A library has a stable ID and a library version. Every operator in that release
 shares this library ID and version. Operator IDs must be unique within the release;

@@ -211,7 +211,7 @@ def test_packages_recheck_zero_on_every_supply_path(tmp_path, local_mirror, mode
         result = local_files.deploy_selection(data, admin, doc, **options)
         assert len(result["installed"]) + len(result["skipped"]) == 2
         assert plan.prepare_store_plan(doc, data / "assets")["status"] == plan.STATUS_READY
-        assert (data / doc["entries"][0]["placement"]).read_bytes() == b""
+        assert (data / "assets/blobs" / doc["entries"][0]["sha256"]).read_bytes() == b""
     assert calls == (["/prices.csv"] if mode == "download" else [])
 
 
@@ -255,7 +255,7 @@ def test_approved_library_retries_a_broken_response_only_on_its_declared_mirror(
     if alternative == "valid":
         result = local_files.deploy_selection(data, admin, doc, **options)
         assert len(result["installed"]) == 2 and result["network_downloads"] == 1
-        assert (data / doc["entries"][0]["placement"]).read_bytes() == raw
+        assert (data / "assets/blobs" / doc["entries"][0]["sha256"]).read_bytes() == raw
     else:
         with pytest.raises(AssetError) as exc:
             local_files.deploy_selection(data, admin, doc, **options)

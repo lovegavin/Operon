@@ -271,6 +271,14 @@ def _run_cache(cache, binding, *, fresh=False):
     return environment
 
 
+def _runtime_cache(environment):
+    # Older Windows Python loaders need a short path even when the host supports
+    # long paths. Derive it only from the validated account, run and lease.
+    run = environment.parent
+    owner = run.parent.parent
+    return owner.parent / ('.rt-' + _digest([owner.name, run.name, environment.name]))
+
+
 def _remove_readonly_mount(operation, filename, error):
     # A stopped worker can leave a read-only copy made by interpreter._prepare.
     # Never change permissions on the installed asset or a link to another file.
@@ -292,10 +300,19 @@ def _retire_cache(cache, binding):
         return
     try:
         if environment.exists():
-            if sys.version_info >= (3, 12):
-                shutil.rmtree(environment, onexc=_remove_readonly_mount)
-            else:
-                shutil.rmtree(environment, onerror=lambda op, path, exc: _remove_readonly_mount(op, path, exc[1]))
+            marker = environment / '.runtime'
+            _local_paths(marker)
+            targets = [environment]
+            if marker.is_file():
+                compact = _runtime_cache(environment)
+                _local_paths(compact)
+                if compact.exists():
+                    targets.insert(0, compact)
+            for target in targets:
+                if sys.version_info >= (3, 12):
+                    shutil.rmtree(target, onexc=_remove_readonly_mount)
+                else:
+                    shutil.rmtree(target, onerror=lambda op, path, exc: _remove_readonly_mount(op, path, exc[1]))
         try:
             cache.rmdir()
         except OSError as exc:
@@ -592,6 +609,8 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
             description = {'en': title, 'zh': title}
         terms = [*key, f'{key[0]}@{key[1]}', *description.values(), *meta['inputs'], *meta['outputs'],
                  *meta['parameters'], *meta['environment']]
+        if 'python_runtime' in meta:
+            terms.extend(('Python', meta['python_runtime']['version']))
         if info_help:
             terms.extend(info_help.values())
         for asset in meta['assets']:
@@ -994,6 +1013,8 @@ class _RunStorage:
             except AnalysisError as exc:
                 raise ValueError('Cannot publish this step checkpoint') from exc
 
+        if os.name == 'nt' and binding and any('python_runtime' in meta for meta, _ in operators.values()):
+            options['runtime_cache'] = _runtime_cache(cache)
         result = interpreter.execute(graph, raw, operators, cache, reuse=reuse, on_placement=placement.update,
                                      checkpoint=checkpoint if binding else None, **options)
         return self._envelope(capsule, run, revision, result, resume)

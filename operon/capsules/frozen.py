@@ -261,17 +261,24 @@ def _verify_contents(files, check_operators, *, archived):
         expected.update(_descriptions(operators, documents))
     expected.update(_input_files(graph, inputs))
     if not archived:
-        # Only mirror locations and a narrower size can come from the packaged plan.
-        # Derive every reference, placement and total again from the frozen declarations.
+        from ..assets import AssetError
+        from ..assets.manifest import acquisition_entries
+
+        # Only declared sources and a narrower size may vary. Compare canonical bytes
+        # after checking historical fields without ever rewriting the frozen file.
         try:
-            entries = _object(files[ASSET_PLAN])["entries"]
-            if not isinstance(entries, list):
+            body = _object(files[ASSET_PLAN])
+            entries = body["entries"]
+            if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
                 raise ValueError("invalid capsule acquisition entries")
+            body["entries"] = acquisition_entries(entries)
             sources = {entry["id"]: {k: entry[k] for k in ("sources", "size") if k in entry}
                        for entry in entries}
-        except (KeyError, TypeError) as error:
+        except (AssetError, KeyError, TypeError) as error:
             raise ValueError("missing or malformed capsule asset plan") from error
-        expected[ASSET_PLAN] = _asset_file(operators, sources)
+        if _json(body) != _asset_file(operators, sources):
+            raise ValueError("unexpected capsule asset plan")
+        expected[ASSET_PLAN] = files[ASSET_PLAN]
     if files != expected:
         raise ValueError("unexpected plan paths or non-normalized graph")
     return graph, inputs, operators

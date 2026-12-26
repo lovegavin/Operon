@@ -184,7 +184,7 @@ def test_direct_library_needs_approval_only_for_network_and_reuses_installed_fil
         assert count == len(FILES) and first["network_downloads"] == 0
         assert len(first["installed"]) == len(FILES)
         for item in route.document["entries"]:
-            assert (route.data / item["placement"]).samefile(route.workspace / (item["id"] + ".csv"))
+            assert (route.data / "assets/blobs" / item["sha256"]).samefile(route.workspace / (item["id"] + ".csv"))
     else:
         assert count == 0 and first["code"] == "permission_denied"
         assert not (route.data / "assets/store.json").exists()
@@ -234,7 +234,7 @@ def test_library_prefetch_verify_and_link_without_redownload(route):
         name = entry["id"] + ".csv"
         path = next((source for source in route.sources if source.name == name),
                     route.destination / entry["id"] / name)
-        assert (route.data / entry["placement"]).samefile(path)
+        assert (route.data / "assets/blobs" / entry["sha256"]).samefile(path)
         path.unlink()
     again = route.run("deploy-assets", *flags, "--budget-bytes", "0")
     assert route.observe("repeat", again) == len(FILES) and len(again["skipped"]) == len(FILES)

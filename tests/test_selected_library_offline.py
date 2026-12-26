@@ -115,7 +115,7 @@ def test_prepared_subset_links_only_the_requested_files(tmp_path, local_mirror, 
             assert {row["id"]: row["mode"] for row in result["installed"]} == {
                 "prices": "hardlink", "regions": "hardlink"}
             for item, source in zip(document["entries"], (dest / "prices/prices.csv", local), strict=True):
-                assert (data / item["placement"]).samefile(source) and source.read_bytes() == FILES[item["id"]]
+                assert (data / "assets/blobs" / item["sha256"]).samefile(source) and source.read_bytes() == FILES[item["id"]]
             assert plan.load_plan(material) == document
             receipt, = [r for r in ReceiptStore(data).list() if r["command"] == DEPLOY_ASSETS]
             assert receipt["state"] == "succeeded" and receipt["executor"]["account"] == "supplier"
@@ -223,9 +223,9 @@ def test_offline_approval_binds_selection_and_directory(site, tmp_path, change, 
     assert final["state"] == "succeeded" and final["result"]["network_downloads"] == 0
     assert len(final["result"]["installed"]) == 2 and final["plan_ref"] == reference(document)
     assert reference(final["result"]) == reference(document)
-    assert (base / "现有/新版.csv").samefile(data / document["entries"][1]["placement"])
-    assert (base / "预取/prices/prices.csv").samefile(data / document["entries"][0]["placement"])
-    assert not (base / "other/prices/prices.csv").samefile(data / document["entries"][0]["placement"])
+    assert (base / "现有/新版.csv").samefile(data / "assets/blobs" / document["entries"][1]["sha256"])
+    assert (base / "预取/prices/prices.csv").samefile(data / "assets/blobs" / document["entries"][0]["sha256"])
+    assert not (base / "other/prices/prices.csv").samefile(data / "assets/blobs" / document["entries"][0]["sha256"])
     assert submit(client, headers, signed) == final and lookup(client, headers) == [final]
     changed = {**signed, "args": {**args, "fetched-dir": str(base / "other")}}
     assert client.post("/api/tasks", headers=headers, json=changed).status_code == 409

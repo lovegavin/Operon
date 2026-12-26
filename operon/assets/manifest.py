@@ -27,20 +27,45 @@ def _fail(message: str, code: str = "asset_schema_invalid") -> AssetError:
 _RUNTIME_FIELDS = frozenset({
     "interpreter", "interpreter_version", "required_interpreter", "environment_lock",
     "environment_lock_sha256", "slot", "slots", "required_slot", "required_slots", "slot_version",
-    "environment", "environments", "python", "python_version", "requirements", "environment_cache",
+    "environment", "environments", "python", "python_version", "python_runtime", "requirements", "environment_cache",
 })
+
+
+def has_historical_placement(entries):
+    return any(isinstance(entry, Mapping) and "placement" in entry for entry in entries)
+
+
+def acquisition_entries(entries):
+    """Check the fixed historical value, then discard it without changing signed input."""
+    if not has_historical_placement(entries):
+        return entries
+    current = []
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            raise _fail("Expected an asset entry")
+        digest = _require_hex(entry.get("sha256"), "entry.sha256")
+        if entry.get("placement") != "assets/blobs/" + digest:
+            raise _fail("Invalid historical asset location", "asset_plan_invalid")
+        current.append({key: value for key, value in entry.items() if key != "placement"})
+    return current
 
 
 def check_artifact_fields(document: Mapping[str, Any]) -> None:
     """Apply docs/protocol/asset-plan.md before normalizing input or acquiring bytes."""
+    if "placement" in document:
+        raise _fail("The asset library chooses storage locations")
     if {"protocol", "protocol_version", "schema_version"}.intersection(document):
         raise _fail("Assets cannot select a protocol")
     if (_RUNTIME_FIELDS.intersection(document) or document.get("kind") == "interpreter"
             or document.get("type") == "lock"):
         raise _fail("Asset plans cannot select an interpreter or configure an environment")
+    source = document.get("source")
     for key in ("entries", "unresolved", "sources", "urls", "requires", "links"):
         items = document.get(key)
         if isinstance(items, (list, tuple)):
+            if (key == "entries" and document.get("schema") in ("asset-plan", "asset-plan/1")
+                    and isinstance(source, Mapping) and "files" in source):
+                items = acquisition_entries(items)
             for item in items:
                 if isinstance(item, Mapping):
                     check_artifact_fields(item)

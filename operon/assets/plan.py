@@ -19,6 +19,7 @@ from .errors import AssetError
 from .manifest import (
     KINDS,
     check_artifact_fields,
+    has_historical_placement,
     AssetManifest,
     strict_loads,
     select_entry,
@@ -258,6 +259,8 @@ def finalize_plan(document: Mapping[str, Any], created_at: str | None = None, *,
     """
 
     require_current_plan(document)
+    if isinstance(document.get("origin"), Mapping):
+        check_artifact_fields(document["origin"])
     body = {key: value for key, value in document.items()
             if key not in ("plan_id", "created_at", "origin", "content_sha256")}
     if "bytes_total" not in body:
@@ -301,6 +304,9 @@ def finalize_plan_edit(document: Mapping[str, Any], existing: Mapping[str, Any],
     candidate["bytes_total"] = _entry_bytes(candidate.get("entries"))
     checked = finalize_plan(candidate, created_at=existing.get("created_at"),
                             require_complete=require_complete)
+    if "files" in checked["source"] and (
+            has_historical_placement(existing["entries"]) != has_historical_placement(checked["entries"])):
+        raise _fail("Cannot change historical asset fields in an edit")
     if "files" in checked["source"] and (checked["source"].get("packaged")
                                          or checked["source"]["type"] == "capsule"):
         from .library_files import source_choices
@@ -1013,9 +1019,10 @@ def _check_contents(plan, *, require_complete):
         if not isinstance(entry, Mapping):
             raise _fail("plan entry must be an object")
         required = {"id", "version", "kind", "platform", "unpack"}
+        allowed = required | {"sha256", "size", "urls", "sources", "requires"}
         if selected_files:
-            required.add("placement")
-        if not set(entry) <= required | {"sha256", "size", "urls", "sources", "requires"}:
+            allowed.add("placement")  # Checked by acquisition_entries for historical selections.
+        if not set(entry) <= allowed:
             raise _fail("plan entry carries unknown fields")
         if not required <= set(entry):
             raise _fail("plan entry is missing selector fields")
