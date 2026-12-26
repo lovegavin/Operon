@@ -216,7 +216,7 @@ def _https(app, build, *, receive=False):
 
 
 @contextmanager
-def _pair(folder, build, record_property, *, steps, portable=True, runs=2):
+def _pair(folder, build, record_property, *, steps, portable=True, runs=2, link=None):
     with ExitStack() as cleanup:
         source, origin, ca_a = _initialize(folder / "source", record_property, portable=portable)
         cleanup.callback(source.call, "logout")
@@ -225,6 +225,8 @@ def _pair(folder, build, record_property, *, steps, portable=True, runs=2):
         assert ca_a != ca_b and origin != pin and origin and pin
         server = cleanup.enter_context(_https(peer, build, receive=True))
         url = str(server.base_url).rstrip("/")
+        if link is not None:
+            url = cleanup.enter_context(link(url))
         source.env["SSL_CERT_FILE"] = str(peer.root / "data/tls/ca.pem")
         profile = source.call("remote", "add", "--name", "lab", "--channel", "https", "--target", url)
         assert not profile["identity_verified"] and profile["service_address"] == url + "/"
