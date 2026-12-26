@@ -117,6 +117,11 @@ function parseAnalysisResult(text) {
   });
 }
 
+// Leave the original group name intact when copying it from a result.
+function groupKeyClass(name) {
+  return /^ | {2}| $/.test(name) ? "group-key-spaces" : "";
+}
+
 function resultScalar(value) {
   return JSON.isRawJSON?.(value) ? value.rawJSON : value;
 }
@@ -6242,7 +6247,7 @@ const canvasRuns = (() => {
     } else if (kind === "groups") {
       const headers = [L("分组","Group"),L("数量","Count"),L("合计","Sum"),L("均值","Mean")];
       host.innerHTML = `<table><thead><tr>${headers.map(h => `<th>${h}</th>`).join("")}</tr></thead>
-        <tbody>${value.map(row => `<tr>${[row.group,row.count,row.sum].map(v =>
+        <tbody>${value.map(row => `<tr><td class="${groupKeyClass(row.group)}">${esc(row.group)}</td>${[row.count,row.sum].map(v =>
           `<td>${esc(resultScalar(v))}</td>`).join("")}<td title="${esc(resultScalar(row.mean))}">${displayMean(row.mean)}</td></tr>`).join("")}</tbody></table>`;
     } else if (kind === "chart") {
       const chart = outputImage(name, value);
@@ -6329,7 +6334,7 @@ const canvasRuns = (() => {
       } else if (groups) {
         const rows = data.slice(0,3);
         card.insertAdjacentHTML("beforeend", `<span class="canvas-output-groups"><span>${L("分组","Group")}</span>
-          <span>${L("均值","Mean")}</span>${rows.map(row => `<span>${esc(row.group)}</span><span title="${esc(resultScalar(row.mean))}">${displayMean(row.mean)}</span>`).join("")}</span>`);
+          <span>${L("均值","Mean")}</span>${rows.map(row => `<span class="${groupKeyClass(row.group)}">${esc(row.group)}</span><span title="${esc(resultScalar(row.mean))}">${displayMean(row.mean)}</span>`).join("")}</span>`);
       } else {
         const text = typeof data === "string" ? data : pretty(data);
         const summary = document.createElement("span");
@@ -7164,6 +7169,7 @@ function showChartNotes(box, chart, groups) {
       const name = document.createElement("bdi");
       name.dataset.noI18n = "";
       name.textContent = row.group;
+      name.className = groupKeyClass(row.group);
       const mean = document.createElement("bdi");
       mean.textContent = resultScalar(row.mean);
       line.append(index ? " · " : " ", name, " = ", mean);
@@ -7196,6 +7202,7 @@ async function showGroupedFiles(record, field, current) {
     const tr = field("rows").insertRow();
     for (const key of ["group", "count", "sum", "mean"])
       tr.insertCell().textContent = resultScalar(row[key]);
+    tr.cells[0].className = groupKeyClass(row.group);
   }
   field("report").textContent = report;
   for (const [name, content, type] of [["groups", table, "application/json"],

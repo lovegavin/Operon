@@ -1848,7 +1848,10 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
 #analysis-step-operator { color: var(--accent); font-weight: 600; }
 .analysis-chart-preview:not([hidden]) { display: block; max-width: 100%; height: auto; margin: 12px 0; }
 .analysis-chart-source { margin-bottom: 8px; }
-.analysis-chart-labels { overflow-wrap: anywhere; line-height: 1.6; margin-bottom: 12px; }
+.group-key-spaces { white-space: break-spaces; overflow-wrap: anywhere; }
+.group-key-spaces::before { content: "“"; color: var(--muted); }
+.group-key-spaces::after { content: "”"; color: var(--muted); }
+.analysis-chart-labels { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; margin-bottom: 12px; }
 .analysis-chart-labels:empty { display: none; }
 @media (min-width: 980px) {
   .analysis-chart-preview:not([hidden]) + .analysis-chart-labels { display: none; }
@@ -2437,8 +2440,9 @@ input[type="file"]:hover::file-selector-button { background: #e8eeff; border-col
 .canvas-output-label small, .canvas-output-label b, .canvas-output-groups span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .canvas-output-label small { color: #586b89; font-size: 11px; }
 .canvas-output-label .ui-icon { width: 13px; height: 13px; margin-left: auto; color: #546bbb; }
-.canvas-output-text { line-height: 1.55; font-size: 11px; white-space: pre-line; overflow-wrap: anywhere; overflow: hidden; }
+.canvas-output-text { line-height: 1.55; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; }
 .canvas-output-groups { display: grid; grid-template-columns: minmax(0, 1fr) minmax(42px, auto); gap: 3px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.canvas-output-groups .group-key-spaces { white-space: pre; }
 .canvas-output-groups span:nth-child(even) { text-align: right; }
 .canvas-output-groups span:nth-child(-n+2) { color: #526582; }
 #canvas-output-cards .canvas-result-chart { width: 100%; min-height: 0; object-fit: contain; margin: auto; }
@@ -2477,7 +2481,7 @@ input[type="file"]:hover::file-selector-button { background: #e8eeff; border-col
   display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 14px; padding: 0;
   color: #334866; font-size: 12px; font-variant-numeric: tabular-nums; list-style-position: inside;
 }
-#canvas-output-view .canvas-chart-legend li { overflow-wrap: anywhere; min-width: 0; }
+#canvas-output-view .canvas-chart-legend li { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 #canvas-output-view .canvas-chart-legend li::marker { color: #617590; }
 #canvas-output-view table { width: 100%; color: #273650; background: #fff; font: inherit; border-collapse: collapse; }
 #canvas-output-view :is(th,td) { color: inherit; text-align: right; border: 0; border-bottom: 1px solid #e3e9f3; padding: 8px; font-variant-numeric: tabular-nums; }
