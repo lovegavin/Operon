@@ -88,7 +88,8 @@ def test_replay_peer_iris_plans_without_library(tmp_path, record_property):
 
 
 @pytest.mark.skipif(not os.getenv("OPERON_TEST_IRIS_PEER"), reason="Requires opposite-platform Iris evidence")
-def test_open_peer_downloads_in_studio(studio_chrome, tmp_path, record_property):
+@pytest.mark.parametrize("changed", [False, True], ids=["original-150", "changed-75"])
+def test_open_peer_downloads_in_studio(studio_chrome, tmp_path, record_property, changed):
     peer = Path(os.environ["OPERON_TEST_IRIS_PEER"])
     proof = json.loads((peer / "canvas.json").read_bytes())
     assert proof["package"]["mode"] == "portable"
@@ -96,11 +97,16 @@ def test_open_peer_downloads_in_studio(studio_chrome, tmp_path, record_property)
     assert proof["package"]["platform"] == ("linux" if os.name == "nt" else "win32")
     app = Initiator(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
-    _receive_iris(app, peer, proof, studio_chrome, tmp_path, record_property)
+    _receive_iris(app, peer, proof, studio_chrome, tmp_path, record_property, changed=changed)
 
 
-def _receive_iris(app, peer, proof, studio_chrome, tmp_path, record_property):
-    first = proof["runs"][0]
+def _receive_iris(app, peer, proof, studio_chrome, tmp_path, record_property, *, changed=False):
+    original, replacement = proof["runs"][0], proof["changed_input"]["record"]
+    assert original["revision"] == replacement["revision"] == proof["revision"]
+    assert original["capsule_id"] != replacement["capsule_id"]
+    assert original["result_sha256"] != replacement["result_sha256"]
+    first, rows = (replacement, 75) if changed else (original, 150)
+    assert sum(group["count"] for group in first["result"]["groups"]) == rows
     assert len(proof["frames"]) == 24
     _check_frames(peer, proof["frames"], 1)
     capsule, run = first["capsule_id"], first["run_id"]
@@ -110,7 +116,10 @@ def _receive_iris(app, peer, proof, studio_chrome, tmp_path, record_property):
     assert hashlib.sha256(plan.read_bytes()).hexdigest() == proof["plans"][plan.name]
     assert hashlib.sha256(reference.read_bytes()).hexdigest() == proof["records"][reference.name]
     shots = Path(os.environ.get("OPERON_TEST_CANVAS_FRAMES", tmp_path / "frames"))
-    shots.mkdir(parents=True)
+    if changed:
+        shots = shots / "changed-input"
+    shots.mkdir(parents=True, exist_ok=True)
+    assert not (shots / "received.json").exists() and not any(shots.glob("*.png"))
     with app.serve() as web:
         build = web.get("/api/status").raise_for_status().json()["product"]["build"]
         assert build == proof["builds"][0] == proof["builds"][1]
@@ -118,11 +127,17 @@ def _receive_iris(app, peer, proof, studio_chrome, tmp_path, record_property):
             result = studio("canvas-receive", password=app.analyst, plan=str(plan), capsule=capsule,
                             reference=str(reference), directory=str(shots))
     received, frames = result["received"], result["frames"]
-    assert received["capsule"] == capsule and received["run"] != run
+    assert received["capsule"] == capsule
+    assert received["run"] not in {item["run_id"] for item in (*proof["runs"], replacement)}
     assert received["receipt"]["run_id"] == received["run"] and received["receipt"]["capsule_id"] == capsule
     assert hashlib.sha256(received["outputs"].encode()).hexdigest() == first["result_sha256"]
     assert json.loads(received["outputs"]) == first["result"]
     assert received["steps"] == [dict(id=s["id"], outputs=s["outputs"]) for s in first["steps"]]
+    folder, = (app.root / "data/analysis").glob(f"*/capsules/{capsule}")
+    assert (folder / "plan.json").read_bytes() == unpack(plan.read_bytes())
+    path, = (folder / "runs").glob("*.json")
+    assert path.name == received["run"] + ".json"
+    assert json.loads(path.read_bytes())["record"] == dict(first, run_id=received["run"])
     _check_cards(received)
     _check_comparison(result, first)
     assert result["viewport"] == proof["viewport"]
@@ -149,7 +164,7 @@ def _receive_iris(app, peer, proof, studio_chrome, tmp_path, record_property):
         _check_outputs(comparison, first)
     finally:
         app.call("logout")
-    evidence = dict(acceptance=False, build=build, source=proof["package"], destination=app.proof,
+    evidence = dict(acceptance=False, rows=rows, build=build, source=proof["package"], destination=app.proof,
                     comparison=comparison, output_cards=received["cards"], comparison_labels=result["match"],
                     comparison_sha256=result["digests"], frames=frames, viewport=result["viewport"])
     with (shots / "received.json").open("x", encoding="utf-8") as out:
