@@ -95,6 +95,9 @@ def request_queue(tmp_path):
 
 def test_two_runs_of_one_capsule_have_exclusive_caches_and_independent_records(request_queue, monkeypatch):
     _, _, ws, capsule = request_queue
+    graph = ws.preview(capsule, expanded=True)['graph']
+    expected = [node['operator'] for node in graph['nodes']]
+    assert expected[0]['operator_id'] == 'table.group'
     ready = Barrier(2, timeout=15)
     directories = []
     execute = interpreter._run
@@ -102,7 +105,7 @@ def test_two_runs_of_one_capsule_have_exclusive_caches_and_independent_records(r
     def inspect(env, pair, inputs, params):
         folder = Path(env['HOME'])
         assert env['TMPDIR'] == str(folder)
-        if pair[0]['name'] == 'table.group':
+        if all(pair[0][key] == value for key, value in expected[0].items()):
             directories.append(folder.parent)
             ready.wait()
             assert all(len(list(directory.iterdir())) == 3 for directory in directories)
@@ -116,6 +119,7 @@ def test_two_runs_of_one_capsule_have_exclusive_caches_and_independent_records(r
     assert first['run_id'] != second['run_id']
     assert first['result'] == second['result'] and first['steps'] == second['steps']
     for run in results:
+        assert [step['operator'] for step in run['steps']] == expected
         assert stored(ws, capsule, run['run_id']) == run
     assert not list((ws.base / 'cache').iterdir())
 
@@ -159,12 +163,14 @@ def test_failed_worker_retains_actual_prefix_and_releases_only_its_cache(
         request_queue, monkeypatch, failure, expected):
     accounts, queue, ws, capsule = request_queue
     first, next_run = [queue.submit(capsule, k)['run_id'] for k in ('first', 'second')]
-    runs = []
+    graph = ws.preview(capsule, expanded=True)['graph']
+    expected_prefix = [node['operator'] for node in graph['nodes'][:2]]
+    attempted = []
     execute = interpreter._run
 
     def stop_second(env, pair, inputs, params):
-        runs.append(pair[0]['name'])
-        if len(runs) == 2:
+        attempted.append({key: pair[0][key] for key in ('library_id', 'library_version', 'operator_id')})
+        if len(attempted) == 2:
             if failure == 'spawn':
                 raise FileNotFoundError('operator process unavailable')
             raise subprocess.TimeoutExpired('operator', 10)
@@ -176,10 +182,12 @@ def test_failed_worker_retains_actual_prefix_and_releases_only_its_cache(
     with monkeypatch.context() as patch:
         patch.setattr(interpreter, '_run', stop_second)
         assert work_once(accounts)
-    assert len(runs) == 2 and queue.status(first)['state'] == 'failed'
+    assert attempted == expected_prefix and queue.status(first)['state'] == 'failed'
     record = stored(ws, capsule, first)
     assert record['error']['code'] == expected and 'result' not in record
     assert [step['status'] for step in record['steps']] == ['succeeded', 'failed']
+    assert [step['operator'] for step in record['steps']] == expected_prefix
+    assert 'outputs' in record['steps'][0] and 'outputs' not in record['steps'][1]
     assert not (ws.base / 'cache' / first).exists()
     assert queue.submit(capsule, 'first')['state'] == 'failed'
     assert work_once(accounts) and queue.status(next_run)['state'] == 'succeeded'
