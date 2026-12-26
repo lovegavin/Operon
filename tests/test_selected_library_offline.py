@@ -32,7 +32,10 @@ def _selected(root, accounts):
     accounts.create("reader", "agent")
     resolved = _resolve(root, user="reader", operators="count", version=VERSION)
     document = resolved["plan"]
-    assert set(document["operators"]) == {NAME + ".count"}
+    label = f"{NAME}@{VERSION}:count"
+    assert set(document["operators"]) == {label}
+    assert document["source"]["implementations"] == {
+        label: {"library_id": NAME, "library_version": VERSION, "operator_id": "count"}}
     assert [entry["id"] for entry in document["entries"]] == ["prices", "regions"]
     return document, resolved["plan_path"]
 
