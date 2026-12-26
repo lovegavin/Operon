@@ -149,7 +149,8 @@ def _peer_canvas(studio_chrome, record_property, exports, output, *, portable):
                 marker = json.loads((local / "queue" / (run + ".submitted")).read_bytes())
                 raw = marker["submitted"]
                 assert type(raw) is int and raw > 0
-                assert _digest([local.name, request, raw]) == marker["sha256"]
+                assert marker["retain_forms"] is request.get("retain_forms", False)
+                assert _digest([local.name, request, raw, marker["retain_forms"]]) == marker["sha256"]
                 marks[run] = raw // 1_000_000
             assert marks[first] < marks[replay]
             jobs = _execute(web, "analysis.jobs", expanded=True)["jobs"]

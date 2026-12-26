@@ -236,3 +236,210 @@ def test_remote_forms_across_tls_cli_http_mcp(restart_case, tmp_path, record_pro
     assert (peer / 'steps').read_text().splitlines() == [
         'operon-seed.read_table', 'operon-seed.impute', 'operon-seed.to_csv'] * 2
     record_property('delegated_form_tls', json.dumps(dict(capsule=cap, revision=revision, records=observed)))
+
+
+def _prior_pair():
+    import os
+    from hashlib import sha256
+    from pathlib import Path
+
+    if not os.getenv("OPERON_TEST_PRIOR_FORM_PAIR"):
+        pytest.skip("Requires the original seed 2.4.1 two-writer export")
+    folder = Path(os.environ["OPERON_TEST_PRIOR_FORM_PAIR"])
+    plan, record = ((folder / name).read_bytes() for name in ("plan.json", "record.json"))
+    assert sha256(plan).hexdigest() == "9ac847a265bb9dbb6235c7333f4152c75927950b26794161f9d16fb1062eb052"
+    assert sha256(record).hexdigest() == "eaa6cfbc8ef258e58b09db69a663a0d55bce7f68df94a652d4fa6cf94f5db332"
+    return plan, record
+
+
+@pytest.mark.parametrize("case", ["collect", "result", "fetch", "pending", "resume"])
+def test_current_delegation_rejects_prior_record_shape(pair, case, record_property):
+    from operon.analysis_delegation import Outbox
+
+    raw, old = _prior_pair()
+    out, peer, _ = pair
+    original = json.loads(old)["record"]
+    cap = original["capsule_id"]
+    ws = out.workspace
+    ws.import_capsule(raw.decode(), cap)
+    run = out.prepare(cap, peer.target, "new")
+    request, plan = out.submission(run, peer.target)
+    assert "retain_forms" not in request
+    peer.submit(request, plan)
+    assert peer.execute(request)["state"] == "succeeded"
+    reply = peer.fetch(request)
+    current = reply["envelope"]["record"]
+    assert set(original["result"]) == {"x"} and set(current["result"]) == {"x", "z.csv"}
+    assert all("port_sha256" in step for step in current["steps"])
+    assert not current["steps"][0]["outputs"] and original["steps"][0]["outputs"]["form"]
+    replaced = dict(original, run_id=run)
+    envelope = dict(record=replaced, sha256=analysis._digest(replaced))
+    local = ws.capsules / cap / "runs" / (run + ".json")
+    remote = peer.directory / "capsules" / cap / "runs" / (run + ".json")
+    again = Outbox(ws)
+    assert again.prepare(cap, peer.target, "new") == run
+    if case == "collect":
+        check("integrity_error", again.collect, run, peer.target, dict(request=request, envelope=envelope))
+        assert not local.exists()
+        assert again.collect(run, peer.target, reply) == ws.result(cap, run) == current
+    elif case == "result":
+        again.collect(run, peer.target, reply)
+        local.write_bytes(analysis._encode(envelope))
+        check("integrity_error", ws.result, cap, run)
+        check("integrity_error", ws.export_capsule, cap, run)
+        assert ws.list(capsule=cap)["unavailable_count"] == 1
+    elif case == "fetch":
+        remote.write_bytes(analysis._encode(envelope))
+        check("integrity_error", peer.fetch, request)
+        check("integrity_error", peer.status, request)
+        check("integrity_error", peer.usage)
+    elif case == "pending":
+        remote.unlink()
+        job = peer.directory / "jobs" / run
+        (job / "published.json").unlink()
+        binding = analysis._digest(request)
+        analysis._publish(peer._runs._staging(run), dict(outcome=envelope, sha256=analysis._digest([binding, envelope])))
+        check("integrity_error", peer.fetch, request)
+        assert not remote.exists()
+    else:
+        interrupted = peer._runs._interruption(cap, run, current["revision"], replaced["steps"][:1])
+        remote.write_bytes(analysis._encode(interrupted))
+        resume = dict(run_id=run, count=1, sha256=interrupted["sha256"])
+        child = dict(request, run_id="run_" + "d" * 32, resume=resume)
+        check("integrity_error", peer.submit, child, plan)
+        assert not (peer.directory / "jobs" / child["run_id"] / "request.json").exists()
+        local.parent.mkdir(exist_ok=True)
+        local.write_bytes(analysis._encode(interrupted))
+        check("integrity_error", lambda: again.prepare(cap, peer.target, resume_from=run))
+    assert (ws.capsules / cap / "plan.json").read_bytes() == raw
+    record_property("delegated_record_contract", json.dumps(dict(case=case, run=run, capsule=cap,
+        original=original["run_id"], record_sha256=reply["envelope"]["sha256"], files=current["file_sha256"])))
+
+
+def test_prior_delegation_on_executable_plan_keeps_original_bytes(pair):
+    raw, old = _prior_pair()
+    out, peer, _ = pair
+    original = json.loads(old)["record"]
+    cap, run = original["capsule_id"], original["run_id"]
+    request = dict(capsule_id=cap, run_id=run, target=peer.target)
+    receipt = dict(request=request, sha256=analysis._digest(request))
+    out.workspace.import_capsule(raw.decode(), cap)
+    job = peer.directory / "jobs" / run
+    remote = peer.directory / "capsules" / cap
+    outgoing = out.directory / (run + ".json")
+    analysis._publish(outgoing, receipt)
+    analysis._publish(job / "request.json", receipt)
+    analysis._publish(job / "claim.json", {"action": "execute"})
+    analysis._publish(remote / "plan.json", json.loads(raw))
+    analysis._publish(remote / "runs" / (run + ".json"), json.loads(old))
+    assert out.collect(run, peer.target, peer.fetch(request)) == original
+    assert out.workspace.result(cap, run) == original
+    assert (out.workspace.capsules / cap / "runs" / (run + ".json")).read_bytes() == old
+    assert (job / "request.json").read_bytes() == outgoing.read_bytes() == analysis._encode(receipt)
+
+
+@pytest.mark.parametrize("audit", [False, True])
+def test_both_local_receipts_bind_boolean_without_changing_wire_request(pair, audit):
+    out, peer, (first, plan) = pair
+    cap = first["capsule_id"]
+    run = out.prepare(cap, peer.target, "retry", retain_forms=audit)
+    request = out.request(run, peer.target)
+    assert request == dict(first, run_id=run, **({"retain_forms": True} if audit else {}))
+    peer.submit(request, plan)
+    outgoing = out.directory / (run + ".json")
+    incoming = peer.directory / "jobs" / run / "request.json"
+    binding = dict(request=request, retain_forms=audit)
+    receipt = analysis._encode(dict(binding, sha256=analysis._digest(binding)))
+    assert outgoing.read_bytes() == incoming.read_bytes() == receipt
+    stamp = out._submission_path(run)
+    saved = analysis._read(stamp)
+    assert saved["retain_forms"] is audit
+    for wrong in (int(audit), not audit, None):
+        stamp.write_bytes(analysis._encode(dict(saved, retain_forms=wrong)))
+        check("integrity_error", out._submitted, request)
+    stamp.write_bytes(analysis._encode(saved))
+    assert out.prepare(cap, peer.target, "retry", retain_forms=audit) == run
+    assert peer.submit(request, plan)["state"] == "queued"
+    for wrong in (dict(binding, retain_forms=int(audit)), dict(binding, retain_forms=not audit), dict(request=request)):
+        data = analysis._encode(dict(wrong, sha256=analysis._digest(binding)))
+        incoming.write_bytes(data)
+        outgoing.write_bytes(data)
+        check("integrity_error", peer.status, request)
+        check("integrity_error", out.request, run, peer.target)
+    # Original receipts have no separate retention field. Matching retries must preserve them.
+    unbound = analysis._encode(dict(request=request, sha256=analysis._digest(request)))
+    stamp.write_bytes(analysis._encode(dict(submitted=saved["submitted"], sha256=analysis._digest(
+        [out.workspace.base.name, request, saved["submitted"]]))))
+    outgoing.write_bytes(unbound)
+    incoming.write_bytes(unbound)
+    assert out.prepare(cap, peer.target, "retry", retain_forms=audit) == run
+    assert peer.submit(request, plan)["state"] == "queued"
+    assert outgoing.read_bytes() == incoming.read_bytes() == unbound
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_missing_outgoing_receipt_cannot_change_an_existing_run(pair, legacy):
+    raw, old = _prior_pair()
+    out, peer, _ = pair
+    original = json.loads(old)["record"]
+    ws = out.workspace
+    cap = original["capsule_id"]
+    ws.import_capsule(raw.decode(), cap)
+    run = out.prepare(cap, peer.target, "lost")
+    request = out.request(run, peer.target)
+    outgoing = out.directory / (run + ".json")
+    stamp = out._submission_path(run)
+    if legacy:
+        # A previous root stored only its submission time and request checksum.
+        saved = analysis._read(stamp)["submitted"]
+        stamp.write_bytes(analysis._encode(dict(submitted=saved, sha256=analysis._digest([ws.base.name, request, saved]))))
+        outgoing.write_bytes(analysis._encode(dict(request=request, sha256=analysis._digest(request))))
+    before = stamp.read_bytes(), outgoing.read_bytes()
+    assert out._submitted(request) > 0
+    record = dict(original, run_id=run)
+    envelope = dict(record=record, sha256=analysis._digest(record))
+    result = ws.capsules / cap / "runs" / (run + ".json")
+    if legacy:
+        assert out.collect(run, peer.target, dict(request=request, envelope=envelope)) == record
+    else:
+        peer.submit(request, json.loads(raw))
+        peer.execute(request)
+        out.collect(run, peer.target, peer.fetch(request))
+        result.write_bytes(analysis._encode(envelope))
+    outgoing.unlink()
+    if legacy:
+        assert ws.result(cap, run) == record
+    else:
+        check("integrity_error", ws.result, cap, run)
+        check("integrity_error", ws.export_capsule, cap, run)
+    assert out.prepare(cap, peer.target, "lost") == run
+    assert (stamp.read_bytes(), outgoing.read_bytes()) == before
+    if legacy:
+        assert ws.result(cap, run) == record
+    else:
+        check("integrity_error", ws.result, cap, run)
+        outgoing.write_bytes(analysis._encode(dict(request=request, sha256=analysis._digest(request))))
+        check("integrity_error", ws.result, cap, run)
+    assert result.read_bytes() == analysis._encode(envelope)
+
+
+def test_synchronous_dispatch_requires_attempt_after_old_capsule_import(pair):
+    raw, old = _prior_pair()
+    out, _, _ = pair
+    cap = json.loads(old)["record"]["capsule_id"]
+    ws = out.workspace
+    ws.import_capsule(raw.decode(), cap)
+    current = ws.run(cap, "sync")
+    run = current["run_id"]
+    path = ws.capsules / cap / "runs" / (run + ".json")
+    record = dict(run_id=run, capsule_id=cap, revision=current["revision"], status="failed", steps=[],
+                  compute_node="n1", compute_node_selection="auto", compute_node_score=1,
+                  error=dict(code="compute_node_unavailable", message="lost"))
+    graph, _, operators = ws._verified(cap)
+    interpreter.verify_record(record, graph, operators)  # Historical inspection only.
+    path.write_bytes(analysis._encode(dict(record=record, sha256=analysis._digest(record))))
+    check("integrity_error", lambda: ws.result(cap, run, include_failed=True))
+    check("integrity_error", ws.run, cap, "sync")
+    record["interrupted_step"] = interpreter.interrupted_step(graph["nodes"][0])
+    path.write_bytes(analysis._encode(dict(record=record, sha256=analysis._digest(record))))
+    assert ws.result(cap, run, include_failed=True)["record"] == record

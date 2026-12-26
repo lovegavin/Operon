@@ -67,9 +67,9 @@ def _seed(peer, out, raw, body, resume=None):
             plan.parent.mkdir(parents=True)
             plan.write_bytes(raw)
     job = peer.directory / 'jobs' / run
-    analysis._publish(job / 'request.json', _stored(request))
+    analysis._publish(job / 'request.json', _stored(request, bind_retention=False))
     analysis._publish(job / 'claim.json', {'action': 'execute'})
-    analysis._publish(out.directory / (run + '.json'), _stored(request))
+    analysis._publish(out.directory / (run + '.json'), _stored(request, bind_retention=False))
     result = peer.directory / 'capsules' / cap / 'runs' / (run + '.json')
     result.parent.mkdir(exist_ok=True)
     result.write_bytes(body)

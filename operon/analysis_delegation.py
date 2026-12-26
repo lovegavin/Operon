@@ -120,16 +120,40 @@ def _check_checkpoint_binding(record, request):
         raise AnalysisError('integrity_error', 'Checkpoint belongs to another compute account')
 
 
-def _stored(request):
-    return {'request': request, 'sha256': _digest(request)}
+def _stored(request, *, bind_retention=True):
+    # The wire request omits a false choice. Persist the actual choice on both
+    # roots so an old outcome cannot stand in for a new run (docs/protocol/capsule-run.md).
+    if not bind_retention:
+        return {'request': request, 'sha256': _digest(request)}
+    binding = {'request': request, 'retain_forms': request.get('retain_forms', False)}
+    return {**binding, 'sha256': _digest(binding)}
 
 
-def _load(path):
+def _load(path, *, require_unbound=False):
     obj = _read(path)
     request = obj.get('request')
-    if not isinstance(request, dict) or obj != _stored(request):
+    bound = 'retain_forms' in obj
+    if (not isinstance(request, dict) or (bound and type(obj['retain_forms']) is not bool)
+            or obj != _stored(request, bind_retention=bound)):
         raise AnalysisError('integrity_error', 'Damaged delegation request')
+    if bound and require_unbound:
+        raise AnalysisError('integrity_error', 'Missing execution evidence for this delegation')
     return request
+
+
+def _check_historical_request(storage, record, request):
+    """Only an original delegation receipt can accompany an older result."""
+    run = record['run_id']
+    if isinstance(storage, Workspace):
+        if 'retain_forms' in (Outbox(storage)._submission_receipt(request) or {}):
+            raise AnalysisError('integrity_error', 'Missing execution evidence for this submission')
+        path = storage.base / 'outgoing' / (run + '.json')
+    else:
+        path = storage.base / 'jobs' / run / 'request.json'
+    _local_paths(path.parent.parent, path.parent, path)
+    saved = _load(path, require_unbound=True)
+    if _encode(saved) != _encode(request):
+        raise AnalysisError('integrity_error', 'Inconsistent historical delegation request')
 
 
 class Outbox:
@@ -318,18 +342,29 @@ class Outbox:
         _local_paths(self.workspace.base.parent, self.workspace.base, path.parent, path)
         return path
 
-    def _submission_stamp(self, request, stamp):
-        return {'submitted': stamp, 'sha256': _digest([self.workspace.base.name, request, stamp])}
+    def _submission_stamp(self, request, stamp, *, bind_retention=True):
+        identity = [self.workspace.base.name, request, stamp]
+        if not bind_retention:
+            return {'submitted': stamp, 'sha256': _digest(identity)}
+        choice = request.get('retain_forms', False)
+        return {'submitted': stamp, 'retain_forms': choice, 'sha256': _digest([*identity, choice])}
 
     def _submitted(self, request):
+        receipt = self._submission_receipt(request)
+        return receipt['submitted'] if receipt else None
+
+    def _submission_receipt(self, request):
         path = self._submission_path(request['run_id'])
         if not path.exists():
             return None  # Historical requests have no reliable clock reading.
         obj = _read(path)
         stamp = obj.get('submitted')
-        if type(stamp) is not int or not 0 < stamp < 2**63 or obj != self._submission_stamp(request, stamp):
+        bound = 'retain_forms' in obj
+        if (type(stamp) is not int or not 0 < stamp < 2**63
+                or (bound and type(obj['retain_forms']) is not bool)
+                or obj != self._submission_stamp(request, stamp, bind_retention=bound)):
             raise AnalysisError('integrity_error', 'Damaged delegation submission time')
-        return stamp
+        return obj
 
     def _prepare(self, capsule, target, request_id, *, allow_new, resume=None, retain_forms=False):
         # The caller provides an explicitly approved destination, not a connection alias.
@@ -374,7 +409,14 @@ class Outbox:
         request['run_id'] = run
         path = self.directory / (run + '.json')
         _local_paths(self.directory, path)
-        _publish(path, _stored(request))
+        if claim is not None and path.exists():
+            # A retry may refer to an earlier receipt. Never upgrade it in place.
+            if _encode(_load(path)) != _encode(request):
+                raise AnalysisError('integrity_error', 'Wrong outgoing request')
+        else:
+            # Recreate a lost outgoing receipt with the original binding, even after restart.
+            bound = claim is None or 'retain_forms' in (self._submission_receipt(request) or {})
+            _publish(path, _stored(request, bind_retention=bound))
         return run, claim is not None
 
     def _history(self, capsule, target, graph, operators, resume=None, *, retain_forms=False):
@@ -581,7 +623,7 @@ def _remaining(base, request, verified):
         original = _load(job / 'request.json')
         if (_check_request(original, request['target']) != (capsule, source)
                 or _read(job / 'claim.json') != {'action': 'execute'}
-                or _RunStorage(base)._resume(capsule, source, verified,
+                or _RunStorage(base)._resume(capsule, source, verified, request=original,
                                              retain_forms=request.get('retain_forms', False)) != resume):
             raise AnalysisError('resume_unavailable', 'Cannot verify the selected source on this root')
     except AnalysisError as exc:

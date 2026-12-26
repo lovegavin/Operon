@@ -330,6 +330,12 @@ def _valid_resume(source, run):
             and isinstance(source['sha256'], str) and _REVISION.fullmatch(source['sha256']))
 
 
+def _missing_execution_evidence(record):
+    return (any(step['status'] == 'succeeded' and 'port_sha256' not in step for step in record['steps'])
+            or (record.get('error', {}).get('code') == 'compute_node_unavailable'
+                and 'compute_node' in record and 'interrupted_step' not in record))
+
+
 def _retention(retain_forms):
     if type(retain_forms) is not bool:
         raise AnalysisError('invalid_argument', 'retain_forms must be a boolean')
@@ -927,7 +933,7 @@ class _RunStorage:
             raise AnalysisError('integrity_error', 'Published and pending run records disagree')
         return obj
 
-    def _resume(self, capsule, resume_from, verified, *, scope=None, obj=None, retain_forms=False):
+    def _resume(self, capsule, resume_from, verified, *, scope=None, obj=None, retain_forms=False, request=None):
         """Resolve an explicit parent under its original account, before claiming work."""
         if resume_from is None:
             return None
@@ -946,7 +952,7 @@ class _RunStorage:
         if (record['status'] != 'failed' or not record.get('checkpoint_sha256')
                 or record.get('checkpoint_scope') != (self._checkpoint_scope if scope is None else _digest(scope))):
             raise AnalysisError('resume_unavailable', 'No verified checkpoint for this execution account')
-        self._verify_reuse(record, graph, operators, admission=True)
+        self._verify_reuse(record, graph, operators, request, admission=True)
         if retain_forms and any(step['outputs'].keys() != interpreter.port_digests(step).keys()
                                 for step in record['steps'][:record['checkpoint_count']]):
             raise AnalysisError('resume_unavailable', 'Some earlier outputs were discarded. '
@@ -961,10 +967,12 @@ class _RunStorage:
                 raise AnalysisError('integrity_error', 'Run checkpoint belongs to a different execution root')
             if request.get('retain_forms', False) is not record.get('retain_forms', False):
                 raise AnalysisError('integrity_error', 'Run retention does not match its request')
-            # A local ticket with an explicit retention choice always requires per-port digests.
-            if 'retain_forms' in request and any(step['status'] == 'succeeded' and 'port_sha256' not in step
-                                                 for step in record['steps']):
-                raise AnalysisError('integrity_error', 'Missing port digests for this run request')
+            if _missing_execution_evidence(record):
+                if 'retain_forms' in request:
+                    raise AnalysisError('integrity_error', 'Missing execution evidence for this run request')
+                if 'target' in request:
+                    from .analysis_delegation import _check_historical_request
+                    _check_historical_request(self, record, request)
         expected = request.get('resume') if request is not None else None
         if request is not None and (expected is None) != ('resume_from' not in record):
             raise AnalysisError('integrity_error', 'Run source does not match its request')
@@ -1930,7 +1938,7 @@ class Workspace(_RunStorage):
                 or binding != self._marker(record['capsule_id'], run, record['revision'], claim,
                                            binding.get('resume'), retain_forms=record.get('retain_forms', False),
                                            scope=scope)
-                or any(s['status'] == 'succeeded' and 'port_sha256' not in s for s in record['steps'])):
+                or _missing_execution_evidence(record)):
             raise AnalysisError('integrity_error', 'Run does not match its synchronous request')
         return binding
 
@@ -1959,6 +1967,9 @@ class Workspace(_RunStorage):
                 if request['capsule_id'] != record['capsule_id']:
                     raise AnalysisError('integrity_error', 'Conflicting outgoing capsule')
                 return request
+            stamp = Outbox(self)._submission_path(run)
+            if stamp.exists() and 'retain_forms' in _read(stamp):
+                raise AnalysisError('integrity_error', 'Missing outgoing request')
         except (AnalysisError, OSError) as exc:
             # A damaged background index may disable reuse without hiding the actual
             # failure. A valid request must still match the record, even on cancellation.
