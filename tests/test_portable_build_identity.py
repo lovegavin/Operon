@@ -7,11 +7,64 @@ from pathlib import Path
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
 
 import pytest
 
 from scripts import build_portable, build_portable_wheel
+
+
+def test_portable_runtime_uses_native_scratch_and_archive_uses_destination(tmp_path, monkeypatch):
+    scratch = tmp_path / "native"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    out = tmp_path / "mounted" / "release"
+    wheel = tmp_path / "operon_studio-1.0.0-py3-none-any.whl"
+    wheel.write_bytes(b"test wheel")
+    runtime = tmp_path / "runtime.tar.gz"
+    exe = "python/python.exe" if os.name == "nt" else "python/bin/python3"
+    with tarfile.open(runtime, "w:gz") as bundle:
+        entry = tarfile.TarInfo(exe)
+        entry.size = 1
+        bundle.addfile(entry, io.BytesIO(b"x"))
+    seen = []
+
+    def check(command, *, cwd, **options):
+        assert Path(cwd).is_relative_to(scratch.resolve())
+        assert Path(command[0]).is_file()
+        seen.append(str(command[0]))
+        return subprocess.CompletedProcess(command, 0)
+
+    def replace(path, dest):
+        assert path.parent.parent == out and dest.parent == out
+        assert path.name == dest.name and path.is_file()
+        return original(path, dest)
+
+    monkeypatch.setattr(build_portable, "verify_runtime", lambda command, directory, target: None)
+    monkeypatch.setattr(subprocess, "run", check)
+    original = Path.replace
+    monkeypatch.setattr(Path, "replace", replace)
+    report = build_portable.build(runtime, build_portable.digest(runtime), wheel, out)
+    archive = Path(report["archive"])
+    assert seen and not list(scratch.iterdir()) and list(out.iterdir()) == [archive]
+    assert build_portable.digest(archive) == report["sha256"]
+    if os.name == "nt":
+        with zipfile.ZipFile(archive) as bundle:
+            assert bundle.read("Operon/" + exe) == b"x"
+            assert bundle.getinfo("Operon/" + exe).date_time[0] == 1980
+    else:
+        with tarfile.open(archive) as bundle:
+            assert bundle.extractfile("Operon/" + exe).read() == b"x"
+
+    def fail(command, **opts):
+        raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    with pytest.raises(subprocess.CalledProcessError):
+        build_portable.build(runtime, build_portable.digest(runtime), wheel, out)
+    assert not list(scratch.iterdir()) and list(out.iterdir()) == [archive]
+    assert build_portable.digest(archive) == report["sha256"]
 
 
 @pytest.fixture(scope="module")

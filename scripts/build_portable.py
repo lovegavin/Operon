@@ -177,7 +177,10 @@ def build(runtime: Path, sha256: str, wheel: Path, out: Path, wheelhouse: Path |
     windows = os.name == "nt"
     version = wheel.name.split("-")[1]
     archive = out / f"operon-{version}-portable-{target}"
-    with tempfile.TemporaryDirectory(dir=out) as tmp:
+    # The unpacked Unix runtime needs native symlink and case semantics even
+    # when the release directory is a mounted Windows drive. Only the completed
+    # archive needs staging on the destination filesystem for atomic replace.
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=out) as stage:
         directory = Path(tmp).resolve() / "Operon"
         directory.mkdir()
         with tarfile.open(runtime, "r:gz") as bundle:
@@ -241,9 +244,11 @@ assert product()["build"] == int(sys.argv[1]), "Installed Studio build mismatch"
                 encoding="ascii",
             )
             remote.chmod(0o755)
-        temp_archive = Path(tmp) / archive.name
+        temp_archive = Path(stage) / archive.name
         if windows:
-            with zipfile.ZipFile(temp_archive, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
+            # Reproducible tar inputs can use the Unix epoch, before the ZIP timestamp range.
+            with zipfile.ZipFile(temp_archive, "w", zipfile.ZIP_DEFLATED, compresslevel=3,
+                                 strict_timestamps=False) as bundle:
                 for path in sorted(directory.rglob("*")):
                     if path.is_file() and "__pycache__" not in path.parts:
                         bundle.write(path, path.relative_to(directory.parent))
