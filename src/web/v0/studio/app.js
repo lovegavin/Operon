@@ -137,7 +137,7 @@ function groupNumber(value) {
 }
 
 function resultParser(command, args) {
-  if (["analysis.draft", "analysis.save", "analysis.show", "analysis.import-graph", "analysis.inspect-capsule"].includes(command) ||
+  if (["analysis.draft", "analysis.save", "analysis.show", "analysis.trace", "analysis.import-graph", "analysis.inspect-capsule"].includes(command) ||
       (command === "analysis.preview" && args.expanded)) return parseCanvasReply;
   return ["analysis.run", "analysis.result", "analysis.group"].includes(command) ? parseAnalysisResult : undefined;
 }
@@ -6490,6 +6490,121 @@ const canvasRuns = (() => {
     return digest === await contentDigest(new TextEncoder().encode(writerResultText(files)));
   }
 
+  async function traceRun(item) {
+    if (item !== selected || !currentRun(item)) return;
+    close();
+    const capsule = item.capsule, run = runId(item);
+    canvasReviewShell("trace", L("追溯运行差异", "Trace run differences"), `
+      <p>${L("本次运行","Selected run")} · <code>${esc(run)}</code></p>
+      <p>${L("请选择当前工作区的另一次成功运行作为基准。可跨胶囊核对，不会执行计算。",
+        "Choose another successful run from this workspace. You can compare across capsules without running either plan.")}</p>
+      <label>${L("基准运行","Baseline run")} <select id="canvas-trace-base" disabled>
+        <option value="">${L("选择运行号","Choose a run")}</option></select></label>
+      <label>${L("样本标识列（可选）","Sample ID column (optional)")}
+        <input id="canvas-trace-key" type="text" autocomplete="off" spellcheck="false"></label>
+      <p>${L("空间数据优先使用 spot。其他数据留空时使用样本轴标签，可能只是行号。指定的列须包含唯一非空文本，否则不作逐项比较。",
+        "Spatial data uses spot IDs. A blank field uses sample labels for other data, which may be row numbers. The specified column must contain unique, nonempty text IDs for cell comparisons.")}</p>
+      <p id="canvas-trace-summary" role="status"></p>`,
+      `<button type="button" id="canvas-trace-submit" disabled>${L("逐步对照","Compare runs")}</button>`);
+    const field = $("#canvas-trace-base"), start = $("#canvas-trace-submit");
+    const note = $("#canvas-trace-summary"), key = $("#canvas-trace-key");
+    const active = () => field.isConnected && isVisible() && item === selected && currentRun(item);
+    try {
+      const listing = await runQuery("analysis.list");
+      if (!active()) return;
+      const choices = [];
+      for (const row of listing.capsules) {
+        if (!/^cap_[a-f0-9]{64}$/.test(row.capsule_id) || !assetDigest(row.revision) ||
+            !Array.isArray(row.runs)) throw new Error(L("无法读取胶囊列表。", "Invalid capsule listing."));
+        for (const id of row.runs) {
+          if (id === run && capsule === row.capsule_id) continue;
+          if (!/^run_[a-f0-9]{32}$/.test(id)) throw new Error(L("运行号无效。", "Invalid run ID."));
+          const title = id + " · " + row.capsule_id.slice(0,16) + " · " + row.revision.slice(0,12);
+          field.add(new Option(title, String(choices.length)));
+          choices.push({id, row});
+        }
+      }
+      field.disabled = !choices.length;
+      const warning = historyWarning(unavailableHistory(listing));
+      note.textContent = [choices.length ? "" : L("没有其他运行记录。","No other runs available."), warning].filter(Boolean).join(" ");
+      field.onchange = () => {
+        start.disabled = !field.value;
+        $("#canvas-review-note").textContent = "";
+      };
+      start.onclick = () => transfer(start, async current => {
+        const {id, row} = choices[field.selectedIndex - 1];
+        const sampleKey = key.value || null;
+        field.disabled = key.disabled = true;
+        try {
+          const args = {capsule, run, base_capsule:row.capsule_id, base_run:id};
+          if (sampleKey !== null) args.sample_key = sampleKey;
+          const report = await runQuery("analysis.trace", args);
+          if (!current() || !active()) return;
+          if (report?.sample_key !== sampleKey || report?.selected?.run_id !== run || report.selected.capsule_id !== capsule ||
+              report.selected.revision !== item.revision || report.selected.result_sha256 !== item.record.result_sha256 ||
+              report.base?.run_id !== id || report.base.capsule_id !== row.capsule_id ||
+              report.base.revision !== row.revision || !assetDigest(report.base.result_sha256) ||
+              report.result_match !== (report.base.result_sha256 === report.selected.result_sha256) ||
+              !Array.isArray(report.steps) || !Array.isArray(report.first_steps) ||
+              !Array.isArray(report.changed_results) || !Array.isArray(report.raw_input_changes) ||
+              !Array.isArray(report.changes)) throw new Error(L("运行对照结果不完整。","Incomplete run comparison."));
+          renderTrace(item, report);
+        } finally {
+          if (active()) field.disabled = key.disabled = false;
+        }
+      });
+    } catch (error) {
+      if (!active()) return;
+      if (signedOut(error)) return signOutLocal();
+      note.textContent = b80ErrorBrief(error);
+    }
+  }
+
+  function renderTrace(item, report) {
+    const list = values => values.length ? values.map(esc).join(", ") : "—";
+    const identity = row => `<code>${esc(row.run_id)}</code> · ${L("复用步数","Reused steps")} ${esc(row.reused_steps)}
+      <br><code>${esc(row.capsule_id)}</code>`;
+    const audit = detail => {
+      if (!detail) return "";
+      if (detail.state === "not_retained") return L("原记录未完整保留 Form，仅可核对摘要。",
+        "Forms were not retained in both records. Only digests can be compared.");
+      if (detail.state === "unaligned") return L("标识缺失、重复或轴不适用，无法对齐。","Cannot align missing or duplicate IDs or incompatible axes.");
+      if (detail.state === "different_axes") return L("样本或特征范围改变，未作逐项比较。","Sample or feature sets differ. No cell comparison.");
+      if (detail.state !== "aligned") return L("未作逐项数值比较。","No cell comparison.");
+      const part = detail.partition;
+      const rowKey = detail.row_key === "spot" ? L("点位 ID","Spot ID") :
+        detail.row_key === "annotation" ? esc(detail.annotation) : L("样本轴标签","Sample axis labels");
+      const flags = [rowKey];
+      if (detail.transposed) flags.push(L("维度已转置","Transposed"));
+      if (detail.samples_reordered) flags.push(L("样本已重排","Samples reordered"));
+      if (detail.features_reordered) flags.push(L("特征已重排","Features reordered"));
+      if (detail.binding_changes) flags.push(L("轴绑定已变更","Axis bindings changed"));
+      if (detail.metadata_changes.length) flags.push(L("元信息变化","Changed metadata") + " " + list(detail.metadata_changes));
+      return flags.join(" · ") + " · " + (part ?
+        `ARI ${esc(part.adjusted_rand_index)} · ${L("编号变化","Changed labels")} ${esc(part.changed_labels)} · ${L("归属关系变化的点位对","Changed co-memberships")} ${esc(part.changed_pairs)} / ${esc(part.total_pairs)}` :
+        `${L("数值变化","Changed values")} ${esc(detail.different_values)} · ${L("缺失状态变化","Missingness changes")} ${esc(detail.missingness_changes)} · ${L("最大绝对差","Max absolute difference")} ${esc(detail.max_abs)}`);
+    };
+    const row = s => `<details data-trace-step="${esc(s.id)}" ${s.ports.length ? "open" : ""}>
+      <summary><code>${esc(s.id)}</code> · ${s.ports.length ? list(s.ports.map(p => p.port)) : L("输出一致","Outputs match")}</summary>
+      <p>${L("变化的原始输入","Changed raw inputs")} · ${list(s.raw_inputs)}<br>
+      ${L("变化的上游端口","Changed upstream ports")} · ${list(s.upstream)}</p>
+      ${s.ports.map(p => `<div><code>${esc(p.port)}</code> · ${audit(p.audit)}</div>`).join("")}</details>`;
+    canvasReviewShell("trace-result", L("运行差异", "Run differences"), `
+      <div data-no-i18n class="canvas-trace-result">
+      <p>${L("基准","Baseline")} · ${identity(report.base)}</p><p>${L("本次","Selected")} · ${identity(report.selected)}</p>
+      <h3>${L("首次出现输出差异的步骤","First differing steps")} · <span id="canvas-trace-first">${list(report.first_steps)}</span></h3>
+      <p>${L("原始输入变化","Changed raw inputs")} · ${list(report.raw_input_changes)}<br>
+      ${L("结果变化","Changed results")} · ${list(report.changed_results)}</p>
+      ${jsonDetail(L("冻结图改动","Frozen graph changes") + " · " + report.changes.length, report.changes)}
+      ${report.steps.map(row).join("")}
+      ${jsonDetail(L("逐端口校验值与审计明细","Port digests and audit details"), report.steps)}
+      </div>`, `<button type="button" id="canvas-trace-again">${L("更换基准","Change baseline")}</button>`);
+    $("#canvas-review-note").textContent = report.result_match ?
+      L("最终结果一致，仍可展开核对各步输出。","Final results match. Review individual steps for differences.") :
+      L("最终结果有差异。","Final results differ.");
+    $("#canvas-trace-again").onclick = () => traceRun(item);
+  }
+
   function compareRun(item) {
     if (item !== selected || !currentRun(item)) return;
     close();
@@ -7204,6 +7319,7 @@ const canvasRuns = (() => {
         !item.finished && !item.rejected && (job || item.error) ? `<button class="ghost" id="canvas-refresh" type="button" ${item.busy ? "disabled":""}>
         ${item.paused ? L("继续查收","Collect") : job ? L("刷新回执","Refresh") : L("按原请求号重试","Retry with same ID")}</button>` : ""}
       ${success ? `<button type="button" id="canvas-export">${L("下载胶囊和计算日志","Download capsule and log")}</button>
+        <button type="button" id="canvas-trace-run">${L("追溯运行差异","Trace run differences")}</button>
         <button type="button" id="canvas-compare-record">${L("核对原记录","Compare record")}</button>` : ""}
       ${item.canRetryRemote ? `<button type="button" id="canvas-retry-remote">${L("核对原号重试","Review retry")}</button>` : ""}
       <button type="button" id="canvas-close-job" aria-label="${L("关闭详情","Close details")}">×</button></div>
@@ -7248,6 +7364,7 @@ const canvasRuns = (() => {
       }
       $("#canvas-export").onclick = () => exportRun(item);
       $("#canvas-compare-record").onclick = () => compareRun(item);
+      $("#canvas-trace-run").onclick = () => traceRun(item);
     }
     $("#canvas-close-job").onclick = () => {
       clearSelection();

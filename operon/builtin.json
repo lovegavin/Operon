@@ -589,6 +589,56 @@
       "ticket": "none"
     },
     {
+      "name": "analysis.trace",
+      "kind": "query",
+      "description": "Compare two successful runs in this account, including different capsules. Shows frozen graph edits, changed input IDs, differing ports, first changed steps with no altered upstream port and changed results. Retained Forms can be aligned by spot or by axis labels. Digests alone cannot recover values. Makes no changes. MCP also requires analysis.show, analysis.preview and analysis.result.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Selected capsule_id."
+        },
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Selected successful run_id."
+        },
+        {
+          "name": "base_capsule",
+          "flag": "--base-capsule",
+          "type": "string",
+          "required": true,
+          "description": "Baseline capsule_id in the same workspace."
+        },
+        {
+          "name": "base_run",
+          "flag": "--base-run",
+          "type": "string",
+          "required": true,
+          "description": "Baseline successful run_id."
+        },
+        {
+          "name": "sample_key",
+          "flag": "--sample-key",
+          "type": "string",
+          "required": false,
+          "description": "Align non-spatial Forms by distinct nonempty text IDs in this sample annotation. Missing or duplicate IDs prevent comparison. Omit to use sample labels, which may be row numbers. Spatial spot IDs always take precedence."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
       "name": "analysis.compare",
       "kind": "query",
       "description": "Compare a successful run of this capsule with a supplied reference record, step by step and for the final result. port_differences identifies changed output ports, including intermediate data and calculation summaries. Check reused_steps on both sides before claiming independent replay. For older runs the comparison can include unnamed writer files from saved steps. stored_result_sha256 or reference_stored_result_sha256 preserves the original digest when the compared map differs. Does not rerun or save the reference. MCP also requires analysis.result.",

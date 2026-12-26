@@ -216,7 +216,7 @@ def _https(app, build, *, receive=False):
 
 
 @contextmanager
-def _pair(folder, build, record_property, *, steps, portable=True):
+def _pair(folder, build, record_property, *, steps, portable=True, runs=2):
     with ExitStack() as cleanup:
         source, origin, ca_a = _initialize(folder / "source", record_property, portable=portable)
         cleanup.callback(source.call, "logout")
@@ -245,10 +245,10 @@ def _pair(folder, build, record_property, *, steps, portable=True):
 
         grant = peer.call("account", "grant-compute", "alice", ticket=_ticket(peer, "account.grant-compute:alice"))
         assert grant["compute_granted"]
-        budget = steps * 2
+        budget = steps * runs
         limits = peer.call("account", "set-compute-limits", "alice", "--max-plan-bytes", "4194304",
-                           "--max-runs", "2", "--max-running", "1", "--step-budget", str(budget),
-                           ticket=_ticket(peer, f"account.set-compute-limits:alice:4194304:2:1:{budget}"))["limits"]
+                           "--max-runs", str(runs), "--max-running", "1", "--step-budget", str(budget),
+                           ticket=_ticket(peer, f"account.set-compute-limits:alice:4194304:{runs}:1:{budget}"))["limits"]
         web = cleanup.enter_context(_https(source, build))
         _login(web, "alice", source.analyst)
 

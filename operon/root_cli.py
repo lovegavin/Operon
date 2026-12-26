@@ -527,6 +527,7 @@ COMMAND_TREE = """Operon root commands:
       Contains raw inputs and operator source. Local files are capsule.opcapsule and optional record.json.
   analysis inspect-capsule (--capsule-file FILE | --plan JSON | --plan-stdin)
   analysis import-capsule --capsule ID (--capsule-file FILE | --plan JSON | --plan-stdin)
+  analysis trace --capsule ID --run ID --base-capsule ID --base-run ID [--sample-key NAME]
   analysis compare --capsule ID --run ID (--reference JSON | --reference-stdin)
   analysis review --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT [--resume-from RUN_ID] [--retain-forms]
   analysis delegate --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT --confirmation DIGEST (--request-id ID | --run PENDING_ID) [--resume-from RUN_ID] [--retain-forms]
@@ -766,6 +767,8 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
             elif field == "output":
                 action.add_argument("--output", metavar="NAME",
                                     help="save one writer file as result.csv, result.svg or result.txt")
+            elif verb == "trace" and field == "sample_key":
+                action.add_argument("--sample-key", help="align non-spatial Forms by unique text IDs in this sample annotation")
             elif verb == "show" and field == "base_revision":
                 action.add_argument("--base-revision", help="compare this saved baseline with the selected revision")
             elif field == "retain_forms":
@@ -1283,6 +1286,7 @@ _ANALYSIS_ARGS = {
     "export-capsule": ("capsule", "run", "format"),
     "inspect-capsule": ("plan",),
     "import-capsule": ("plan", "capsule"),
+    "trace": ("capsule", "run", "base_capsule", "base_run", "sample_key"),
     "compare": ("capsule", "run", "reference"),
     "review": ("capsule", "target", "expected_root_id", "expected_account", "resume_from", "retain_forms"),
     "delegate": ("capsule", "target", "expected_root_id", "expected_account", "confirmation", "request_id", "run", "resume_from", "retain_forms"),
@@ -4420,6 +4424,7 @@ _READ_ONLY_COMMANDS = frozenset(
         "analysis.export-capsule",
         "analysis.inspect-capsule",
         "analysis.compare",
+        "analysis.trace",
         "asset.list",
         "asset.status",
         "capsule.list",

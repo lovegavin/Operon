@@ -500,6 +500,9 @@ def _scope_allows(scope, command_id):
 
     import fnmatch
 
+    if command_id == "analysis.trace" and not all(
+            _scope_allows(scope, required) for required in ("analysis.result", "analysis.preview", "analysis.show")):
+        return False
     # Existing analysis.* keys must not gain network access via a combined query.
     if command_id in {"analysis.review", "analysis.delegate", "analysis.collect", "analysis.cancel-remote",
                       "analysis.request-assets"} and not _scope_allows(scope, "remote.check"):

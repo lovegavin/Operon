@@ -1641,6 +1641,22 @@ class Workspace(_RunStorage):
                 {'record': record, 'sha256': _digest(record)}, _MAX_EXCHANGE_RECORD)
         return result
 
+    def trace(self, capsule, run, base_capsule, base_run, sample_key=None):
+        """Read two verified local histories without admitting or resuming either run."""
+        from .analysis_trace import snapshot, trace
+
+        def read(cap, run_id):
+            plan, (graph, raw, operators) = self._plan(cap, history=True)
+            record, _, _ = self._checked_result(
+                cap, run_id, graph, operators, archived=frozen.historical(plan, graph, operators))
+            return snapshot(graph, raw, operators, self._outcome(record))
+
+        if (capsule, run) == (base_capsule, base_run):
+            raise AnalysisError('invalid_argument', 'Select two distinct successful runs')
+        if sample_key is not None and (not isinstance(sample_key, str) or not sample_key.strip()):
+            raise AnalysisError('invalid_argument', 'Select a non-blank sample annotation')
+        return trace(read(base_capsule, base_run), read(capsule, run), sample_key=sample_key)
+
     def compare(self, capsule, run, reference):
         """Compare verified output bytes. An external record is neither proof of origin nor a local checkpoint."""
         _, current = self._record(capsule, run)

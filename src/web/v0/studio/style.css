@@ -2187,6 +2187,11 @@ nav#nav a[hidden] { display: none !important; }
 #page-canvas .canvas-saved-table { font-size: 11px; }
 #page-canvas .canvas-saved-actions [aria-pressed="true"] { background: #dff3ef; color: #13675d; }
 #page-canvas .canvas-saved-pool:has(#canvas-revision-review:not([hidden])) .canvas-saved-wrap { max-height: 23vh; }
+#canvas-trace-base { display: block; width: 100%; max-width: 100%; margin: 8px 0; }
+.canvas-trace-result { overflow-wrap: anywhere; }
+.canvas-trace-result [data-trace-step] { padding: 7px 12px; border-bottom: 1px solid #e1e7ed; }
+.canvas-trace-result [data-trace-step][open] { background: #f3f6fa; }
+#canvas-trace-first { color: #116b60; }
 #canvas-revision-review { margin-top: 10px; border-top: 1px solid #e1e7ed; font-size: 12px; }
 #canvas-revision-review .revision-review-head {
   display: flex; align-items: center; gap: 8px 15px; flex-wrap: wrap; padding: 8px 0;
