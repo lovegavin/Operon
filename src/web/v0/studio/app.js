@@ -860,7 +860,7 @@ function tableOperator(op, id) {
 // It never enters an operator declaration or determines whether the root can run it.
 function catalogRole(op) {
   if (op.library_id === "operon-seed" &&
-      ["2.0.0","2.0.1","2.0.2","2.0.3","2.1.0","2.2.0","2.3.0","2.3.1","2.3.2","2.3.3"].includes(op.library_version)) {
+      ["2.0.0","2.0.1","2.0.2","2.0.3","2.1.0","2.2.0","2.3.0","2.3.1","2.3.2","2.3.3","2.4.0"].includes(op.library_version)) {
     if (op.operator_id === "operon-seed.read_table") return "reader";
     if (op.operator_id === "operon-seed.to_csv") return "writer";
   }
@@ -4875,7 +4875,10 @@ function canvasFieldHtml(node, name, field, required, help) {
       `<option value="${esc(item.value)}"${item.value === value ? " selected" : ""}>${esc(item[currentLanguage()])}</option>`);
     if (value !== undefined && !help.choices.some(item => item.value === value))
       choices.unshift(`<option selected disabled>${esc(L("无效选项", "Invalid choice"))} · ${esc(value)}</option>`);
-    const prompt = canvasTableLayout(node, name) ? L("请选择", "Choose a format") : L("请选择", "Choose an option");
+    let prompt = L("请选择", "Choose an option");
+    if (canvasTableLayout(node, name)) prompt = L("请选择", "Choose a format");
+    if (name === "representation" && catalogRole(node.operator) === "reader")
+      prompt = L("未指定（未知）", "Not set (unknown)");
     control = `<select data-param="${esc(name)}"${required ? " required" : ""}><option value="" disabled${value === undefined ? " selected" : ""}>${prompt}</option>${choices.join("")}</select>`;
   } else if (Array.isArray(field.enum) && field.enum.length) {
     control = `<select data-param="${esc(name)}">${field.enum.map((option) => `<option value="${esc(String(option))}"${String(option) === String(value) ? " selected" : ""}>${esc(String(option))}</option>`).join("")}</select>`;
@@ -5149,7 +5152,7 @@ async function freezeStudioGraph(revision, entries, limit = 1024 * 1024) {
 
 function spatialOutput(step, source, value) {
   if (step.operator.library_id !== "operon-spatial" ||
-      !["1.0.0","1.0.1","1.0.2"].includes(step.operator.library_version)) return;
+      !["1.0.0","1.0.1","1.0.2","1.1.0"].includes(step.operator.library_version)) return;
   const op = step.operator.operator_id;
   const index = (n, end) => Number.isInteger(n) && n >= 0 && n < end;
   const coord = n => index(n, 10000001);

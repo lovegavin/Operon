@@ -231,7 +231,8 @@ def test_installed_parameters_match_canvas_choices_and_fit(official_library, liv
     record_property('studio_parameters', json.dumps(dict(**_studio_source(url), wheel=wheel['sha256'],
                                                         **seen), ensure_ascii=False))
     assert 'details' in seen, seen
-    values = {'read_table': {'format': ['csv_header', 'csv_no_header', 'tsv_header', 'tsv_no_header', 'json']},
+    values = {'read_table': {'format': ['csv_header', 'csv_no_header', 'tsv_header', 'tsv_no_header', 'json'],
+                             'representation': ['counts']},
               'impute': {'method': ['median', 'mean', 'min']}}
     assert len(seen['details']) == 18 and len(seen['controls']) == 15
     keywords = listing['form_info']
@@ -278,7 +279,13 @@ def test_installed_parameters_match_canvas_choices_and_fit(official_library, liv
             if name == 'read_table':
                 assert '001' in fields['info_columns']['help'] and 'id,batch' in fields['info_columns']['help']
                 exact = '大整数' if locale == 'zh' else 'large integers'
-                assert (exact in fields['columns']['help']) == (wheel['version'] in ('2.3.0', '2.3.1', '2.3.2', '2.3.3'))
+                exact_reader = wheel['version'] in ('2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0')
+                assert (exact in fields['columns']['help']) == exact_reader
+                assert ('representation' in fields) == (wheel['version'] == '2.4.0')
+                if 'representation' in fields:
+                    assert params['representation'] == {'type': 'string', 'required': False}
+                    expected_label = '确认是原始计数' if locale == 'zh' else 'Confirmed source counts'
+                    assert fields['representation']['choices'] == [['counts', expected_label]]
             elif name == 'impute':
                 assert ('一整列或一整行均缺失' if locale == 'zh' else
                         'entirely missing group') in fields['method']['help']
@@ -307,6 +314,92 @@ def test_installed_parameters_match_canvas_choices_and_fit(official_library, liv
                     if field['choices'] != choices:
                         missing.append((name, locale, key, field['choices'], choices))
     assert not missing and not overflow, dict(choices=missing, geometry=overflow)
+
+
+READER = r"""/* canvas */
+  const win = doc.defaultView, q = selector => doc.querySelector(selector);
+  const edit = (el, value, event='input') => {
+    el.value = value;
+    check(el.value === value, 'available value ' + value);
+    el.dispatchEvent(new win.Event(event, {bubbles:true}));
+  };
+  const paramControl = name => q('#canvas-inspector [data-param="' + name + '"]');
+  const editor = () => q('#canvas-inspector [data-params-json]');
+  const params = () => JSON.parse(editor().value);
+  const reset = () => q('[data-unset="representation"]');
+  const current = () => q('#canvas-revision').textContent;
+  const store = async () => {
+    q('#canvas-save').click();
+    await wait('saved reader', () => current() && !q('#page-canvas').inert);
+    return current();
+  };
+  const reader = () => q('#canvas-palette [data-operator="operon-seed.read_table"]');
+  await wait('installed reader', reader);
+  q('[data-add-input]').click();
+  edit(q('[data-input-name]'), 'counts.csv');
+  edit(q('[data-input-text]'), '001,7,3\n010,8,5\n');
+  reader().click();
+  const node = q('[data-node-id]').value;
+  edit(q('[data-connection="text"]'), 'input.csv1', 'change');
+  edit(paramControl('format'), 'csv_no_header');
+  edit(paramControl('column_names'), 'spot,total,gene');
+  edit(paramControl('info_columns'), 'spot,total');
+  edit(q('[data-final="form"]'), 'matrix');
+  const picker = () => paramControl('representation');
+  const observed = {ordinary:await store(), picker:!!picker()};
+  if (observed.picker) {
+    const unknown = () => picker().value === '' && !picker().required && reset().disabled &&
+      !Object.hasOwn(params(), 'representation');
+    check(unknown() && picker().selectedOptions[0].label === '未指定（未知）', 'explicit confirmation only');
+    edit(q('#lang'), 'en', 'change');
+    check(unknown() && picker().selectedOptions[0].label === 'Not set (unknown)', 'still unknown');
+    edit(picker(), 'counts');
+    observed.confirmed = await store();
+    reset().click();
+    check(unknown(), 'unset removes the parameter');
+    observed.cleared = await store();
+    const bad = JSON.stringify({...params(), representation:'scaled'});
+    edit(editor(), bad);
+    edit(editor(), bad, 'change');
+    q('#canvas-save').click();
+    await wait('invalid representation', () => !q('#page-canvas').inert && !q('#canvas-result').hidden);
+    observed.rejection = q('#canvas-result').innerText;
+    check(!current() && picker().selectedOptions[0].disabled, 'invalid JSON choice not saved');
+    for (const revision of [observed.confirmed, observed.ordinary]) {
+      q('[data-canvas-graph-load="' + revision + '"]').click();
+      await wait('reopen reader', () => current() === revision && !q('#page-canvas').inert);
+      q('.workflow-node[data-node="' + node + '"]').click();
+      check(revision === observed.ordinary ? unknown() : picker().value === 'counts' && !reset().disabled,
+        'saved representation restored');
+    }
+  }
+  await observe(observed);
+"""
+
+
+@pytest.mark.parametrize('live_studio', [READER], indirect=True, ids=['source-counts'])
+def test_reader_requires_explicit_counts_confirmation(official_library, live_studio, tmp_path, record_property):
+    from operon import analysis
+
+    _, wheel = official_library
+    observations, _, _, url = live_studio
+    seen = observations.get(timeout=60)
+    assert 'ordinary' in seen, seen
+    graphs = {p.stem: json.loads(p.read_bytes()) for p in (tmp_path / 'data/analysis').glob('*/graphs/*.json')}
+    assert seen['picker'] == (wheel['version'] == '2.4.0')
+    expected = {'format': 'csv_no_header', 'column_names': 'spot,total,gene', 'info_columns': 'spot,total'}
+    graph = graphs[seen['ordinary']]
+    reader, = graph['nodes']
+    assert reader['operator'] == dict(library_id='operon-seed', library_version=wheel['version'],
+                                      operator_id='operon-seed.read_table')
+    assert reader['params'] == expected and seen['ordinary'] == analysis._digest(graph)
+    if seen['picker']:
+        assert seen['ordinary'] == seen['cleared'] != seen['confirmed']
+        assert 'representation' in seen['rejection']
+        assert graphs[seen['confirmed']] == dict(graph, nodes=[dict(reader, params=dict(expected, representation='counts'))])
+    assert len(graphs) == 1 + int(seen['picker'])
+    record_property('reader_confirmation', json.dumps(dict(**_studio_source(url), wheel=wheel['sha256'],
+                                                          graphs=graphs, **seen), ensure_ascii=False))
 
 
 FORM_INFO = r"""/* canvas */
@@ -392,7 +485,7 @@ def test_form_info_descriptions_and_search(form_catalog, live_studio, official_l
     assert all(v for k, v in seen['details'].items() if k.startswith('operon-spatial@'))
     assert all(not v for k, v in seen['details'].items() if k.startswith('tables@'))
     version = official_library[1]['version']
-    documented = version in ('2.3.2', '2.3.3')
+    documented = version in ('2.3.2', '2.3.3', '2.4.0')
     assert all(bool(v) == documented for k, v in seen['details'].items() if k.startswith('operon-seed@'))
     assert seen['found']['canvas'] == seen['found']['operator']
     for word, rows in seen['found']['operator'].items():
@@ -400,6 +493,6 @@ def test_form_info_descriptions_and_search(form_catalog, live_studio, official_l
         assert rows == sorted(key(op) for op in matches['operators'])
         if word.startswith('info.transform='):
             op = word.split('=')[1]
-            assert rows == ([f'operon-seed@{version}:operon-seed.{op}'] if version == '2.3.3' else [])
+            assert rows == ([f'operon-seed@{version}:operon-seed.{op}'] if version in ('2.3.3', '2.4.0') else [])
         else:
             assert rows, word

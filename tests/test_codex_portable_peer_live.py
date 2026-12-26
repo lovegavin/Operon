@@ -725,7 +725,9 @@ def _browser(web, tmp_path, browser, *, loopback_cert=None):
             pytest.fail(reason[:130], pytrace=False)
         return json.loads(result.stdout)
 
+    # Keep the isolated profile's Downloads directory exclusive to this Studio session.
     with subprocess.Popen([browser, "--headless", "--no-first-run", "--disable-background-networking",
+                           "--disable-component-update",
                            "--remote-debugging-port=0", f"--user-data-dir={profile}", *trust, url],
                           cwd=tmp_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as chrome:
         try:

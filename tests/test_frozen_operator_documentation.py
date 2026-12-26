@@ -66,11 +66,15 @@ def test_frozen_markdown_matches_reviewed_help_and_data_flow(workspace, record_p
         # Neither x nor spot is used with a spatial meaning in this graph.
         assert not names & axes
         assert "missing_code" in names and "id" not in names
+        if name == "read_table":
+            assert "representation" in names and "representation=counts" in text
+        if name == "describe":
+            assert "representation" not in names
         if name == "rank_transform":
             assert {"method", "normal_score", "transform"} <= names
         if name == "to_csv":
             assert "CSV omits" in text
-            assert {"transform", "normal_score", "method"} <= names
+            assert {"transform", "normal_score", "method", "representation"} <= names
         proof[operator_id] = dict(path=path, sha256=note["sha256"], bytes=note["bytes"], keywords=sorted(names))
     record_property("operator_documents", json.dumps(dict(capsule=plan["capsule_id"], notes=proof)))
 

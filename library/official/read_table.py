@@ -15,6 +15,7 @@ PARAMETERS = {
     "column_names": {"type": "string", "required": False},
     "columns": {"type": "string", "required": False},
     "info_columns": {"type": "string", "required": False},
+    "representation": {"type": "string", "required": False},
 }
 OUTPUTS = {"form": "form"}
 
@@ -103,6 +104,9 @@ def _number(cell, *, explicit):
 
 def run(inputs, params):
     text = inputs["text"].removeprefix("\ufeff")
+    counts = "representation" in params
+    if counts and params["representation"] != "counts":
+        raise ValueError("Omit representation for unknown values or confirm source counts with representation=counts")
     try:
         header, rows = _records(text, params.get("format", "").lower(), params.get("column_names"))
         if (not header or len(set(header)) != len(header)
@@ -131,6 +135,8 @@ def run(inputs, params):
             for name in names:
                 cell = row[index[name]]
                 value = _number(cell, explicit=spellings is None)
+                if counts and value is not None and (value < 0 or int(value) != value or Decimal(cell) != value):
+                    raise ValueError(f"Expected nonnegative integer source counts in column {name!r}")
                 if spellings is not None and value is not None:
                     previous = spellings.setdefault((name, value), cell)
                     if (previous != cell or "_" in cell or not cell.strip().isascii()
@@ -148,6 +154,8 @@ def run(inputs, params):
         raise ValueError("Invalid delimited input") from exc
     if not data:
         raise ValueError("Table has no observations")
+    if counts:
+        info["representation"] = "counts"
     return {"form": {"dims": ["sample", "feature"], "data": data,
                      "labels": {"sample": {str(i): i for i in range(len(data))},
                                 "feature": {key: i for i, key in enumerate(names)}},

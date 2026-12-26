@@ -686,6 +686,7 @@ def official_library(tmp_path, tables):
         '2.3.0': '0a3bf2d600a77eac9f9f227cb34b283da200aaa1944a80120ee515edb0720907',
         '2.3.1': '6d91925fa434ceb3b8f12223948e14227d1096bc5bf61dc19aae851262ca4c6b',
         '2.3.2': '205f25b28676d404061f23770e0f693ac3e57f9536997a4aa25138877e6ef039',
+        '2.3.3': '31e80707455165fa4bf8e5182472b9b4c9e03336377ff1c2c8130011c8ace066',
     }
     if supplied and version in previous:
         assert proof['sha256'] == previous[version]

@@ -14,7 +14,7 @@ from operon.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_operator
 
 
-LIBRARY = {"name": "operon-spatial", "version": "1.0.2"}
+LIBRARY = {"name": "operon-spatial", "version": "1.1.0"}
 SOURCES = ROOT / "library/spatial"
 TITLES = {"normalize": "Log-normalize by sample totals", "neighbors": "Hexagonal neighbors",
           "smooth": "Smooth neighboring observations", "partition": "Seeded k-means partition",

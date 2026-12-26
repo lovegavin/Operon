@@ -255,7 +255,7 @@ def test_readers_project_exact_approved_bindings_across_surfaces(tmp_path):
     assert prior.name == "operon_library-operon-seed-2.0.3-py3-none-any.whl"
 
     data = tmp_path / "data"
-    versions = {"2.1.0", "2.3.3"}
+    versions = {"2.1.0", "2.4.0"}
     if path := os.environ.get("OPERON_SEED_220"):
         historical = Path(path)
         assert sha256(historical.read_bytes()).hexdigest() == "f8f1df8b13fdb2836a30b3fdcf408be8a0642f041b919436dbbcbb489d25760d"

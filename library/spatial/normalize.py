@@ -15,8 +15,12 @@ def run(inputs, params):
     if form["dims"] != ["sample", "feature"] or "total" not in form["axis_info"].get("sample", []):
         raise ValueError("Attach the full count total to each sample")
     info = dict(form["info"])
-    if "transform" in info or ("representation" in info and info.pop("representation") != "counts"):
-        raise ValueError("Expected source counts. Check info.transform and info.representation")
+    if "transform" in info or any(key in info for key in ("method", "normal_score", "lower", "upper")):
+        raise ValueError("Expected source counts without info.transform or its parameters")
+    if info.get("representation") != "counts":
+        raise ValueError("Requires info.representation=counts and no info.transform. "
+                         "Confirm the source before setting representation=counts in the reader")
+    del info["representation"]
     rows, totals = [], []
     for row, raw in zip(form["data"], form["info"]["total"], strict=True):
         if isinstance(raw, str) and raw.isascii() and raw.isdecimal() and len(raw) <= 16:
@@ -40,7 +44,7 @@ def run(inputs, params):
             encoders[dim] = retained
     if encoders:
         info["encoders"] = encoders
-    for key in ("alphabet", "ploidy", "method", "normal_score", "lower", "upper"):
+    for key in ("alphabet", "ploidy"):
         info.pop(key, None)
     info["transform"] = "spatial.normalize"
     return {"form": dict(form, data=rows, info=info),

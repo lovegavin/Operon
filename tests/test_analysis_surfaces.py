@@ -109,7 +109,7 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
 
     alice, _ = analysts
     install_library(tmp_path / "data", build(tmp_path / "dist"))
-    criteria = dict(library_id="operon-seed", library_version="2.3.3", operator_id="operon-seed.read_table")
+    criteria = dict(library_id="operon-seed", library_version="2.4.0", operator_id="operon-seed.read_table")
     listing = alice.mcp("discover", **criteria)
     assert listing == alice.http("discover", **criteria) == alice.cli("discover", **criteria)
     writer = alice.cli("discover", operator_id="operon-seed.to_csv")
@@ -121,13 +121,15 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
     assert writer["operators"][0]["inputs"] == {"form": "form"}
     assert writer["operators"][0]["outputs"] == {"csv": "text"}
     for read in (alice.cli, alice.http, alice.mcp):
-        assert read("discover", query="operon-seed@2.3.3 无表头 CSV_NO_HEADER") == listing
+        assert read("discover", query="operon-seed@2.4.0 无表头 CSV_NO_HEADER") == listing
         for word in ("读取器", "reader"):
             assert read("discover", query=word) == listing
         for word in ("写出器", "CSV writer"):
             assert read("discover", query=word) == writer
     description, = listing["operator_descriptions"]
     fields = description["parameter_help"]
+    assert [choice["value"] for choice in fields["representation"]["choices"]] == ["counts"]
+    assert listing["operators"][0]["parameters"]["representation"] == {"type": "string", "required": False}
     assert fields.keys() == listing["operators"][0]["parameters"].keys()
     assert {choice["value"] for choice in fields["format"]["choices"]} == {
         "csv_header", "csv_no_header", "tsv_header", "tsv_no_header", "json"}
@@ -136,6 +138,7 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
     example = listing["example"]
     graph = example["graph"]
     assert graph["nodes"][0]["operator"] == criteria
+    assert "representation" not in graph["nodes"][0]["params"]
     revision = alice.mcp("save", graph=json.dumps(graph))["revision"]
     cap = alice.cli("build", revision=revision, inputs=json.dumps(example["inputs"]))["capsule_id"]
     form = alice.http("run", capsule=cap)["result"]["measurements"]
@@ -159,6 +162,58 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
     assert result["steps"] == alice.http("run", capsule=cap)["steps"]
     record_property("group_identity", json.dumps(dict(capsule=cap, revision=revision,
                     groups=result["result"]["groups"], result_sha256=result["result_sha256"])))
+
+
+def test_source_confirmation_is_frozen_and_checked_on_all_surfaces(analysts, tmp_path, record_property):
+    from operon.libraries import install_library, uninstall_library
+    from scripts import build_official_library as seed, build_spatial_library as spatial
+    from test_official_form_formats import _node
+
+    alice, _ = analysts
+    clients = (alice.cli, alice.http, alice.mcp)
+    for lib in (seed, spatial):
+        install_library(tmp_path / "data", lib.build(tmp_path / "dist"))
+    reader = _node("read_table", "input.raw", format="tsv_no_header",
+                   column_names="id,total,a,b", info_columns="id,total")
+    depth = dict(id="depth", operator=dict(library_id="operon-spatial", library_version=spatial.LIBRARY["version"],
+                                          operator_id="spatial.normalize"),
+                 inputs={"form": "read_table.form"}, params={"target": 100})
+    graph = dict(graph_id="claims", inputs={"raw": {"type": "text", "file": "counts.tsv"}},
+                 nodes=[reader, depth], outputs={"matrix": "depth.form"})
+    raw = json.dumps({"raw": "001\t10\t2\t4\n1\t20\t7\t3\n"})
+    plans = []
+    for confirmed in (False, True):
+        if confirmed:
+            reader["params"]["representation"] = "counts"
+        revision = alice.http("save", graph=json.dumps(graph))["revision"]
+        capsule = alice.cli("build", revision=revision, inputs=raw)["capsule_id"]
+        plans.append((revision, capsule))
+    assert all(len(set(values)) == 2 for values in zip(*plans))
+    for lib in (seed, spatial):
+        uninstall_library(tmp_path / "data", lib.LIBRARY["name"], lib.LIBRARY["version"])
+
+    rejected, computed = [], []
+    for client in clients:
+        unknown, confirmed = plans
+        error = client("run", capsule=unknown[1], error="step_failed")
+        detail = error["detail" if client == alice.http else "details"]
+        assert detail["failed_step"] == "depth" and "info.representation=counts" in json.dumps(error)
+        failed = client("result", capsule=unknown[1], run=detail["run_id"], include_failed=True)["record"]
+        assert failed["revision"] == unknown[0] and "result" not in failed
+        assert "representation" not in failed["steps"][0]["outputs"]["form"]["info"]
+        rejected.append(detail["run_id"])
+        record = client("run", capsule=confirmed[1])
+        assert record["status"] == "succeeded" and record["revision"] == confirmed[0]
+        assert record["steps"][0]["outputs"]["form"]["info"]["representation"] == "counts"
+        assert record["result"]["matrix"]["info"] == dict(missing_code=None, id=["001", "1"],
+                                                           total=["10", "20"], transform="spatial.normalize")
+        computed.append(record)
+    assert len(set(rejected + [row["run_id"] for row in computed])) == 6
+    assert all(row["steps"] == computed[0]["steps"] for row in computed)
+    assert len({row["result_sha256"] for row in computed}) == 1
+    record_property("source_confirmation", json.dumps(dict(
+        plans=plans, clients=["cli", "http", "mcp"], rejected=rejected,
+        succeeded=[row["run_id"] for row in computed], result=computed[0]["result_sha256"])))
 
 
 def test_transform_chain_and_failed_imputation_across_surfaces(analysts, tmp_path, record_property):

@@ -26,7 +26,7 @@ def graph(*, annotated, clusters=7, name="人脑皮层 · 空间分区 151673", 
     inputs = {"counts": {"file": "counts.csv", "type": "text"}}
     nodes = [
         node("matrix", "operon-seed.read_table", {"text": "input.counts"},
-             info_columns="spot,row,col,x,y,total", format="csv_header"),
+             info_columns="spot,row,col,x,y,total", format="csv_header", representation="counts"),
         node("depth", "spatial.normalize", {"form": "matrix.form"}, target=10000),
         node("lattice", "spatial.neighbors", {"form": "matrix.form"}),
         node("scale", "operon-seed.scale_features", {"form": "depth.form"}, dim="sample", max_value=5),
@@ -170,7 +170,8 @@ def test_exact_spatial_catalog_and_bilingual_search(installed):
         assert not listing.get("unsupported_operators")
         return {op["operator_id"] for op in listing["operators"]}
 
-    assert search(library_version="1.0.2") == {"spatial." + name for name in spatial.TITLES}
+    assert search(library_version="1.1.0") == {"spatial." + name for name in spatial.TITLES}
+    assert not search(library_version="1.0.2")
     assert not search(library_version="1.0.1")
     assert not search(library_version="1.0.0")
     assert search(query="六角网格") == search(query="hexagonal grid") == {"spatial.neighbors"}

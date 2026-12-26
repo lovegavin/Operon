@@ -92,6 +92,8 @@ def _context(graph, actions, catalog):
             carried[node["id"] + ".assignments"] = use["writes"]
         else:
             carried[port] = (keys - use["removes"]) | use["writes"]
+            if name == "operon-seed.read_table" and node["params"].get("representation") != "counts":
+                carried[port].discard("representation")
     return uses
 
 

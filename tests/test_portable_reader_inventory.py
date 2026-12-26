@@ -27,6 +27,7 @@ WHEELS = {
     "2.3.1": "6d91925fa434ceb3b8f12223948e14227d1096bc5bf61dc19aae851262ca4c6b",
     "2.3.2": "205f25b28676d404061f23770e0f693ac3e57f9536997a4aa25138877e6ef039",
     "2.3.3": "31e80707455165fa4bf8e5182472b9b4c9e03336377ff1c2c8130011c8ace066",
+    "2.4.0": "0d036f617ac205a832d3134c8eae5821faded3778f0117f290fadfe3c11c9f13",
 }
 
 
@@ -61,6 +62,10 @@ def _inventory(app, web, operator, analysis, versions, pins):
     for meta in result["operators"]:
         assert "kind" not in meta and "category" not in meta
         assert meta["inputs"] == {"text": "text"} and meta["outputs"] == {"form": "form"}
+        if meta["library_version"] == "2.4.0":
+            assert meta["parameters"]["representation"] == {"type": "string", "required": False}
+        else:
+            assert "representation" not in meta["parameters"]
         assert sha256(canonical_json_bytes(meta)).hexdigest() == pins[meta["library_version"]][0]
     # This portable marker intentionally reports each executable's own platform.
     assert result["table_library"]["portable"] == ("windows" if os.name == "nt" else "linux")
@@ -92,6 +97,8 @@ def test_live_reader_versions_with_same_operator_id(tmp_path, record_property):
     for version in ("2.3.1", "2.3.2", "2.3.3"):
         if version in pins:
             assert pins[version][1] == pins["2.3.0"][1] and pins[version][0] != pins["2.3.0"][0]
+    if "2.4.0" in pins:
+        assert pins["2.4.0"][1] != pins["2.3.3"][1]
     app = _application(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
     observations = {}
@@ -118,7 +125,8 @@ def test_live_reader_versions_with_same_operator_id(tmp_path, record_property):
                     install(version)
                 observe("coexisting", ["2.0.3", "2.1.0", "2.2.0"])
                 stages = {"2.3.0": ("four_versions", "coexisting"), "2.3.1": ("five_versions", "four_versions"),
-                          "2.3.2": ("six_versions", "five_versions"), "2.3.3": ("seven_versions", "six_versions")}
+                          "2.3.2": ("six_versions", "five_versions"), "2.3.3": ("seven_versions", "six_versions"),
+                          "2.4.0": ("eight_versions", "seven_versions")}
                 for version, (event, _) in stages.items():
                     if version in wheels:
                         install(version)

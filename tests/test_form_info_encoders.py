@@ -33,6 +33,8 @@ def operator(request):
                     labels={"sample": {"s0": 0, "s1": 1, "s2": 2}, "feature": {"a": 0, "b": 1}},
                     info=info, axis_info={"sample": ["spot", "row", "col", "total"], "feature": ["unit"]})
         inputs = {"form": form}
+        if name == "normalize":
+            info["representation"] = "counts"
         if name == "missing":
             form["data"][1][0] = None
         if name == "smooth":

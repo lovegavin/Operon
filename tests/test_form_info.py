@@ -167,12 +167,17 @@ def test_official_uses_are_exactly_the_current_table(record_property):
     seed = "operon-seed@" + LIBRARY["version"] + ":operon-seed."
     formats = result["readers_and_writers"]
     assert formats.keys() == {seed + "read_table", seed + "to_csv"}
-    assert formats[seed + "read_table"]["writes"] == ["missing_code"]
+    assert formats[seed + "read_table"]["writes"] == ["missing_code", "representation"]
+    assert not formats.keys() & reverse["representation"].keys()
     assert formats[seed + "to_csv"]["depends"] == ["missing_code"]
     assert not formats.keys() & reverse["missing_code"].keys()
     for name in ("transpose", "describe"):
         assert set().union(*forward[seed + name].values()) == {"missing_code"}
     assert set(reverse["total"]) == {"operon-spatial@" + spatial.LIBRARY["version"] + ":spatial.normalize"}
+    normalize, = reverse["total"]
+    for key in ("method", "normal_score", "lower", "upper"):
+        assert reverse[key][normalize] == ["depends"]
+    assert reverse["representation"][normalize] == ["depends", "removes"]
     assert "writes" in reverse["method"][seed + "rank_transform"]
     assert "removes" in reverse["method"][seed + "log_transform"]
     assert "updates" in reverse["encoders"][seed + "missing"]
@@ -330,7 +335,7 @@ def test_every_declared_form_output_is_checked_in_a_frozen_run(workspace, tmp_pa
     ]
     text = "\n".join([fields + ",a,b", *rows]) + "\n"
     nodes = [
-        _node("read_table", "input.table", format="csv_header", info_columns=fields),
+        _node("read_table", "input.table", format="csv_header", info_columns=fields, representation="counts"),
         _node("impute", "read_table.form", dim="sample", method="mean"),
         _node("missing", "read_table.form", threshold=0, dim="sample"),
         _node("log_transform", "missing.form"),
@@ -353,7 +358,7 @@ def test_every_declared_form_output_is_checked_in_a_frozen_run(workspace, tmp_pa
     run = workspace.run(cap)
     assert run["status"] == "succeeded"
     expected = {
-        "read_table": {}, "missing": {},
+        "read_table": {"representation": "counts"}, "missing": {"representation": "counts"},
         "impute": {"representation": "impute"}, "log_transform": {"representation": "log_transform"},
         "rank_transform": {"transform": "rank", "method": "dense", "normal_score": False},
         "winsorize": {"transform": "winsorize", "lower": 2, "upper": 80},

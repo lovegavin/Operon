@@ -14,7 +14,7 @@ _SPATIAL_DESCRIPTIONS = {
     'spatial.agreement': ('按点位标识对齐分区和参考标签，计算调整兰德指数 ARI。',
                           'Compare assignments by spot ID with reference labels using adjusted Rand index (ARI).'),
 }
-_LAYOUT_RELEASES = ('2.1.0', '2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3')
+_LAYOUT_RELEASES = ('2.1.0', '2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0')
 _MATRIX_RELEASES = ('2.0.0', '2.0.1', '2.0.2', '2.0.3', *_LAYOUT_RELEASES)
 _TABLE_READERS = tuple(('operon-seed', v, 'operon-seed.read_table') for v in _LAYOUT_RELEASES)
 _CSV_WRITERS = {('operon-seed', version, 'operon-seed.to_csv') for version in _MATRIX_RELEASES}
@@ -94,9 +94,18 @@ _PARAMETER_HELP = {
     **{('operon-seed', version, 'operon-seed.read_table'): _EXACT_READER_HELP
        for version in ('2.3.0', '2.3.1', '2.3.2', '2.3.3')},
     **{('operon-seed', version, 'operon-seed.' + name): hints
-       for version in ('2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3')
+       for version in ('2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0')
        for name, hints in (('impute', _IMPUTE_HELP), ('min_max_scale', _TRANSFORM_HELP),
                            ('softmax', _TRANSFORM_HELP))},
+    ('operon-seed', '2.4.0', 'operon-seed.read_table'): {
+        **_EXACT_READER_HELP,
+        'representation': {
+            'zh': '留空表示未知。仅在已核实所选测量值为原始计数时确认。整数外观和总数列都不能证明这一点。',
+            'en': 'Leave unset if unknown. Confirm only when the selected measurements are verified source counts. '
+                  'Integer values and a total column alone cannot establish this.',
+            'choices': [{'value': 'counts', 'zh': '确认是原始计数', 'en': 'Confirmed source counts'}],
+        },
+    },
 }
 
 
@@ -162,7 +171,7 @@ def reviewed(key):
             labels = _READER_DESCRIPTIONS[key]
         elif library == 'operon-seed' and version in _MATRIX_RELEASES:
             labels = _MATRIX_DESCRIPTIONS.get(name.removeprefix('operon-seed.'))
-        elif library == 'operon-spatial' and version in ('1.0.0', '1.0.1', '1.0.2'):
+        elif library == 'operon-spatial' and version in ('1.0.0', '1.0.1', '1.0.2', '1.1.0'):
             labels = _SPATIAL_DESCRIPTIONS.get(name)
         description = {'zh': labels[0], 'en': labels[1]} if labels else None
     return description, form_info_help.description(key), _PARAMETER_HELP.get(key, {})

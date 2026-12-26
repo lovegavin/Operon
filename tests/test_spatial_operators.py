@@ -55,10 +55,13 @@ def test_smoothing_includes_self_and_requires_same_lattice():
 
 @pytest.mark.parametrize("value", [True, None, -1, 1.5, 11, float("nan"), float("inf")])
 def test_normalize_against_complete_total(value):
-    valid = invoke("normalize", {"form": form([2])}, target=100)
+    source = form([2])
+    source["info"]["representation"] = "counts"
+    valid = invoke("normalize", {"form": source}, target=100)
     assert valid["form"]["data"] == [[round(math.log1p(20), 8)]]
-    with pytest.raises(ValueError):
-        invoke("normalize", {"form": form([value])}, target=100)
+    source["data"] = [[value]]
+    with pytest.raises(ValueError, match="nonnegative counts"):
+        invoke("normalize", {"form": source}, target=100)
 
 
 @pytest.mark.parametrize("properties", [
@@ -89,6 +92,7 @@ def test_spatial_value_changes_do_not_leave_obsolete_metadata(properties):
 @pytest.mark.parametrize("bad", [None, [], {"feature": None}])
 def test_invalid_spatial_encodings(bad):
     data = form()
+    data["info"]["representation"] = "counts"
     data["info"]["encoders"] = bad
     graph = invoke("neighbors", {"form": data})["graph"]
     with pytest.raises(ValueError, match="info.encoders"):
@@ -100,7 +104,7 @@ def test_invalid_spatial_encodings(bad):
 def test_trust_requires_exact_source_declaration_and_version(tmp_path):
     package = read_library_wheel(spatial.build(tmp_path))
     for meta, path, _ in operator_entries(package["manifest"], package["files"]):
-        key = ("operon-spatial", "1.0.2", meta["operator_id"])
+        key = ("operon-spatial", "1.1.0", meta["operator_id"])
         source = package["files"][path].decode()
         check_trusted({key: (meta, source)})
         with pytest.raises(ValueError, match="source"):

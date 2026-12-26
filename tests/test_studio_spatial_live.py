@@ -124,11 +124,21 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     path, = (app.root / "data/analysis").glob("*/capsules/*/plan.json")
     frozen = json.loads(path.read_bytes())
     assert frozen["manifest"]["graph.json"] == revision
-    assert json.loads(frozen["files"]["graph.json"]) == spec
+    saved_graph = json.loads(frozen["files"]["graph.json"])
+    assert saved_graph == spec
+    reader, = [node for node in saved_graph["nodes"] if node["id"] == "matrix"]
+    assert reader["params"]["representation"] == "counts"
     assert {k: v for k, v in frozen["files"].items() if k.startswith("inputs/")} == {
         "inputs/" + sha256(key.encode()).hexdigest() + ".txt": value for key, value in raw.items()}
     original, old_path = check_run(path, first, frozen)
     repeated, new_path = check_run(path, replay, frozen)
+    for record in (original, repeated):
+        steps = {step["id"]: step["outputs"] for step in record["steps"]}
+        source = steps["matrix"]["form"]["info"]
+        normalized = steps["depth"]["form"]["info"]
+        assert source["representation"] == "counts" and "transform" not in source
+        assert normalized["transform"] == "spatial.normalize" and "representation" not in normalized
+        assert all(normalized[key] == source[key] for key in ("spot", "row", "col", "x", "y", "total"))
     assert original["run_id"] != repeated["run_id"]
     assert original["steps"] == repeated["steps"] and original["result"] == repeated["result"]
     assert set(old_path.parent.glob("*.json")) == {old_path, new_path}
@@ -222,6 +232,7 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     proof = dict(acceptance=False, entry=entry, package=app.proof, build=build, studio_assets=assets,
                  supplied_wheels=bool(external),
                  wheels=libs, installed=expected_sizes, revision=revision, input_sha256=INPUT_DIGEST,
+                 reader=reader,
                  metrics=original["result"]["metrics"],
                  revision_sha256=digest(revision_file), plan_sha256=digest(path),
                  files={name: digest(p) for name, p in downloads.items()},

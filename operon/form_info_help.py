@@ -46,6 +46,16 @@ _SPATIAL = {
 _NORMALIZE = (
     "样本轴需要 info.total，表示完整总计数。核对非负整数计数和总量。",
     "Requires info.total on the sample axis for full original totals. Checks nonnegative integer counts against those totals. ")
+_COUNTS = (
+    "须明确提供 info.representation=counts，缺失时无法确认原始计数。拒绝带 info.transform 或其参数的输入。"
+    "保留轴注释及其 info.encoders，清除旧的数值编码、info.ploidy、info.alphabet 和 info.representation，写入 info.transform=spatial.normalize。",
+    "Requires explicit info.representation=counts. A missing representation is unknown. "
+    "Rejects info.transform or any associated parameters. Keeps axis annotations and their info.encoders. "
+    "Clears old value encodings, info.ploidy, info.alphabet and info.representation. Writes info.transform=spatial.normalize.")
+_READ_COUNTS = (
+    "仅在参数 representation=counts 时写入 info.representation=counts，并检查非缺失测量值均为非负整数。未指定时保持未知。",
+    " Writes info.representation=counts only for explicit representation=counts and checks all observed measurements "
+    "are nonnegative integers. Otherwise the representation remains unknown.")
 _SMOOTH = (
     "样本轴的 info.spot、info.row、info.col 必须与邻接图逐项同序。",
     "Sample annotations info.spot, info.row and info.col must match the graph in order. ")
@@ -71,6 +81,8 @@ def _spatial(version, name):
     if version == "1.0.1":
         return (zh + "此版本原样传递 info，已有的 info.transform 等属性可能失效。",
                 en + "This version copies info unchanged. Previous properties such as info.transform may be stale.")
+    if normalize and version == "1.1.0":
+        return zh + _COUNTS[0], en + _COUNTS[1]
     if normalize:
         zh += "拒绝带 info.transform 的输入，若提供 info.representation 则只接受 counts。CSV 重读会丢失处理标记，请核实计数来源。"
         en += ("Rejects info.transform and accepts only counts if info.representation is set. "
@@ -81,20 +93,25 @@ def _spatial(version, name):
 
 def _updates(version, name):
     fields = _UPDATES[name]
-    if not fields and version == "2.3.3":
+    if not fields and version in ("2.3.3", "2.4.0"):
         return ("info.transform=" + name,)
     return fields
 
 
 def description(binding):
     library, version, operator = binding
-    if library == "operon-seed" and version in ("2.3.2", "2.3.3") and operator.startswith("operon-seed."):
+    if library == "operon-seed" and version in ("2.3.2", "2.3.3", "2.4.0") and operator.startswith("operon-seed."):
         name = operator.removeprefix("operon-seed.")
         if name in _UPDATES:
             pair = _derived(_updates(version, name))
         else:
             pair = _MATRIX.get(name)
-    elif library == "operon-spatial" and version in ("1.0.1", "1.0.2"):
+        if name == "read_table" and version == "2.4.0":
+            pair = pair[0] + _READ_COUNTS[0], pair[1] + _READ_COUNTS[1]
+        if name == "to_csv" and version == "2.4.0":
+            pair = (pair[0] + "CSV 也不保留 info.representation，重读时无法据此确认原始计数。",
+                    pair[1] + " CSV also loses info.representation. A reread cannot establish source counts.")
+    elif library == "operon-spatial" and version in ("1.0.1", "1.0.2", "1.1.0"):
         pair = _spatial(version, operator)
     else:
         return None
@@ -122,6 +139,8 @@ def usage(binding):
         if local == "read_table":
             # Rejecting column-name collisions is independent of reading a property.
             writes.add("missing_code")
+            if version == "2.4.0":
+                writes.add("representation")
         else:
             depends.add("missing_code")
         if local == "missing" or local in _UPDATES:
@@ -141,13 +160,17 @@ def usage(binding):
             depends.add("missing_code")
     else:
         depends.update({"total"} if name == "spatial.normalize" else {"spot", "row", "col"})
-        if version == "1.0.2" and name in ("spatial.normalize", "spatial.smooth"):
+        if version in ("1.0.2", "1.1.0") and name in ("spatial.normalize", "spatial.smooth"):
             depends.add("encoders")
             updates.add("encoders")
             removes.update((_CLEARED - {"transform"}) | {"encoders"})
             writes.add("transform")
             if name == "spatial.normalize":
                 depends.update(("representation", "transform"))
+                if version == "1.1.0":
+                    parameters = {"method", "normal_score", "lower", "upper"}
+                    depends.update(parameters)
+                    removes.difference_update(parameters)
             else:
                 updates.add("transform")
     return {"depends": depends, "writes": writes, "updates": updates, "removes": removes}

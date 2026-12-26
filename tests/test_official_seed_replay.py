@@ -20,23 +20,50 @@ from test_spatial_capsule import check_domain_csv, check_public_rows, graph, ins
 from test_studio_spatial_live import INPUT_DIGEST, TITLE
 
 
-def _expected_output_digest(prior, previous_spatial, spatial_version):
-    # Preserve all fields except the two reviewed Form updates in docs/protocol/form-info.md.
-    if previous_spatial == spatial_version or prior["id"] not in ("depth", "smooth"):
+def _expected_output_digest(prior, previous_pair, release):
+    # Preserve all fields except reviewed Form updates in docs/protocol/form-info.md.
+    if release == previous_pair:
         return prior["outputs_sha256"]
-    assert (previous_spatial, spatial_version) == ("1.0.1", "1.0.2")
+    assert release == ("2.4.0", "1.1.0")
     outputs = prior["outputs"]
-    form = outputs["form"]
-    info = dict(form["info"])
-    assert "transform" not in info
-    if prior["id"] == "smooth":
-        assert info["representation"] == "scaled"
-        del info["representation"]
-        info["transform"] = "spatial.smooth"
+    if prior["id"] == "matrix":
+        form = outputs["form"]
+        assert "representation" not in form["info"]
+        info = dict(form["info"], representation="counts")
+    elif previous_pair[1] == "1.0.1" and prior["id"] in ("depth", "smooth"):
+        form = outputs["form"]
+        info = dict(form["info"])
+        assert "transform" not in info
+        if prior["id"] == "smooth":
+            assert info.pop("representation") == "scaled"
+            info["transform"] = "spatial.smooth"
+        else:
+            assert "representation" not in info
+            info["transform"] = "spatial.normalize"
     else:
-        assert "representation" not in info
-        info["transform"] = "spatial.normalize"
+        return prior["outputs_sha256"]
     return analysis._digest(dict(outputs, form=dict(form, info=info)))
+
+
+def _check_documented_history(plan, previous_pair, writer, prior_documented):
+    def digest(files):
+        manifest = {path: sha256(text.encode()).hexdigest() for path, text in files.items()}
+        return analysis._digest(dict(files=files, manifest=manifest, capsule_id="cap_" + analysis._digest(manifest)))
+
+    files = json.loads(plan)["files"]
+    plain = {p: v for p, v in files.items() if not p.endswith("/operator.md")}
+    assert digest(plain) == (WRITER_PLAN_BY_RELEASE if writer else PLAN_BY_RELEASE)[previous_pair]
+    if prior_documented:
+        return
+    # Reconstruct 2625 from 2626 in memory. Only three dependency lines changed.
+    for key in (("operon-spatial", "1.0.2", "spatial.smooth"),
+                ("operon-spatial", "1.0.2", "spatial.normalize"),
+                ("operon-seed", "2.3.3", "operon-seed.scale_features")):
+        path = f"operators/{analysis._digest(key)}/operator.md"
+        line, = [v for v in files[path].splitlines(keepends=True) if "Depends on or checks" in v]
+        assert line.count("`info.encoders`, ") == 1
+        files[path] = files[path].replace(line, line.replace("`info.encoders`, ", ""), 1)
+    assert digest(files) == PRIOR_DOCUMENTED_PLAN[*previous_pair, writer]
 
 
 def test_spatial_writer_adds_only_its_own_description(installed):
@@ -65,7 +92,9 @@ def test_spatial_writer_adds_only_its_own_description(installed):
     (("2.3.2", "1.0.1"), "OPERON_SPATIAL_SEED_232"),
     (("2.3.3", "1.0.2"), "OPERON_SPATIAL_SEED_233"),
     (("2.3.3", "1.0.2"), "OPERON_SPATIAL_DOCUMENTED_233"),
-], ids=["seed_210", "seed_220", "seed_231", "seed_232", "seed_233", "seed_233_documented"])
+    (("2.3.3", "1.0.2"), "OPERON_SPATIAL_DOCUMENTED_233_2626"),
+], ids=["seed_210", "seed_220", "seed_231", "seed_232", "seed_233", "seed_233_documented",
+        "seed_233_documented_2626"])
 @pytest.mark.parametrize("writer", [False, True], ids=["seven_steps", "eight_steps"])
 def test_old_and_new_spatial_capsules_without_libraries(
         installed, previous_pair, variable, writer, record_property, monkeypatch):
@@ -76,43 +105,43 @@ def test_old_and_new_spatial_capsules_without_libraries(
     if writer:
         folder = folder / "writer"
     prior_documented = variable == "OPERON_SPATIAL_DOCUMENTED_233"
+    old_documented = prior_documented or variable == "OPERON_SPATIAL_DOCUMENTED_233_2626"
     studio, old, reference = _reference(folder, prior_documented=prior_documented)
     path = Path(os.environ["OPERON_SPATIAL_INPUTS"])
     raw = {k: (path / (k + ".csv")).read_bytes().decode("utf-8") for k in ("counts", "reference")}
     assert analysis._digest(raw) == INPUT_DIGEST
     ws = installed
     current_pair = (official.LIBRARY["version"], spatial.LIBRARY["version"])
-    source_changes = {"depth", "smooth"} if previous_spatial != current_pair[1] else set()
+    source_changes = {"matrix", "depth"}
+    if previous_spatial == "1.0.1":
+        source_changes.add("smooth")
     if previous in ("2.1.0", "2.2.0", "2.3.1"):
         source_changes.add("scale")
     if previous in ("2.1.0", "2.2.0"):
-        source_changes.update(("matrix", "write"))
-    plans = WRITER_PLAN_BY_RELEASE if writer else PLAN_BY_RELEASE
-    expected = PRIOR_DOCUMENTED_PLAN[*previous_pair, writer] if prior_documented else plans[previous_pair]
-    assert sha256(old).hexdigest() == expected
+        source_changes.add("write")
+    if old_documented:
+        plans = PRIOR_DOCUMENTED_PLAN if prior_documented else DOCUMENTED_PLAN_BY_RELEASE
+        assert sha256(old).hexdigest() == plans[*previous_pair, writer]
+        _check_documented_history(old, previous_pair, writer, prior_documented)
+    else:
+        plans = WRITER_PLAN_BY_RELEASE if writer else PLAN_BY_RELEASE
+        assert sha256(old).hexdigest() == plans[previous_pair]
     spec = graph(annotated=True, name=TITLE, writer=writer)
     saved = ws.save(json.dumps(spec))
     cap = ws.build(saved["revision"], json.dumps(raw))["capsule_id"]
     current = (ws.capsules / cap / "plan.json").read_bytes()
     assert sha256(current).hexdigest() == DOCUMENTED_PLAN_BY_RELEASE[*current_pair, writer]
     assert cap != reference["capsule_id"]
-    if previous_pair == current_pair:
-        assert saved["revision"] == studio["revision"]
-        before, after = json.loads(old), json.loads(current)
-        for key in ("files", "manifest"):
-            assert {p: v for p, v in after[key].items() if not p.endswith("/operator.md")} == {
-                p: v for p, v in before[key].items() if not p.endswith("/operator.md")}
-        if prior_documented:
-            assert before["files"].keys() == after["files"].keys()
-            changed = {p for p, v in after["files"].items() if v != before["files"][p]}
-            assert len(changed) == 3
-            for path in changed:
-                lines = zip(before["files"][path].splitlines(), after["files"][path].splitlines(), strict=True)
-                (original, updated), = [(a, b) for a, b in lines if a != b]
-                assert "Depends on or checks" in original and "`info.encoders`" not in original
-                assert updated.replace("`info.encoders`, ", "") == original and updated != original
-    else:
-        assert saved["revision"] != studio["revision"]
+    assert saved["revision"] != studio["revision"]
+    expected_graph = json.loads(json.loads(old)["files"]["graph.json"])
+    versions = {"operon-seed": current_pair[0], "operon-spatial": current_pair[1]}
+    for node in expected_graph["nodes"]:
+        op = node["operator"]
+        op["library_version"] = versions[op["library_id"]]
+        if node["id"] == "matrix":
+            assert "representation" not in node["params"]
+            node["params"]["representation"] = "counts"
+    assert expected_graph == saved["graph"] and analysis._digest(expected_graph) == saved["revision"]
 
     for package in (official, spatial):
         uninstall_library(ws.data, package.LIBRARY["name"], package.LIBRARY["version"])
@@ -126,7 +155,7 @@ def test_old_and_new_spatial_capsules_without_libraries(
     monkeypatch.setattr(_form_info, "catalog", unavailable)
     ws.import_capsule(old.decode("utf-8"), reference["capsule_id"])
     evidence = {}
-    for release, plan, documented in ((previous_pair, old, prior_documented), (current_pair, current, True)):
+    for release, plan, documented in ((previous_pair, old, old_documented), (current_pair, current, True)):
         seed_version, spatial_version = release
         versions = {"operon-seed": seed_version, "operon-spatial": spatial_version}
         document = json.loads(plan)
@@ -157,7 +186,7 @@ def test_old_and_new_spatial_capsules_without_libraries(
             assert (step["metadata_sha256"], step["source_sha256"]) == interpreter._APPROVED[_identity(binding)]
             changed = release != previous_pair and step["id"] in source_changes
             assert (step["source_sha256"] != prior["source_sha256"]) == changed
-            expected = _expected_output_digest(prior, previous_spatial, spatial_version)
+            expected = _expected_output_digest(prior, previous_pair, release)
             assert step["outputs_sha256"] == analysis._digest(step["outputs"]) == expected
         assert (ws.capsules / capsule / "plan.json").read_bytes() == plan
         assert not list((ws.base / "cache").iterdir())
@@ -177,8 +206,10 @@ def test_old_and_new_spatial_capsules_without_libraries(
             assert csv["sha256"] == files["result.csv"]["sha256"] == CSV_SHA256
             case["csv"] = csv
         key = f"{seed_version}+{spatial_version}"
-        if previous_pair == current_pair and plan == old:
-            key += "+prior_descriptions" if prior_documented else "+without_descriptions"
+        if release == ("2.3.3", "1.0.2"):
+            key += {"OPERON_SPATIAL_SEED_233": "+without_descriptions",
+                    "OPERON_SPATIAL_DOCUMENTED_233": "+prior_descriptions",
+                    "OPERON_SPATIAL_DOCUMENTED_233_2626": "+descriptions_2626"}[variable]
         evidence[key] = case
     record_property("spatial_seed_replay", json.dumps(dict(
         acceptance=False, source_run=reference["run_id"], source_package=studio["package"],
