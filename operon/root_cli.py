@@ -538,7 +538,7 @@ COMMAND_TREE = """Operon root commands:
   analysis cancel --run ID
   analysis result --capsule ID --run ID [--include-failed]
   analysis export --capsule ID --run ID [--format json | --output NAME] [--output-dir DIR]
-  analysis list [--group COLUMN --value COLUMN]
+  analysis list [--capsule ID | --group COLUMN --value COLUMN]
   workspace ACTION --target NAME --expected-root-id ID --expected-account ACCOUNT
     files [--path FOLDER] | inspect --path CSV
     save --graph JSON [--create-only | --base-revision REVISION]
@@ -1280,7 +1280,7 @@ _ANALYSIS_ARGS = {
     "cancel": ("run",),
     "result": ("capsule", "run", "include_failed"),
     "export": ("capsule", "run", "format", "output"),
-    "list": ("group", "value"),
+    "list": ("group", "value", "capsule"),
 }
 
 _WORKSPACE_ARGS = {

@@ -1651,8 +1651,8 @@ class Workspace(_RunStorage):
         # Query success and execution failure are distinct on HTTP and MCP.
         return {'record': record} if include_failed else record
 
-    def _record(self, capsule, run, *, request=None, include_failed=False):
-        plan, (graph, _, operators) = self._plan(capsule, history=True)
+    def _checked_result(self, capsule, run, graph, operators, *, request=None):
+        """Check one published result against the already verified capsule."""
         path = self.capsules / capsule / 'runs' / (_id(_RUN, run) + '.json')
         _local_paths(path.parent)
         obj = self._published(path)
@@ -1668,6 +1668,11 @@ class Workspace(_RunStorage):
             if local or self._remote_checkpoint(capsule, run, scope):
                 checkpoint = {'completed': record['checkpoint_count'], 'total': len(graph['nodes']),
                               'remote': not local}
+        return record, request, checkpoint
+
+    def _record(self, capsule, run, *, request=None, include_failed=False):
+        plan, (graph, _, operators) = self._plan(capsule, history=True)
+        record, request, checkpoint = self._checked_result(capsule, run, graph, operators, request=request)
         if include_failed and record['status'] == 'failed':
             # An explicit inspection is not a successful export or a resumption grant.
             fields = ('capsule_id', 'run_id', 'revision', 'status', 'steps', 'error')
@@ -1680,7 +1685,8 @@ class Workspace(_RunStorage):
         try:
             return graph, self._outcome(record)
         except AnalysisError as exc:
-            if missing and request and 'target' in request and frozen.ASSET_PLAN in plan['manifest']:
+            if (record['error'].get('reason') == 'asset_not_found' and request and 'target' in request
+                    and frozen.ASSET_PLAN in plan['manifest']):
                 target = request['target']
                 exc.details.update(remote=True, root_id=target['root_id'], account=target['account'],
                                    asset_plan_sha256=plan['manifest'][frozen.ASSET_PLAN])
@@ -1869,8 +1875,42 @@ class Workspace(_RunStorage):
                 unavailable += 1
         return list(rows.values()), unavailable + len(missing)
 
-    def list(self, group=None, value=None, *, include_unsupported=True):
+    def _run_history(self, capsule):
+        """List verified summaries without replay or admission under docs/protocol/capsule-run.md."""
+        plan, (graph, _, operators) = self._plan(capsule, history=True)
+        result = {'capsule_id': capsule, 'revision': _digest(graph), 'runs': []}
+        try:
+            files = _children(self.capsules / capsule / 'runs')
+        except (AnalysisError, OSError):
+            return {**result, 'unavailable_count': 1}
+        unavailable = 0
+        for file in files:
+            if file.suffix != '.json' or not _RUN.fullmatch(file.stem):
+                continue
+            try:
+                record, _, checkpoint = self._checked_result(capsule, file.stem, graph, operators)
+                row = {key: record[key] for key in ('run_id', 'status', 'resume_from', 'reused_steps')
+                       if key in record}
+                if record['status'] == 'failed':
+                    row['error_code'] = record['error']['code']
+                if checkpoint and frozen.ASSET_PLAN in plan['files']:
+                    # Admission also checks the original request for a first failure.
+                    if 'resume_from' not in record:
+                        self._verify_reuse(record, graph, operators, admission=True)
+                    row['checkpoint'] = checkpoint
+                result['runs'].append(row)
+            except (AnalysisError, OSError):
+                unavailable += 1
+        if unavailable:
+            result['unavailable_count'] = unavailable
+        return result
+
+    def list(self, group=None, value=None, *, capsule=None, include_unsupported=True):
         filtered = group is not None or value is not None
+        if capsule is not None:
+            if filtered:
+                raise AnalysisError('invalid_argument', 'Use capsule separately from group and value')
+            return self._run_history(capsule)
         if filtered:
             group, value = (group or '').strip(), (value or '').strip()
             if not group or not value or group == value:

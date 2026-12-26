@@ -5601,10 +5601,13 @@ const canvasRuns = (() => {
   }
 
   function renderPreview(frozen, id, revision) {
+    const next = resumePlan && frozen.graph.nodes[resumePlan.completed];
     canvasReviewShell("preview", resumePlan ? L("确认断点续算", "Review checkpoint resume") : L("胶囊预览", "Capsule preview"), `
       ${resumePlan ? `<div id="canvas-resume-plan"><b>${L("续算来源", "Source run")}</b> · <code>${esc(resumePlan.run)}</code>
         <p>${L(`重新组装全部环境，核验并复用前 ${resumePlan.completed} / ${resumePlan.total} 步。若断点失效，停止续算。`,
-               `Rebuild all environments and verify the first ${resumePlan.completed} of ${resumePlan.total} steps for reuse. Stop if the checkpoint is invalid.`)}</p></div>` : ""}
+               `Rebuild all environments and verify the first ${resumePlan.completed} of ${resumePlan.total} steps for reuse. Stop if the checkpoint is invalid.`)}</p>
+        ${next ? `<p>${L("下一步","Next step")} · <code>${esc(next.id)} · ${esc(next.operator.operator_id)}</code></p>` : ""}
+        <p>${L("将创建新的运行记录，原记录和结果保持不变。","This creates a new run and preserves the original record and results.")}</p></div>` : ""}
       ${frozenDetails(frozen)}
       <div class="canvas-transfer"><button type="button" id="canvas-download-plan">${L("准备下载 .operon","Prepare .operon download")}</button>
         <span>${L("包含原始输入和算子源码，不含运行结果。","Includes raw inputs and operator source, without results.")}</span></div>
@@ -5804,19 +5807,86 @@ const canvasRuns = (() => {
     $("#canvas-close-job").focus();
   }
 
+  function runHistoryLabel(item) {
+    const cp = item.checkpoint;
+    const failed = item.status === "failed";
+    if ((!failed && item.status !== "succeeded") ||
+        (cp !== undefined && (!failed || !checkpointErrors.has(item.error_code) ||
+          !Number.isSafeInteger(cp?.completed) || !Number.isSafeInteger(cp.total) ||
+          cp.completed < 1 || cp.completed > cp.total || typeof cp.remote !== "boolean"))) {
+      throw new Error(L("运行记录无效。","Invalid run summary."));
+    }
+    if (!failed) return L(...jobLabels.succeeded);
+    const state = item.error_code === "worker_interrupted" ? L("已中断","Interrupted") :
+      L(...jobLabels[item.error_code === "cancelled" ? "cancelled" : "failed"]);
+    if (!cp) return state + " · " + L("无可用断点","No checkpoint");
+    const where = cp.remote ? L("远端续算","Resume remotely") : L("本机续算","Resume locally");
+    return `${state} · ${where} · ${cp.completed} / ${cp.total}`;
+  }
+
   function historyChoices(row) {
     const group = document.createElement("details");
     const title = document.createElement("summary");
-    title.textContent = L("查看运行记录与结果","View run records and results") + " · " + row.runs.length;
-    group.append(title);
+    const note = document.createElement("div");
+    note.className = "run-history-note";
+    title.textContent = L("运行记录与断点续算","Run records and checkpoints") + " · " + row.runs.length;
+    group.append(title, note);
+    const rows = new Map();
     for (const run of row.runs) {
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.capsuleRun = run;
-      button.textContent = run;
+      const id = document.createElement("code");
+      id.textContent = run;
+      const label = document.createElement("span");
+      button.append(id, label);
       button.onclick = () => transfer(button, current => inspectRun(current, row, run));
+      rows.set(run, {button,label});
       group.append(button);
     }
+    // The default list grants no result access. Check just the expanded capsule,
+    // then verify the selected record again before offering any resume action.
+    const epoch = state.sessionEpoch;
+    let pending = false, loaded = false;
+    group.ontoggle = async () => {
+      const current = () => group.isConnected && isVisible() && epoch === state.sessionEpoch;
+      if (!group.open || pending || loaded || !current()) return;
+      pending = true;
+      note.textContent = L("正在核验断点…","Checking checkpoints…");
+      try {
+        const data = await runQuery("analysis.list", {capsule:row.capsule_id});
+        if (!current()) return;
+        if (data.capsule_id !== row.capsule_id || data.revision !== row.revision ||
+            !Array.isArray(data.runs) || new Set(data.runs.map(r => r.run_id)).size !== data.runs.length) {
+          throw new Error(L("运行记录与胶囊不符。","Run records do not match this capsule."));
+        }
+        const summaries = new Map(data.runs.map(item => [item.run_id, {item, text:runHistoryLabel(item)}]));
+        const unavailable = unavailableHistory(data);
+        let resumable = 0, unseen = 0;
+        for (const [run,{button,label}] of rows) {
+          const entry = summaries.get(run);
+          if (!entry) {
+            label.textContent = L("无法核验","Unverified");
+            unseen++;
+            continue;
+          }
+          const count = entry.item.checkpoint?.completed ?? 0;
+          button.dataset.checkpoint = String(count);
+          label.textContent = entry.text;
+          if (count) resumable++;
+        }
+        note.textContent = [resumable ? L(`${resumable} 次运行可续算。请选择运行记录核对断点。`,
+          `${resumable} resumable. Select a run to review its checkpoint.`) : "",
+          historyWarning(Math.max(unavailable, unseen))].filter(Boolean).join(" ");
+        loaded = true;
+      } catch (error) {
+        if (!current()) return;
+        if (signedOut(error)) return signOutLocal();
+        note.textContent = L("无法核验断点列表，可单独查看运行记录。","Could not check checkpoints. Open a run to verify it individually.");
+      } finally {
+        pending = false;
+      }
+    };
     return group;
   }
 

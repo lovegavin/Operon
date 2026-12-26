@@ -2418,9 +2418,15 @@ input[type="file"]:hover::file-selector-button { background: #e8eeff; border-col
 #canvas-available-plans button { text-align: left; }
 #canvas-available-plans details { margin: -3px 0 3px 12px; }
 #canvas-available-plans details button {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 3px 10px;
   width: 100%; margin-top: 3px; height: auto; overflow-wrap: anywhere;
-  white-space: normal; font: 12px/1.5 Consolas, monospace;
+  white-space: normal; font-size: 12px; line-height: 1.5;
 }
+#canvas-available-plans details button code { color: inherit; }
+#canvas-available-plans [data-checkpoint]:not([data-checkpoint="0"]) span {
+  color: #146048; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.run-history-note:not(:empty) { margin: 6px 0 3px; font-size: 12px; color: #576781; }
 #canvas-available-plans[inert] { opacity: .6; }
 #canvas-available-plans button:hover, .canvas-transfer button:hover { background: #eaf0ff; }
 #canvas-downloads a, #canvas-downloads code { display: block; }

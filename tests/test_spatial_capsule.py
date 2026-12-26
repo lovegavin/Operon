@@ -164,6 +164,70 @@ def test_two_disconnected_pairs_and_a_missing_annotation(installed):
     _replay_without_libraries(installed, actual)
 
 
+def test_resume_preserves_form_graph_and_summary_ports(installed, monkeypatch, record_property):
+    """Check a data edge, an unconnected summary and an independent replay of the same capsule."""
+    from test_analysis_checkpoints import _fail_at
+
+    ws = installed
+    counts = ("spot,row,col,x,y,total,a,b\n"
+              "001,0,0,10,2,100,8,0\n1,0,2,13,2,200,16,0\n"
+              "００１,1,9,20,4,100,0,8\ns3,1,11,24,4,100,0,8\n")
+    saved = ws.save(json.dumps(graph(annotated=False, clusters=2, writer=True)))
+    cap = ws.build(saved["revision"], json.dumps({"counts": counts}))["capsule_id"]
+    ops = [node["operator"]["operator_id"] for node in saved["graph"]["nodes"]]
+    records = {}
+    for count in (4, 6):
+        with monkeypatch.context() as patch:
+            calls = _fail_at(patch, count + 1)
+            with pytest.raises(analysis.AnalysisError) as stopped:
+                ws.run(cap)
+            assert stopped.value.code == "step_failed" and calls == ops[:count + 1]
+        run = stopped.value.details["run_id"]
+        records[count] = ws.result(cap, run, include_failed=True)["record"]
+        assert records[count]["checkpoint"] == dict(completed=count, total=7, remote=False)
+    rows = ws.list(capsule=cap)["runs"]
+    assert {r["run_id"]: r["checkpoint"]["completed"] for r in rows} == {
+        record["run_id"]: count for count, record in records.items()}
+    lattice = records[4]["steps"][2]["outputs"]
+    assert lattice["graph"]["neighbors"] == [[1], [0], [3], [2]]
+    assert lattice["summary"]["edges"] == 2
+    domains = records[6]["steps"][5]["outputs"]
+    assert domains["assignments"]["info"]["spot"] == ["001", "1", "００１", "s3"]
+    assert set(domains["summary"]) == {"sizes", "iterations", "initial_indices", "inertia"}
+    assert domains["summary"]["sizes"] == [2, 2]
+    full = ws.run(cap)
+    assert "resume_from" not in full and full["result"]["domains"] == domains["assignments"]
+    assert set(full["result"]) == {"domains", "domains_csv"}
+    reference = ws.export_capsule(cap, full["run_id"])["files"]["record.json"]["content"]
+    resumed = []
+    for count, prior in records.items():
+        with monkeypatch.context() as patch:
+            calls = _fail_at(patch, 100)
+            new = ws.run(cap, resume_from=prior["run_id"])
+        assert calls == ops[count:] and new["resume_from"] == prior["run_id"] and new["reused_steps"] == count
+        assert new["steps"][:count] == prior["steps"][:count]
+        assert new["steps"] == full["steps"] and new["result"] == full["result"]
+        report = ws.compare(cap, new["run_id"], reference)
+        assert report["match"] and report["reused_steps"] == count and report["reference_reused_steps"] == 0
+        assert ws.result(cap, prior["run_id"], include_failed=True)["record"] == prior
+        resumed.append(dict(run=new["run_id"], source=prior["run_id"], reused=count, executed=calls))
+
+    # Change only the iteration count in a detached comparison fixture, never a stored record.
+    external = json.loads(reference)
+    step = external["record"]["steps"][5]
+    step["outputs"]["summary"]["iterations"] += 1
+    step["outputs_sha256"] = analysis._digest(step["outputs"])
+    external["sha256"] = analysis._digest(external["record"])
+    report = ws.compare(cap, resumed[0]["run"], json.dumps(external))
+    assert report["result_match"] and not report["match"] and not report["reference_authenticated"]
+    assert [row["id"] for row in report["steps"] if not row["match"]] == ["domains"]
+    assert all(row["match"] for row in report["outputs"])
+    assert ws.result(cap, full["run_id"]) == full and len(ws.list(capsule=cap)["runs"]) == 5
+    record_property("resume_ports", json.dumps(dict(
+        independent=_evidence(full), resumed=resumed, lattice=lattice, domains=domains,
+        simulated_summary_change=report), ensure_ascii=False))
+
+
 def test_exact_spatial_catalog_and_bilingual_search(installed):
     def search(**args):
         listing = analysis.discover(data=installed.data, library_id="operon-spatial", **args)
