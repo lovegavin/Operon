@@ -27,6 +27,50 @@ SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
        "-o", "ConnectionAttempts=3", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]
 
 
+def _parse_sums(text):
+    entries = {}
+    for line in text.splitlines():
+        match = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9][A-Za-z0-9._+-]*)", line)
+        if not match or match[2] in entries:
+            raise ValueError("Invalid or duplicate release checksum")
+        entries[match[2]] = match[1]
+    if not entries:
+        raise ValueError("Empty release checksums")
+    return entries
+
+
+def _release_sums(folder):
+    # Public release attachments use .txt. Offline builds can also have the original name.
+    published, local = folder / "SHA256SUMS.txt", folder / "SHA256SUMS"
+    if not published.exists():
+        return _parse_sums(local.read_text(encoding="ascii"))
+    entries = _parse_sums(published.read_text(encoding="ascii"))
+    if local.exists() and _parse_sums(local.read_text(encoding="ascii")) != entries:
+        raise ValueError("Conflicting release checksums")
+    return entries
+
+
+def test_release_checksums_match_downloads_and_reject_ambiguity(tmp_path):
+    public, local = tmp_path / "SHA256SUMS.txt", tmp_path / "SHA256SUMS"
+    entry = "a" * 64 + "  " + TABLE_WHEEL + "\n"
+    with pytest.raises(FileNotFoundError):
+        _release_sums(tmp_path)
+    for name in (local, public):
+        name.write_bytes(entry.encode())
+        assert _release_sums(tmp_path) == {TABLE_WHEEL: "a" * 64}
+        name.unlink()
+    public.write_bytes(entry.encode())
+    local.write_bytes(entry.replace("\n", "\r\n").encode())
+    assert _release_sums(tmp_path) == {TABLE_WHEEL: "a" * 64}
+    local.write_bytes(("b" + entry[1:]).encode())
+    with pytest.raises(ValueError, match="Conflicting"):
+        _release_sums(tmp_path)
+    for invalid in (entry * 2, "", entry[1:], entry.replace(TABLE_WHEEL, "../" + TABLE_WHEEL)):
+        public.write_bytes(invalid.encode())
+        with pytest.raises(ValueError):
+            _release_sums(tmp_path)
+
+
 class Peer:
     def __init__(self):
         assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", HOST)
@@ -57,12 +101,14 @@ class Peer:
     def install(self):
         started = time.monotonic()
         archive = "../operon-1.0.0-portable-linux-x86_64.tar.gz"
-        manifest = self.shell("cat ../SHA256SUMS").stdout.splitlines()
+        manifest = _parse_sums(self.shell(
+            "if test -f ../SHA256SUMS.txt; then "
+            "if test -f ../SHA256SUMS; then cmp ../SHA256SUMS.txt ../SHA256SUMS; fi; "
+            "cat ../SHA256SUMS.txt; else cat ../SHA256SUMS; fi"
+        ).stdout)
         checks = [f"{SHA}  {archive}"]
         for name in (TABLE_WHEEL, "m49-regions.csv"):
-            digest, = [line.split()[0] for line in manifest if line.endswith("  " + name)]
-            assert re.fullmatch("[0-9a-f]{64}", digest)
-            checks.append(f"{digest}  ../{name}")
+            checks.append(f"{manifest[name]}  ../{name}")
         self.shell(f"sha256sum --status -c - && tar -xzf {archive} && test -x Operon/operon",
                    "\n".join(checks) + "\n", label="artifact digests and extraction")
         return round(time.monotonic() - started, 2)

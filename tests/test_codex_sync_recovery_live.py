@@ -13,7 +13,7 @@ import pytest
 from test_codex_lost_response_live import _DISCONNECTS
 from test_codex_mcp_live import _codex, _payload, native_client
 from test_codex_portable_peer_live import (
-    BUNDLE, HOST, SHA, TABLE_RELEASE, TABLE_WHEEL, Initiator, Peer, _browser, _login, _verify_downloads,
+    BUNDLE, HOST, SHA, TABLE_RELEASE, TABLE_WHEEL, Initiator, Peer, _browser, _login, _release_sums, _verify_downloads,
 )
 from test_codex_queue_live import _select
 from test_codex_restart_live import wait_for_endpoint
@@ -22,8 +22,7 @@ from test_studio_analysis_live import studio_chrome
 
 def _tables(app, action):
     archive = Path(os.environ['OPERON_TEST_INITIATOR_ARCHIVE'])
-    sums = (archive.parent / 'SHA256SUMS').read_text(encoding='ascii').splitlines()
-    checksum, = [line.split()[0] for line in sums if line.endswith('  ' + TABLE_WHEEL)]
+    checksum = _release_sums(archive.parent)[TABLE_WHEEL]
     source = archive.parent / TABLE_WHEEL
     assert hashlib.sha256(source.read_bytes()).hexdigest() == checksum
     launcher = app.root.parent / ('tables.cmd' if os.name == 'nt' else 'tables')

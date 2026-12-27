@@ -1,12 +1,17 @@
 """Render the reviewed operator descriptions at build time (docs/protocol/operator-library.md)."""
 
+from base64 import urlsafe_b64encode
+import csv
 from hashlib import sha256
+import io
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import tomllib
+import zipfile
 
 from setuptools import setup
 from setuptools.command.build_py import build_py
@@ -63,7 +68,44 @@ class TableBuild(build_py):
             (destination / name / "operator.md").write_bytes(text.encode("utf-8"))
 
 
+def normalize_wheel(path):
+    # Keep the backend's own WHEEL header and all operator bytes. Only the distribution
+    # metadata is written in host text mode by setuptools.
+    with zipfile.ZipFile(path) as archive:
+        members = {item.filename: archive.read(item) for item in archive.infolist()}
+        if len(members) != len(archive.infolist()):
+            raise ValueError("Duplicate table wheel member")
+    metadata, = (key for key in members if key.endswith(".dist-info/METADATA"))
+    record = metadata.removesuffix("METADATA") + "RECORD"
+    with io.TextIOWrapper(io.BytesIO(members[metadata]), encoding="utf-8", newline=None) as stream:
+        members[metadata] = stream.read().encode("utf-8")
+    rows = io.StringIO()
+    writer = csv.writer(rows, lineterminator="\n")
+    for key, data in members.items():
+        if key != record:
+            digest = urlsafe_b64encode(sha256(data).digest()).rstrip(b"=").decode("ascii")
+            writer.writerow([key, "sha256=" + digest, len(data)])
+    writer.writerow([record, "", ""])
+    members[record] = rows.getvalue().encode("utf-8")
+
+    # Match the original tables 1.3.0 archive when no build epoch is supplied.
+    epoch = max(315532800, int(os.environ.get("SOURCE_DATE_EPOCH", "1735689600")))
+    timestamp = time.gmtime(epoch)[:6]
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        out = Path(folder) / path.name
+        with zipfile.ZipFile(out, "x") as archive:
+            for name, data in members.items():
+                info = zipfile.ZipInfo(name, timestamp)
+                info.create_system = 3
+                info.external_attr = (0o100664 if name == record else 0o100644) << 16
+                archive.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
+        out.replace(path)
+
+
 # Keep generated Markdown and stale files from previous builds out of the source tree.
 with tempfile.TemporaryDirectory() as staging:
-    setup(cmdclass={"build_py": TableBuild, "sdist": SourceDistribution},
-          options={"build": {"build_base": staging}})
+    distribution = setup(cmdclass={"build_py": TableBuild, "sdist": SourceDistribution},
+                         options={"build": {"build_base": staging}})
+    for command, _, filename in distribution.dist_files:
+        if command == "bdist_wheel":
+            normalize_wheel(Path(filename))

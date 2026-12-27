@@ -1,5 +1,7 @@
 """Offline build boundaries for docs/protocol/{README,operator-library}.md."""
 
+import base64
+import csv
 import hashlib
 import json
 import os
@@ -50,6 +52,48 @@ def test_only_the_verified_table_wheel_is_distributed_separately(inputs, tmp_pat
     assert (tmp_path / "tables/table.m49_region/operator.py").is_file()
     portable_tables.remove(tmp_path / "tables")
     assert not (tmp_path / "tables").exists()
+
+
+def test_table_build_repeats_across_file_modes_and_honors_explicit_epoch(inputs, tmp_path, monkeypatch,
+                                                                       record_property):
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+    first = setup.build_table_wheel(tmp_path)
+    source = tmp_path / "source"
+    copy = shutil.copytree(ROOT / "library/tables", source / "library/tables",
+                           ignore=shutil.ignore_patterns("*.egg-info", "build", "dist", "__pycache__"))
+    for member in copy.glob("*/*"):
+        if member.is_file():
+            member.chmod(0o755)
+    monkeypatch.setattr(setup, "ROOT", source)
+    second = setup.build_table_wheel(source)
+    assert first.read_bytes() == second.read_bytes()
+    with zipfile.ZipFile(first) as archive, zipfile.ZipFile(inputs / WHEEL) as explicit:
+        assert archive.namelist() == explicit.namelist()
+        record, = (name for name in archive.namelist() if name.endswith(".dist-info/RECORD"))
+        rows = list(csv.reader(archive.read(record).decode().splitlines()))
+        assert [row[0] for row in rows] == archive.namelist()
+        assert rows[-1] == [record, "", ""]
+        for name, digest, size in rows[:-1]:
+            data = archive.read(name)
+            encoded = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+            assert digest == "sha256=" + encoded and int(size) == len(data)
+        for item in archive.infolist():
+            name = item.filename
+            assert item.date_time == (2025, 1, 1, 0, 0, 0)
+            assert explicit.getinfo(name).date_time == (1980, 1, 1, 0, 0, 0)
+            assert item.create_system == 3
+            assert item.external_attr >> 16 == (0o100664 if name == record else 0o100644)
+            assert archive.read(name) == explicit.read(name)
+            if name.endswith(".dist-info/METADATA"):
+                assert b"\r" not in archive.read(name)
+        generator, = (name for name in archive.namelist() if name.endswith(".dist-info/WHEEL"))
+        backend = archive.read(generator).decode().splitlines()
+    reference = os.getenv("OPERON_TEST_TABLE_REBUILD_REFERENCE")
+    if reference:
+        assert first.read_bytes() == Path(reference).read_bytes()
+    report = dict(backend=backend, wheel=first.name, sha256=hashlib.sha256(first.read_bytes()).hexdigest(),
+                  builds=2, members=len(rows), compared_to_archive=bool(reference))
+    record_property("table_rebuild", json.dumps(report))
 
 
 def test_source_distribution_rebuilds_the_same_wheel_offline(inputs, tmp_path):

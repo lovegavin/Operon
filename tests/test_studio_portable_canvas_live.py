@@ -1,11 +1,13 @@
 """Live unpacked Studio check for docs/protocol/{graph,capsule,capsule-run}.md."""
 
 import hashlib
+from io import BytesIO
 import json
 import os
 import re
 from decimal import Decimal
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 
@@ -25,6 +27,41 @@ IRIS_BINDINGS = {
     node: dict(library_id="tables", library_version="1.3.0", operator_id=op)
     for node, op in (("n1", "table.group"), ("n2", "chart.bar"), ("n3", "report.summary"))
 }
+
+
+def _studio_files(build, wheel=None, digest=None):
+    names = ("app.js", "style.css", "index.html")
+    folder = "src/web/v0/studio"
+    if not wheel and not digest:
+        source = Path(__file__).resolve().parents[1] / folder
+        return {name: (source / name).read_bytes() for name in names}
+    # An archived portable is compared with the independently pinned wheel of its own build.
+    data = Path(wheel).read_bytes() if wheel else b""
+    if not wheel or not digest or _sha(data) != digest:
+        raise ValueError("Expected a pinned Studio wheel")
+    with ZipFile(BytesIO(data)) as archive:
+        paths = [folder + "/" + name for name in names]
+        stamp = "operon/__build__.py"
+        if any(archive.namelist().count(name) != 1 for name in [stamp, *paths]):
+            raise ValueError("Missing or duplicate Studio member")
+        if archive.read(stamp) != f"BUILD = {build}\n".encode():
+            raise ValueError("Wrong Studio build")
+        return {name: archive.read(folder + "/" + name) for name in names}
+
+
+def test_archived_studio_requires_its_own_build_and_wheel_digest(tmp_path):
+    wheel = tmp_path / "studio.whl"
+    with ZipFile(wheel, "x") as archive:
+        archive.writestr("operon/__build__.py", b"BUILD = 7\n")
+        for name in ("app.js", "style.css", "index.html"):
+            archive.writestr("src/web/v0/studio/" + name, name.encode())
+    digest = _sha(wheel.read_bytes())
+    assert _studio_files(7, wheel, digest)["app.js"] == b"app.js"
+    with pytest.raises(ValueError, match="Wrong Studio build"):
+        _studio_files(8, wheel, digest)
+    for path, pin in ((wheel, None), (wheel, "0" * 64), (None, digest)):
+        with pytest.raises(ValueError, match="pinned"):
+            _studio_files(7, path, pin)
 
 
 def _check_bindings(nodes):
@@ -73,8 +110,11 @@ def _check_comparison(ui, record):
 
 
 def test_source_canvas_iris_and_restart(studio_chrome, tmp_path, record_property, monkeypatch):
+    from src.web.v0.status import product
+
     for key in ("OPERON_TEST_INITIATOR_ARCHIVE", "OPERON_TEST_INITIATOR_SHA256", "OPERON_TEST_CANVAS_FRAMES"):
         monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("OPERON_TEST_CANVAS_BUILD", str(product()["build"]))
     app = Initiator(tmp_path, record_property)
     assert app.proof["mode"] == "source"
     _exercise_iris(app, studio_chrome, tmp_path, record_property)
@@ -111,10 +151,16 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
             builds.append(build)
             if os.getenv("OPERON_TEST_CANVAS_BUILD"):
                 assert build == int(os.environ["OPERON_TEST_CANVAS_BUILD"])
-            static = Path(__file__).resolve().parents[1] / "src/web/v0/studio"
-            for name in ("app.js", "style.css", "index.html"):
+            wheel = digest = None
+            if app.proof["mode"] == "portable":
+                wheel = os.getenv("OPERON_TEST_STUDIO_WHEEL")
+                digest = os.getenv("OPERON_TEST_STUDIO_WHEEL_SHA256")
+            static = _studio_files(build, wheel, digest)
+            for name, data in static.items():
                 route = "/" if name == "index.html" else "/" + name
-                assert web.get(route).raise_for_status().content == (static / name).read_bytes()
+                assert web.get(route).raise_for_status().content == data
+            record_property(phase + "_static", json.dumps(dict(build=build, wheel_sha256=digest,
+                files={name: _sha(data) for name, data in static.items()})))
             with _browser(web, tmp_path / phase, studio_chrome) as studio:
                 return studio(phase, password=app.analyst, file=str(source), directory=str(shots), **args)
 

@@ -12,10 +12,10 @@ import pytest
 
 from operon import _form_info
 from operon.libraries.package import canonical_json_bytes, wheel_filename
-from scripts import build_official_library as seed, build_spatial_library as spatial
+from scripts import build_matrix_library as matrix, build_official_library as seed, build_spatial_library as spatial
 from test_codex_library_graph_live import RELEASE, _application, _change
 from test_codex_mcp_live import _codex, _payload, native_client
-from test_codex_portable_peer_live import _login
+from test_codex_portable_peer_live import _login, _release_sums
 from test_codex_queue_live import _select
 from test_codex_sync_recovery_live import _tables
 from test_portable_reader_inventory import _identity
@@ -28,9 +28,15 @@ def _digest(value):
 
 def _install(app):
     folder = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"]).resolve().parent
-    sums = {name: digest for digest, name in (line.split() for line in (folder / "SHA256SUMS").read_text().splitlines())}
+    sums = _release_sums(folder)
     wheels, pins = {}, {}
-    for library in (seed.LIBRARY, spatial.LIBRARY):
+    libraries = [seed.LIBRARY, spatial.LIBRARY]
+    counts = {"operon-seed": 14, "operon-spatial": 6, "tables": 4}
+    matrix_wheel = wheel_filename(matrix.LIBRARY["name"], matrix.LIBRARY["version"])
+    if matrix_wheel in sums or (folder / matrix_wheel).exists():
+        libraries.append(matrix.LIBRARY)
+        counts[matrix.LIBRARY["name"]] = 5
+    for library in libraries:
         name, version = library["name"], library["version"]
         wheel = folder / wheel_filename(name, version)
         proof = seed.inspect_wheel(wheel, index=None)
@@ -51,7 +57,7 @@ def _install(app):
                 assert _identity(meta)[:2] == ("tables", RELEASE)
                 source = bundle.read(path.removesuffix("json") + "py")
                 pins["tables", RELEASE][meta["operator_id"]] = [_digest(meta), sha256(source).hexdigest()]
-    assert {name: len(rows) for (name, _), rows in pins.items()} == {"operon-seed": 14, "operon-spatial": 6, "tables": 4}
+    assert {name: len(rows) for (name, _), rows in pins.items()} == counts
     return wheels, pins
 
 
@@ -93,7 +99,7 @@ def _review(app, web, operator, analysis, pins):
             rows.append(dict(detail=row, keywords=sorted(keys), metadata_sha256=expected[name][0],
                              source_sha256=expected[name][1], sha256=dict(cli=_digest(row), http=_digest(http),
                                                                           codex_mcp=_digest(mcp))))
-    assert len(rows) == 24 and all(r["keywords"] for r in rows)
+    assert len(rows) == sum(map(len, pins.values())) and all(r["keywords"] for r in rows)
     assert found_keys == terms.keys()
     return dict(operators=rows, discovery_sha256=discovery, form_info=terms, form_info_sha256=_digest(terms))
 
@@ -108,6 +114,8 @@ def test_portable_operator_help_on_all_interfaces(tmp_path, record_property):
         _login(owner, "owner", app.owner)
         _login(alice, "alice", app.analyst)
         build = owner.get("/api/status").raise_for_status().json()["product"]["build"]
+        if expected := os.getenv("OPERON_TEST_CANVAS_BUILD"):
+            assert build == int(expected)
         config, key = _select(app.call, owner, "operator.show,analysis.discover")
         try:
             with (_codex(config, tmp_path / "operator", family="operator") as (tools, operator),

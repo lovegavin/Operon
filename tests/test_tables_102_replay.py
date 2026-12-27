@@ -15,7 +15,7 @@ from operon import analysis
 from operon.analysis_export import save_capsule_export
 from operon.capsules import exchange, frozen, interpreter
 from test_analysis_exchange_flow import analysis_cli, export_cli
-from test_codex_portable_peer_live import Initiator
+from test_codex_portable_peer_live import Initiator, _release_sums
 
 
 ARCHIVES = {
@@ -308,8 +308,7 @@ def test_read_only_tables_102_on_other_os(tmp_path, record_property):
     assert proof["package"]["platform"] == ("linux" if os.name == "nt" else "win32")
     directory = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"]).parent
     wheel, = directory.glob("operon_table_library-*-py3-none-any.whl")
-    checksum, = [line.split()[0] for line in (directory / "SHA256SUMS").read_text(encoding="ascii").splitlines()
-                 if line.endswith("  " + wheel.name)]
+    checksum = _release_sums(directory)[wheel.name]
     assert _sha(wheel.read_bytes()) == checksum
     app = Initiator(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
