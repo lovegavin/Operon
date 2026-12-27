@@ -19,6 +19,22 @@ from ..graphs.bindings import OperatorKey, _identity, normalize, validate_declar
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-statistics", "1.0.0", "statistics.bh_adjust"): (
+        "54340f3456aa5c6d1af20cdecf3e6895b22ee91fe0dc2abaf3ee1668cd2584e9",
+        "d7e89dfa5affb82f0ec30de76e55535420ea7229d6ae48528e0f25de06e98428",
+    ),
+    ("operon-statistics", "1.0.0", "statistics.bonferroni"): (
+        "6ad78ce9defd56b87eaddc1bfa2ed59b540467623c892a4ef7010caebc11ec98",
+        "72e2420ea5ed54b5e2777e06e8a6338073f119b7daf4d7d34c4a119281dcfe5d",
+    ),
+    ("operon-statistics", "1.0.0", "statistics.by_adjust"): (
+        "c18f6aa624379df1c0fdf53e54a32cb6c2473552aa7bf2099afb0eda55bf32ea",
+        "1de3ec0b9930d136e585e56ed7d2761cb83ecf0dc8a6696759a9208dc1a20001",
+    ),
+    ("operon-statistics", "1.0.0", "statistics.holm_adjust"): (
+        "d46a55535dce4526a9aca27e63505d57d0533aafe6f4f09a0bc475c31e343bcc",
+        "104ff26b3d2dce0b5d7ddf9daa676db235c7deaad6fe866932dbf9239fb63d29",
+    ),
     ("operon-matrix", "1.2.0", "matrix.cpm"): (
         "beb93afa57ad90099c8c0099e4d080dbaa2dc968bd21d5339a2f47be47e680ad",
         "b89a7ebe25137266268f86375938620f83d1cd1b771c8b7281922fe6eac04b6e",

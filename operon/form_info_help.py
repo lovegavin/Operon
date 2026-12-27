@@ -165,6 +165,21 @@ def description(binding):
                     "Omits other columns, annotations and properties. Input is unchanged.")
         else:
             return None
+    elif library == "operon-statistics" and version == "1.0.0" and operator in (
+            "statistics.bh_adjust", "statistics.by_adjust", "statistics.holm_adjust", "statistics.bonferroni"):
+        name = operator.split(".")[1]
+        pair = ("每行一个检验，单列 p 值须完整且在 [0, 1] 内。须明确确认原始值。若有 info.representation，"
+                "仅接受 pvalue。拒绝 info.transform、info.method、info.normal_score、info.lower、info.upper、"
+                "info.alphabet、info.ploidy 和已编码的数值列。保留样本标签、顺序、样本轴注释和注释的 info.encoders。"
+                f"舍弃原特征注释和其他整表属性。输出列为 {name}_p，写入 info.transform={name}，"
+                "原列名保存在摘要中。仅计算校正值，不判定显著性。",
+                "Supply one complete column of confirmed raw p-values in [0, 1] with one test per row. "
+                "If present, info.representation must be pvalue. Rejects info.transform, info.method, "
+                "info.normal_score, info.lower, info.upper, info.alphabet, info.ploidy and encoded values. "
+                "Keeps sample order, labels, sample annotations and their info.encoders. "
+                "Drops input feature annotations and other Form-wide properties. "
+                f"Writes {name}_p with info.transform={name}. Logs the original column name. "
+                "Returns adjusted values without a significance threshold.")
     elif library == "operon-matrix" and version in ("1.0.0", "1.1.0", "1.2.0"):
         if version == "1.2.0" and operator == "matrix.read_mtx":
             pair = ("读取未压缩的 Matrix Market 坐标整数通用矩阵，按特征行和样本列解码，未列值为零。"
@@ -266,6 +281,11 @@ def usage(binding):
             writes.update(field.split("=")[0].removeprefix("info.") for field in _updates(version, local))
             if writes:
                 writes.add("missing_code")
+    elif library == "operon-statistics":
+        depends.update(_CLEARED | {"missing_code", "encoders"})
+        writes.update(("transform", "missing_code"))
+        updates.add("encoders")
+        removes.update(("encoders", "representation"))
     elif library == "operon-matrix" and name == "matrix.read_mtx":
         writes.update(("missing_code", "representation", "total"))
     elif library == "operon-matrix" and name == "matrix.to_mtx":

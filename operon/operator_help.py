@@ -101,7 +101,25 @@ _SCORE_STATE = {
     'choices': [{'value': 'scaled', 'zh': '总体标准差缩放', 'en': 'Population scaling'},
                 {'value': 'zscore', 'zh': '样本标准差缩放', 'en': 'Sample z-score'}],
 }
+_ADJUSTMENTS = {
+    'statistics.bh_adjust': ('使用 Benjamini-Hochberg 法校正一组 p 值，适用于独立或满足相应正相关条件的检验。',
+                             'Adjust p-values with Benjamini-Hochberg for independent tests or suitable positive dependence.'),
+    'statistics.by_adjust': ('使用 Benjamini-Yekutieli 法校正一组 p 值，允许检验之间有任意依赖关系。',
+                             'Adjust p-values with Benjamini-Yekutieli under arbitrary dependence.'),
+    'statistics.bonferroni': ('使用 Bonferroni 法校正一组 p 值，控制族错误率。',
+                              'Apply the Bonferroni correction for family-wise error control.'),
+    'statistics.holm_adjust': ('使用 Holm 逐步法校正一组 p 值，控制族错误率。',
+                               'Apply the Holm step-down procedure for family-wise error control.'),
+}
+_ADJUSTMENT_HELP = {
+    'sample_key': {'zh': '样本轴上标识每个检验的唯一文本列，如 test_id。请在读取时将其选为注释列。',
+                   'en': 'Sample annotation with a unique text ID per test. Read it as an annotation, e.g. test_id.'},
+    'confirm_raw': {'zh': '仅在确认单个数值列为同一检验族的全部原始 p 值后勾选。不可先剔除不显著的检验。',
+                    'en': 'Confirm that the single column holds all raw p-values in one family. '
+                          'Include nonsignificant tests.'},
+}
 _PARAMETER_HELP = {
+    **{('operon-statistics', '1.0.0', name): _ADJUSTMENT_HELP for name in _ADJUSTMENTS},
     ('operon-matrix', '1.2.0', 'matrix.read_mtx'): {
         'representation': {
             'zh': '仅依据数据来源确认计量性质。留空表示未知。',
@@ -211,6 +229,8 @@ def reviewed(key):
         labels = None
         if key in _READER_DESCRIPTIONS:
             labels = _READER_DESCRIPTIONS[key]
+        elif library == 'operon-statistics' and version == '1.0.0':
+            labels = _ADJUSTMENTS.get(name)
         elif library == 'operon-matrix' and version in ('1.0.0', '1.1.0', '1.2.0'):
             labels = {
                 'matrix.select': ('按样本标识和特征名筛选并重排矩阵。', 'Select and reorder matrix rows and columns by ID.'),

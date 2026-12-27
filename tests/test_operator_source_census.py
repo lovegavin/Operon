@@ -139,7 +139,7 @@ def test_all_legacy_entry_points_match_files_and_current_evidence_is_not_inherit
 
 
 def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_property):
-    from scripts import build_matrix_library as matrix
+    from scripts import build_matrix_library as matrix, build_statistics_library as stats
 
     base = list(_wheels(tmp_path))
     add_on = matrix.build(tmp_path / "new")
@@ -152,8 +152,17 @@ def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_
     assert len(released) == 24 and len(combined) == 29
     assert sum(len(v["comparisons"]) for v in released.values()) == 28
     assert sum(len(v["comparisons"]) for v in combined.values()) == 35
-    report = _census([*base, add_on])
-    assert report["current_roles"] == {"reader": 5, "computation": 20, "writer": 4}
+    statistics = stats.build(tmp_path / "new")
+    previous = combined
+    combined = _delivered([*base, add_on, statistics])
+    assert {k: combined[k] for k in previous} == previous
+    assert combined.keys() - previous.keys() == {
+        ("operon-statistics", "1.0.0", "statistics." + name)
+        for name in ("bonferroni", "holm_adjust", "bh_adjust", "by_adjust")}
+    extra = combined.keys() - released.keys()
+    assert len(combined) == 33 and sum(len(v["comparisons"]) for v in combined.values()) == 45
+    report = _census([*base, add_on, statistics])
+    assert report["current_roles"] == {"reader": 5, "computation": 24, "writer": 4}
     assert not any(x["evidence_in_current_wheels"] for x in report["original"])
     original = report.pop("original")
     registered = report.pop("registered")

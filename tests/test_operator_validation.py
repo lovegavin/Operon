@@ -12,7 +12,7 @@ from operon.assets.plan import finalize_plan
 from operon.capsules import exchange, frozen, interpreter, validation
 from operon.graphs.bindings import _identity
 from operon.libraries import install_library, uninstall_library
-from scripts import build_matrix_library, build_spatial_library
+from scripts import build_matrix_library, build_spatial_library, build_statistics_library
 from scripts.build_official_library import LIBRARY
 from test_frozen import repack
 from test_frozen_operator_documentation import _build
@@ -24,6 +24,7 @@ def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_
     install_library(workspace.data, build_matrix_library.build(tmp_path / "wheels", version="1.0.0"))
     install_library(workspace.data, build_matrix_library.build(tmp_path / "wheels", version="1.1.0"))
     install_library(workspace.data, build_matrix_library.build(tmp_path / "wheels"))
+    install_library(workspace.data, build_statistics_library.build(tmp_path / "wheels"))
     catalog, _, ambiguous = analysis._available(workspace.data, analysis._catalog())
     assert not ambiguous
     approved = {k for k in interpreter._APPROVED if k[:2] in validation.RELEASES}
@@ -40,10 +41,12 @@ def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_
         assert all(case["conclusion"] == "pass" and case["deviation"] <= case["tolerance"]
                    for case in result["cases"])
         rows.append(dict(identity=key, sha256=sha256(raw).hexdigest(), cases=len(result["cases"])))
-    mvp = [row for row in rows if row["identity"][0] != "operon-matrix"]
+    mvp = [row for row in rows if row["identity"][0] in {"operon-seed", "operon-spatial", "tables"}]
     assert len(mvp) == 24 and sum(row["cases"] for row in mvp) == 28
     current = mvp + [row for row in rows if row["identity"][:2] == ("operon-matrix", "1.2.0")]
-    assert len(rows) == 34 and len(current) == 29 and sum(row["cases"] for row in current) == 35
+    assert len(current) == 29 and sum(row["cases"] for row in current) == 35
+    current += [row for row in rows if row["identity"][:2] == ("operon-statistics", "1.0.0")]
+    assert len(rows) == 38 and len(current) == 33 and sum(row["cases"] for row in current) == 45
     record_property("scientific_evidence", json.dumps(current))
 
 

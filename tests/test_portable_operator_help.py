@@ -13,6 +13,7 @@ import pytest
 from operon import _form_info
 from operon.libraries.package import canonical_json_bytes, wheel_filename
 from scripts import build_matrix_library as matrix, build_official_library as seed, build_spatial_library as spatial
+from scripts import build_statistics_library as stats
 from test_codex_library_graph_live import RELEASE, _application, _change
 from test_codex_mcp_live import _codex, _payload, native_client
 from test_codex_portable_peer_live import _login, _release_sums
@@ -32,10 +33,11 @@ def _install(app):
     wheels, pins = {}, {}
     libraries = [seed.LIBRARY, spatial.LIBRARY]
     counts = {"operon-seed": 14, "operon-spatial": 6, "tables": 4}
-    matrix_wheel = wheel_filename(matrix.LIBRARY["name"], matrix.LIBRARY["version"])
-    if matrix_wheel in sums or (folder / matrix_wheel).exists():
-        libraries.append(matrix.LIBRARY)
-        counts[matrix.LIBRARY["name"]] = 5
+    for library, number in ((matrix.LIBRARY, 5), (stats.LIBRARY, 4)):
+        wheel = wheel_filename(library["name"], library["version"])
+        if wheel in sums or (folder / wheel).exists():
+            libraries.append(library)
+            counts[library["name"]] = number
     for library in libraries:
         name, version = library["name"], library["version"]
         wheel = folder / wheel_filename(name, version)

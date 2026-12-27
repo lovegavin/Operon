@@ -1,5 +1,5 @@
 // One private Studio tab. All checkpoints come from the real rendered document.
-import {existsSync, readFileSync, writeFileSync} from "node:fs";
+import {existsSync, mkdirSync, readFileSync, writeFileSync} from "node:fs";
 import {basename, join} from "node:path";
 import {createHash} from "node:crypto";
 import {setTimeout as delay} from "node:timers/promises";
@@ -193,16 +193,17 @@ export async function runCanvas(send, inputs) {
   await edit("#login-account", "alice");
   await edit("#login-password", inputs.password);
   await click("#login-form button");
-  if (inputs.phase === "canvas-matrix") {
+  if (["canvas-matrix", "canvas-statistics"].includes(inputs.phase)) {
+    const statistics = inputs.phase === "canvas-statistics";
     await wait("empty canvas", () => document.querySelector("#canvas-open")?.checkVisibility() &&
       document.querySelector("#canvas-palette [data-operator]") && !document.querySelector(".workflow-node"));
     await click("#canvas-open");
     const load = '[data-canvas-graph-load="' + inputs.revision + '"]';
-    await wait("matrix revision", s => document.querySelector(s)?.checkVisibility(), load);
+    await wait("saved revision", s => document.querySelector(s)?.checkVisibility(), load);
     await click(load);
-    await wait("unbound matrix", rev => document.querySelector("#canvas-revision").textContent === rev &&
+    await wait("unbound inputs", (rev, count) => document.querySelector("#canvas-revision").textContent === rev &&
       !document.querySelector("#page-canvas").inert && document.querySelector("#canvas-build").disabled &&
-      document.querySelectorAll(".workflow-node").length === 8, inputs.revision);
+      document.querySelectorAll(".workflow-node").length === count, inputs.revision, statistics ? 10 : 8);
     await click("#canvas-zoom-fit");
     for (const [key, file] of Object.entries(inputs.files)) {
       await click('.workflow-node[data-node="input.' + key + '"]');
@@ -216,18 +217,19 @@ export async function runCanvas(send, inputs) {
     }
     await wait("ready to build", () => document.querySelector("#canvas-build").matches(":enabled"));
     await click("#canvas-build");
-    await wait("matrix preview", () => document.querySelector("#canvas-review-dialog")?.open &&
-      document.querySelector("#canvas-review-dialog").textContent.includes("scipy.io.mmread") &&
+    await wait("scientific evidence in preview", reference => document.querySelector("#canvas-review-dialog")?.open &&
+      document.querySelector("#canvas-review-dialog").textContent.includes(reference) &&
       document.querySelector("#canvas-target")?.value === "local" &&
-      document.querySelector("#canvas-confirm-submit")?.matches(":enabled"));
+      document.querySelector("#canvas-confirm-submit")?.matches(":enabled"),
+      statistics ? "statsmodels.stats.multitest.multipletests" : "scipy.io.mmread");
     if (await page(() => document.querySelector("#canvas-retain-forms").checked))
       throw Error("Audit must be off by default");
     await click("#canvas-retain-forms");
     await shot("preview");
     await click("#canvas-confirm-submit");
-    const item = await wait("matrix receipt", () => {
+    const item = await wait("four-file receipt", () => {
       const card = document.querySelector("#canvas-receipt");
-      if (card.dataset.state === "failed") throw Error("Matrix analysis failed");
+      if (card.dataset.state === "failed") throw Error("Four-file analysis failed");
       if (card.dataset.state !== "succeeded") return;
       const cards = [...card.querySelectorAll("#canvas-output-cards button")];
       if (cards.length !== 4) return;
@@ -243,12 +245,18 @@ export async function runCanvas(send, inputs) {
       const digest = await wait("download " + key, sel => document.querySelector(sel)?.href &&
         document.querySelector("#canvas-file-digest")?.innerText.match(/[a-f0-9]{64}/)?.[0], link);
       await shot("output-" + key);
-      const path = join(downloads, filename);
+      // All four CSV writers offer result.csv. Select a separate destination for each.
+      const target = statistics ? join(downloads, key) : downloads;
+      if (statistics) {
+        mkdirSync(target);
+        await send("Browser.setDownloadBehavior", {behavior:"allow", downloadPath:target});
+      }
+      const path = join(target, filename);
       if (existsSync(path)) throw Error("Download already exists");
       await click(link);
       const deadline = Date.now() + 15000;
       while (!existsSync(path)) {
-        if (Date.now() > deadline) throw Error("Missing matrix result " + key);
+        if (Date.now() > deadline) throw Error("Missing result " + key);
         await delay(40);
       }
       if (createHash("sha256").update(readFileSync(path)).digest("hex") !== digest)
@@ -256,6 +264,7 @@ export async function runCanvas(send, inputs) {
       item.downloads[key] = digest;
       await click("#canvas-close-review");
     }
+    if (statistics) await send("Browser.setDownloadBehavior", {behavior:"allow", downloadPath:downloads});
     await download(item);
     return {...item, frames, viewport};
   }
