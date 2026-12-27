@@ -13,6 +13,7 @@ from operon.capsules import exchange, frozen, interpreter, validation
 from operon.graphs.bindings import _identity
 from operon.libraries import install_library, uninstall_library
 from scripts import build_matrix_library, build_spatial_library, build_statistics_library
+from scripts import build_partition_library
 from scripts.build_official_library import LIBRARY
 from test_frozen import repack
 from test_frozen_operator_documentation import _build
@@ -20,6 +21,7 @@ from test_official_form_formats import official, workspace
 
 
 def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_path, record_property):
+    install_library(workspace.data, build_partition_library.build(tmp_path / "wheels"))
     install_library(workspace.data, build_spatial_library.build(tmp_path / "wheels"))
     install_library(workspace.data, build_matrix_library.build(tmp_path / "wheels", version="1.0.0"))
     install_library(workspace.data, build_matrix_library.build(tmp_path / "wheels", version="1.1.0"))
@@ -52,7 +54,9 @@ def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_
     exact = current + [row for row in rows if row["identity"][:2] == ("operon-statistics", "1.1.0")]
     assert len(exact) == 36 and sum(row["cases"] for row in exact) == 52
     current += [row for row in rows if row["identity"][:2] == ("operon-statistics", "1.2.0")]
-    assert len(rows) == 63 and len(current) == 47 and sum(row["cases"] for row in current) == 77
+    assert len(current) == 47 and sum(row["cases"] for row in current) == 77
+    current += [row for row in rows if row["identity"][:2] == ("operon-partition", "1.0.0")]
+    assert len(rows) == 71 and len(current) == 55 and sum(row["cases"] for row in current) == 101
     record_property("scientific_evidence", json.dumps(current))
 
 

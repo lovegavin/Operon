@@ -137,10 +137,12 @@ def official_review():
     from operon import analysis
     from operon.libraries import install_library
     from scripts import build_matrix_library, build_official_library, build_spatial_library, build_statistics_library
+    from scripts import build_partition_library
 
     with tempfile.TemporaryDirectory() as root:
         folder = Path(root)
-        for library in (build_official_library, build_spatial_library, build_matrix_library, build_statistics_library):
+        for library in (build_official_library, build_spatial_library, build_matrix_library, build_statistics_library,
+                        build_partition_library):
             install_library(folder / "data", library.build(folder / "wheels"))
         listing = analysis.discover(data=folder / "data")
         tables = listing["table_library"]

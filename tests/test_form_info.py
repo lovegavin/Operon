@@ -12,6 +12,7 @@ from operon.capsules import frozen, interpreter
 from operon.libraries import install_library, uninstall_library
 from scripts import build_matrix_library as matrix, build_spatial_library as spatial, build_statistics_library as stats
 from scripts.build_official_library import LIBRARY
+from scripts import build_partition_library as partition
 from scripts.check_form_info import check_output, check_writes, official_review, review_keywords
 from test_official_form_formats import _node, official, workspace
 
@@ -155,6 +156,7 @@ def test_sample_writes_accept_decimal_text_and_ignore_unrelated_passthrough():
 
 
 def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_path, record_property):
+    install_library(workspace.data, partition.build(tmp_path / "dist"))
     install_library(workspace.data, matrix.build(tmp_path / "dist"))
     install_library(workspace.data, stats.build(tmp_path / "dist"))
     install_library(workspace.data, spatial.build(tmp_path / "dist"))
@@ -176,7 +178,7 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
         keys = [set(re.findall(r"(?<![A-Za-z_])info\.([a-z_]+)", text)) for text in help_info.values()]
         assert keys[0] == keys[1] and "missing_code" in keys[0] and keys[0] <= terms.keys()
         coverage[name] = dict(library=library, version=release, keys=sorted(keys[0]))
-    assert len(coverage) == len(listing["operators"]) == 47
+    assert len(coverage) == len(listing["operators"]) == 55
     assert set().union(*(row["keys"] for row in coverage.values())) == terms.keys()
     for word in ("total", "spot", "transform", "normal_score"):
         hits = analysis.discover(data=workspace.data, query="info." + word)
@@ -188,7 +190,11 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
 def test_official_uses_are_exactly_the_current_table(record_property):
     result = official_review()
     forward, reverse = result["by_operator"], result["by_keyword"]
-    assert len(forward) == 38 and all(any(entry.values()) for entry in forward.values())
+    assert len(forward) == 46 and all(any(entry.values()) for entry in forward.values())
+    for name in partition.TITLES:
+        changes = forward["operon-partition@1.0.0:partition." + name]
+        assert changes["writes"] == ["missing_code"]
+        assert changes["updates"] == [] and changes["removes"] == ["encoders"]
     for name in stats.OBSERVATIONS:
         changes = forward["operon-statistics@1.2.0:statistics." + name]
         assert changes["writes"] == ["missing_code", "representation"]

@@ -1,0 +1,1 @@
+{"bytes_total":0,"created_at":"2026-12-27T05:58:56Z","entries":[],"manifest":null,"plan_id":"0ee4e0ce4fcac3bed0f8380a0f5f005aa240f892cf7d799312eb798e42fdd754","platform":"any","schema":"asset-plan","source":{"operator":"partition.rand_index","type":"operator"}}

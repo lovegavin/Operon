@@ -176,6 +176,20 @@ def description(binding):
                     "Omits other columns, annotations and properties. Input is unchanged.")
         else:
             return None
+    elif library == "operon-partition" and version == "1.0.0":
+        from .operator_help import _PARTITIONS
+
+        if operator not in _PARTITIONS:
+            return None
+        pair = ("两侧各需一个完整的整数分类列，至少两类，绝对值小于 2^53。按样本标识精确对应。"
+                "若有分类列的 info.encoders，编码须一一对应并覆盖观测。拒绝携带 info.representation、"
+                "info.transform、info.method、info.normal_score、info.lower、info.upper、info.ploidy 或 "
+                "info.alphabet 的值。结果是单行汇总，只写入 info.missing_code=null，不保留输入注释和编码。",
+                "Each side needs a complete integer column with at least two classes and absolute values below 2^53. "
+                "Match sample IDs exactly. If present, class info.encoders must be injective and cover all codes. "
+                "Reject info.representation, info.transform, info.method, info.normal_score, info.lower, info.upper, "
+                "info.ploidy and info.alphabet. The one-row summary writes only info.missing_code=null and drops "
+                "all input annotations and encodings.")
     elif library == "operon-statistics" and version == "1.2.0" and operator in _OBSERVATIONS:
         name = operator.split(".")[1]
         pair = ("每列一个检验，每组至少两条完整观测。使用样本轴上的文本标识与分组列，不按行号配对。"
@@ -320,6 +334,10 @@ def usage(binding):
             writes.update(field.split("=")[0].removeprefix("info.") for field in _updates(version, local))
             if writes:
                 writes.add("missing_code")
+    elif library == "operon-partition":
+        depends.update(_CLEARED | {"missing_code", "encoders"})
+        writes.add("missing_code")
+        removes.add("encoders")
     elif library == "operon-statistics":
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")

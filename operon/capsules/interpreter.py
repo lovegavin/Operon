@@ -19,6 +19,38 @@ from ..graphs.bindings import OperatorKey, _identity, normalize, validate_declar
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-partition", "1.0.0", "partition.adjusted_rand_index"): (
+        "5cd9c92e1ecc261e71b2a43a0f6f40b985daf4d7154f9bbc4fb6c1e7e41cca37",
+        "82ec61c68ef23d67787a6eb2dd77ee1d42438c43d52ca3eaaee08913e47ff69c",
+    ),
+    ("operon-partition", "1.0.0", "partition.fowlkes_mallows"): (
+        "c34118f8060013732c10ea734d264168e577d7473246c1f9e507f340f3bb7b9c",
+        "7af47a131689deb71f49eed95e77d262cdbedd79477e5d9afed810792ec5ea1f",
+    ),
+    ("operon-partition", "1.0.0", "partition.homogeneity_completeness_v_measure"): (
+        "ac0191eeb6695cfb55f5b61b577ff75d5afc90c60d079d297a4bb571cd53e99f",
+        "90b0015df3e658640bafd3dfe7c9b9907bbd1ae8f8b5ea1e25e6840e9da61d60",
+    ),
+    ("operon-partition", "1.0.0", "partition.mutual_info_score"): (
+        "49d265e3f034bca8d8f60d8179438ec03c2d1b0eb9472f1209a490bca6325876",
+        "c38e17148fa23bee188a34cd676352826cb083923a48cf21958d358b052defc8",
+    ),
+    ("operon-partition", "1.0.0", "partition.normalized_mutual_info"): (
+        "da7f000de786084a26256a83abeaace2cd45bc559aa92692ef7641217933a1ca",
+        "56c19e413cfe660aac82eb55610e5c595f4a369db8555a7b014ee4d81bb6df43",
+    ),
+    ("operon-partition", "1.0.0", "partition.pair_confusion_matrix"): (
+        "94d51a50f09181a95f8f9d20476ac4072738546a60c4a1ba095719d076b17373",
+        "c1f4667ce3d16b30f8ac09aba53d530d3fac36008cde957af636d549035a2845",
+    ),
+    ("operon-partition", "1.0.0", "partition.rand_index"): (
+        "cc069b533fbfde41e2fe59161f21e552387dc364275b2da404ae5987c099e492",
+        "7d20742f0aeb36c8216b573efc602eaa9de2a74adc55fe93baca1a3b9cc847f5",
+    ),
+    ("operon-partition", "1.0.0", "partition.variation_of_information"): (
+        "3e4ee9754bb1b19b6f91932153ca85495352bbdf28eb83143278e8225355b06b",
+        "b2753177b57a3fe41e77b95d5dfed65d5ec9beadf8025906f778be203813fc42",
+    ),
     ("operon-statistics", "1.2.0", "statistics.anova"): (
         "8e01a94303e17abe7350a120275816c2b9a124d09604abe9efe4accbae6e3174",
         "60b1e86c18eb2e4a331bcb132d2fc4c89c4385117b903e7fac3fd08ae6a23612",

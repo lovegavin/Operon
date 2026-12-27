@@ -16,6 +16,22 @@ from .sources import SourceTree
 # Bind the reviewed evidence as well as the implementation. A recalculated
 # manifest alone cannot distinguish a rewritten comparison from an original.
 _REVIEWED = {
+    ("operon-partition", "1.0.0", "partition.adjusted_rand_index"):
+        "24a89034d5f0126b9c7a765e15c79c63a6085d48b026a7feb4be975e1750a1cd",
+    ("operon-partition", "1.0.0", "partition.fowlkes_mallows"):
+        "44d3b1cedce028f2ff88c1db086efdc52cfcd5b4ec3d0a3445cbbd8953407a26",
+    ("operon-partition", "1.0.0", "partition.homogeneity_completeness_v_measure"):
+        "1e2d5ac9525b170c03f266690748c7a05b925f180207b914a53826510b0bea6b",
+    ("operon-partition", "1.0.0", "partition.mutual_info_score"):
+        "d98b2976b34fb3585c92634c6549aa8e415e857025e3ad1e4e2a4d6067042a88",
+    ("operon-partition", "1.0.0", "partition.normalized_mutual_info"):
+        "4cfd21e79b17330f6aa6f0156b844e890cccb2f347efbd436489cb7689c665b9",
+    ("operon-partition", "1.0.0", "partition.pair_confusion_matrix"):
+        "87437939db16ceb34e9084f42a0d5567e9f6eea79999c120b536371f03b44ced",
+    ("operon-partition", "1.0.0", "partition.rand_index"):
+        "1b68fe98824d0a39043d51bbbff5eb0aea62c851b928ba2d96b712041475e84a",
+    ("operon-partition", "1.0.0", "partition.variation_of_information"):
+        "b18fa50547cd2bb71860ed268c8949dbafd250340f5fd6e9a8110b3f1b35a3b7",
     ("operon-statistics", "1.2.0", "statistics.anova"):
         "c21819e224f828921d073e7ba516e150f012530bff6cf1eff473f0dbbf8657ad",
     ("operon-statistics", "1.2.0", "statistics.bartlett"):

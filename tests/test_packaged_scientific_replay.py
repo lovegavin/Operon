@@ -20,6 +20,7 @@ SEED = ("operon-seed", "2.6.0")
 SPATIAL = ("operon-spatial", "1.3.0")
 TABLES = ("tables", "1.3.0")
 MATRIX = ("operon-matrix", "1.2.0")
+PARTITION = ("operon-partition", "1.0.0")
 ADJUSTMENTS = ("operon-statistics", "1.0.0")
 STATISTICS = ("operon-statistics", "1.1.0")
 OBSERVATIONS = ("operon-statistics", "1.2.0")
@@ -44,6 +45,8 @@ def _packages(folder, digest, tmp_path):
     libs = {SEED, SPATIAL, TABLES}
     if wheel_filename(*MATRIX) in available:
         libs.add(MATRIX)
+    if wheel_filename(*PARTITION) in available:
+        libs.add(PARTITION)
     stats = {pair for pair in STATISTICS_RELEASES if wheel_filename(*pair) in available}
     assert len(stats) <= 1, "Expected one statistics release in the delivery"
     libs.update(stats)
@@ -89,6 +92,9 @@ def _measure(key, parts, root, monkeypatch):
     if key[:2] == SPATIAL:
         monkeypatch.setattr(spatial, "ROOT", path)
         return [spatial._evidence(name)]
+    if key[:2] == PARTITION:
+        import test_partition_evidence as partition
+        return [partition.measurement(name, path / (name + ".py"))]
     if key[:2] in STATISTICS_RELEASES:
         if name not in ("fisher_exact", "sign_test", "mcnemar", "bh_adjust", "by_adjust", "holm_adjust", "bonferroni"):
             import test_statistics_observation_evidence as statistics
@@ -151,6 +157,9 @@ def test_packaged_scientific_replay(tmp_path, monkeypatch, record_property):
     count = sum(len(row["replay"]) for row in results)
     modules = {k[:2] for k in rows}
     extra, cases = next((pair for lib, pair in STATISTICS_RELEASES.items() if lib in modules), (0, 0))
+    if PARTITION in modules:
+        extra += 8
+        cases += 24
     assert (len(rows), count) == (24 + 5 * (MATRIX in modules) + extra, 28 + 7 * (MATRIX in modules) + cases)
     summary = dict(acceptance=False, platform=sys.platform, sums_sha256=digest,
                    mapping_sha256=sha256(mapping.read_bytes()).hexdigest(), operators=len(rows), cases=count,

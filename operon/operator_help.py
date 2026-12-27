@@ -317,6 +317,29 @@ for _operator in ('matrix.select', 'matrix.score_difference', 'matrix.cpm'):
     _PARAMETER_HELP['operon-matrix', '1.2.0', _operator] = _PARAMETER_HELP['operon-matrix', '1.1.0', _operator]
 
 
+_PARTITIONS = {
+    'partition.pair_confusion_matrix': ('按左右分区分别统计同组和异组的有序样本对，排除自身。',
+                                        'Count ordered pairs of distinct samples by different or same class on each side.'),
+    'partition.rand_index': ('计算 Rand 指数，即两侧判断一致的样本对比例。',
+                             'Compute the fraction of pairs on which both partitions agree.'),
+    'partition.adjusted_rand_index': ('计算随机校正后的 Rand 指数。', 'Compute the chance-adjusted Rand index.'),
+    'partition.fowlkes_mallows': ('计算 Fowlkes-Mallows 指数。没有共同同组对时返回零。',
+                                  'Compute the Fowlkes-Mallows index. Return zero if no pair is together on both sides.'),
+    'partition.mutual_info_score': ('按自然对数计算两个分区之间的互信息。', 'Compute mutual information in nats.'),
+    'partition.normalized_mutual_info': ('按两侧熵的算术平均值归一化互信息。',
+                                         'Normalize mutual information by the arithmetic mean of both entropies.'),
+    'partition.homogeneity_completeness_v_measure': ('以左侧为真值，计算同质性、完整性和等权 V 值。',
+                                                     'Use the left side as truth for homogeneity, completeness and V at beta 1.'),
+    'partition.variation_of_information': ('以自然对数计算信息变差及其与联合熵的比值。',
+                                           'Compute variation of information in nats and its ratio to joint entropy.'),
+}
+for _name in _PARTITIONS:
+    _PARAMETER_HELP['operon-partition', '1.0.0', _name] = {
+        'sample_key': {'zh': '两侧样本轴上同名的文本标识列，必须唯一且完整对应。',
+                       'en': 'Sample annotation with distinct text IDs and the same name and ID set on both sides.'},
+    }
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     library, version, name = key
@@ -326,6 +349,8 @@ def reviewed(key):
         labels = None
         if key in _READER_DESCRIPTIONS:
             labels = _READER_DESCRIPTIONS[key]
+        elif library == 'operon-partition' and version == '1.0.0':
+            labels = _PARTITIONS.get(name)
         elif library == 'operon-statistics' and version in ('1.0.0', '1.1.0', '1.2.0'):
             labels = _ADJUSTMENTS.get(name)
             if version in ('1.1.0', '1.2.0') and name in _EXACT_TESTS:
