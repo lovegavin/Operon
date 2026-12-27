@@ -7,11 +7,13 @@ import json
 import subprocess
 import sys
 
+import pytest
 from fastapi.testclient import TestClient
 
 from operon import root_cli
 from src.web.v0 import create_app
 from test_analysis_stdio_live import SOURCE, live_root, stdio
+from test_analysis_surfaces import provisioned
 
 
 BOM = b"\xef\xbb\xbf"
@@ -33,7 +35,7 @@ def _pipe(base, *args, data):
 
 def _dual_graph():
     def group(column):
-        return {"id": column, "operator": {"library_id": "tables", "library_version": "1.3.0", "operator_id": "table.group"},
+        return {"id": column, "operator": {"library_id": "tables", "library_version": "1.4.0", "operator_id": "table.group"},
                 "inputs": {"csv": "input." + column}, "params": {"group": "门店", "value": "金额"}}
 
     return {"graph_id": "accounts", "name": "分店收支",
@@ -43,6 +45,7 @@ def _dual_graph():
             "outputs": {}}
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_two_large_csvs_through_native_pipes_then_run_and_reconnect(live_root, record_property):
     accounts, base, cli, api = live_root
     graph = _dual_graph()

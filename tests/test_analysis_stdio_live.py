@@ -20,8 +20,10 @@ from mcp.client.stdio import stdio_client
 
 from operon.accounts import Accounts
 from src.web.v0 import create_app
+from test_analysis_surfaces import provisioned
 
 
+pytestmark = pytest.mark.usefixtures("provisioned")
 SOURCE = Path(__file__).resolve().parents[1]
 CSV = ('门店,收入,支出\r\n"东,""一""",7,2\r\n北&西,-5,\r\n'
        '"东,""一""",,8\r\n北&西,2,3\r\n"东,""一""",3,-1\r\n')

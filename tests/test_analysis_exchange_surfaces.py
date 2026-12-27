@@ -14,7 +14,7 @@ from operon.capsules import exchange as archive
 from test_analysis_http_mcp import connect, gateway
 from test_analysis_json_stdin import BOM, _pipe
 from test_analysis_stdio_live import live_root
-from test_analysis_surfaces import analysts
+from test_analysis_surfaces import analysts, provisioned
 
 
 EXPORT = "analysis.export-capsule"
@@ -62,6 +62,7 @@ def test_exchange_scopes_apply_to_listing_and_calls(tmp_path, scope, visible):
 
 
 @pytest.mark.parametrize("gateway", [(SCOPE, True)], indirect=True, ids=["exchange"])
+@pytest.mark.usefixtures('provisioned')
 def test_exchange_across_accounts_cli_https_and_mcp(gateway, tmp_path, record_property):
     config, web, cli, _ = gateway
     verify = ssl.create_default_context(cafile=str(tmp_path / "data/tls/ca.pem"))
@@ -160,6 +161,7 @@ def test_exchange_across_accounts_cli_https_and_mcp(gateway, tmp_path, record_pr
     }))
 
 
+@pytest.mark.usefixtures('provisioned')
 def test_exchange_stdin_sources_and_exact_byte_bounds(live_root, record_property):
     accounts, base, cli, api = live_root
     first = api("group", csv=CSV, group="team", value="amount")
@@ -203,6 +205,7 @@ def test_exchange_stdin_sources_and_exact_byte_bounds(live_root, record_property
     assert api("list") == before
 
 
+@pytest.mark.usefixtures('provisioned')
 def test_http_and_mcp_require_literal_text_and_do_not_log_documents(analysts, tmp_path):
     alice, _ = analysts
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")

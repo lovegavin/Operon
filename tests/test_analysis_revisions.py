@@ -11,7 +11,7 @@ import pytest
 
 from operon import analysis
 from operon.accounts import Accounts
-from test_analysis_surfaces import analysts
+from test_analysis_surfaces import analysts, provisioned
 
 
 def _graph(name, graph_id="regional_sales"):
@@ -20,6 +20,7 @@ def _graph(name, graph_id="regional_sales"):
     return json.dumps(graph, ensure_ascii=False)
 
 
+@pytest.mark.usefixtures('provisioned')
 def test_conflict_across_entry_points_preserves_the_draft_and_earlier_capsule(analysts):
     alice, bob = analysts
     first = alice.http("save", graph=_graph("销量"))
@@ -98,6 +99,7 @@ def test_invalid_batch_does_not_replace_an_index_or_save_any_of_its_nodes(tmp_pa
     assert ws.build(revision, '{"csv":"group,value\\nA,1"}')["revision"] == revision
 
 
+@pytest.mark.usefixtures('provisioned')
 def test_quick_analysis_never_selects_a_template_over_an_edited_revision(analysts):
     alice, _ = analysts
     manual = alice.http('save', graph=_graph('我的计算图', 'grouped_csv'), create_only=True)

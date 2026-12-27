@@ -8,6 +8,7 @@ from operon import analysis
 from operon.analysis_queue import LocalQueue
 from operon.accounts import Accounts
 from operon.workspace_actions import perform, validate_result
+from runtime_assets import install
 from test_analysis_queue import failure, snapshot
 from test_analysis_surfaces import analysts
 from test_analysis_sync_recovery import directory_link
@@ -18,6 +19,7 @@ PRIVATE = 'private-invalid-9071'
 
 
 def _prepare(ws):
+    install(ws.data)
     first, second = [ws.group(f'店,金额\n{label},{number}', **COLUMNS)
                      for number, label in enumerate(('甲', '乙'), 1)]
     # Quick analyses share a graph ID and preserve its first current revision.
@@ -211,6 +213,7 @@ def test_linked_storage_never_opens_a_foreign_history(tmp_path, monkeypatch, bad
 @pytest.mark.parametrize('kind', ['truncated', 'directory', 'unreadable', 'other_record'])
 def test_one_invalid_run_preserves_verified_siblings_and_inventory_never_opens_runs(tmp_path, monkeypatch, kind):
     ws = analysis.Workspace(tmp_path, {'username': 'alice', 'created_at': 'test'})
+    install(ws.data)
     first = ws.group('店,金额\n甲,1', **COLUMNS)
     other = ws.run(first['capsule_id'])
     folder = ws.capsules / first['capsule_id'] / 'runs'

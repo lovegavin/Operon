@@ -7,12 +7,15 @@ import pytest
 
 from operon import analysis
 from operon.capsules import frozen, interpreter
+from runtime_assets import install
+from test_frozen_interpreter import _expire_worker, runtime_root
 
 
 @pytest.fixture(scope="module")
 def sample(tmp_path_factory):
     workspace = analysis.Workspace(tmp_path_factory.mktemp("account"),
                                    {"username": "reader", "created_at": "fixture"})
+    install(workspace.data)
     example = analysis.discover()["example"]
     revision = workspace.save(json.dumps(example["graph"]))["revision"]
     capsule = workspace.build(revision, json.dumps(example["inputs"]))["capsule_id"]
@@ -129,22 +132,22 @@ def test_reject_rehashed_result_not_wired_to_steps(sample, change):
         interpreter.verify_record(record, graph, operators)
 
 
-def _execute(plan, tmp_path):
+def _execute(plan, tmp_path, runtime_root):
     graph, _, _ = plan
-    record = interpreter.execute(*plan, tmp_path)
+    record = interpreter.execute(*plan, tmp_path, data=runtime_root)
     record.update(capsule_id="cap_" + "0" * 64, run_id="run_" + "0" * 32,
                   revision=analysis._digest(graph))
     return record
 
 
-def test_real_failed_second_step_stops_the_record(sample, tmp_path):
+def test_real_failed_second_step_stops_the_record(sample, tmp_path, runtime_root):
     (graph, inputs, operators), _ = deepcopy(sample)
     graph["inputs"]["bad"] = {"file": "bad.csv", "type": "text"}
     graph["nodes"].append({**graph["nodes"][0], "id": "second", "inputs": {"csv": "input.bad"}})
     inputs["bad"] = "group,value\nX,not-a-number\n"
     plan = frozen.verify(frozen.freeze(graph, inputs, analysis._catalog()))
     graph, _, operators = plan
-    record = _execute(plan, tmp_path)
+    record = _execute(plan, tmp_path, runtime_root)
     assert record["error"]["code"] == "step_failed"
     first, failed = record["steps"]
     assert first["status"] == "succeeded" and failed["status"] == "failed"
@@ -164,7 +167,7 @@ def test_real_failed_second_step_stops_the_record(sample, tmp_path):
 
 
 @pytest.mark.parametrize("code", ["invalid_plan", "environment_failed", "step_timeout", "cleanup_failed"])
-def test_failure_stage_matches_executed_prefix(sample, code, tmp_path, monkeypatch):
+def test_failure_stage_matches_executed_prefix(sample, code, tmp_path, monkeypatch, runtime_root):
     plan, _ = deepcopy(sample)
     graph, inputs, operators = plan
     if code == "invalid_plan":
@@ -173,7 +176,7 @@ def test_failure_stage_matches_executed_prefix(sample, code, tmp_path, monkeypat
         tmp_path = tmp_path / "not-a-directory"
         tmp_path.touch()
     elif code == "step_timeout":
-        monkeypatch.setattr(interpreter, "_TIMEOUT_SECONDS", 0)
+        _expire_worker(monkeypatch)
     else:
         temporary = interpreter.tempfile.TemporaryDirectory
         cleanup = temporary.cleanup
@@ -183,8 +186,9 @@ def test_failure_stage_matches_executed_prefix(sample, code, tmp_path, monkeypat
             raise OSError("cleanup failed")
 
         monkeypatch.setattr(temporary, "cleanup", cleanup_error)
-    record = _execute(plan, tmp_path)
+    record = _execute(plan, tmp_path, runtime_root)
     assert record["error"]["code"] == code
+    assert len(record["steps"]) == {"step_timeout": 1, "cleanup_failed": 3}.get(code, 0)
     interpreter.verify_record(record, graph, operators)
     record["error"]["code"] = "environment_failed" if record["steps"] else "cleanup_failed"
     with pytest.raises(ValueError):
@@ -193,6 +197,7 @@ def test_failure_stage_matches_executed_prefix(sample, code, tmp_path, monkeypat
 
 def test_workspace_rejects_rehashed_but_inconsistent_result(tmp_path):
     workspace = analysis.Workspace(tmp_path, {"username": "reader", "created_at": "fixture"})
+    install(workspace.data)
     example = analysis.discover()["example"]
     revision = workspace.save(json.dumps(example["graph"]))["revision"]
     capsule = workspace.build(revision, json.dumps(example["inputs"]))["capsule_id"]
@@ -249,6 +254,7 @@ def test_export_rejects_invalid_files_even_with_consistent_digests(sample, tmp_p
 
 def test_export_rejects_mixed_group_sources(tmp_path):
     workspace = analysis.Workspace(tmp_path, {"username": "reader", "created_at": "fixture"})
+    install(workspace.data)
     example = analysis.discover()["example"]
     graph = example["graph"]
     graph["nodes"].append({**graph["nodes"][0], "id": "second"})
