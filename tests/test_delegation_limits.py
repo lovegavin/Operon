@@ -368,3 +368,113 @@ def test_unreadable_queue_cannot_be_counted_as_empty(pair, monkeypatch):
 
     monkeypatch.setattr(type(queued), "iterdir", denied)
     _error("integrity_error", peer.usage)
+
+
+def _poll(peer):
+    from operon.analysis_delegation import compute_usage
+
+    return compute_usage(peer.accounts, peer.target["root_id"], peer.target["account"])
+
+
+@pytest.mark.parametrize("audit", [False, True])
+def test_only_read_only_quota_polls_can_count_a_verified_completion(pair, monkeypatch, audit):
+    from operon import analysis_delegation as delegation
+
+    out, peer = pair
+    _set(peer, step_budget=3)
+    req, plan = _job(out, peer)
+    if audit:
+        run = out.prepare(req["capsule_id"], peer.target, retain_forms=True)
+        req, plan = out.submission(run, peer.target)
+    peer.submit(req, plan)
+    assert peer.execute(req)["state"] == "succeeded"
+    verified = []
+    original = Workspace._verify_record
+
+    def count(*args):
+        verified.append(args[1])
+        return original(*args)
+
+    monkeypatch.setattr(Workspace, "_verify_record", staticmethod(count))
+    first = _poll(peer)
+    assert first["usage"]["recorded_steps"] == 3 and verified == [req["run_id"]]
+    assert _poll(peer) == first and verified == [req["run_id"]]
+    for operation in (peer.usage, lambda: peer.status(req), lambda: peer.fetch(req),
+                      lambda: _error("budget_exhausted", peer.submit, *_job(out, peer))):
+        verified.clear()
+        operation()
+        assert req["run_id"] in verified
+    _set(peer, step_budget=2)
+    assert _poll(peer)["exceeded"] == ["step_budget"]
+    peer.accounts.set_compute_grant("worker", "target", actor="owner", granted=False)
+    assert _poll(peer)["usage"] is None
+    key = analysis._digest([str(peer.directory), req])
+    saved = peer.directory / "capsules" / req["capsule_id"] / "runs" / (req["run_id"] + ".json")
+    assert delegation._COUNTED[key] == analysis._digest(analysis._read(saved))
+
+
+@pytest.mark.parametrize("change", ["same_size", "plan", "request", "claim", "pending", "missing", "queue"])
+def test_quota_poll_rechecks_current_bytes_and_publication_state(pair, change):
+    import os
+    from operon.analysis_delegation import _stored
+
+    out, peer = pair
+    _set(peer)
+    req, plan = _job(out, peer)
+    run = req["run_id"]
+    peer.submit(req, plan)
+    assert peer.execute(req)["state"] == "succeeded"
+    assert _poll(peer)["usage"]["recorded_steps"] == 3
+    folder = peer.directory / "capsules" / req["capsule_id"]
+    record = folder / "runs" / (run + ".json")
+    job = peer.directory / "jobs" / run
+    if change == "same_size":
+        before = record.stat()
+        obj = analysis._read(record)
+        obj["record"]["result_sha256"] = "0" * 64
+        obj["sha256"] = analysis._digest(obj["record"])
+        record.write_bytes(analysis._encode(obj))
+        os.utime(record, ns=(before.st_atime_ns, before.st_mtime_ns))
+        assert record.stat().st_size == before.st_size
+    elif change == "plan":
+        (folder / "plan.json").write_bytes(b"{}")
+    elif change == "request":
+        (job / "request.json").write_bytes(analysis._encode(_stored(dict(req, retain_forms=True))))
+    elif change == "claim":
+        (job / "claim.json").write_bytes(analysis._encode({"action": "cancel"}))
+    elif change == "pending":
+        pending = peer.directory / "running" / (run + ".pending")
+        pending.parent.mkdir(exist_ok=True)
+        pending.write_bytes(b"{}")
+    elif change == "missing":
+        record.rename(folder / "saved")
+        assert _poll(peer)["usage"]["interrupted_steps"] == 3
+        assert not record.exists()
+        return
+    else:
+        job.rename(peer.directory / "orphaned")
+    _error("usage_unavailable", _poll, peer)
+
+
+def test_read_only_completion_memo_is_bounded_and_excludes_failed_attempts(pair, monkeypatch):
+    from collections import OrderedDict
+    from operon import analysis_delegation as delegation
+
+    out, peer = pair
+    _set(peer)
+    monkeypatch.setattr(delegation, "_COUNTED_LIMIT", 1)
+    monkeypatch.setattr(delegation, "_COUNTED", OrderedDict())
+    for n in range(2):
+        req, plan = _job(out, peer)
+        peer.submit(req, plan)
+        assert peer.execute(req)["state"] == "succeeded"
+        assert _poll(peer)["usage"]["recorded_steps"] == (n + 1) * 3
+        assert len(delegation._COUNTED) == 1
+    req, plan = _job(out, peer, "group,value\nA,bad\n")
+    peer.submit(req, plan)
+    assert peer.execute(req)["state"] == "failed"
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        readings = list(pool.map(_poll, [peer] * 8))
+    assert all(row["usage"]["recorded_steps"] == 7 for row in readings)
+    assert len(delegation._COUNTED) == 1
+    assert analysis._digest([str(peer.directory), req]) not in delegation._COUNTED

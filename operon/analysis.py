@@ -420,13 +420,15 @@ def _read_snapshot(path):
         return stream.read()
 
 
-def _read(path):
+def _read(path, *, with_digest=False):
     try:
         _regular_file(path)
         data = _read_snapshot(path)
         obj = json.loads(data)
         if not isinstance(obj, dict) or _encode(obj) != data:
             raise ValueError('invalid document')
+        if with_digest:
+            return obj, hashlib.sha256(data).hexdigest()
         return obj
     except FileNotFoundError as exc:
         raise AnalysisError('not_found', 'No such analysis record in this account') from exc

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from contextlib import contextmanager
+from threading import Lock
+import hashlib
 import os
 import time
 import uuid
@@ -14,8 +17,8 @@ from .capsules.frozen import ASSET_PLAN, historical
 from .engine.fs import FileLock
 from .nodes import placement_fields
 from .analysis import (AnalysisError, Workspace, _CAPSULE, _REVISION, _RUN, _RunStorage, _create, _digest,
-                       _encode, _id, _local_paths, _publish, _read, _regular_file, _request_claim, _retire_cache,
-                       _retention, _run_cache, _worker_lease)
+                       _encode, _id, _local_paths, _missing_execution_evidence, _publish, _read, _regular_file,
+                       _request_claim, _retire_cache, _retention, _run_cache, _worker_lease)
 
 
 def can_submit(quota, *, steps=1, plan_bytes=0, previously_collected=False):
@@ -680,6 +683,41 @@ def _publish_outcome(job, request, path, obj):
     _publish(job / 'published.json', {'request_sha256': _digest(request)})
 
 
+# A read-only quota poll may count an already verified success under docs/protocol/capsule-run.md.
+# Keep only request and envelope digests. Never reuse permission, an execution result or a checkpoint.
+_COUNTED = OrderedDict()
+_COUNTED_LOCK = Lock()
+_COUNTED_LIMIT = 1024
+
+
+def _same_completion(base, job, directory, key):
+    with _COUNTED_LOCK:
+        digest = _COUNTED.get(key)
+    if digest is None:
+        return False
+    run = job.name
+    storage = _RunStorage(base)
+    if (storage._staging(run).exists() or storage._progress(run).exists()
+            or _read(job / 'claim.json') != {'action': 'execute'}):
+        return False
+    path = directory / 'runs' / (run + '.json')
+    _local_paths(directory, path.parent, path)
+    try:
+        _regular_file(path)
+        with path.open('rb') as stream:
+            return hashlib.file_digest(stream, 'sha256').hexdigest() == digest
+    except FileNotFoundError:
+        return False
+
+
+def _remember_completion(key, digest):
+    with _COUNTED_LOCK:
+        _COUNTED[key] = digest
+        _COUNTED.move_to_end(key)
+        if len(_COUNTED) > _COUNTED_LIMIT:
+            _COUNTED.popitem(last=False)
+
+
 class Inbox:
     """Local worker for an explicitly granted account. Keep incoming plans out of authoring."""
 
@@ -770,8 +808,15 @@ class Inbox:
             # replace a lost parent with a newly synthesized interruption.
             missing = (not (directory / 'runs' / (run + '.json')).exists() and _was_published(job, request))
             read_only = capsule in archived or (capsule, run) in sources or missing
-            read = _published if read_only else terminal
-            obj = read(request, job, directory, verified=verified)
+            if terminal is _published and not read_only and 'resume' not in request:
+                key = _digest([str(base), request])
+                if _same_completion(base, job, directory, key):
+                    usage['recorded_steps'] += steps
+                    continue
+                obj = _published(request, job, directory, verified=verified, quota_key=key)
+            else:
+                read = _published if read_only else terminal
+                obj = read(request, job, directory, verified=verified)
             if obj is None and _early_failure(request, _read(job / 'claim.json')):
                 # No execution can start, even if its record is still pending.
                 continue
@@ -1042,7 +1087,7 @@ class Inbox:
         return {'request': request, 'envelope': obj}
 
 
-def _published(request, job, directory, *, verified):
+def _published(request, job, directory, *, verified, quota_key=None):
     """Read an existing outcome without probing worker locks or recovering a claim."""
     capsule, run = request['capsule_id'], request['run_id']
     claim = _read(job / 'claim.json')
@@ -1056,7 +1101,10 @@ def _published(request, job, directory, *, verified):
     if not path.exists():
         # Keep a full reservation until the worker or normal recovery publishes its outcome.
         return None
-    obj = _read(path)
+    if quota_key is None:
+        obj = _read(path)
+    else:
+        obj, digest = _read(path, with_digest=True)
     if pending.exists():
         try:
             outcome = storage._pending_outcome(pending, _digest(request))
@@ -1072,6 +1120,8 @@ def _published(request, job, directory, *, verified):
     _check_checkpoint_binding(record, request)
     if error and (record.get('error', {}).get('code') != error['code'] or record['steps']):
         raise AnalysisError('integrity_error', 'Inconsistent failure before execution')
+    if quota_key is not None and record['status'] == 'succeeded' and not _missing_execution_evidence(record):
+        _remember_completion(quota_key, digest)
     return obj
 
 
