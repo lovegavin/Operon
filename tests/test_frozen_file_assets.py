@@ -6,6 +6,8 @@ import hashlib
 import json
 from pathlib import Path
 import stat
+import sys
+from tempfile import TemporaryDirectory
 from threading import Barrier
 from types import SimpleNamespace
 
@@ -16,16 +18,23 @@ from operon.accounts import Accounts
 from operon.analysis import AnalysisError, Workspace
 from operon.analysis_delegation import Inbox, Outbox
 from operon.assets import AssetError, blob_store, local_files
-from operon.capsules import interpreter
+from operon.capsules import interpreter, python_runtime, wheels
 from operon.graphs.bindings import validate_declaration
+from runtime_assets import install as install_runtime
+from scripts.build_operator_runtime import FILENAME, SHA256, runtime_declaration
 
 
 _LABELS = b"A,North\nB,East\n"
 _SHA = hashlib.sha256(_LABELS).hexdigest()
 _ASSET = {"id": "labels", "kind": "file", "mount": "labels.csv", "required": True,
           "selector": {"sha256": _SHA, "min_bytes": len(_LABELS), "max_bytes": len(_LABELS)}}
-_META = {"library_id": "lookup", "library_version": "1.0.0", "operator_id": "table.lookup", "inputs": {"groups": "form"},
-         "outputs": {"rows": "text"}, "parameters": {}, "assets": [_ASSET], "environment": ["labels"]}
+_RUNTIME = runtime_declaration()
+_PINS = ("58edd9a3eb011e212b2a73e2a42770acac9c2916dcd3cc6bf971866e54ab9060",
+         "5cf6b02735901071df5349f2f768d40a0d12af6fad8209dd88590609697723ee")
+_KEY = ("lookup", "1.1.0", "table.lookup")
+_META = {"library_id": _KEY[0], "library_version": _KEY[1], "operator_id": _KEY[2], "inputs": {"groups": "form"},
+         "outputs": {"rows": "text"}, "parameters": {}, "python_runtime": _RUNTIME["python_runtime"],
+         "assets": [_ASSET, *_RUNTIME["assets"]], "environment": ["labels", *_RUNTIME["environment"]]}
 _SOURCE = """import csv
 
 def run(inputs, params):
@@ -41,7 +50,8 @@ _ACCOUNT = {"username": "alice", "created_at": "test"}
 _FILENAME = "素材/门店.csv"
 
 
-def _measured_lookup(tmp_path, monkeypatch, key):
+@pytest.fixture(scope="module")
+def lookup_files(tmp_path_factory):
     import csv
     from io import StringIO
     import platform
@@ -51,27 +61,39 @@ def _measured_lookup(tmp_path, monkeypatch, key):
     form = {"dims": ["sample", "feature"], "data": [[2, 4.0, 2.0], [1, 2.0, 2.0]],
             "labels": {"sample": {"A": 0, "B": 1}, "feature": {"count": 0, "sum": 1, "mean": 2}},
             "info": {"missing_code": None}, "axis_info": {}}
-    folder = tmp_path / "validation"
-    folder.mkdir()
-    mapping = b"A,Left\nB,Right\n"
-    (folder / "labels.csv").write_bytes(mapping)
-    with monkeypatch.context() as local:
-        local.chdir(folder)
-        namespace = {}
-        exec(_SOURCE, namespace)
-        output = namespace["run"]({"groups": form}, {})["rows"]
+    key = _KEY
+    with TemporaryDirectory(dir=tmp_path_factory.getbasetemp()) as temp, pytest.MonkeyPatch.context() as patch:
+        data = Path(temp)
+        patch.setitem(interpreter._APPROVED, key, _PINS)
+        interpreter.check_trusted({key: (_META, _SOURCE)})
+        install_runtime(data)
+        mapping = _LABELS
+        source = data / "reference.csv"
+        source.write_bytes(mapping)
+        assert blob_store.add_asset(data, str(source))["sha256"] == _SHA
+        folder = data / "validation"
+        env = interpreter._prepare(folder, _META, data)
+        release, modules, missing = python_runtime.prepare(_META, env, _SOURCE, 30)
+        wheels.validate_environment(folder, {}, _META["assets"], _SOURCE, python_version=release,
+                                    stdlib_names=modules, missing_stdlib=missing)
+        output = interpreter._run(env, (_META, _SOURCE), {"groups": form}, {})["rows"]
     observed = list(csv.reader(StringIO(output, newline=""), strict=True))
     expected = [[name, str(form["data"][form["labels"]["sample"][code]][1])]
                 for code, name in csv.reader(StringIO(mapping.decode()))]
     assert observed == expected
+    # Keep the resource text out of the frozen plan, including the comparison vectors.
+    def project(rows):
+        return [[hashlib.sha256(name.encode()).hexdigest(), value] for name, value in rows]
+
     case = dict(reference=dict(implementation="csv.reader", version=platform.python_version()),
                 input=dict(source="Two rows in the test mapping and two grouped observations.",
-                           groups=form, mapping=mapping.decode()), parameters={}, expected=expected,
-                observed=observed, metric="exact", tolerance=0, deviation=0,
-                scope="Check mapped names and their group totals after CSV readback.",
+                           groups=form, mapping_sha256=_SHA), parameters={}, expected=project(expected),
+                observed=project(observed), metric="exact", tolerance=0, deviation=0,
+                scope="Check SHA-256 of UTF-8 mapped names and exact group totals after CSV readback.",
                 limitations="Two known keys. No quoting, units or missing identifiers.")
     raw = validation.canonical(dict(source_sha256=validation.source_digest(_SOURCE), cases=[case]))
-    acquisition = plan.build_operator_plan(key[2], [local_files._entry(_ASSET, _ASSET["mount"])])
+    entries = [local_files._entry(asset, asset["mount"]) for asset in _META["assets"]]
+    acquisition = plan.build_operator_plan(key[2], entries)
     pair = _META, _SOURCE
     files = {"operator.json": validation.canonical(_META), "asset-plan.json": validation.canonical(acquisition),
              "operator.md": documentation.build({"nodes": []}, {key: pair})[key].encode(),
@@ -81,23 +103,20 @@ def _measured_lookup(tmp_path, monkeypatch, key):
 
 
 @pytest.fixture
-def sample(tmp_path, monkeypatch):
-    # Only this fixed test operator gains approval, and only for this test's lifetime.
-    key = _META["library_id"], _META["library_version"], _META["operator_id"]
-    monkeypatch.setitem(interpreter._APPROVED, key, (
-        "5c8afb816ef40ba066b1db7ee7b244ce6d3105e03564ca5340a78c5f28ef8bc3",
-        "5cf6b02735901071df5349f2f768d40a0d12af6fad8209dd88590609697723ee",
-    ))
+def sample(tmp_path, monkeypatch, lookup_files):
+    key = _KEY
+    assert key not in interpreter._APPROVED
+    monkeypatch.setitem(interpreter._APPROVED, key, _PINS)
     catalog = analysis._catalog()
     catalog[key] = (_META, _SOURCE)
-    catalog.companions[key] = _measured_lookup(tmp_path, monkeypatch, key)
+    catalog.companions[key] = lookup_files.copy()
     data = tmp_path / "本地"
     workspace = Workspace(data, _ACCOUNT)
     graph = {
         "graph_id": "sales",
         "inputs": {"sales": {"type": "text", "file": "sales.csv"}},
         "nodes": [
-            {"id": "totals", "operator": {"library_id": "tables", "library_version": "1.3.0", "operator_id": "table.group"},
+            {"id": "totals", "operator": {"library_id": "tables", "library_version": "1.4.0", "operator_id": "table.group"},
              "params": {"group": "store", "value": "price"}, "inputs": {"csv": "input.sales"}},
             {"id": "names", "operator": {"library_id": key[0], "library_version": key[1], "operator_id": key[2]},
              "params": {}, "inputs": {"groups": "totals.form"}},
@@ -111,7 +130,9 @@ def sample(tmp_path, monkeypatch):
     monkeypatch.setattr(analysis, "_catalog", lambda: pytest.fail("unexpected library lookup"))
     requirements = local_files.requirements(workspace._verified(capsule)[2])
     assert requirements == local_files.requirements({key: catalog[key]})
-    assert requirements["requirements"] == [_ASSET]
+    assert requirements["requirements"] == [*_RUNTIME["assets"], _ASSET]
+    # Select only the CSV for the link operation. Supply the runtime separately on executing roots.
+    requirements = dict(requirements, requirements=[deepcopy(_ASSET)])
     source = data / "workspaces" / "alice" / _FILENAME
     source.parent.mkdir(parents=True)
     source.write_bytes(_LABELS)
@@ -129,7 +150,7 @@ def sample(tmp_path, monkeypatch):
 ])
 def test_reject_invalid_requirement(change):
     with pytest.raises(ValueError):
-        validate_declaration({**_META, "assets": [{**_ASSET, **change}]})
+        validate_declaration({**_META, "assets": [{**_ASSET, **change}, *_RUNTIME["assets"]]})
 
 
 @pytest.mark.parametrize("environment", [[], ["missing"], ["labels", "labels"], [{"id": "labels"}]])
@@ -140,7 +161,7 @@ def test_environment_references_declared_files_once(environment):
 
 @pytest.mark.parametrize("change", [{"mount": "other.csv"}, {"id": "other", "mount": "LABELS.CSV"}])
 def test_reject_duplicate_file_ids_or_colliding_mounts(change):
-    assets = [_ASSET, {**_ASSET, **change}]
+    assets = [_ASSET, {**_ASSET, **change}, *_RUNTIME["assets"]]
     with pytest.raises(ValueError, match="duplicate"):
         validate_declaration({**_META, "assets": assets, "environment": [item["id"] for item in assets]})
 
@@ -188,10 +209,14 @@ def test_missing_asset_then_verified_local_link_recovery_and_replay(sample, monk
     assert exc.value.code == "asset_in_use"
     source.unlink()
     workspace = Workspace(data, _ACCOUNT)
+    missing_runtime = _failure(workspace, capsule, monkeypatch)
+    rejected = workspace.result(capsule, missing_runtime, include_failed=True)["record"]
+    assert rejected["error"]["reason"] == "asset_not_found" and SHA256 in rejected["error"]["message"]
+    install_runtime(data)
     store = data / "assets/store.json"
     before = store.read_bytes()
     runs = [workspace.run(capsule), workspace.run(capsule)]
-    assert len({first, *(record["run_id"] for record in runs)}) == 3
+    assert len({first, missing_runtime, *(record["run_id"] for record in runs)}) == 4
     for record in runs:
         assert record["result"] == _EXPECTED
         assert workspace.result(capsule, record["run_id"]) == record
@@ -212,6 +237,7 @@ def test_missing_asset_then_verified_local_link_recovery_and_replay(sample, monk
 def test_corrupt_or_unregistered_asset_fails_before_first_step(sample, monkeypatch, change):
     workspace, capsule, _, source = sample
     data = workspace.data
+    install_runtime(data)
     blob_store.add_asset(data, str(source))
     blob = data / "assets/blobs" / _SHA
     store = data / "assets/store.json"
@@ -233,11 +259,11 @@ def test_corrupt_or_unregistered_asset_fails_before_first_step(sample, monkeypat
         store.write_bytes(store.read_bytes().replace(b'"size":', b'"size": 0, "size":'))
     else:
         if change == "wrong_size":
-            document["assets"][0]["size"] += 1
+            next(a for a in document["assets"] if a["sha256"] == _SHA)["size"] += 1
         elif change == "duplicate":
             document["assets"] *= 2
         else:
-            document["assets"][0]["size"] = True
+            next(a for a in document["assets"] if a["sha256"] == _SHA)["size"] = True
         store.write_text(json.dumps(document), encoding="utf-8")
     _failure(workspace, capsule, monkeypatch)
 
@@ -287,8 +313,9 @@ def test_distinct_simultaneous_caches_and_single_blob(sample, monkeypatch):
     with ThreadPoolExecutor(max_workers=2) as pool:
         receipts = list(pool.map(lambda _: local_files.link(workspace.data, "alice", requirements, plan), range(2)))
     assert receipts[0] == receipts[1] and len(blob_store.list_assets(workspace.data)) == 1
+    install_runtime(workspace.data)
     original = interpreter._run
-    start = Barrier(2, timeout=10)
+    start = Barrier(2, timeout=30)
     caches = set()
 
     def inspect(env, operator, inputs, params):
@@ -299,10 +326,12 @@ def test_distinct_simultaneous_caches_and_single_blob(sample, monkeypatch):
         assert not path.is_symlink() and not path.samefile(source)
         assert path.read_bytes() == _LABELS
         assert path.stat().st_mode & 0o222 == 0
-        assert set(env) == {"HOME", "TMPDIR"}
+        assert set(env) == {"HOME", "TMPDIR"} | ({"SystemRoot"} if sys.platform == "win32" else set())
+        assert python_runtime.executable(folder).is_file()
+        assert hashlib.sha256((folder / FILENAME).read_bytes()).hexdigest() == SHA256
         assert "labels" not in inputs and "labels" not in params
         if operator[0]["operator_id"] == "table.group":
-            assert not list(folder.iterdir())
+            assert {p.name for p in folder.iterdir()} == {FILENAME, ".python"}
             caches.add(folder.parent)
             start.wait()
         else:
@@ -321,6 +350,7 @@ def test_distinct_simultaneous_caches_and_single_blob(sample, monkeypatch):
 def test_destination_requires_its_own_verified_library(sample, tmp_path):
     workspace, capsule, requirements, source = sample
     local_files.link(workspace.data, "alice", requirements, _plan(sample))
+    install_runtime(workspace.data)
     assert workspace.run(capsule)["result"] == _EXPECTED
     accounts = Accounts(tmp_path / "peer/data", tmp_path / "peer/secrets")
     accounts.create("owner", "owner")
@@ -329,7 +359,7 @@ def test_destination_requires_its_own_verified_library(sample, tmp_path):
     accounts.set_compute_grant("worker", "peer", granted=True, actor="owner")
     accounts.set_compute_limits("worker", "peer", actor="owner",
                                 binding=accounts.compute_binding("worker", "peer"),
-                                limits=dict(max_plan_bytes=4194304, max_runs=2, max_running=1, step_budget=4))
+                                limits=dict(max_plan_bytes=4194304, max_runs=3, max_running=1, step_budget=6))
     peer, out = Inbox(accounts, "peer", token), Outbox(workspace)
 
     def submit():
@@ -348,8 +378,15 @@ def test_destination_requires_its_own_verified_library(sample, tmp_path):
     blob_store.add_asset(accounts.data_root, str(source))
     assert blob_store.list_assets(accounts.data_root)[0]["ref_count"] == 1
     second = submit()
-    assert peer.execute(second)["state"] == "succeeded"
-    assert out.collect(second["run_id"], peer.target, peer.fetch(second))["result"] == _EXPECTED
+    assert peer.execute(second)["state"] == "failed"
+    missing = peer.fetch(second)["envelope"]["record"]
+    assert missing["steps"] == [] and missing["error"]["reason"] == "asset_not_found"
+    assert SHA256 in missing["error"]["message"] and "result" not in missing
+    install_runtime(accounts.data_root)
+    third = submit()
+    assert peer.execute(third)["state"] == "succeeded"
+    assert out.collect(third["run_id"], peer.target, peer.fetch(third))["result"] == _EXPECTED
+    assert peer.fetch(second)["envelope"]["record"] == missing
     assert peer.fetch(first)["envelope"]["record"] == error
     assert not list((peer.directory / "cache").iterdir())
 
@@ -357,7 +394,7 @@ def test_destination_requires_its_own_verified_library(sample, tmp_path):
 def test_untrusted_requirement_change_rejected_before_library_access(sample, monkeypatch):
     workspace, capsule, _, _ = sample
     graph, inputs, operators = workspace._verified(capsule)
-    operators["lookup", "1.0.0", "table.lookup"][0]["assets"][0]["mount"] = "renamed.csv"
+    operators[_KEY][0]["assets"][0]["mount"] = "renamed.csv"
     monkeypatch.setattr(blob_store, "supply", lambda *_: pytest.fail("read an unapproved asset"))
     result = interpreter.execute(graph, inputs, operators, workspace.base / "cache", data=workspace.data)
     assert result["error"]["code"] == "invalid_plan" and result["steps"] == []
@@ -385,6 +422,7 @@ def test_multiple_file_sources_all_rechecked_and_declared_data_supplied(sample, 
     extra.write_bytes(original)
     assert len(local_files.link(data, "alice", requirements, plan)) == 2
     assert len(blob_store.list_assets(data)) == 2
+    install_runtime(data)
     assert workspace.run(capsule)["result"] == _EXPECTED
     source.write_bytes(_LABELS.replace(b"North", b"South"))
     _failure(workspace, capsule, monkeypatch)
@@ -406,7 +444,7 @@ def test_empty_requirements_and_missing_source_leave_store_untouched(sample):
 def test_identical_local_requirements_are_shared_across_operators():
     second = {**deepcopy(_META), "operator_id": "table.alternate"}
     operators = {(item["library_id"], item["library_version"], item["operator_id"]): (item, _SOURCE) for item in (_META, second)}
-    assert local_files.requirements(operators)["requirements"] == [_ASSET]
+    assert local_files.requirements(operators)["requirements"] == [*_RUNTIME["assets"], _ASSET]
     second["assets"][0]["selector"]["sha256"] = "0" * 64
     with pytest.raises(AssetError, match="conflicting"):
         local_files.requirements(operators)
@@ -503,6 +541,7 @@ def test_all_files_share_one_publication_and_disk_errors_leave_no_partial_regist
     assert len(local_files.link(data, "alice", requirements, plan)) == 2
     assert (blobs / _SHA).samefile(source) and (blobs / digest).samefile(extra)
     assert len(blob_store.list_assets(data)) == 3
+    install_runtime(data)
     assert ws.run(capsule)["result"] == _EXPECTED
 
 

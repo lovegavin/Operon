@@ -2,20 +2,29 @@
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from operon.capsules import interpreter
+from operon.capsules import interpreter, python_runtime
+from runtime_assets import install, runtime_path
+
+
+@pytest.fixture(scope="module")
+def runtime_root(tmp_path_factory):
+    root = tmp_path_factory.mktemp("declared-runtime")
+    install(root)
+    return root
 
 
 @pytest.fixture
 def plan():
     from operon.analysis import _catalog
     operators = _catalog()
-    del operators["tables", "1.3.0", "table.m49_region"]
+    del operators["tables", "1.4.0", "table.m49_region"]
     graph = {
         "graph_id": "sales",
         "inputs": {"sales": {"type": "text", "file": "monthly.csv"}},
@@ -33,7 +42,7 @@ def plan():
 
 
 def _table(operator):
-    return {"library_id": "tables", "library_version": "1.3.0", "operator_id": operator}
+    return {"library_id": "tables", "library_version": "1.4.0", "operator_id": operator}
 
 
 def _digest(data):
@@ -41,31 +50,51 @@ def _digest(data):
     return hashlib.sha256(raw).hexdigest()
 
 
-def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path):
+def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path, runtime_root, record_property):
+    from zipfile import ZipFile
+
+    platform = "windows" if sys.platform == "win32" else "linux"
+    with ZipFile(runtime_path()) as archive:
+        binary = hashlib.sha256(archive.read(platform + "/" + python_runtime._EXECUTABLE)).hexdigest()
     graph, inputs, operators = plan
     real_run = subprocess.run
-    calls = []
+    calls, probes = [], []
 
     def observe(argv, **options):
-        directory = Path(options["cwd"])
+        directory = Path(options["env"]["HOME"])
         assert directory.is_dir() and directory.parent.parent == tmp_path
         assert len(list(directory.parent.iterdir())) == len(operators)
-        assert options["env"] == {"HOME": str(directory), "TMPDIR": str(directory)}
-        assert argv[:5] == [sys.executable, "-I", "-B", "-S", "-c"]
-        assert options["timeout"] > 0
-        calls.append((directory, json.loads(options["input"])))
+        expected = {"HOME": str(directory), "TMPDIR": str(directory)}
+        if sys.platform == "win32":
+            expected["SystemRoot"] = os.environ["SystemRoot"]
+        assert options["env"] == expected and options["timeout"] > 0
+        executable = python_runtime.executable(directory)
+        assert argv[:5] == [str(executable), "-I", "-B", "-S", "-c"]
+        assert not executable.samefile(sys.executable)
+        assert hashlib.sha256(executable.read_bytes()).hexdigest() == binary
+        if argv[-1] == python_runtime._PROBE:
+            probes.append(directory)
+        else:
+            assert argv[-1] == interpreter._WORKER
+            assert set(probes[-3:]) == set(directory.parent.iterdir())
+            request = json.loads(options["input"])
+            assert request["python_version"] == "3.12.16"
+            calls.append((directory, request))
         return real_run(argv, **options)
 
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))
     monkeypatch.setattr(subprocess, "run", observe)
     monkeypatch.chdir(tmp_path)
-    first = interpreter.execute(*plan, tmp_path)
+    first = interpreter.execute(*plan, tmp_path, data=runtime_root)
     assert first["status"] == "succeeded", first
     assert not list(tmp_path.iterdir())
-    assert interpreter.execute(*plan, tmp_path) == first
+    assert interpreter.execute(*plan, tmp_path, data=runtime_root) == first
     assert not list(tmp_path.iterdir())
     assert len(calls) == len({directory for directory, _ in calls}) == 6
     assert calls[0][0].parent != calls[3][0].parent
+    assert len(probes) == 6 and set(probes) == {directory for directory, _ in calls}
+    record_property("isolated_fanout", json.dumps(dict(probes=len(probes), calls=len(calls),
+                    version="3.12.16", executable_sha256=binary, runtime_sha256=hashlib.sha256(runtime_path().read_bytes()).hexdigest())))
     steps = first["steps"]
     assert [step["id"] for step in steps] == ["totals", "plot", "report"]
     groups = [{"group": "A", "count": 2, "sum": 6, "mean": 3},
@@ -81,7 +110,7 @@ def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path):
         assert step["status"] == "succeeded"
         name = ("table.group", "chart.bar", "report.summary")[index]
         assert step["operator"] == _table(name)
-        metadata, source = operators["tables", "1.3.0", name]
+        metadata, source = operators["tables", "1.4.0", name]
         assert calls[index][1]["source"] == source
         if index:
             assert calls[index][1]["inputs"] == {"groups": form}
@@ -100,7 +129,7 @@ def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path):
 @pytest.mark.parametrize("change", ["metadata", "source", "identity", "library", "operator", "assets", "environment"])
 def test_reject_before_assembly(plan, change, tmp_path):
     _, _, operators = plan
-    key = ("tables", "1.3.0", "chart.bar")
+    key = ("tables", "1.4.0", "chart.bar")
     metadata, source = operators[key]
     if change == "metadata":
         metadata["outputs"]["svg"] = "json"
@@ -129,16 +158,16 @@ def test_reject_before_assembly(plan, change, tmp_path):
     {**_table("table.group"), "library_version": "1.0.3"},
     _table("report.summary"),
 ])
-def test_mismatched_run_identity_cannot_be_verified_or_reused(plan, tmp_path, monkeypatch, ref):
+def test_mismatched_run_identity_cannot_be_verified_or_reused(plan, tmp_path, monkeypatch, ref, runtime_root):
     graph, inputs, operators = plan
-    record = interpreter.execute(*plan, tmp_path)
+    record = interpreter.execute(*plan, tmp_path, data=runtime_root)
     record.update(capsule_id="cap_" + "0" * 64, revision=_digest(graph), run_id="run_" + "0" * 32)
     interpreter.verify_record(record, graph, operators)
     record["steps"][0]["operator"] = ref
     with pytest.raises(ValueError, match="inconsistent run step"):
         interpreter.verify_record(record, graph, operators)
     monkeypatch.setattr(interpreter, "_run", lambda *a: pytest.fail("unexpected step"))
-    result = interpreter.execute(graph, inputs, operators, tmp_path, reuse=record["steps"][:1])
+    result = interpreter.execute(graph, inputs, operators, tmp_path, data=runtime_root, reuse=record["steps"][:1])
     assert result["status"] == "failed" and not result["steps"]
     assert result["error"]["code"] == "resume_unavailable"
     assert not list(tmp_path.iterdir())
@@ -160,7 +189,7 @@ def test_invalid_bindings(plan, tmp_path, change):
     assert not list(tmp_path.iterdir())
 
 
-def test_last_environment_failure_cleans_and_runs_nothing(plan, monkeypatch, tmp_path):
+def test_last_environment_failure_cleans_and_runs_nothing(plan, monkeypatch, tmp_path, runtime_root):
     real_prepare = interpreter._prepare
     prepared = []
 
@@ -172,18 +201,18 @@ def test_last_environment_failure_cleans_and_runs_nothing(plan, monkeypatch, tmp
 
     monkeypatch.setattr(interpreter, "_prepare", prepare)
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("step started early"))
-    result = interpreter.execute(*plan, tmp_path)
+    result = interpreter.execute(*plan, tmp_path, data=runtime_root)
     assert result["status"] == "failed" and result["steps"] == [] and len(prepared) == 3
     assert result["error"]["code"] == "environment_failed" and "result" not in result
     assert not list(tmp_path.iterdir())
 
 
-def test_failed_second_use_stops_all_downstream_steps(plan, tmp_path):
+def test_failed_second_use_stops_all_downstream_steps(plan, tmp_path, runtime_root):
     graph, inputs, _ = plan
     graph["inputs"]["other"] = {"type": "text", "file": "other.csv"}
     graph["nodes"].append({**graph["nodes"][2], "id": "zzz", "inputs": {"csv": "input.other"}})
     inputs["other"] = "store,price\nX,not-a-number\n"
-    result = interpreter.execute(*plan, tmp_path)
+    result = interpreter.execute(*plan, tmp_path, data=runtime_root)
     assert result["status"] == "failed" and "result" not in result
     assert [(s["id"], s["status"]) for s in result["steps"]] == [
         ("totals", "succeeded"), ("zzz", "failed")]
@@ -197,24 +226,35 @@ def test_failed_second_use_stops_all_downstream_steps(plan, tmp_path):
     b'{"svg":"discarded","svg":"kept"}',
     b'{"svg":' + b'[' * 1500 + b']' * 1500 + b'}',
 ], ids=["missing", "wrong_type", "extra", "malformed", "duplicate", "deep"])
-def test_invalid_worker_response_stops_graph(plan, tmp_path, monkeypatch, response):
+def test_invalid_worker_response_stops_graph(plan, tmp_path, monkeypatch, response, runtime_root):
     real_run = subprocess.run
 
     def simulate(argv, **kwargs):
-        if json.loads(kwargs["input"])["params"]:
+        if argv[-1] == python_runtime._PROBE or json.loads(kwargs["input"])["params"]:
             return real_run(argv, **kwargs)
         return subprocess.CompletedProcess(argv, 0, stdout=response)
 
     monkeypatch.setattr(subprocess, "run", simulate)
-    result = interpreter.execute(*plan, tmp_path)
+    result = interpreter.execute(*plan, tmp_path, data=runtime_root)
     assert result["status"] == "failed" and "result" not in result
     assert result["error"]["code"] == "step_failed" and len(result["steps"]) == 2
     assert not list(tmp_path.iterdir())
 
 
-def test_timeout_cleans_run_cache(plan, tmp_path, monkeypatch):
-    monkeypatch.setattr(interpreter, "_TIMEOUT_SECONDS", 0)
-    result = interpreter.execute(*plan, tmp_path)
+def _expire_worker(monkeypatch):
+    launch = subprocess.run
+
+    def expire(argv, **options):
+        if argv[-1] == interpreter._WORKER:
+            options["timeout"] = 0
+        return launch(argv, **options)
+
+    monkeypatch.setattr(subprocess, "run", expire)
+
+
+def test_timeout_cleans_run_cache(plan, tmp_path, monkeypatch, runtime_root):
+    _expire_worker(monkeypatch)
+    result = interpreter.execute(*plan, tmp_path, data=runtime_root)
     assert result["status"] == "failed" and "result" not in result
     assert result["error"]["code"] == "step_timeout" and len(result["steps"]) == 1
     assert not list(tmp_path.iterdir())
@@ -242,7 +282,8 @@ def test_failed_cancellation_check_keeps_a_readable_prefix(plan, completed, fail
             raise OSError("cannot read cancellation state")
         return False
 
-    envelope = workspace._execute(capsule, run, *verify(frozen), cache, cancelled=check)
+    install(workspace.data)
+    envelope = workspace._execute(capsule, run, *verify(frozen), cache, cancelled=check, data=workspace.data)
     record = envelope["record"]
     assert record["status"] == "failed" and "result" not in record
     assert len(record["steps"]) == completed and all(s["status"] == "succeeded" for s in record["steps"])
@@ -259,6 +300,7 @@ def test_recover_after_cache_error_without_the_operator_library(plan, tmp_path, 
 
     graph, inputs, _ = plan
     workspace = analysis.Workspace(tmp_path, {"username": "user", "created_at": "fixture"})
+    install(workspace.data)
     revision = workspace.save(json.dumps(graph))["revision"]
     capsule = workspace.build(revision, json.dumps(inputs))["capsule_id"]
     path = workspace.capsules / capsule / "plan.json"
@@ -281,7 +323,7 @@ def test_recover_after_cache_error_without_the_operator_library(plan, tmp_path, 
     assert set(workspace.list()["capsules"][0]["runs"]) == {failed, replay["run_id"]}
 
 
-def test_retry_cleanup_if_run_directory_is_temporarily_locked(plan, tmp_path, monkeypatch):
+def test_retry_cleanup_if_run_directory_is_temporarily_locked(plan, tmp_path, monkeypatch, runtime_root):
     original = interpreter.tempfile.TemporaryDirectory.cleanup
     attempts = []
 
@@ -292,14 +334,14 @@ def test_retry_cleanup_if_run_directory_is_temporarily_locked(plan, tmp_path, mo
         original(self)
 
     monkeypatch.setattr(interpreter.tempfile.TemporaryDirectory, "cleanup", locked)
-    record = interpreter.execute(*plan, tmp_path)
+    record = interpreter.execute(*plan, tmp_path, data=runtime_root)
     assert record["status"] == "succeeded"
     assert len(attempts) == 2 and attempts[0] == attempts[1]
     assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("cause", ["environment", "step", "timeout"])
-def test_cleanup_error_preserves_original_failure(plan, tmp_path, monkeypatch, cause):
+def test_cleanup_error_preserves_original_failure(plan, tmp_path, monkeypatch, cause, runtime_root):
     graph, inputs, operators = plan
     real_cleanup = interpreter.tempfile.TemporaryDirectory.cleanup
 
@@ -319,9 +361,9 @@ def test_cleanup_error_preserves_original_failure(plan, tmp_path, monkeypatch, c
         inputs["sales"] = "store,price\nA,invalid\n"
         expected = "step_failed", "expected a number"
     else:
-        monkeypatch.setattr(interpreter, "_TIMEOUT_SECONDS", 0)
+        _expire_worker(monkeypatch)
         expected = "step_timeout", "exceeded"
-    record = interpreter.execute(*plan, tmp_path)
+    record = interpreter.execute(*plan, tmp_path, data=runtime_root)
     assert record["status"] == "failed" and "result" not in record
     assert record["error"]["code"] == expected[0] and expected[1] in record["error"]["message"]
     assert "cleanup could not finish" in record["error"]["message"]

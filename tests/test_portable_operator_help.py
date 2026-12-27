@@ -15,7 +15,7 @@ from operon.libraries.package import canonical_json_bytes, wheel_filename
 from scripts import build_matrix_library as matrix, build_official_library as seed, build_spatial_library as spatial
 from scripts import build_statistics_library as stats
 from scripts.build_operator_runtime import runtime_declaration
-from scripts import build_partition_library as partition
+from scripts import build_classification_library as classification, build_partition_library as partition
 from test_codex_library_graph_live import RELEASE, _application, _change
 from test_codex_mcp_live import _codex, _payload, native_client
 from test_codex_portable_peer_live import _login, _release_sums
@@ -36,7 +36,7 @@ def _install(app):
     libraries = [seed.LIBRARY, spatial.LIBRARY]
     counts = {"operon-seed": 14, "operon-spatial": 6, "tables": 4}
     versions = [(dict(stats.LIBRARY, version=v), len(methods)) for v, methods in stats.MEMBERS.items()]
-    for library, number in [(matrix.LIBRARY, 5), (partition.LIBRARY, 8), *versions]:
+    for library, number in [(matrix.LIBRARY, 5), (partition.LIBRARY, 8), (classification.LIBRARY, 7), *versions]:
         wheel = wheel_filename(library["name"], library["version"])
         if wheel in sums or (folder / wheel).exists():
             assert library["name"] not in counts

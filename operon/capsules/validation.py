@@ -16,6 +16,20 @@ from .sources import SourceTree
 # Bind the reviewed evidence as well as the implementation. A recalculated
 # manifest alone cannot distinguish a rewritten comparison from an original.
 _REVIEWED = {
+    ("operon-classification", "1.0.1", "classification.classification_metrics"):
+        "9b733f1c2b88ebcaa27717509f94e98370f6c987c719fc4cdae64227d6061335",
+    ("operon-classification", "1.0.1", "classification.decision_curve"):
+        "80d58319b4d02f95d317f574f3dea2dcd8d2e054ac246ccb922cbfbf7d45c70d",
+    ("operon-classification", "1.0.1", "classification.delong_auc"):
+        "6f3b2a8b17c1745b580a6d023d77cdb12c11b9d86016c37ae2dfde90a338bf76",
+    ("operon-classification", "1.0.1", "classification.precision_recall_curve"):
+        "ce8588579e18bafd5cb779e3504c829ab5d84115b3a00880e928d393a0ea8c35",
+    ("operon-classification", "1.0.1", "classification.roc_comparison"):
+        "c6c3c248ccd9fdcb7f53557f85a5e72bcbff5d9e3f8d6f47bf1fc0a78a12f138",
+    ("operon-classification", "1.0.1", "classification.roc_curve"):
+        "0bd910fa1881d144d6b0496a6d087ff0e73260bceba8da2786e53a591a3be14e",
+    ("operon-classification", "1.0.1", "classification.youden_index"):
+        "4e7a992b05592f2a4821836c81e30f8716664dd82427741ecf40d2b8ab989f2d",
     ("operon-matrix", "1.3.0", "matrix.cpm"):
         "882aa03174d50761b6df4db3e261e1681adfb82e11dac75e3f24aaba4b449809",
     ("operon-matrix", "1.3.0", "matrix.read_mtx"):

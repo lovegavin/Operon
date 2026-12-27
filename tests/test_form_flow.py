@@ -11,7 +11,8 @@ from operon.capsules import interpreter
 from operon.graphs import bindings
 from test_analysis_checkpoints import _fail_at
 from test_analysis_queue import failure, local, stored
-from test_analysis_surfaces import analysts
+from test_analysis_surfaces import analysts, provisioned
+from scripts.build_operator_runtime import runtime_declaration
 
 
 @pytest.mark.parametrize("inputs,outputs,counts", [
@@ -32,7 +33,7 @@ from test_analysis_surfaces import analysts
 def test_named_port_counts_define_role(inputs, outputs, counts):
     ports = lambda kinds: {f"p{i}": kind for i, kind in enumerate(kinds)}
     spec = dict(library_id="fixture", library_version="1.0", operator_id="run",
-                inputs=ports(inputs), outputs=ports(outputs), parameters={}, assets=[], environment=[])
+                inputs=ports(inputs), outputs=ports(outputs), parameters={}, **runtime_declaration())
     if counts is None:
         with pytest.raises(ValueError):
             bindings.validate_declaration(spec)
@@ -62,6 +63,7 @@ def test_logs_files_and_raw_values_cannot_replace_a_form_or_final_file(local, so
 
 
 @pytest.mark.parametrize("keep_writers", [False, True])
+@pytest.mark.usefixtures("provisioned")
 def test_cli_http_mcp_for_unnamed_or_no_writer(analysts, keep_writers, record_property):
     alice, _ = analysts
     graph = analysis._group_graph("id", "v")
@@ -234,7 +236,7 @@ def test_restore_rejects_mixed_prefix_and_missing_audit_values(local, monkeypatc
     mixed[0] = full["steps"][0]
     calls = _fail_at(monkeypatch, 100)
     for source, audit in [(mixed, False), (mixed, True), (prefix, True)]:
-        result = interpreter.execute(graph, raw, ops, ws.base / "cache", reuse=source, retain_forms=audit)
+        result = interpreter.execute(graph, raw, ops, ws.base / "cache", data=ws.data, reuse=source, retain_forms=audit)
         assert result["error"]["code"] == "resume_unavailable" and not result["steps"]
     assert calls == []
     child = ws.run(cap, resume_from=run)

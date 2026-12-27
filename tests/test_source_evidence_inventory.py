@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from operon.capsules import interpreter
-from scripts import build_matrix_library, build_partition_library, build_statistics_library
+from scripts import build_classification_library, build_matrix_library, build_partition_library, build_statistics_library
 from scripts.build_official_library import SEED
 from test_delivered_operator_inventory import _delivered, _wheels
 from test_operator_source_census import _original
@@ -191,7 +191,8 @@ def test_source_evidence_denominators_and_file_pairs(tmp_path, record_property):
     assert all(not row["evidence_in_current_wheels"] for row in rows)
     wheels = [*_wheels(tmp_path), build_matrix_library.build(tmp_path / "matrix"),
               build_statistics_library.build(tmp_path / "statistics"),
-              build_partition_library.build(tmp_path / "partition")]
+              build_partition_library.build(tmp_path / "partition"),
+              build_classification_library.build(tmp_path / "classification")]
     verified = _delivered(wheels)
     exact = {}
     for name in ("reader", "operator"):
@@ -220,8 +221,8 @@ def test_source_evidence_denominators_and_file_pairs(tmp_path, record_property):
                    candidate_comparisons=sum(len(v["comparisons"]) for v in candidate),
                    original_entries_with_candidate_source_match=0, historic_entrypoints_promoted=0,
                    static_imports_only=True, lexical_modules=len(sources))
-    assert len(candidate) == 61 and summary["candidate_comparisons"] == 112
-    assert summary["candidate_roles"] == {"reader": 5, "computation": 52, "writer": 4}
+    assert len(candidate) == 68 and summary["candidate_comparisons"] == 147
+    assert summary["candidate_roles"] == {"reader": 5, "computation": 59, "writer": 4}
     report = dict(summary, source_index=rows, modules=sources, current=candidate,
                   bindings=[dict(identity=k, metadata_sha256=v[0], source_sha256=v[1], in_candidate=k in verified)
                             for k,v in registered.items()],

@@ -200,6 +200,22 @@ def description(binding):
                     "Omits other columns, annotations and properties. Input is unchanged.")
         else:
             return None
+    elif library == "operon-classification" and version == "1.0.1":
+        from .operator_help import _CLASSIFICATION
+
+        if operator not in _CLASSIFICATION:
+            return None
+        pair = ("允许 sample 与 feature 轴互换。按唯一文本标识取交集，剔除真值或任一所需分数为空的样本，日志分别计数。"
+                "至少四条完整记录，须含两类。真值为绝对值小于 2^53 的整数，可用一一对应的 info.encoders 指明类名。"
+                "标识和分数不得编码。拒绝带 info.representation、info.transform、info.method、info.normal_score、"
+                "info.lower、info.upper、info.ploidy 或 info.alphabet 的输入。"
+                "汇总行只写 info.missing_code=null，不保留样本注释和编码。",
+                "Accept sample and feature axes in either order. Intersect distinct text IDs and exclude records "
+                "missing a label or any required score. Log both counts separately. Require four or more complete "
+                "records spanning two classes. Class codes are integers of magnitude below 2^53. Optional one-to-one "
+                "info.encoders can name classes. IDs and scores must be unencoded. Reject info.representation, "
+                "info.transform, info.method, info.normal_score, info.lower, info.upper, info.ploidy and info.alphabet. "
+                "Summary rows write only info.missing_code=null and drop input annotations and encodings.")
     elif library == "operon-partition" and version == "1.0.0":
         from .operator_help import _PARTITIONS
 
@@ -378,7 +394,7 @@ def usage(binding):
             writes.update(field.split("=")[0].removeprefix("info.") for field in _updates(version, local))
             if writes:
                 writes.add("missing_code")
-    elif library == "operon-partition":
+    elif library in ("operon-partition", "operon-classification"):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
         removes.add("encoders")

@@ -12,7 +12,8 @@ from operon.capsules import frozen, interpreter
 from operon.libraries import install_library, uninstall_library
 from scripts import build_matrix_library as matrix, build_spatial_library as spatial, build_statistics_library as stats
 from scripts.build_official_library import LIBRARY
-from scripts import build_partition_library as partition
+from runtime_assets import install
+from scripts import build_classification_library as classification, build_partition_library as partition
 from scripts.check_form_info import check_output, check_writes, official_review, review_keywords
 from test_official_form_formats import _node, official, workspace
 
@@ -156,6 +157,7 @@ def test_sample_writes_accept_decimal_text_and_ignore_unrelated_passthrough():
 
 
 def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_path, record_property):
+    install_library(workspace.data, classification.build(tmp_path / "dist"))
     install_library(workspace.data, partition.build(tmp_path / "dist"))
     install_library(workspace.data, matrix.build(tmp_path / "dist"))
     install_library(workspace.data, stats.build(tmp_path / "dist"))
@@ -178,7 +180,7 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
         keys = [set(re.findall(r"(?<![A-Za-z_])info\.([a-z_]+)", text)) for text in help_info.values()]
         assert keys[0] == keys[1] and "missing_code" in keys[0] and keys[0] <= terms.keys()
         coverage[name] = dict(library=library, version=release, keys=sorted(keys[0]))
-    assert len(coverage) == len(listing["operators"]) == 61
+    assert len(coverage) == len(listing["operators"]) == 68
     assert set().union(*(row["keys"] for row in coverage.values())) == terms.keys()
     for word in ("total", "spot", "transform", "normal_score"):
         hits = analysis.discover(data=workspace.data, query="info." + word)
@@ -190,21 +192,25 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
 def test_official_uses_are_exactly_the_current_table(record_property):
     result = official_review()
     forward, reverse = result["by_operator"], result["by_keyword"]
-    assert len(forward) == 52 and all(any(entry.values()) for entry in forward.values())
+    assert len(forward) == 59 and all(any(entry.values()) for entry in forward.values())
+    for name in classification.TITLES:
+        changes = forward["operon-classification@1.0.1:classification." + name]
+        assert changes["writes"] == ["missing_code"]
+        assert changes["updates"] == [] and changes["removes"] == ["encoders"]
     for name in partition.TITLES:
-        changes = forward["operon-partition@1.0.0:partition." + name]
+        changes = forward["operon-partition@" + partition.LIBRARY["version"] + ":partition." + name]
         assert changes["writes"] == ["missing_code"]
         assert changes["updates"] == [] and changes["removes"] == ["encoders"]
     for name in stats.COLUMN_TESTS:
-        changes = forward["operon-statistics@1.4.0:statistics." + name]
+        changes = forward["operon-statistics@" + stats.LIBRARY["version"] + ":statistics." + name]
         assert changes["writes"] == ["missing_code", "representation"]
         assert changes["updates"] == [] and changes["removes"] == ["encoders"]
     for name in (*stats.EXACT, *stats.CONTINGENCY):
-        changes = forward["operon-statistics@1.4.0:statistics." + name]
+        changes = forward["operon-statistics@" + stats.LIBRARY["version"] + ":statistics." + name]
         assert changes["writes"] == ["missing_code", "representation"]
         assert changes["updates"] == changes["removes"] == ["encoders"]
     for name in stats.ADJUSTMENTS:
-        changes = forward["operon-statistics@1.4.0:statistics." + name]
+        changes = forward["operon-statistics@" + stats.LIBRARY["version"] + ":statistics." + name]
         assert changes["writes"] == ["missing_code", "transform"]
         assert changes["updates"] == ["encoders"] and changes["removes"] == ["encoders", "representation"]
     assert reverse.keys() == _form_info.catalog().keys()
@@ -295,6 +301,7 @@ def test_review_rejects_both_missing_and_unused_definitions(workspace, tmp_path)
 ])
 def test_integer_like_transforms_are_not_source_counts(workspace, tmp_path, name, values, expected, record_property):
     install_library(workspace.data, spatial.build(tmp_path / "spatial"))
+    install(workspace.data)
     inputs = {"raw": f"total,a,b\n2000,{values}\n2000,{values}\n"}
     params = {"method": "dense"} if name == "rank_transform" else {}
     nodes = [_node("read_table", "input.raw", format="csv_header", info_columns="total"),
@@ -307,7 +314,7 @@ def test_integer_like_transforms_are_not_source_counts(workspace, tmp_path, name
     revision = workspace.save(json.dumps(graph))["revision"]
     cap = workspace.build(revision, json.dumps(inputs))["capsule_id"]
     with pytest.raises(analysis.AnalysisError, match="info.transform") as failure:
-        workspace.run(cap)
+        workspace.run(cap, retain_forms=True)
     assert failure.value.code == "step_failed" and failure.value.details["failed_step"] == "depth"
     run_id = failure.value.details["run_id"]
     record = workspace.result(cap, run_id, include_failed=True)["record"]
@@ -341,6 +348,7 @@ def _plan(workspace):
 
 
 def test_frozen_producers_replace_only_applicable_fields(workspace, record_property):
+    install(workspace.data)
     cap, (graph, _, operators) = _plan(workspace)
     run = workspace.run(cap, retain_forms=True)
     assert run["status"] == "succeeded"
@@ -429,6 +437,7 @@ def test_every_declared_form_output_is_checked_in_a_frozen_run(workspace, tmp_pa
     ]
     raw = {"table": text, "reference": "spot,label\ns0,A\ns1,A\ns3,B\ns4,\n",
            "groups": "region,v\n002,1\n142,3\n002,5\n"}
+    install(workspace.data)
     analysis.blob_store.add_asset(workspace.data, str(Path(__file__).resolve().parents[1]
                                                        / "assets/tables/m49-regions.csv"))
     runs, documents, steps = [], {}, {}

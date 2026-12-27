@@ -387,6 +387,50 @@ for _name in _PARTITIONS:
     }
 
 
+_CLASSIFICATION = {
+    'classification.roc_curve': ('按分数降序列出所有 ROC 点。首行阈值为空，表示没有样本判为正类。',
+                                 'List all ROC points in descending score order. The first null threshold predicts no positives.'),
+    'classification.precision_recall_curve': ('按阈值升序列出精确率和召回率。末点没有阈值，平均精确率写入日志。',
+                                              'List precision and recall in ascending threshold order. The last point has no '
+                                              'threshold. The log includes non-interpolated average precision.'),
+    'classification.youden_index': ('计算灵敏度与特异度之和减一。并列取最高阈值，空阈值表示全判负类。',
+                                    'Maximize sensitivity plus specificity minus one. Ties select the highest threshold. '
+                                    'A null threshold predicts no positives.'),
+    'classification.delong_auc': ('用 DeLong 法估计 ROC 曲线下面积的标准误和置信区间，双侧检验面积是否等于 0.5。',
+                                  'Estimate ROC area, DeLong standard error and interval. Test an area of 0.5 against a two-sided alternative.'),
+    'classification.roc_comparison': ('在相同样本上比较两个 ROC 曲线下面积，计算第一项减第二项的配对 DeLong 区间和双侧检验。',
+                                      'Compare ROC areas on the same samples. Report the paired DeLong interval and two-sided '
+                                      'test of the first area minus the second.'),
+    'classification.classification_metrics': ('计算 ROC 曲线下面积、平均精确率、准确率、F1 和 MCC。预测全为一类时 MCC 记零。',
+                                               'Report ROC area, average precision, accuracy, F1 and MCC. MCC is zero for constant predictions.'),
+    'classification.decision_curve': ('从 labels 读取真值和正类概率，按阈值比较模型、全选和全不选的净收益。',
+                                      'Read truth and positive-class probabilities from labels. Compare net benefits for '
+                                      'the model, selecting all and selecting none at each threshold.'),
+}
+for _name in _CLASSIFICATION:
+    _fields = {
+        'sample_key': {'zh': '各输入样本轴上同名的唯一文本标识列。用读入算子的 info_columns 选取。',
+                       'en': 'Unique text ID annotation on every sample axis. Select it using the reader’s info_columns.'},
+        'target_label': {'zh': 'labels 输入中的二分类真值列名。', 'en': 'Binary target column in labels.'},
+        'positive_label': {'zh': '正类名称。未编码时填整数字符串，如 1。', 'en': 'Positive class name or integer text such as 1 for unencoded classes.'},
+        'score_label': {'zh': '正类分数列名。分数越高越可能为正类。', 'en': 'Score column. Higher scores favor the positive class.'},
+    }
+    if _name == 'classification.roc_comparison':
+        _fields['score_b'] = {'zh': 'scores_b 输入中第二组正类分数的列名。', 'en': 'Second score column in scores_b.'}
+    if _name in ('classification.roc_comparison', 'classification.delong_auc'):
+        _fields['confidence'] = {
+            'zh': '置信水平介于 0 与 1 之间，如 0.95。每类至少两个样本。正态近似区间截于可行范围。标准误为零时 z 和 P 留空。',
+            'en': 'Confidence in (0, 1), e.g. 0.95. Use at least two samples per class. Clip the normal interval '
+                  'to the feasible range. At zero standard error z and P are null.'}
+    if _name == 'classification.classification_metrics':
+        _fields['threshold'] = {'zh': '分数大于或等于阈值时判为正类。', 'en': 'Predict positive at or above this threshold.'}
+    if _name == 'classification.decision_curve':
+        _fields['thresholds'] = {
+            'zh': '用逗号分隔至少两个不同的阈值，均大于 0 且小于 1。概率等于阈值时选中。',
+            'en': 'At least two distinct comma-separated thresholds in (0, 1). Include probabilities equal to the threshold.'}
+    _PARAMETER_HELP['operon-classification', '1.0.1', _name] = _fields
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     # The runtime-only releases retain the reviewed usage and Form annotations.
@@ -400,6 +444,8 @@ def reviewed(key):
             labels = _READER_DESCRIPTIONS[key]
         elif library == 'operon-partition' and version == '1.0.0':
             labels = _PARTITIONS.get(name)
+        elif library == 'operon-classification' and version == '1.0.1':
+            labels = _CLASSIFICATION.get(name)
         elif library == 'operon-statistics' and key in _PARAMETER_HELP:
             labels = next((group[name] for group in (_ADJUSTMENTS, _EXACT_TESTS, _OBSERVATIONS, _NORMALITY, _CONTINGENCY)
                            if name in group), None)

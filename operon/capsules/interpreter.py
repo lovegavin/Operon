@@ -20,6 +20,34 @@ from ..graphs.bindings import (OperatorKey, _identity, inspect_form_graph, norma
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-classification", "1.0.1", "classification.classification_metrics"): (
+        "008b48d89ceede0a380c07267bdcc41cf45c936a5f08cfcc7eaf2656e930995f",
+        "9b3804c51b92e2453625e84a81f68d9a3f79abb16309b5e229d1c94f54cfa331",
+    ),
+    ("operon-classification", "1.0.1", "classification.decision_curve"): (
+        "3ba40af114f3ca5c2eb1ce60039609a5d25641a88d4be9a70e1169ac68210025",
+        "a983b46b32ecf0a87f040d98957b87b88b80920f4af4fc25c4ea7839f7283c42",
+    ),
+    ("operon-classification", "1.0.1", "classification.delong_auc"): (
+        "7b3288785a0491c7d0cbb1c55b32fa3e11e857fa322b4d46a43a4e330c998b4e",
+        "f5b5ddf0360dd231c78aa03e0a3b5d34dc8e8324bbf54c9520006031e28cd843",
+    ),
+    ("operon-classification", "1.0.1", "classification.precision_recall_curve"): (
+        "03a19442cbdb5c57195ca07f98f8d00014987804f9afb2186c0a93e92a786ba5",
+        "c3ed9afba791596a5da07c749a9a94b85779eda38fcbe127484946c141ca224f",
+    ),
+    ("operon-classification", "1.0.1", "classification.roc_comparison"): (
+        "89bd968daf9956debf4dbea256d023c24f0a519c6cdb236309598a05790444e1",
+        "fcbd4fef04d5a04c86135c24f025cd187062900589f40f3729df5698831f18f3",
+    ),
+    ("operon-classification", "1.0.1", "classification.roc_curve"): (
+        "229b7999a0624a51f2daff59cd545760d323b29d4ca8a0272ea37b1393e74cd4",
+        "e807d8520ceec1568820740b9b6e11556c471abae294727860ab482bf4d98b11",
+    ),
+    ("operon-classification", "1.0.1", "classification.youden_index"): (
+        "30f4339658c492bd12b1a1f721e818efcdcda991ef6691a55fe0c2517be81344",
+        "17c8281bae232fae787112073b774b08eeb8299e53be7d7c3d0ae0769bec5a4f",
+    ),
     ("operon-matrix", "1.3.0", "matrix.cpm"): (
         "b115e926feb77fa5072bb7cc9dea6f38f0c5aaacf82d64411b101f6c9b243e9e",
         "b89a7ebe25137266268f86375938620f83d1cd1b771c8b7281922fe6eac04b6e",

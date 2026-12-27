@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from operon.assets import AssetError, local_files, resolver
-from test_frozen_file_assets import _FILENAME, _plan, _SHA, sample
+from test_frozen_file_assets import _FILENAME, _plan, _SHA, lookup_files, sample
 
 
 def test_current_file_links_do_not_produce_or_parse_alternate_plan_formats(sample, monkeypatch):

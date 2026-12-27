@@ -139,64 +139,25 @@ def test_all_legacy_entry_points_match_files_and_current_evidence_is_not_inherit
 
 
 def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_property):
-    from scripts import build_partition_library as partition
+    from scripts import build_classification_library as classification, build_partition_library as partition
     from scripts import build_matrix_library as matrix, build_statistics_library as stats
 
+    # Rebuild current sources only. The archived wheels are checked by test_release_evidence_inventory.
     base = list(_wheels(tmp_path))
-    add_on = matrix.build(tmp_path / "new")
+    for module in (matrix, stats, partition):
+        base.append(module.build(tmp_path / "new"))
     released = _delivered(base)
-    combined = _delivered([*base, add_on])
-    extra = {k for k in combined if k not in released}
+    assert len(released) == 61 and sum(len(v["comparisons"]) for v in released.values()) == 112
+    wheels = [*base, classification.build(tmp_path / "new")]
+    combined = _delivered(wheels)
     assert {key: combined[key] for key in released} == released
-    assert extra == {("operon-matrix", "1.2.0", name) for name in (
-        "matrix.cpm", "matrix.select", "matrix.score_difference", "matrix.read_mtx", "matrix.to_mtx")}
-    assert len(released) == 24 and len(combined) == 29
-    assert sum(len(v["comparisons"]) for v in released.values()) == 28
-    assert sum(len(v["comparisons"]) for v in combined.values()) == 35
-    statistics = stats.build(tmp_path / "new", version="1.0.0")
-    previous = combined
-    combined = _delivered([*base, add_on, statistics])
-    assert {k: combined[k] for k in previous} == previous
-    assert combined.keys() - previous.keys() == {
-        ("operon-statistics", "1.0.0", "statistics." + name)
-        for name in ("bonferroni", "holm_adjust", "bh_adjust", "by_adjust")}
-    assert len(combined) == 33 and sum(len(v["comparisons"]) for v in combined.values()) == 45
-    statistics = stats.build(tmp_path / "new", version="1.1.0")
-    combined = _delivered([*base, add_on, statistics])
-    assert {k: combined[k] for k in previous} == previous
-    assert combined.keys() - previous.keys() == {
-        ("operon-statistics", "1.1.0", "statistics." + name)
-        for name in ("bonferroni", "holm_adjust", "bh_adjust", "by_adjust", "sign_test", "mcnemar", "fisher_exact")}
-    assert len(combined) == 36 and sum(len(v["comparisons"]) for v in combined.values()) == 52
-    statistics = stats.build(tmp_path / "new", version="1.2.0")
-    combined = _delivered([*base, add_on, statistics])
-    assert {k: combined[k] for k in previous} == previous
-    assert combined.keys() - previous.keys() == {
-        ("operon-statistics", "1.2.0", "statistics." + name) for name in stats.MEMBERS["1.2.0"]}
-    assert len(combined) == 47 and sum(len(v["comparisons"]) for v in combined.values()) == 77
-    partitions = partition.build(tmp_path / "new")
-    previous = combined
-    combined = _delivered([*base, add_on, statistics, partitions])
-    assert {k: combined[k] for k in previous} == previous
-    assert combined.keys() - previous.keys() == {
-        ("operon-partition", "1.0.0", "partition." + name) for name in partition.TITLES}
-    assert len(combined) == 55 and sum(len(v["comparisons"]) for v in combined.values()) == 101
-    previous = {k: v for k, v in combined.items() if k[0] != "operon-statistics"}
-    statistics = stats.build(tmp_path / "new", version="1.3.0")
-    combined = _delivered([*base, add_on, statistics, partitions])
-    assert {k: combined[k] for k in previous} == previous
-    assert combined.keys() - previous.keys() == {
-        ("operon-statistics", "1.3.0", "statistics." + name) for name in stats.MEMBERS["1.3.0"]}
-    assert len(combined) == 59 and sum(len(v["comparisons"]) for v in combined.values()) == 109
-    statistics = stats.build(tmp_path / "new")
-    combined = _delivered([*base, add_on, statistics, partitions])
-    assert {k: combined[k] for k in previous} == previous
-    assert combined.keys() - previous.keys() == {
-        ("operon-statistics", "1.4.0", "statistics." + name) for name in stats.TITLES}
-    assert len(combined) == 61 and sum(len(v["comparisons"]) for v in combined.values()) == 112
     extra = combined.keys() - released.keys()
-    report = _census([*base, add_on, statistics, partitions])
-    assert report["current_roles"] == {"reader": 5, "computation": 52, "writer": 4}
+    assert extra == {("operon-classification", "1.0.1", "classification." + name) for name in classification.TITLES}
+    assert len(combined) == 68 and sum(len(v["comparisons"]) for v in combined.values()) == 147
+    report = _census(wheels)
+    assert report["current_roles"] == {"reader": 5, "computation": 59, "writer": 4}
+    assert report["registered_outside_current_delivery"] == 322
+    assert report["registered_identities"] == 390
     assert not any(x["evidence_in_current_wheels"] for x in report["original"])
     original = report.pop("original")
     registered = report.pop("registered")

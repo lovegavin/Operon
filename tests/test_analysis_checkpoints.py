@@ -16,7 +16,8 @@ from operon.analysis_queue import work_once
 from operon.capsules import interpreter
 from test_analysis_delegation import pair
 from test_analysis_queue import build, failure, local, stored
-from test_analysis_surfaces import analysts
+from test_analysis_surfaces import analysts, provisioned
+from runtime_assets import install as install_runtime
 
 
 def _fail_at(monkeypatch, number):
@@ -42,6 +43,7 @@ def _parent(ws, capsule, monkeypatch, number=2):
         return first['run_id']
 
 
+@pytest.mark.usefixtures('provisioned')
 def test_explicit_resume_cli_http_mcp_and_start_over(analysts, monkeypatch, tmp_path, record_property):
     alice, bob = analysts
     first = alice.cli('group', csv='dept,sales\nA,3\nB,4\nA,5\n', group='dept', value='sales')
@@ -132,7 +134,7 @@ def test_worker_killed_restart_and_explicit_resume(local, mode, preparing, tmp_p
                 if preparing:
                     assert 'progress' not in status
                 else:
-                    assert status['progress'] == dict(completed=1, total=3, current=2, operator={'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': 'chart.bar'}, reused=0)
+                    assert status['progress'] == dict(completed=1, total=3, current=2, operator={'library_id': 'tables', 'library_version': '1.4.0', 'operator_id': 'chart.bar'}, reused=0)
             assert not work_once(accounts)
             assert not (directory / 'runs' / (run + '.json')).exists()
         finally:
@@ -157,8 +159,8 @@ def test_worker_killed_restart_and_explicit_resume(local, mode, preparing, tmp_p
         return
     assert details['checkpoint'] == {'completed': 1, 'total': 3, 'remote': False}
     assert len(interrupted['steps']) == 1
-    op = {'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': 'chart.bar'}
-    metadata, source = interpreter._APPROVED['tables', '1.3.0', 'chart.bar']
+    op = {'library_id': 'tables', 'library_version': '1.4.0', 'operator_id': 'chart.bar'}
+    metadata, source = interpreter._APPROVED['tables', '1.4.0', 'chart.bar']
     attempted = dict(id='chart', operator=op, status='interrupted', metadata_sha256=metadata, source_sha256=source)
     assert interrupted['interrupted_step'] == attempted
     assert ws.result(capsule, run, include_failed=True)['record']['interrupted_step'] == attempted
@@ -405,6 +407,33 @@ def test_revalidate_after_admission_and_reassemble_all_environments(local, monke
     assert not list((ws.base / 'cache').iterdir())
 
 
+def test_resume_rechecks_removed_runtime_before_reusing_prefix(local, monkeypatch, record_property):
+    from operon.assets import blob_store
+    from scripts.build_operator_runtime import SHA256
+
+    _, _, _, ws, capsule = local
+    parent = _parent(ws, capsule, monkeypatch)
+    source = ws.capsules / capsule / 'runs' / (parent + '.json')
+    original = source.read_bytes()
+    assert stored(ws, capsule, parent)['checkpoint_count'] == 1
+    blob_store.remove_asset(ws.data, SHA256, force=True)
+    calls = _fail_at(monkeypatch, 100)
+    failed = failure('environment_failed', ws.run, capsule, None, parent).details['run_id']
+    blocked = stored(ws, capsule, failed)
+    assert not calls and blocked['steps'] == [] and blocked['reused_steps'] == 0 and 'result' not in blocked
+    assert blocked['error']['reason'] == 'asset_not_found' and not list(ws.base.parent.glob('.rt-*'))
+    install_runtime(ws.data)
+    resumed = ws.run(capsule, resume_from=parent)
+    assert resumed['reused_steps'] == 1 and calls == ['chart.bar', 'report.summary']
+    assert source.read_bytes() == original and stored(ws, capsule, failed) == blocked
+    fresh = ws.run(capsule)
+    assert fresh['result'] == resumed['result'] and not fresh.get('reused_steps')
+    assert calls[2:] == ['table.group', 'chart.bar', 'report.summary']
+    assert not list(ws.base.parent.glob('.rt-*'))
+    record_property('runtime_resume', json.dumps(dict(capsule=capsule, parent=parent, failed=blocked,
+                    resumed=resumed, fresh=fresh, runtime=SHA256, calls=calls, acceptance=False)))
+
+
 def test_conflicting_pending_parent_blocks_both_admission_and_execution(local, monkeypatch):
     accounts, _, queue, ws, capsule = local
     parent = _parent(ws, capsule, monkeypatch)
@@ -521,7 +550,7 @@ def test_progress_between_steps(local, monkeypatch, resume, record_property):
     expected = []
     for i, name in enumerate(names):
         if i >= reused:
-            ref = {'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': name}
+            ref = {'library_id': 'tables', 'library_version': '1.4.0', 'operator_id': name}
             expected.append((i, True, dict(completed=i, total=3, reused=reused, current=i + 1, operator=ref)))
         gap = dict(completed=i + 1, total=3, reused=reused, current=None, operator=None)
         if i + 1 >= reused:
@@ -701,6 +730,7 @@ def test_ambiguous_or_incomplete_job_index_blocks_success(local):
     failure('integrity_error', ws.result, capsule, run)
 
 
+@pytest.mark.usefixtures('provisioned')
 def test_first_mcp_run_can_resume_after_receipt_initializes_root(tmp_path, monkeypatch, record_property):
     from operon.root_state import read_root_id
 
@@ -734,6 +764,7 @@ def test_run_scope_uses_selected_data_directory(tmp_path, monkeypatch, queued):
     data = tmp_path / 'standalone'
     monkeypatch.setenv('OPERON_DATA', str(data))
     accounts = Accounts(data, tmp_path / 'secrets')
+    install_runtime(data)
     user = accounts.create('alice')['account']
     queue = analysis_queue.LocalQueue(accounts, user)
     ws = queue.workspace
@@ -807,6 +838,7 @@ def test_first_mcp_and_queue_distinguish_two_roots_sharing_data(tmp_path, monkey
     monkeypatch.setenv('OPERON_SECRETS', str(secrets))
     a, b = (Accounts(data, secrets, execution_root=root) for root in (first, second))
     a.create('alice', 'owner')
+    install_runtime(data)
     key = a.issue_mcp_key('alice', scope='analysis.*,analysis.submit,analysis.status,root.targets')['key']
 
     def call(root, verb, **options):
