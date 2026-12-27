@@ -12,6 +12,7 @@ from xml.etree import ElementTree
 
 import pytest
 
+from test_delegation_evidence import _matching_comparison
 from test_iris_table_capsule import SVG, _bars
 from test_public_case_matrix import (
     DATA_COMMIT, FILES, GROUPS, TASKS, TOLERANCE, _graphs, _hash, _raw, _verify, _write,
@@ -195,11 +196,7 @@ def _read(file):
     return json.loads(file.read_bytes())
 
 
-@pytest.mark.skipif(not os.getenv("OPERON_CASE_AUDIT_OUT"), reason="Needs four independent case folders")
-def test_independent_case_matrix_is_disjoint(record_property):
-    roots = {os_name: Path(os.environ["OPERON_CASE_" + os_name.upper()]) for os_name in ("windows", "linux")}
-    destinations = {os_name: Path(os.environ["OPERON_CASE_REPLAY_" + os_name.upper()]) for os_name in roots}
-    reference_file = Path(os.environ["OPERON_CASE_REFERENCE_OUT"]) / "reference.json"
+def _case_matrix(roots, destinations, reference_file):
     science = _read(reference_file)
     assert set(science["cases"]) == set(roots)
     used, rows, baselines = set(), [], []
@@ -232,13 +229,7 @@ def test_independent_case_matrix_is_disjoint(record_property):
                 used.add(record["run_id"])
                 assert record == dict(before, run_id=record["run_id"])
                 comparison = _read(folder / "comparison.json")
-                assert comparison["run_id"] == record["run_id"] and comparison["reference_run_id"] == before["run_id"]
-                assert comparison["capsule_id"] == meta["capsule"] and comparison["revision"] == meta["revision"]
-                assert comparison["match"] and comparison["result_match"] and not comparison["remote"]
-                assert comparison["reused_steps"] == comparison["reference_reused_steps"] == 0
-                assert not comparison["port_differences"]
-                assert len(comparison["steps"]) == len(graph["nodes"]) and all(s["match"] for s in comparison["steps"])
-                assert len(comparison["outputs"]) == len(graph["outputs"]) and all(s["match"] for s in comparison["outputs"])
+                assert comparison == _matching_comparison(graph, before, record["run_id"], remote=False)
                 rows.append(dict(id=f"{os_name}-{receiver}-{task}-{attempt}", source=os_name, receiver=receiver,
                                  source_archive_sha256=proof["source"]["archive_sha256"],
                                  receiver_archive_sha256=proof["package"]["archive_sha256"],
@@ -246,10 +237,18 @@ def test_independent_case_matrix_is_disjoint(record_property):
                                  comparison_sha256=_hash(folder / "comparison.json"), **meta))
     assert len(rows) == 30 and len(used) == 40
     assert Counter((r["source"], r["task"]) for r in rows) == {(s, t): 3 for s in roots for t in TASKS}
-    result = dict(acceptance=False, distinct_physical_hosts_verified=False, remote_delegations=0,
-                  datasets=len(FILES) + 2, tasks=len(TASKS), baseline_runs=len(baselines),
-                  software_reference_sha256=_hash(reference_file), cross_os_recomputations=len(rows),
-                  originals=baselines, runs=rows)
+    return dict(acceptance=False, distinct_physical_hosts_verified=False, remote_delegations=0,
+                datasets=len(FILES) + 2, tasks=len(TASKS), baseline_runs=len(baselines),
+                software_reference_sha256=_hash(reference_file), cross_os_recomputations=len(rows),
+                originals=baselines, runs=rows)
+
+
+@pytest.mark.skipif(not os.getenv("OPERON_CASE_AUDIT_OUT"), reason="Needs four independent case folders")
+def test_independent_case_matrix_is_disjoint(record_property):
+    roots = {os_name: Path(os.environ["OPERON_CASE_" + os_name.upper()]) for os_name in ("windows", "linux")}
+    destinations = {os_name: Path(os.environ["OPERON_CASE_REPLAY_" + os_name.upper()]) for os_name in roots}
+    reference_file = Path(os.environ["OPERON_CASE_REFERENCE_OUT"]) / "reference.json"
+    result = _case_matrix(roots, destinations, reference_file)
     file = Path(os.environ["OPERON_CASE_AUDIT_OUT"])
     _write(file, result)
     record_property("cross_os_case_audit", json.dumps(dict(sha256=_hash(file), runs=len(rows), tasks=len(TASKS))))

@@ -1,4 +1,4 @@
-"""Cross-OS, single-host HTTPS evidence for docs/protocol/{capsule,capsule-run}.md."""
+"""Paired HTTPS runs for docs/protocol/{capsule,capsule-run}.md."""
 
 from contextlib import contextmanager, ExitStack
 import json
@@ -59,7 +59,7 @@ def _baseline(task):
 
 
 @contextmanager
-def _connected(tmp, sync, build):
+def _connected(tmp, sync, build, serve_port):
     app, me, ca = _initialize(tmp / "root", lambda *_: None, portable=True)
     graphs = _graphs()
     budget = sum(len(graphs[task]["nodes"]) for _, task in SCHEDULE)
@@ -81,7 +81,7 @@ def _connected(tmp, sync, build):
         peer_ca = _save(trust, other["ca"].encode("ascii"))
         assert peer_ca != ca
         app.env["SSL_CERT_FILE"] = str(trust)
-        web = server.enter_context(_https(app, build, receive=True))
+        web = server.enter_context(_https(app, build, receive=True, port=serve_port))
         port = sync("port", web.base_url.port)
         assert type(port) is int and 0 < port < 65536
         link = _LocalLink()
@@ -226,7 +226,7 @@ def _receive(app, identity, sync, folder, case, task, baseline):
     return run
 
 
-def _endpoint(output, sync):
+def _endpoint(output, sync, *, serve_port=0, channel=None):
     folder = output / sys.platform
     folder.mkdir()
     for subdir in ("sent", "received"):
@@ -234,7 +234,7 @@ def _endpoint(output, sync):
     build = int(os.environ["OPERON_TEST_CANVAS_BUILD"])
     sent, received = [], []
     baselines = {task: _baseline(task) for task in TASKS}
-    with TemporaryDirectory(prefix="ox-") as tmp, _connected(Path(tmp), sync, build) as endpoint:
+    with TemporaryDirectory(prefix="ox-") as tmp, _connected(Path(tmp), sync, build, serve_port) as endpoint:
         app, web, link, identity = endpoint
         for archive, plan, _, ref in baselines.values():
             args = ("--capsule-file", str(archive))
@@ -273,7 +273,8 @@ def _endpoint(output, sync):
                              stored_plan_bytes=sum(len(data[1]) for data in baselines.values()))
         root = app.root
     assert not root.exists()
-    _write(folder / "endpoint.json", dict(**identity, **SCOPE, usage=usage, sent=sent, received=received))
+    _write(folder / "endpoint.json", dict(**identity, **(SCOPE if channel is None else channel),
+                                          usage=usage, sent=sent, received=received))
 
 
 def _pipe(reader, writer):

@@ -178,9 +178,9 @@ def _initialize(path, record_property, *, portable):
 
 
 @contextmanager
-def _https(app, build, *, receive=False):
+def _https(app, build, *, receive=False, port=0):
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
+        sock.bind(("127.0.0.1", port))
         port = sock.getsockname()[1]
     url = f"https://127.0.0.1:{port}"
     tls = app.root / "data/tls"

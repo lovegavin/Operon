@@ -15,11 +15,11 @@ from test_cross_system_delegation import OUTAGE, PLATFORMS, SCHEDULE, SCOPE, _re
 from test_public_case_matrix import TASKS, _graphs, _hash, _raw, _verify, _write
 
 
-def _schedule(endpoints, excluded):
+def _schedule(endpoints, excluded, *, scope=SCOPE):
     ids = set(excluded)
     for platform, partner in zip(PLATFORMS, reversed(PLATFORMS)):
         own, peer = endpoints[platform], endpoints[partner]
-        assert all(own[k] == v and type(own[k]) is type(v) for k, v in SCOPE.items())
+        assert all(own[k] == v and type(own[k]) is type(v) for k, v in scope.items())
         assert own["platform"] == own["package"]["platform"] == platform
         assert own["package"]["mode"] == "portable" and own["package"]["local_operators"] == 0
         assert own["package"]["host_python_on_path"] is False
@@ -95,8 +95,8 @@ def _binding(sent, received, row, job):
     return body, value
 
 
-def _comparison(sent, graph, ref, run):
-    comparison = _read(sent / "comparison.json")
+def _matching_comparison(graph, ref, run, *, remote):
+    assert run != ref["run_id"]
     steps = [dict(id=s["id"], operator=s["operator"], outputs_sha256=s["outputs_sha256"],
                   reference_sha256=s["outputs_sha256"], match=True) for s in ref["steps"]]
     outputs = []
@@ -104,15 +104,21 @@ def _comparison(sent, graph, ref, run):
         value = ref["result"][name]
         digest = analysis._digest(value)
         outputs.append(dict(name=name, source=address, sha256=digest, reference_sha256=digest, match=True))
+    return dict(capsule_id=ref["capsule_id"], revision=ref["revision"], run_id=run,
+                reference_run_id=ref["run_id"], reference_authenticated=False, remote=remote,
+                reused_steps=0, reference_reused_steps=0, steps=steps, match=True,
+                outputs=sorted(outputs, key=lambda x: x["name"]), port_differences=[],
+                result_match=True, result_sha256=ref["result_sha256"],
+                reference_result_sha256=ref["result_sha256"])
+
+
+def _comparison(sent, graph, ref, run):
+    assert _read(sent / "comparison.json") == _matching_comparison(graph, ref, run, remote=True)
+    for name, address in graph["outputs"].items():
+        value = ref["result"][name]
         ext = {"report": "txt", "csv": "csv", "svg": "svg"}[address.split(".")[1]]
         actual = sent / (name + "." + ext)
         assert actual.read_bytes() == value.encode() and _hash(actual) == ref["file_sha256"][name]
-    assert comparison == dict(capsule_id=ref["capsule_id"], revision=ref["revision"], run_id=run,
-                              reference_run_id=ref["run_id"], reference_authenticated=False, remote=True,
-                              reused_steps=0, reference_reused_steps=0, steps=steps, match=True,
-                              outputs=sorted(outputs, key=lambda x: x["name"]), port_differences=[],
-                              result_match=True, result_sha256=ref["result_sha256"],
-                              reference_result_sha256=ref["result_sha256"])
 
 
 def _pair(folder, source, receiver, case, task, run, root, ref, graph, plan_digest):
@@ -145,7 +151,7 @@ def _pair(folder, source, receiver, case, task, run, root, ref, graph, plan_dige
                 execution_sha256=_hash(received / "execution.json"))
 
 
-def _reconcile(folder, excluded):
+def _reconcile(folder, excluded, *, scope=SCOPE):
     endpoints = {name: _read(folder / name / "endpoint.json") for name in PLATFORMS}
     graphs = _graphs()
     assert endpoints["linux"]["build"] == endpoints["win32"]["build"]
@@ -186,7 +192,7 @@ def _reconcile(folder, excluded):
         assert {f.name for f in (folder / name / "sent").iterdir()} == {k for k, _ in SCHEDULE}
         expected = {k for k, _ in SCHEDULE} | {t + ".json" for t in TASKS}
         assert {f.name for f in (folder / name / "received").iterdir()} == expected
-    _schedule(endpoints, known)
+    _schedule(endpoints, known, scope=scope)
     rows = []
     for i, (case, task) in enumerate(SCHEDULE):
         for source, peer in zip(PLATFORMS, reversed(PLATFORMS)):
@@ -195,8 +201,10 @@ def _reconcile(folder, excluded):
     regular = [r for r in rows if not r["outage"]]
     separate = [r for r in rows if r["outage"]]
     assert len(regular) == 30 and len(separate) == 2
-    assert all(a["submitted"] < b["submitted"] for a, b in zip(rows, rows[1:]))
-    return dict(**SCOPE, endpoints=endpoints, regular=len(regular), outages=len(separate),
+    # Two independent host clocks need not be synchronized.
+    for series in ([rows] if scope == SCOPE else [rows[::2], rows[1::2]]):
+        assert all(a["submitted"] < b["submitted"] for a, b in zip(series, series[1:]))
+    return dict(**scope, endpoints=endpoints, regular=len(regular), outages=len(separate),
                 repeated_collections=len(rows), failed_offline_polls=sum(len(r["outage"]["errors"]) for r in separate),
                 regular_steps=sum(r["steps"] for r in regular), regular_files=sum(r["files"] for r in regular),
                 outage_steps=sum(r["steps"] for r in separate), outage_files=sum(r["files"] for r in separate),
