@@ -15,6 +15,8 @@ from operon.capsules import frozen, interpreter
 from operon.libraries import build_library_wheel
 from library_fixtures import legacy_wheel, table_companions
 from operon.receipts import ReceiptStore
+from runtime_assets import install as install_runtime, runtime_path, supply_portable
+from scripts.build_operator_runtime import FILENAME, SHA256, SIZE
 from test_codex_asset_plan_live import _detail
 from test_codex_mcp_live import _codex, _payload, native_client
 from test_codex_portable_peer_live import TABLE_RELEASE, Initiator, _login
@@ -176,6 +178,10 @@ def test_codex_exports_writer_output_after_uninstall(tmp_path, record_property):
             _change(app, "uninstall", identity["library_id"], identity["library_version"])
             assert not _payload(call("discover"))["operators"]
             _rejected(call("build", **args), "build_failed")
+            if app.proof["mode"] == "portable":
+                assert supply_portable(app, tmp_path) == SHA256
+            else:
+                install_runtime(app.root / "data")
             record = _payload(call("run", capsule=cap, retain_forms=True))
             assert record["steps"][0]["outputs"]["form"]["info"]["batch"] == ["001", "1", "001"]
             assert record["steps"][-1]["operator"] == identity
@@ -266,7 +272,9 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
             assert document["source"]["implementations"] == references
             assert document["operators"].keys() == references.keys()
             assert document["capsule_id"] == capsule and "合成明细" not in json.dumps(document, ensure_ascii=False)
-            entry, = document["entries"]
+            runtime, entry = document["entries"]
+            assert runtime["sha256"] == SHA256 and runtime["size"] == SIZE
+            assert runtime["sources"] == [{"kind": "local", "path": FILENAME, "mode": "hardlink"}]
             assert entry["id"] == "m49_regions"
             ref = _approved(document)
         with _codex(config, tmp_path / "运行") as (_, call):
@@ -282,6 +290,7 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
                          "--csv-stdin", stdin=asset.decode("utf-8"))
             assert staged == {"path": source, "sha256": entry["sha256"], "bytes": len(asset), "created": True}
             assert (data / "workspaces/owner" / source).read_bytes() == asset
+            shutil.copyfile(runtime_path(), data / "workspaces/owner" / FILENAME)
             material = admin.post("/api/plans", json={"document": document}).raise_for_status().json()
             assert material["account"] == "owner"
             task = approved_supply(admin, material["path"], document, app.owner)
@@ -289,11 +298,13 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
             assert task["result"]["network_downloads"] == 0
             receipt = ReceiptStore(data).get(task["receipt_id"])
             assert receipt["plan_sha256"] == ref["content_sha256"]
-            linked, = receipt["artifacts"]
-            assert linked["mode"] == "hardlink" and linked["id"] == entry["id"]
+            assert {item["id"]: item["mode"] for item in receipt["artifacts"]} == {
+                runtime["id"]: "hardlink", entry["id"]: "hardlink"}
+            assert (data / "assets/blobs" / SHA256).samefile(data / "workspaces/owner" / FILENAME)
             assert (data / "assets/blobs" / entry["sha256"]).samefile(data / "workspaces/owner" / source)
             verified = _payload(call("verify_assets", **ref))
-            assert verified["verified_count"] == 1 and verified["entries"][0]["sha256"] == entry["sha256"]
+            assert verified["verified_count"] == verified["entry_count"] == 2
+            assert [item["sha256"] for item in verified["entries"]] == [SHA256, entry["sha256"]]
             assert not (plan.parent / "runs").exists() and plan.read_bytes() == before
             first = _payload(call("run", capsule=capsule, request_id="first"))
             assert first["revision"] == revision and first["status"] == "succeeded"
@@ -343,7 +354,7 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
                   for step in first["steps"]],
         "packages": packages, "operators": references, "revision": revision, "newer": changed["revision"],
         "capsule": capsule, "plan_sha256": hashlib.sha256(before).hexdigest(), "asset_plan": ref,
-        "asset": entry["sha256"], "staged_stdin": staged, "receipt": task["receipt_id"],
+        "asset": entry["sha256"], "runtime": SHA256, "staged_stdin": staged, "receipt": task["receipt_id"],
         "network_downloads": task["result"]["network_downloads"],
         "runs": [first["run_id"], again["run_id"]],
         "result_sha256": first["result_sha256"], "files": {k: v["sha256"] for k, v in files.items()},
@@ -355,7 +366,7 @@ def test_codex_freezes_installed_wheels_and_replays_after_uninstall(tmp_path, re
 @pytest.mark.parametrize("legacy", [False, True], ids=["measured", "historical"])
 def test_codex_can_freeze_unapproved_declarations_but_cannot_run_or_queue(tmp_path, record_property, legacy):
     from operon.accounts import Accounts
-    from sales_library import NAME, VERSION, _source, measured_sales_wheel
+    from sales_library import NAME, RUNTIME, VERSION, _source, measured_sales_wheel
     from test_library_graph_binding import RAW, _graph, _legacy_review
 
     app = _application(tmp_path, record_property)
@@ -414,6 +425,7 @@ def test_codex_can_freeze_unapproved_declarations_but_cannot_run_or_queue(tmp_pa
             assert sorted(source_digests.values()) == sorted(hashlib.sha256(b).hexdigest() for b in expected)
             assert sorted(plan["files"][k].encode() for k in source_digests) == sorted(expected)
             sources = {
+                RUNTIME: {"sources": [{"kind": "local", "mode": "hardlink", "path": FILENAME}], "size": SIZE},
                 "prices": {"sources": [{"kind": "https", "url": "https://example.invalid/prices.csv"}]},
                 "regions": {"sources": [{"kind": "local", "mode": "hardlink", "path": "现有/regions.csv"}]},
             }

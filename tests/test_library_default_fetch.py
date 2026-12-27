@@ -12,6 +12,8 @@ from operon import mcp_server
 from operon.accounts import Accounts
 from operon.assets import blob_store
 from src.web.v0 import create_app
+from sales_library import RUNTIME, asset_bytes
+from scripts.build_operator_runtime import FILENAME
 from test_asset_install_cli import local_mirror
 from test_library_acquisition import _entry, _save
 from test_library_supply_routes import _installed, _invoke
@@ -40,6 +42,7 @@ def test_default_download_preview_verify_status_then_offline_deploy(
     local = workspace / "现有/regions.csv"
     local.parent.mkdir(parents=True, exist_ok=True)
     local.write_bytes(FILES["regions"])
+    (workspace / FILENAME).write_bytes(asset_bytes(RUNTIME))
 
     with ExitStack() as stack:
         if surface == "cli":
@@ -105,8 +108,8 @@ def test_default_download_preview_verify_status_then_offline_deploy(
         assert checked["verified"] and status["files_verified"] == 2
         assert checked["dest"] == status["dest"] == result["dest"]
         linked = execute("deploy-assets", **{"fetched-dir": result["dest"]})
-        assert linked["network_downloads"] == 0 and len(linked["installed"]) == len(FILES) and not calls
-        assert len(blob_store.list_assets(data)) == len(FILES)
+        assert linked["network_downloads"] == 0 and len(linked["installed"]) == len(FILES) + 1 and not calls
+        assert len(blob_store.list_assets(data)) == len(FILES) + 1
         record_property("verified_files", status["files_verified"])
         record_property("offline_installed", len(linked["installed"]))
         record_property("offline_calls", len(calls))

@@ -20,6 +20,8 @@ import pytest
 
 from operon.libraries import read_library_wheel
 from library_fixtures import legacy_wheel
+from sales_library import RUNTIME, RUNTIME_REF
+from scripts.build_operator_runtime import FILENAME, SHA256, SIZE
 from test_codex_asset_plan_live import _detail
 from test_codex_mcp_live import _codex, _payload, native_client
 from test_codex_portable_peer_live import BUNDLE, HOST, SHA, SSH, Peer, _login
@@ -30,7 +32,7 @@ from test_supplied_library_live import _execute, approved_supply
 
 PYTHON = "Operon/python/bin/python3"
 ROUTES = {"/" + name + ".csv": FILES[name] for name in ("prices", "totals")}
-OPERATORS = [NAME + "." + op for op in ("count", "empty", "total")]
+OPERATORS = ["count", "empty", "total"]
 
 
 def _origin(routes):
@@ -130,7 +132,10 @@ def test_disposable_origin_exposes_only_the_selected_downloads(tmp_path):
         package = read_library_wheel(wheel)
         assert package["name"] == NAME and package["version"] == VERSION
         plan = json.loads(package["files"]["asset-plan.json"])
-        declared = {entry["sources"][0]["url"] for entry in plan["entries"] if entry["id"] != "regions"}
+        declared = {s["url"] for entry in plan["entries"] for s in entry["sources"] if s["kind"] == "https"}
+        runtime, = [entry for entry in plan["entries"] if entry["id"] == RUNTIME]
+        assert runtime["sha256"] == SHA256 and runtime["size"] == SIZE
+        assert runtime["sources"] == [{"kind": "local", "path": FILENAME, "mode": "hardlink"}]
         assert declared == {url + route for route in ROUTES}
         verify = ssl.create_default_context(cafile=str(tmp_path / ca))
         with httpx.Client(verify=verify, trust_env=False, timeout=5) as client:
@@ -152,30 +157,37 @@ def _peer_mirror(peer):
             peer.prefix = original
 
 
-def _stock(raw, prepare):
-    """Use only a synthetic, independently supplied file inside this trial."""
+def _stock(raw, prepare, filename, digest, size):
+    """Use the supplied ZIP and synthetic CSV only inside the new trial's workspace."""
     from hashlib import sha256
     from pathlib import Path
     from operon.accounts import Accounts
 
     data = Path.cwd() / "Operon/workspace/data"
-    source = Accounts.workspace_directory(data, "supplier") / "现有/regions.csv"
-    blob = data / "assets/blobs" / sha256(raw).hexdigest()
-    assert data.resolve() == data and source.resolve() == source and blob.resolve() == blob
-    if prepare:
-        assert not (data / "assets/store.json").exists() and not blob.exists()
-        source.parent.mkdir(parents=True)
-        with source.open("xb") as stream:
-            stream.write(raw)
-    else:
-        assert source.samefile(blob) and source.read_bytes() == raw
-        source.unlink()
-        assert not source.exists() and blob.read_bytes() == raw
+    workspace = Accounts.workspace_directory(data, "supplier")
+    original = Path.cwd().parent / filename
+    assert original.resolve() == original and original.stat().st_size == size
+    runtime = original.read_bytes()
+    assert sha256(runtime).hexdigest() == digest
+    for source, content in ((workspace / "现有/regions.csv", raw), (workspace / filename, runtime)):
+        blob = data / "assets/blobs" / sha256(content).hexdigest()
+        assert data.resolve() == data and source.resolve() == source and blob.resolve() == blob
+        if prepare:
+            assert not (data / "assets/store.json").exists() and not blob.exists()
+            source.parent.mkdir(parents=True, exist_ok=True)
+            with source.open("xb") as stream:
+                stream.write(content)
+        else:
+            assert source.samefile(blob) and source.read_bytes() == content
+            source.unlink()
+            assert not source.exists() and blob.read_bytes() == content
+    assert sha256(original.read_bytes()).hexdigest() == digest
 
 
 def _stage(peer, prepare):
-    script = inspect.getsource(_stock) + f"\n_stock({FILES['regions']!r}, {prepare!r})\n"
-    peer.shell(PYTHON + " -I -B -X utf8 -", stdin=script, label="independent supplier file")
+    args = FILES["regions"], prepare, FILENAME, SHA256, SIZE
+    script = inspect.getsource(_stock) + f"\n_stock(*{args!r})\n"
+    peer.shell(PYTHON + " -I -B -X utf8 -", stdin=script, label="independent supplier files")
 
 
 def _install(peer, wheel, owner):
@@ -246,8 +258,10 @@ def _journey(peer, tmp_path, record_property, mirror):
                     first = _detail(selected, root)["plan"]
                     ref, = _detail(call("list"), root)["verification_refs"]
                     assert ref == _approved(first) and ref["plan_id"] != other_ref["plan_id"]
-                    assert first["source"]["library_version"] == VERSION and sorted(first["operators"]) == OPERATORS
-                    assert [e["id"] for e in first["entries"]] == sorted(FILES)
+                    assert first["source"]["library_version"] == VERSION
+                    assert sorted(first["operators"]) == [f"{NAME}@{VERSION}:{op}" for op in OPERATORS]
+                    assert first["operators"][f"{NAME}@{VERSION}:empty"] == [RUNTIME_REF]
+                    assert [e["id"] for e in first["entries"]] == sorted([*FILES, RUNTIME])
                     assert all(first[field] == second[field] for field in ("operators", "entries", "source"))
 
             with _scope(peer, web, "analysis.verify-assets") as config:
@@ -256,7 +270,7 @@ def _journey(peer, tmp_path, record_property, mirror):
                     denied = call("verify_assets", **other_ref)
                     assert denied["isError"] and "asset_plan_not_found" in denied["content"][0]["text"]
                     before = _payload(call("verify_assets", **ref))
-                    assert before["entry_count"] == 3 and before["verified_count"] == 0
+                    assert before["entry_count"] == 4 and before["verified_count"] == 0
                     with httpx.Client(base_url=web.base_url, trust_env=False, timeout=30) as user:
                         _login(user, "analyst", analyst)
                         assert _execute(user, "analysis.verify-assets", **ref) == before
@@ -268,14 +282,14 @@ def _journey(peer, tmp_path, record_property, mirror):
                         task = _approve(user, root, first, supplier)
                         assert task["result"]["network_downloads"] == 2
                         assert {row["id"]: row["mode"] for row in task["result"]["installed"]} == {
-                            "prices": "download", "regions": "hardlink", "totals": "download"}
+                            "prices": "download", "regions": "hardlink", "totals": "download", RUNTIME: "hardlink"}
                         _stage(peer, False)
                         user.post("/api/auth/logout", json={}).raise_for_status()
                     checked = _payload(call("verify_assets", **ref))
-                    assert checked["verified_count"] == len(FILES) and root not in str(checked)
+                    assert checked["verified_count"] == len(FILES) + 1 and root not in str(checked)
                     assert url not in str(checked)
-                    assert {row["id"]: row["sha256"] for row in checked["entries"]} == {
-                        key: hashlib.sha256(raw).hexdigest() for key, raw in FILES.items()}
+                    expected = {key: hashlib.sha256(raw).hexdigest() for key, raw in FILES.items()}
+                    assert {row["id"]: row["sha256"] for row in checked["entries"]} == {**expected, RUNTIME: SHA256}
             web.post("/api/auth/logout", json={}).raise_for_status()
     assert sorted(calls) == sorted(ROUTES)
     cli("logout")
@@ -289,17 +303,17 @@ def _journey(peer, tmp_path, record_property, mirror):
         repeat = _approve(web, root, second, supplier)
         assert repeat["receipt_id"] != task["receipt_id"] and repeat["task_id"] != task["task_id"]
         assert not repeat["result"]["installed"] and repeat["result"]["network_downloads"] == 0
-        assert {row["id"] for row in repeat["result"]["skipped"]} == set(FILES)
+        assert {row["id"] for row in repeat["result"]["skipped"]} == {*FILES, RUNTIME}
         assert web.get("/api/tasks", params=query).raise_for_status().json()["tasks"] == [task]
         web.post("/api/auth/logout", json={}).raise_for_status()
     login("other", other)
     reviewed = cli("analysis", "verify-assets", "--plan-id", other_ref["plan_id"],
                    "--content-sha256", other_ref["content_sha256"])
-    assert reviewed["entries"] == checked["entries"] and reviewed["verified_count"] == 3
+    assert reviewed["entries"] == checked["entries"] and reviewed["verified_count"] == 4
     cli("logout")
     record_property("installed_supply", json.dumps({
         "library": NAME, "version": VERSION, "wheel_sha256": digest, "operators": OPERATORS,
-        "plans": [ref, other_ref], "downloads": sorted(calls), "hardlink": "regions",
+        "plans": [ref, other_ref], "downloads": sorted(calls), "hardlinks": ["regions", RUNTIME], "runtime_sha256": SHA256,
         "verified": [r["verified_count"] for r in (before, checked, reviewed)],
         "receipt": task["receipt_id"], "recovered": recovered["receipt_id"], "repeat": repeat["receipt_id"],
         "offline_reused": len(repeat["result"]["skipped"]), "offline_downloads": repeat["result"]["network_downloads"],

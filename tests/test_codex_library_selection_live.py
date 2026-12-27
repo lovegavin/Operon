@@ -10,7 +10,8 @@ import pytest
 from operon import command_tasks
 from operon.accounts import Accounts
 from operon.assets.plan import plan_path
-from sales_library import FILES, NAME, _install
+from sales_library import FILES, NAME, RUNTIME, _install, asset_bytes
+from scripts.build_operator_runtime import FILENAME
 from test_asset_install_cli import local_mirror
 from test_codex_asset_plan_live import _ask_about_files, _detail, _reference
 from test_analysis_http_mcp import gateway
@@ -90,7 +91,7 @@ def test_codex_rechecks_installed_library_version_after_supply(tmp_path, local_m
             assert item["source"]["implementations"] == {
                 f"{NAME}@{version}:{name}": {"library_id": NAME, "library_version": version, "operator_id": name}
                 for name in names}
-            assert {entry["id"] for entry in item["entries"]} == set(FILES)
+            assert {entry["id"] for entry in item["entries"]} == {*FILES, RUNTIME}
             plans[version] = item
         plan = plans[target]
         reference = _reference(plan)
@@ -123,9 +124,9 @@ def test_codex_rechecks_installed_library_version_after_supply(tmp_path, local_m
 
         def check(stage, expected):
             report = _execute(analyst, "analysis.verify-assets", **reference)
-            assert report["verified_count"] == expected and report["entry_count"] == len(FILES)
-            states = {key: "verified" if expected else "missing" for key in FILES}
-            if expected == 2:
+            assert report["verified_count"] == expected and report["entry_count"] == len(FILES) + 1
+            states = {key: "verified" if expected else "missing" for key in [*FILES, RUNTIME]}
+            if expected == 3:
                 states["regions"] = "changed"
             assert {entry["id"]: entry["state"] for entry in report["entries"]} == states
             calls, answer = ask(stage, f"我确认是 {NAME} 库 {target} 版的 count 和 total 资产计划，编号忘了。"
@@ -152,19 +153,20 @@ def test_codex_rechecks_installed_library_version_after_supply(tmp_path, local_m
                 stock = Accounts.workspace_directory(data, "supplier") / "现有/regions.csv"
                 stock.parent.mkdir(parents=True, exist_ok=True)
                 stock.write_bytes(FILES["regions"])
+                (stock.parents[1] / FILENAME).write_bytes(asset_bytes(RUNTIME))
                 material = supplier.post("/api/plans", json={"document": plan}).raise_for_status().json()
                 assert material["account"] == "supplier"
                 task = approved_supply(supplier, material["path"], plan, password)
                 assert task["state"] == "succeeded" and task["receipt_id"]
-                assert task["result"]["network_downloads"] == 2 and len(task["result"]["installed"]) == 3
+                assert task["result"]["network_downloads"] == 2 and len(task["result"]["installed"]) == 4
                 assert sorted(downloads) == ["/prices.csv", "/totals.csv"]
                 downloads.clear()
                 files.clear()
-            check("批准后", 3)
+            check("批准后", 4)
             assert stock.samefile(data / "assets/blobs" / next(e["sha256"] for e in plan["entries"] if e["id"] == "regions"))
             try:
                 stock.write_bytes(b"!" * len(FILES["regions"]))
-                check("同长改动后", 2)
+                check("同长改动后", 3)
             finally:
                 stock.write_bytes(FILES["regions"])
             single = _execute(analyst, "asset.resolve", library=NAME, version=target, operators=names[0],
@@ -239,7 +241,7 @@ def test_codex_reopens_changed_library_selection_with_current_digest(gateway, tm
             wrong = call("verify_assets", **before[identifier])
             assert wrong["isError"] and json.loads(wrong["content"][0]["text"])["error"]["code"] == "asset_plan_changed"
             report = _payload(call("verify_assets", **current[identifier]))
-        assert report["entry_count"] == 2 and report["verified_count"] == 0
+        assert report["entry_count"] == 3 and report["verified_count"] == 0
         assert all(row["state"] == "missing" for row in report["entries"])
         assert not command_tasks.list_tasks(data) and not (data / "assets/store.json").exists()
         record_property("client_reconnect", json.dumps({

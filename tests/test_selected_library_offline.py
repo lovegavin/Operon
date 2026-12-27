@@ -17,7 +17,8 @@ from operon.assets.inspection import reference
 from operon.libraries import LibraryError, deploy_assets, uninstall_library
 from operon.receipts import ReceiptStore
 from operon.serve import create_gateway
-from sales_library import FILES, NAME, VERSION, _install
+from sales_library import FILES, NAME, RUNTIME, VERSION, _install, asset_bytes
+from scripts.build_operator_runtime import FILENAME, SIZE
 from test_analysis_http_mcp import connect
 from test_asset_install_cli import local_mirror
 from test_deployment_requests import approve, lookup, submit
@@ -36,7 +37,7 @@ def _selected(root, accounts):
     assert set(document["operators"]) == {label}
     assert document["source"]["implementations"] == {
         label: {"library_id": NAME, "library_version": VERSION, "operator_id": "count"}}
-    assert [entry["id"] for entry in document["entries"]] == ["prices", "regions"]
+    assert [entry["id"] for entry in document["entries"]] == ["prices", "regions", RUNTIME]
     return document, resolved["plan_path"]
 
 
@@ -55,6 +56,8 @@ def test_prepared_subset_links_only_the_requested_files(tmp_path, local_mirror, 
     local = workspace / "现有/regions.csv"
     local.parent.mkdir(parents=True, exist_ok=True)
     local.write_bytes(FILES["regions"])
+    runtime = workspace / FILENAME
+    runtime.write_bytes(asset_bytes(RUNTIME))
     key = accounts.issue_mcp_key("supplier")["key"]
     tls = tmp_path / "tls"
     verify = ssl.create_default_context(cafile=str(tls / "ca.pem"))
@@ -105,26 +108,27 @@ def test_prepared_subset_links_only_the_requested_files(tmp_path, local_mirror, 
             dest = Path(transfer["dest"])
             assert dest.is_relative_to(workspace) and not (dest / "totals").exists()
             check = execute("verify-assets", {"plan": material, "dest": str(dest)})
-            assert check["verified"] and check["digest_checked"] == check["link_files"] == 1
+            assert check["verified"] and check["digest_checked"] == 1 and check["link_files"] == 2
             assert not blob_store.list_assets(data)
             args = {"plan": material, "fetched-dir": str(dest)}
             result = execute("deploy-assets", args)
             assert result["network_downloads"] == 0 and not result["unverified"]
-            assert not calls and len(blob_store.list_assets(data)) == 2
+            assert not calls and len(blob_store.list_assets(data)) == 3
             assert reference(result) == reference(document)
             assert {row["id"]: row["mode"] for row in result["installed"]} == {
-                "prices": "hardlink", "regions": "hardlink"}
-            for item, source in zip(document["entries"], (dest / "prices/prices.csv", local), strict=True):
-                assert (data / "assets/blobs" / item["sha256"]).samefile(source) and source.read_bytes() == FILES[item["id"]]
+                "prices": "hardlink", "regions": "hardlink", RUNTIME: "hardlink"}
+            for item, source in zip(document["entries"], (dest / "prices/prices.csv", local, runtime), strict=True):
+                assert (data / "assets/blobs" / item["sha256"]).samefile(source)
+                assert source.read_bytes() == asset_bytes(item["id"])
             assert plan.load_plan(material) == document
             receipt, = [r for r in ReceiptStore(data).list() if r["command"] == DEPLOY_ASSETS]
             assert receipt["state"] == "succeeded" and receipt["executor"]["account"] == "supplier"
             assert receipt["plan_id"] == document["plan_id"]
             assert receipt["plan_sha256"] == reference(document)["content_sha256"]
-            assert {item["id"] for item in receipt["artifacts"]} == {"prices", "regions"}
+            assert {item["id"] for item in receipt["artifacts"]} == {"prices", "regions", RUNTIME}
             assert str(dest) not in json.dumps(receipt, ensure_ascii=False)
             reused = execute("deploy-assets", args)
-            assert not calls and not reused["installed"] and len(reused["skipped"]) == 2
+            assert not calls and not reused["installed"] and len(reused["skipped"]) == 3
             record_property("offline_selection", json.dumps({
                 "surface": surface, "reference": reference(document), "receipt": receipt["receipt_id"],
                 "artifacts": receipt["artifacts"], "prefetched": transfer["fetched"],
@@ -135,6 +139,7 @@ def test_prepared_subset_links_only_the_requested_files(tmp_path, local_mirror, 
 
 @pytest.mark.parametrize("change,code", [
     ("missing", "asset_source_missing"), ("different", "asset_mismatch"),
+    ("missing-runtime", "asset_source_missing"), ("damaged-runtime", "asset_mismatch"),
     ("wrong-user", "asset_path_denied"), ("reader", "permission_denied"),
     ("retired", "asset_path_denied"), ("stale", "asset_plan_changed"),
     ("removed", "asset_plan_changed"), ("library", "library_not_installed"),
@@ -153,6 +158,11 @@ def test_subset_cannot_fall_back_or_register_part_of_the_selection(tmp_path, loc
         target.unlink()
     elif change == "different":
         target.write_bytes(b"!" * len(FILES["prices"]))
+    elif change == "missing-runtime":
+        (folder.parent / FILENAME).unlink()
+    elif change == "damaged-runtime":
+        with (folder.parent / FILENAME).open("r+b") as stream:
+            stream.write(b"!")
     elif change == "wrong-user":
         account, = accounts.list(only="owner")
     elif change == "reader":
@@ -172,7 +182,7 @@ def test_subset_cannot_fall_back_or_register_part_of_the_selection(tmp_path, loc
     elif change == "library":
         uninstall_library(data, NAME, VERSION)
     elif change == "budget":
-        options["budget_bytes"] = len(FILES["prices"]) + len(FILES["regions"]) - 1
+        options["budget_bytes"] = SIZE + len(FILES["prices"]) + len(FILES["regions"]) - 1
     elif change == "digest":
         options["expected_plan"]["content_sha256"] = "0" * 64
     for dry in (True, False):
@@ -196,10 +206,10 @@ def test_offline_approval_binds_selection_and_directory(site, tmp_path, change, 
     assert document["content_sha256"] != document["plan_id"] == original["plan_id"]
     base = Accounts.workspace_directory(data, actor["username"])
     for path, name in (("预取/prices/prices.csv", "prices"), ("other/prices/prices.csv", "prices"),
-                       ("现有/新版.csv", "regions")):
+                       ("现有/新版.csv", "regions"), (FILENAME, RUNTIME)):
         source = base / path
         source.parent.mkdir(parents=True, exist_ok=True)
-        source.write_bytes(FILES[name])
+        source.write_bytes(asset_bytes(name))
     material = client.post("/api/plans", headers=headers, json={"document": document}).raise_for_status().json()
     args = {"plan": material["path"], "fetched-dir": str(base / "预取")}
     body = {"command": DEPLOY_ASSETS, "args": args, "request_id": "a" * 32, "plan_ref": reference(document)}
@@ -221,8 +231,9 @@ def test_offline_approval_binds_selection_and_directory(site, tmp_path, change, 
         assert not blob_store.list_assets(data) and not any(row["used_at"] for row in accounts.list_elevated("supplier"))
         return
     assert final["state"] == "succeeded" and final["result"]["network_downloads"] == 0
-    assert len(final["result"]["installed"]) == 2 and final["plan_ref"] == reference(document)
+    assert len(final["result"]["installed"]) == 3 and final["plan_ref"] == reference(document)
     assert reference(final["result"]) == reference(document)
+    assert (base / FILENAME).samefile(data / "assets/blobs" / document["entries"][2]["sha256"])
     assert (base / "现有/新版.csv").samefile(data / "assets/blobs" / document["entries"][1]["sha256"])
     assert (base / "预取/prices/prices.csv").samefile(data / "assets/blobs" / document["entries"][0]["sha256"])
     assert not (base / "other/prices/prices.csv").samefile(data / "assets/blobs" / document["entries"][0]["sha256"])
@@ -253,7 +264,7 @@ def test_selected_offline_deployment_still_requires_independent_approval(tmp_pat
     assert not blob_store.list_assets(data)
     approved = {**args, "ticket": accounts.issue_elevated("supplier", purpose=DEPLOY_ASSETS)["token"]}
     result = dispatch(root, admin, DEPLOY_ASSETS, approved)
-    assert len(result["installed"]) == 2 and result["network_downloads"] == 0
+    assert len(result["installed"]) == 3 and result["network_downloads"] == 0
     retry = dispatch(root, admin, DEPLOY_ASSETS, approved)
     assert mcp_server.payload_is_error(retry, command_id=DEPLOY_ASSETS)
-    assert len(blob_store.list_assets(data)) == 2
+    assert len(blob_store.list_assets(data)) == 3

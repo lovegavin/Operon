@@ -12,7 +12,9 @@ from operon.accounts import Accounts
 from operon.assets import AssetError, blob_store, library_files, plan, saved
 from operon.libraries import LibraryError, deploy_assets, install_library
 from library_fixtures import legacy_wheel
-from sales_library import FILES, NAME, VERSION, _install, _requirement, _source, _write
+from sales_library import (FILES, NAME, RUNTIME, RUNTIME_REF, VERSION, _install, _requirement,
+                           _source, _write, asset_bytes)
+from scripts.build_operator_runtime import FILENAME, SIZE
 from test_asset_install_cli import local_mirror
 
 
@@ -51,19 +53,20 @@ def test_selection_is_the_declared_union_for_specific_implementations(tmp_path, 
     assert doc["source"]["implementations"] == {
         _label(op): {"library_id": NAME, "library_version": VERSION, "operator_id": op}
         for op in ("count", "empty", "total")}
-    assert doc["source"]["files"] == [_requirement(name) for name in sorted(FILES)]
+    assert doc["source"]["files"] == [_requirement(name) for name in sorted([*FILES, RUNTIME])]
     assert set(doc["operators"]) == set(doc["source"]["implementations"])
-    assert doc["operators"][_label("empty")] == []
-    assert [entry["id"] for entry in doc["entries"]] == sorted(FILES)
-    assert len(set(doc["operators"][_label("count")]) & set(doc["operators"][_label("total")])) == 1
-    assert doc["bytes_total"] == sum(map(len, FILES.values()))
+    assert doc["operators"][_label("empty")] == [RUNTIME_REF]
+    assert [entry["id"] for entry in doc["entries"]] == sorted([*FILES, RUNTIME])
+    assert set(doc["operators"][_label("count")]) & set(doc["operators"][_label("total")]) == {
+        RUNTIME_REF, "prices@any@" + _requirement("prices")["selector"]["sha256"]}
+    assert doc["bytes_total"] == SIZE + sum(map(len, FILES.values()))
     entries = {entry["id"]: entry for entry in doc["entries"]}
     assert all("placement" not in entry for entry in entries.values())
     if separate or union:
         assert entries["prices"]["sources"] == [{"kind": "https", "url": "https://example.invalid/prices.csv"}]
         assert entries["regions"]["sources"] == [{"kind": "local", "mode": "hardlink", "path": "现有/regions.csv"}]
     else:
-        assert all(entry["sources"] == [{"kind": "local", "mode": "hardlink", "path": name + ".csv"}]
+        assert all(entry["sources"] == [{"kind": "local", "mode": "hardlink", "path": _requirement(name)["mount"]}]
                    for name, entry in entries.items())
     assert doc["plan_id"] == _select(folder, manifest, list(reversed(names)))["plan_id"]
     newer = deepcopy(manifest)
@@ -71,9 +74,10 @@ def test_selection_is_the_declared_union_for_specific_implementations(tmp_path, 
     if not union:
         assert _select(folder, newer, names)["plan_id"] != doc["plan_id"]
     empty = _select(folder, manifest, ["empty"])
-    assert empty["entries"] == [] and empty["operators"] == {_label("empty"): []}
+    assert [item["id"] for item in empty["entries"]] == [RUNTIME]
+    assert empty["operators"] == {_label("empty"): [RUNTIME_REF]}
     small = _select(folder, manifest, ["count"])
-    assert [e["id"] for e in small["entries"]] == ["prices", "regions"]
+    assert [e["id"] for e in small["entries"]] == ["prices", "regions", RUNTIME]
     assert set(small["operators"]) == {_label("count")}
     for wrong in (["foreign.count"], ["count", "missing"], [], ["count", "count"], [NAME + ".count"]):
         with pytest.raises(AssetError):
@@ -151,6 +155,7 @@ def test_capsule_sources_use_the_same_verified_wheel_as_the_code(
     assert list(selected) == [_COUNT] and list(titles) == [_COUNT] and not ambiguous
     assert reads == [(NAME, VERSION)]
     expected = {
+        RUNTIME: {"size": SIZE, "sources": [{"kind": "local", "mode": "hardlink", "path": FILENAME}]},
         "prices": {"size": len(FILES["prices"]), "sources": [
             {"kind": "https", "url": "https://example.invalid/prices.csv"}]},
         "regions": {"size": len(FILES["regions"]), "sources": [
@@ -206,7 +211,7 @@ def test_exact_implementation_cannot_silently_choose_between_releases(tmp_path):
         assert sources["prices"]["sources"] == [{"kind": "https", "url": f"https://{host}.invalid/prices.csv"}]
     sources = {}
     assert not _snapshot(data, [(NAME, "9.0.0", "count")], sources)[0] and not sources
-    assert not _snapshot(data, [(NAME, VERSION, "empty")], sources)[2] and not sources
+    assert not _snapshot(data, [(NAME, VERSION, "empty")], sources)[2] and set(sources) == {RUNTIME}
 
 
 @pytest.mark.parametrize("defect", ["query", "control", "credentials", "fragment", "http", "empty",
@@ -217,7 +222,8 @@ def test_capsule_rejects_invalid_selected_sources_even_with_a_second_installatio
     _source(folder, "https://example.invalid")
     path = folder / "operators/count.asset-plan.json"
     doc = plan.load_plan(path)
-    first, second = doc["entries"]
+    first, second, runtime = doc["entries"]
+    assert runtime["id"] == RUNTIME
     urls = {"query": "https://example.invalid/prices?token=private", "control": "https://example.invalid/\x01",
             "credentials": "https://user:private@example.invalid/prices",
             "fragment": "https://example.invalid/prices#", "http": "http://example.invalid/prices"}
@@ -344,7 +350,8 @@ def test_real_install_extracts_selected_versions_and_reloads_the_saved_source(
     assert another["plan_id"] != updated["plan_id"] and not access.allows(another)
     assert "更新" not in str(another)
     empty = _resolve(tmp_path, version="1.10.0", operators=["empty"])["plan"]
-    assert empty["entries"] == [] and empty["operators"] == {_label("empty", "1.10.0"): []}
+    assert [item["id"] for item in empty["entries"]] == [RUNTIME]
+    assert empty["operators"] == {_label("empty", "1.10.0"): [RUNTIME_REF]}
     assert _resolve(tmp_path, version="1.10.0", operators="empty")["plan"] == empty
 
 
@@ -364,6 +371,7 @@ def _prepare(tmp_path, accounts, local_mirror):
     local = data / "workspaces" / "admin" / "现有" / "regions.csv"
     local.parent.mkdir(exist_ok=True, parents=True)
     local.write_bytes(FILES["regions"])
+    (local.parents[1] / FILENAME).write_bytes(asset_bytes(RUNTIME))
     return data, doc, path, user, admin, local
 
 
@@ -377,7 +385,7 @@ def test_missing_files_require_bound_approval_and_complete_byte_checks(
     data, doc, path, user, admin, local = _prepare(tmp_path, accounts, local_mirror)
     _, content, calls = local_mirror
     options = {"plan": str(path), "account": admin, "expected_plan": _approved(doc)}
-    total = sum(map(len, FILES.values()))
+    total = SIZE + sum(map(len, FILES.values()))
     assert not calls and not (data / "assets/store.json").exists()
     for extra in ({"account": user}, {"account": {**admin, "locked": True}}, {"expected_plan": None},
                   {"expected_plan": {**_approved(doc), "content_sha256": "5" * 64}}, {"mode": "copy"},
@@ -390,7 +398,7 @@ def test_missing_files_require_bound_approval_and_complete_byte_checks(
         fetch_library_assets(data, plan=str(path))
     assert error.value.code == "permission_denied" and not calls
     preview = fetch_library_assets(data, plan=str(path), dry_run=True)
-    assert preview["files_total"] == 2 and preview["link_files"] == 1
+    assert preview["files_total"] == 2 and preview["link_files"] == 2
     dry = deploy_assets(data, **options, dry_run=True)
     assert dry["network_downloads"] == 2 and not dry["installed"] and not calls
     local.write_bytes(b"!" * len(FILES["regions"]))
@@ -409,27 +417,27 @@ def test_missing_files_require_bound_approval_and_complete_byte_checks(
     assert sorted(calls) == ["/prices.csv", "/totals.csv"]
     assert result["bytes_installed"] == total and result["network_downloads"] == 2
     assert {row["id"]: row["mode"] for row in result["installed"]} == {
-        "prices": "download", "regions": "hardlink", "totals": "download"}
+        "prices": "download", "regions": "hardlink", "totals": "download", RUNTIME: "hardlink"}
     assert (data / "assets/blobs" / doc["entries"][1]["sha256"]).samefile(local)
     assert plan.prepare_store_plan(doc, data / "assets")["status"] == "plan_ready"
     for requirement in doc["source"]["files"]:
         stream = io.BytesIO()
         blob_store.supply(data, requirement["selector"], stream)
-        assert stream.getvalue() == FILES[requirement["id"]]
+        assert stream.getvalue() == asset_bytes(requirement["id"])
     calls.clear()
     local.unlink()
     content.clear()
     repeat = deploy_assets(data, **options, budget_bytes=0)
     assert not calls and repeat["bytes_skipped"] == total and repeat["network_downloads"] == 0
-    assert len(repeat["skipped"]) == 3 and not repeat["installed"]
-    assert len(blob_store.list_assets(data)) == 3
+    assert len(repeat["skipped"]) == 4 and not repeat["installed"]
+    assert len(blob_store.list_assets(data)) == 4
     target = data / "assets/blobs" / doc["entries"][0]["sha256"]
     target.write_bytes(b"!" * target.stat().st_size)
     assert plan.prepare_store_plan(doc, data / "assets")["status"] != "plan_ready"
     with pytest.raises(LibraryError) as damaged:
         deploy_assets(data, **options)
     assert damaged.value.code == "asset_store_corrupt" and not calls
-    record_property("supply", json.dumps({"bytes": total, "network": 2, "hardlinks": 1, "reused": len(repeat["skipped"]),
+    record_property("supply", json.dumps({"bytes": total, "network": 2, "hardlinks": 2, "reused": len(repeat["skipped"]),
                                           "damaged": damaged.value.code}))
 
 
@@ -473,24 +481,24 @@ def test_shared_bytes_cannot_hide_a_changed_source_even_on_complete_reuse(
     data, doc, path, _, admin, _ = _prepare(tmp_path, accounts, local_mirror)
     url, content, calls = local_mirror
     result = deploy_assets(data, plan=str(path), account=admin, expected_plan=_approved(doc))
-    assert len(result["installed"]) == 2 and len(result["skipped"]) == 1
+    assert len(result["installed"]) == 3 and len(result["skipped"]) == 1
     assert result["network_downloads"] == 1 and calls == ["/prices.csv"]
-    assert len(blob_store.list_assets(data)) == 2
+    assert len(blob_store.list_assets(data)) == 3
     content.clear()
     calls.clear()
     repeat = deploy_assets(data, plan=str(path), account=admin, expected_plan=_approved(doc))
-    assert not repeat["installed"] and len(repeat["skipped"]) == 3 and not calls
+    assert not repeat["installed"] and len(repeat["skipped"]) == 4 and not calls
     for source in ({"kind": "https", "url": url + "/prices.csv"},
                    {"kind": "local", "mode": "hardlink", "path": "other.csv"}):
         edited = deepcopy(doc)
-        edited["entries"][2]["sources"] = [source]
+        next(item for item in edited["entries"] if item["id"] == "totals")["sources"] = [source]
         other = plan.finalize_plan(edited)
         other_path = tmp_path / "new-plan.json"
         other_path.write_text(json.dumps(other), encoding="utf-8")
         with pytest.raises(LibraryError) as denied:
             deploy_assets(data, plan=str(other_path), account=admin, expected_plan=_approved(other))
         assert denied.value.code == "asset_plan_conflict"
-        assert not calls and len(blob_store.list_assets(data)) == 2
+        assert not calls and len(blob_store.list_assets(data)) == 3
 
 
 def test_selected_host_only_and_real_mirror_fallback(tmp_path, accounts, local_mirror):
@@ -517,16 +525,17 @@ def test_selected_host_only_and_real_mirror_fallback(tmp_path, accounts, local_m
     selected, material = result["plan"], result["plan_path"]
     assert "unrelated.csv" not in str(selected) and "/prices.csv" not in str(selected)
     preview = fetch_library_assets(data, plan=material, dry_run=True)
-    assert preview["files_total"] == preview["link_files"] == 1
+    assert preview["files_total"] == 1 and preview["link_files"] == 2
     admin, = accounts.list(only="admin")
     local = data / "workspaces" / "admin" / "现有/regions.csv"
     local.parent.mkdir(parents=True, exist_ok=True)
     local.write_bytes(FILES["regions"])
+    (local.parents[1] / FILENAME).write_bytes(asset_bytes(RUNTIME))
     content["/first.csv"] = b"!" * len(FILES["prices"])
     content["/mirror.csv"] = FILES["prices"]
     provision = deploy_assets(data, plan=material, account=admin, expected_plan=_approved(selected))
     assert calls == ["/first.csv", "/mirror.csv"] and provision["network_downloads"] == 1
-    assert len(provision["installed"]) == 2 and len(blob_store.list_assets(data)) == 2
+    assert len(provision["installed"]) == 3 and len(blob_store.list_assets(data)) == 3
 
 
 def test_table_selection_requires_the_same_implementations_when_saving(tmp_path, accounts, monkeypatch, record_property):
@@ -538,12 +547,12 @@ def test_table_selection_requires_the_same_implementations_when_saving(tmp_path,
     token = accounts.login("selector", user["password"], "test", "cli")["token"]
     data = tmp_path / "data"
     ws = analysis.Workspace(data, user["account"])
-    example = analysis.discover(library_id="tables", library_version="1.3.0", operator_id="table.m49_region")["example"]
+    example = analysis.discover(library_id="tables", library_version="1.4.0", operator_id="table.m49_region")["example"]
     saved_graph = ws.save(json.dumps(example["graph"]))
     capsule = ws.build(saved_graph["revision"], json.dumps(example["inputs"]))["capsule_id"]
     _install(tmp_path, "https://example.invalid")
     selection = ("--library", "tables", "--operators", "table.m49_region,table.group")
-    references = {f"tables@1.3.0:{op}": {"library_id": "tables", "library_version": "1.3.0", "operator_id": op}
+    references = {f"tables@1.4.0:{op}": {"library_id": "tables", "library_version": "1.4.0", "operator_id": op}
                   for op in ("table.group", "table.m49_region")}
     rejected = {}
 
@@ -568,17 +577,17 @@ def test_table_selection_requires_the_same_implementations_when_saving(tmp_path,
 
     ctx = {"root": tmp_path, "data": data, "account": "selector", "role": "agent"}
     legacy = {"module": "asset", "kind": "resolve", "library": "tables", "operators": "table.group",
-              "version": "1.3.0", "expected_implementations": {"table.group": "1.0.1"}, "save": True}
+              "version": "1.4.0", "expected_implementations": {"table.group": "1.0.1"}, "save": True}
     assert root_modules.handle(legacy, ctx)["code"] == "invalid_plan"
     resolve(*selection, case="missing-version", error="invalid_plan")
     resolve(*selection, "--version", "1.0.0", case="wrong-version", error="library_not_installed")
     resolve("--library", NAME, "--version", VERSION, "--operators", "table.group",
             case="other", error="operator_not_found")
-    resolve("--capsule", capsule, "--version", "1.3.0", case="capsule", error="invalid_plan")
-    resolve("--library", "tables", "--version", "1.3.0", "--operators", "table.group,table.group",
+    resolve("--capsule", capsule, "--version", "1.4.0", case="capsule", error="invalid_plan")
+    resolve("--library", "tables", "--version", "1.4.0", "--operators", "table.group,table.group",
             case="duplicate", error="invalid_argument")
     assert not snapshot()
-    current = resolve(*selection, "--version", "1.3.0")
+    current = resolve(*selection, "--version", "1.4.0")
     assert current["source"]["implementations"] == references
     changed = tmp_path / "changed-tables"
     shutil.copytree(analysis.TABLES, changed)
@@ -586,11 +595,11 @@ def test_table_selection_requires_the_same_implementations_when_saving(tmp_path,
     metadata.write_text(json.dumps({**json.loads(metadata.read_bytes()), "library_version": "1.0.1"}),
                         encoding="utf-8")
     monkeypatch.setattr(analysis, "TABLES", changed)
-    resolve(*selection, "--version", "1.3.0", case="changed", error="library_invalid")
+    resolve(*selection, "--version", "1.4.0", case="changed", error="library_invalid")
     frozen = resolve("--capsule", capsule)
     assert {item["operator_id"] for item in frozen["source"]["implementations"].values()} == {
         "table.m49_region", "chart.bar", "report.summary"}
-    assert frozen["source"]["implementations"]["tables@1.3.0:table.m49_region"] == references["tables@1.3.0:table.m49_region"]
+    assert frozen["source"]["implementations"]["tables@1.4.0:table.m49_region"] == references["tables@1.4.0:table.m49_region"]
     assert frozen["entries"] == current["entries"] and frozen["plan_id"] != current["plan_id"]
     assert len(snapshot()) == 2
     record_property("pinned_table_selection", json.dumps(dict(current=current, frozen=frozen, rejected=rejected,

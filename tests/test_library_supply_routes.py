@@ -19,7 +19,8 @@ from operon.assets.store import AssetStore
 from operon.libraries import (LibraryError, deploy_assets, fetch_library_assets,
                               fetch_status, install_library, verify_library_assets)
 from library_fixtures import legacy_wheel
-from sales_library import measured_sales_wheel
+from sales_library import RUNTIME, asset_bytes, measured_sales_wheel
+from scripts.build_operator_runtime import FILENAME, SIZE
 from src.web.v0 import create_app
 from test_asset_install_cli import local_mirror
 from test_selected_library_assets import FILES, NAME, VERSION, _approved, _source, _write
@@ -27,6 +28,8 @@ from test_studio_analysis_live import _serve_studio
 from test_supplied_library_live import _execute, approved_supply
 
 
+ASSET_COUNT = len(FILES) + 1
+ASSET_BYTES = SIZE + sum(map(len, FILES.values()))
 ALL = ["count", "empty", "total"]
 LIBRARY = ("--library", NAME, "--version", VERSION)
 ROOT = Path(__file__).resolve().parents[1]
@@ -105,7 +108,7 @@ def route(tmp_path, local_mirror, request, record_property):
     document = selection["receipt"]["detail"]["plan"]
     ref = _approved(document)
     assert sorted(document["operators"]) == [f"{NAME}@{VERSION}:{op}" for op in ALL]
-    assert len(document["entries"]) == len(FILES)
+    assert len(document["entries"]) == ASSET_COUNT
     saved = plan.plan_path(data, ref["plan_id"])
     assert plan.load_plan(saved) == document
     workspace = Accounts.workspace_directory(data, "supplier")
@@ -115,7 +118,7 @@ def route(tmp_path, local_mirror, request, record_property):
             if source["kind"] == "local":
                 path = workspace / source["path"]
                 path.parent.mkdir(exist_ok=True, parents=True)
-                path.write_bytes(FILES[entry["id"]])
+                path.write_bytes(asset_bytes(entry["id"]))
                 source_paths.append(path)
     assert not calls
 
@@ -129,7 +132,7 @@ def route(tmp_path, local_mirror, request, record_property):
             except blob_store.BlobStoreError as exc:
                 provided[item["id"]] = exc.code
             else:
-                assert output.getvalue() == FILES[item["id"]]
+                assert output.getvalue() == asset_bytes(item["id"])
                 provided[item["id"]] = "verified"
         count = verify["verified_count"]
         assert count == list(provided.values()).count("verified")
@@ -151,7 +154,7 @@ def route(tmp_path, local_mirror, request, record_property):
                 material = admin.post("/api/plans", json={"document": document}).raise_for_status().json()
                 task = approved_supply(admin, material["path"], document, password)
                 assert task["state"] == "succeeded", (task.get("error") or {}).get("code")
-                assert _execute(admin, "analysis.verify-assets", **ref)["verified_count"] == len(FILES)
+                assert _execute(admin, "analysis.verify-assets", **ref)["verified_count"] == ASSET_COUNT
                 return task["result"]
 
     try:
@@ -176,37 +179,37 @@ def test_direct_library_needs_approval_only_for_network_and_reuses_installed_fil
     preview = route.run("deploy-assets", *LIBRARY, "--dry-run")
     assert route.observe("preview", preview) == 0
     _check_result(preview, route)
-    assert preview["network_downloads"] == len(FILES) - len(route.sources)
+    assert preview["network_downloads"] == ASSET_COUNT - len(route.sources)
     assert {row["id"]: row["sha256"] for row in preview["entries"]} == {
         row["id"]: row["sha256"] for row in route.document["entries"]}
     first = route.run("deploy-assets", *LIBRARY)
     count = route.observe("deploy", first)
     if route.layout == "local":
         _check_result(first, route)
-        assert count == len(FILES) and first["network_downloads"] == 0
-        assert len(first["installed"]) == len(FILES)
+        assert count == ASSET_COUNT and first["network_downloads"] == 0
+        assert len(first["installed"]) == ASSET_COUNT
         for item in route.document["entries"]:
-            assert (route.data / "assets/blobs" / item["sha256"]).samefile(route.workspace / (item["id"] + ".csv"))
+            assert (route.data / "assets/blobs" / item["sha256"]).samefile(route.workspace / item["sources"][0]["path"])
     else:
         assert count == 0 and first["code"] == "permission_denied"
         assert not (route.data / "assets/store.json").exists()
     assert all(not stage["calls"] and not stage["resources"] for stage in route.stages)
     approved = route.approve()
-    assert route.observe("approval", approved) == len(FILES)
-    assert approved["network_downloads"] == len(FILES) - len(route.sources)
+    assert route.observe("approval", approved) == ASSET_COUNT
+    assert approved["network_downloads"] == ASSET_COUNT - len(route.sources)
     for source in route.sources:
         source.unlink()
     again = route.run("deploy-assets", *LIBRARY, "--budget-bytes", "0")
-    assert route.observe("repeat", again) == len(FILES)
+    assert route.observe("repeat", again) == ASSET_COUNT
     _check_result(again, route)
-    assert not again["installed"] and len(again["skipped"]) == len(FILES)
+    assert not again["installed"] and len(again["skipped"]) == ASSET_COUNT
     assert not route.stages[-1]["calls"] and again["plan_id"] == preview["plan_id"]
 
 
 @pytest.mark.parametrize("route", ["https", "mixed", "nested", "suffix"], indirect=True)
 def test_library_prefetch_verify_and_link_without_redownload(route):
     args = (*LIBRARY, "--dest", route.destination)
-    count = len(FILES) - len(route.sources)
+    count = ASSET_COUNT - len(route.sources)
     status = route.run("fetch-status", *args)
     assert status["files_expected"] == count and status["files_done"] == 0
     before = route.run("verify-assets", *args)
@@ -226,24 +229,24 @@ def test_library_prefetch_verify_and_link_without_redownload(route):
     flags = (*LIBRARY, "--fetched-dir", route.destination, "--mode", "link")
     preview = route.run("deploy-assets", *flags, "--dry-run")
     assert route.observe("preview", preview) == 0 and preview["network_downloads"] == 0
-    first = route.run("deploy-assets", *flags, "--budget-bytes", str(sum(map(len, FILES.values()))))
-    assert route.observe("deploy", first) == len(FILES)
+    first = route.run("deploy-assets", *flags, "--budget-bytes", str(ASSET_BYTES))
+    assert route.observe("deploy", first) == ASSET_COUNT
     _check_result(first, route)
     assert first["plan_id"] == preview["plan_id"] == checked["plan_id"] == fetch["plan_id"] == status["plan_id"]
-    assert first["network_downloads"] == 0 and first["bytes_installed"] == sum(map(len, FILES.values()))
-    assert len(first["installed"]) == len(FILES) and all(row["mode"] == "hardlink" for row in first["installed"])
+    assert first["network_downloads"] == 0 and first["bytes_installed"] == ASSET_BYTES
+    assert len(first["installed"]) == ASSET_COUNT and all(row["mode"] == "hardlink" for row in first["installed"])
     for entry in route.document["entries"]:
-        name = entry["id"] + ".csv"
+        name = FILENAME if entry["id"] == RUNTIME else entry["id"] + ".csv"
         path = next((source for source in route.sources if source.name == name),
                     route.destination / entry["id"] / name)
         assert (route.data / "assets/blobs" / entry["sha256"]).samefile(path)
         path.unlink()
     again = route.run("deploy-assets", *flags, "--budget-bytes", "0")
-    assert route.observe("repeat", again) == len(FILES) and len(again["skipped"]) == len(FILES)
+    assert route.observe("repeat", again) == ASSET_COUNT and len(again["skipped"]) == ASSET_COUNT
     approved = route.approve()
-    assert route.observe("approval", approved) == len(FILES)
+    assert route.observe("approval", approved) == ASSET_COUNT
     assert not approved["installed"] and approved["network_downloads"] == 0
-    assert len(approved["skipped"]) == len(FILES)
+    assert len(approved["skipped"]) == ASSET_COUNT
     assert all(not stage["resources"] and (stage["action"] == "fetch" or not stage["calls"])
                for stage in route.stages)
 
@@ -267,19 +270,19 @@ def test_budget_cannot_turn_missing_files_into_success(route):
 def test_saved_full_selection_with_bound_approval_is_readable_and_reusable(route):
     preview = route.run("deploy-assets", "--plan", route.saved, "--dry-run")
     assert route.observe("saved-preview", preview) == 0
-    assert preview["exit"] == 0 and preview["network_downloads"] == len(FILES) - len(route.sources)
+    assert preview["exit"] == 0 and preview["network_downloads"] == ASSET_COUNT - len(route.sources)
     direct = route.run("deploy-assets", "--plan", route.saved)
     verified = route.observe("saved-cli", direct)
-    assert verified == (len(FILES) if route.layout == "local" else 0)
+    assert verified == (ASSET_COUNT if route.layout == "local" else 0)
     if route.layout != "local":
         assert direct.get("code") == "permission_denied" and not route.stages[-1]["calls"]
     supplied = route.approve()
-    assert route.observe("saved-approved", supplied) == len(FILES)
-    assert supplied["network_downloads"] == len(FILES) - len(route.sources)
+    assert route.observe("saved-approved", supplied) == ASSET_COUNT
+    assert supplied["network_downloads"] == ASSET_COUNT - len(route.sources)
     for path in route.sources:
         path.unlink()
     replay = route.run("deploy-assets", "--plan", route.saved, "--budget-bytes", "0")
-    assert route.observe("saved-existing", replay) == len(FILES)
+    assert route.observe("saved-existing", replay) == ASSET_COUNT
     assert replay["exit"] == 0 and not replay["installed"] and not route.stages[-1]["calls"]
 
 
@@ -303,6 +306,7 @@ def _installed(tmp_path, url, *, layout="mixed", change=None):
     local = workspace / "现有/regions.csv"
     local.parent.mkdir(parents=True, exist_ok=True)
     local.write_bytes(FILES["regions"])
+    (workspace / FILENAME).write_bytes(asset_bytes(RUNTIME))
     directory = workspace / "verified"
     for name in ("prices", "totals"):
         target = directory / name / (name + ".csv")
@@ -371,7 +375,7 @@ def test_same_digest_rechecks_each_prefetched_name_and_counts_bytes_once(tmp_pat
     monkeypatch.setitem(FILES, "totals", FILES["prices"])
     data, account, directory = _installed(tmp_path, "https://example.invalid")
     options = {"account": account, "library": NAME, "fetched_dir": directory,
-               "budget_bytes": len(FILES["prices"]) + len(FILES["regions"])}
+               "budget_bytes": SIZE + len(FILES["prices"]) + len(FILES["regions"])}
     duplicate = directory / "totals/totals.csv"
     duplicate.write_bytes(b"!" * len(FILES["totals"]))
     with pytest.raises(LibraryError) as damaged:
@@ -380,8 +384,8 @@ def test_same_digest_rechecks_each_prefetched_name_and_counts_bytes_once(tmp_pat
     duplicate.write_bytes(FILES["totals"])
     result = deploy_assets(data, **options)
     assert result["bytes_installed"] == options["budget_bytes"]
-    assert len(result["installed"]) == 2 and len(result["skipped"]) == 1
-    assert len(blob_store.list_assets(data)) == 2 and not plan._plan_files(data)
+    assert len(result["installed"]) == 3 and len(result["skipped"]) == 1
+    assert len(blob_store.list_assets(data)) == 3 and not plan._plan_files(data)
 
 
 def test_prefetch_only_follows_installed_sources_and_verifies_complete_downloads(tmp_path, local_mirror):
@@ -414,7 +418,7 @@ def test_prefetch_only_follows_installed_sources_and_verifies_complete_downloads
     assert not (data / "assets/store.json").exists() and not plan._plan_files(data)
     calls.clear()
     linked = deploy_assets(data, library=NAME, account=account, fetched_dir=directory)
-    assert linked["network_downloads"] == 0 and len(linked["installed"]) == 3 and not calls
+    assert linked["network_downloads"] == 0 and len(linked["installed"]) == ASSET_COUNT and not calls
 
 
 def test_malformed_library_or_changed_download_declaration_never_fetches(tmp_path, local_mirror):
@@ -537,7 +541,7 @@ def test_mcp_prefetch_is_admin_only_records_identity_and_does_not_grant_deployme
     assert not calls and not (data / "assets/store.json").exists()
     approved = {**use, "ticket": accounts.issue_elevated("supplier", purpose=deploy)["token"]}
     result = mcp_server.dispatch_tool(root, admin, deploy, approved)
-    assert result["network_downloads"] == 0 and len(result["installed"]) == len(FILES)
+    assert result["network_downloads"] == 0 and len(result["installed"]) == ASSET_COUNT
     repeated = mcp_server.dispatch_tool(root, admin, deploy, approved)
     assert mcp_server.payload_is_error(repeated, command_id=deploy) and not calls
     records = [r for r in receipts.list() if r["command"] == deploy and r["state"] == "succeeded"]
@@ -547,6 +551,6 @@ def test_mcp_prefetch_is_admin_only_records_identity_and_does_not_grant_deployme
     for item in result["installed"]:
         output = io.BytesIO()
         blob_store.supply(data, {"sha256": item["sha256"]}, output)
-        assert output.getvalue() == FILES[item["id"]]
+        assert output.getvalue() == asset_bytes(item["id"])
     record_property("mcp_supply", json.dumps({"downloaded": 2, "linked": len(result["installed"]),
                                               "verified_receipts": 2, "replay_rejected": True}))

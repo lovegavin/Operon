@@ -6,6 +6,8 @@ import pytest
 
 from operon.accounts import Accounts
 from operon.libraries import fetch_library_assets, verify_library_assets
+from sales_library import RUNTIME, asset_bytes
+from scripts.build_operator_runtime import FILENAME
 from test_asset_install_cli import local_mirror
 from test_selected_library_assets import FILES, NAME, _install
 from test_studio_analysis_live import live_studio, studio_chrome
@@ -71,13 +73,14 @@ MIXED = PICK + r"""
     'pinned older release');
   const editor = () => q('#asset-resources-list');
   const rows = () => [...editor().querySelectorAll('[data-resource-index]')];
-  check(rows().length === 3 && q('#asset-plan-run').hidden, 'ordinary account cannot deploy');
+  check(rows().length === 4 && q('#asset-plan-run').hidden, 'ordinary account cannot deploy');
   check(q('#asset-plan-edit-summary').textContent.includes('sample-sales') &&
     q('#asset-plan-edit-summary').textContent.includes('1.9.0'), 'selected library');
   check(q('#asset-dependencies').textContent.includes('sample-sales'), 'library dependency label');
   const edits = [...editor().querySelectorAll('[data-asset-resource-edit]')];
-  check(edits.length === 1 && edits[0].closest('[data-resource-index]').textContent.includes('regions'),
-    'only workspace file editable');
+  const editable = edits.map(node => node.closest('[data-resource-index]').textContent);
+  check(edits.length === 2 && ['regions.csv', 'cpython-3.12.16'].every(name =>
+    editable.some(label => label.includes(name))), 'only local paths editable');
   for (const code of ['zh','en']) {
     changeLanguage(code);
     check(q('#asset-file-guidance').textContent.includes('HTTPS'), 'approved sources');
@@ -95,12 +98,13 @@ MIXED = PICK + r"""
   await wait('shared plan', () => q('[data-asset-plan-action="edit"]'));
   q('[data-asset-plan-action="edit"]').click();
   const submit = q('#asset-plan-run');
-  await wait('admin editor', () => !submit.disabled && !submit.hidden && rows().length === 3);
+  await wait('admin editor', () => !submit.disabled && !submit.hidden && rows().length === 4);
   changeLanguage('en');
   submit.click();
   await wait('approval', () => q('#credential-dialog').open);
   const confirmation = q('#credential-detail').innerText;
   check(confirmation.includes('https://') && confirmation.includes('regions.csv') &&
+    confirmation.includes('cpython-3.12.16') &&
     confirmation.includes(id) && /download/i.test(confirmation) && /hard[- ]?link/i.test(confirmation), 'sources');
   q('#credential-cancel').click();
   await wait('cancelled', () => !submit.disabled);
@@ -116,9 +120,9 @@ MIXED = PICK + r"""
   check(reply.dataset.state === 'succeeded', reply.textContent + ' ' + q('#asset-plan-edit-status').textContent);
   const received = [...reply.querySelectorAll('[data-deployed="installed"] strong')].map(node => node.textContent);
   check(received.filter(text => text === 'Downloaded and installed').length === 2 &&
-    received.filter(text => text === 'Linked').length === 1, 'actual methods ' + received);
+    received.filter(text => text === 'Linked').length === 2, 'actual methods ' + received);
   q('#asset-plan-verify').click();
-  await wait('checked', () => q('#asset-verification').innerText.includes('3 of 3 verified'));
+  await wait('checked', () => q('#asset-verification').innerText.includes('4 of 4 verified'));
   await observe({id,picks,versions,received,approvals:tasks.filter(row=>row[1]).length});
 """
 
@@ -133,6 +137,8 @@ def test_studio_approves_selected_release_and_protects_declared_sources(two_vers
     stock = Accounts.workspace_directory(tmp_path / "data", "owner") / "现有/regions.csv"
     stock.parent.mkdir(parents=True, exist_ok=True)
     stock.write_bytes(FILES["regions"])
+    runtime = stock.parents[1] / FILENAME
+    runtime.write_bytes(asset_bytes(RUNTIME))
     assert not calls and not (tmp_path / "data/assets/store.json").exists()
     resume.set()
     done = observations.get(timeout=45)
@@ -142,6 +148,7 @@ def test_studio_approves_selected_release_and_protects_declared_sources(two_vers
     assert sorted(request["operators"].split(",")) == ["count", "empty", "total"]
     assert sorted(calls) == ["/prices.csv", "/totals.csv"]
     assert stock.read_bytes() == FILES["regions"] and stock.stat().st_nlink == 2
+    assert runtime.read_bytes() == asset_bytes(RUNTIME) and runtime.stat().st_nlink == 2
     record_property("pinned_release", json.dumps({**done, "downloads": sorted(calls)}))
 
 
@@ -155,12 +162,12 @@ DIRECTORY = WAIT_FOR_DOWNLOADS + r"""
     btn.click();
     await wait('summary', () => !out.hidden && !btn.disabled);
     const result = JSON.parse(out.textContent);
-    check(result.link_files === 1, 'local count');
+    check(result.link_files === 2, 'local count');
     for (const lang of ['zh','en']) {
       q('#lang').value = lang;
       q('#lang').dispatchEvent(new win.Event('change',{bubbles:true}));
       const summary = note.textContent;
-      check(summary.includes(lang === 'zh' ? '1 个本地文件' : '1 local file'), 'local scope ' + summary);
+      check(summary.includes(lang === 'zh' ? '2 个本地文件' : '2 local files'), 'local scope ' + summary);
       check(summary.includes('2 / 2') && summary.includes(lang === 'zh' ? '已安装' : 'installed'), 'scope');
     }
   }
@@ -174,7 +181,7 @@ def staged(two_versions, tmp_path, live_studio):
     root = tmp_path / "data"
     args = {"library": NAME, "version": "1.9.0", "account": download_owner(live_studio)}
     staged = fetch_library_assets(root, **args)
-    assert staged["verified"] and staged["files_total"] == 2 and staged["link_files"] == 1
+    assert staged["verified"] and staged["files_total"] == 2 and staged["link_files"] == 2
     assert sorted(calls) == ["/prices.csv", "/totals.csv"]
     assert verify_library_assets(root, **args)["verified"]
     calls.clear()
@@ -240,7 +247,8 @@ def local_sources(tmp_path):
     path = folder / "asset-plan.json"
     document = json.loads(path.read_bytes())
     for entry in document["entries"]:
-        entry["sources"] = [{"kind": "local", "path": entry["id"] + ".csv", "mode": "link"}]
+        if entry["id"] != RUNTIME:
+            entry["sources"] = [{"kind": "local", "path": entry["id"] + ".csv", "mode": "link"}]
     path.write_text(json.dumps(finalize_plan(document)), encoding="utf-8")
     install_library(tmp_path / "data", legacy_wheel(folder))
 
@@ -249,13 +257,13 @@ ONLY_LINKS = OPEN + r"""
   verify.click();
   await wait('no downloads', () => !out.hidden && !verify.disabled);
   const value = JSON.parse(out.textContent);
-  check(value.link_files === 3 && value.files_total === 0 && value.verified === false, 'scope');
+  check(value.link_files === 4 && value.files_total === 0 && value.verified === false, 'scope');
   check(!note.classList.contains('success') && q('#fetch-files').hidden, 'no false success');
   for (const lang of ['en','zh']) {
     q('#lang').value = lang;
     q('#lang').dispatchEvent(new win.Event('change',{bubbles:true}));
     const label = note.textContent;
-    check(label.includes(lang === 'zh' ? '3 个本地文件' : '3 local files') &&
+    check(label.includes(lang === 'zh' ? '4 个本地文件' : '4 local files') &&
       label.includes(lang === 'zh' ? '没有可核验的下载文件' : 'No downloaded files'), label);
   }
   await observe({links:value.link_files});
@@ -265,4 +273,4 @@ ONLY_LINKS = OPEN + r"""
 @pytest.mark.parametrize("live_studio", [ONLY_LINKS], indirect=True, ids=["no-downloads"])
 def test_local_files_cannot_acquire_download_verified_status(local_sources, live_studio):
     row = live_studio[0].get(timeout=40)
-    assert row == {"links": 3}, row
+    assert row == {"links": 4}, row

@@ -12,7 +12,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from operon import entry, mcp_server, root_modules
 from operon.accounts import Accounts
 from operon.assets import plan, saved
-from sales_library import NAME, VERSION, _install, _source
+from sales_library import NAME, RUNTIME, VERSION, _install, _source
 from test_analysis_surfaces import analysts
 from test_selected_library_assets import _label as _operator_label, _rebind, _resolve, accounts
 from test_verify_saved_assets import ref
@@ -66,7 +66,7 @@ def test_exact_library_release_and_operator_ids_on_all_surfaces(analysts, tmp_pa
     first, second = [_resolve(tmp_path, version=v, operators="count")["plan"] for v in versions]
     assert first["entries"] == second["entries"] and first["plan_id"] != second["plan_id"]
     empty = _resolve(tmp_path, version=versions[0], operators="empty")["plan"]
-    assert not empty["entries"]
+    assert [e["id"] for e in empty["entries"]] == [RUNTIME]
     hidden = _resolve(tmp_path, user="bob", version=versions[1], operators="total")["plan"]
     actor, = accounts.list(only="alice")
     access = saved.PlanAccess(accounts, actor, saved.local_identity(tmp_path, accounts.data_root))
@@ -89,7 +89,7 @@ def test_exact_library_release_and_operator_ids_on_all_surfaces(analysts, tmp_pa
     assert pair == ref(current)
     report = alice.mcp("verify_assets", **pair)
     assert report == alice.http("verify-assets", **pair) == alice.cli("verify-assets", **pair)
-    assert report["entry_count"] == 2 and {e["state"] for e in report["entries"]} == {"missing"}
+    assert report["entry_count"] == 3 and {e["state"] for e in report["entries"]} == {"missing"}
     alice.mcp("verify_assets", error="asset_plan_changed", **ref(first))
     assert _list(tmp_path, "bob")["library_plans"] == [_label(hidden)]
     assert not (accounts.data_root / "assets" / "blobs").exists()
@@ -165,7 +165,7 @@ def test_unavailable_library_keeps_the_explicit_reference(analysts, tmp_path, pr
     assert result["verification_refs"] == [ref(doc)]
     assert "private-path" not in str(result) and str(tmp_path) not in str(result)
     pair, = result["verification_refs"]
-    assert alice.mcp("verify_assets", **pair)["entry_count"] == 2
+    assert alice.mcp("verify_assets", **pair)["entry_count"] == 3
 
 
 @pytest.mark.parametrize("problem", ["truncated", "malformed", "duplicate", "unreadable"])
@@ -201,7 +201,7 @@ def test_manual_metadata_and_older_sources_do_not_claim_a_match(tmp_path, accoun
     _install(tmp_path, URL)
     expected = _resolve(tmp_path, operators="empty")["plan"]
     legacy = plan.finalize_plan({
-        "schema": plan.SCHEMA_ID, "created_by": expected["created_by"], "entries": [],
+        "schema": plan.SCHEMA_ID, "created_by": expected["created_by"], "entries": expected["entries"],
         "source": {name: value for name, value in expected["source"].items() if name != "files"},
         "operators": expected["operators"],
     })
@@ -212,7 +212,7 @@ def test_manual_metadata_and_older_sources_do_not_claim_a_match(tmp_path, accoun
     older.write_text(json.dumps({**earlier, "source": expected["source"], "operators": expected["operators"]}),
                      encoding="utf-8")
     table = root_modules.handle({"module": "asset", "kind": "resolve", "save": True, "library": "tables",
-                                 "operators": "table.group", "version": "1.3.0"},
+                                 "operators": "table.group", "version": "1.4.0"},
                                 {"root": tmp_path, "data": data, "account": "alice", "role": "agent"})["plan"]
     result = _list(tmp_path)
     assert result["library_plans"] == [_label(expected)] and not result.get("plans_incomplete")
@@ -287,4 +287,4 @@ def test_partial_list_never_promotes_a_single_remaining_match(analysts, tmp_path
         assert result["library_plans"] == [_label(newer)]
         assert result["verification_refs"] == [ref(newer)]
         assert all(term not in str(result) for term in ("do-not-display", private["plan_id"], older["plan_id"]))
-    assert alice.mcp("verify_assets", **ref(newer))["entry_count"] == 2
+    assert alice.mcp("verify_assets", **ref(newer))["entry_count"] == 3

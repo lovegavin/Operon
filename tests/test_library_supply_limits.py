@@ -10,6 +10,8 @@ from operon.assets import AssetError, blob_store, fetch, library_files, local_fi
 from operon.assets.sources import supply_files
 from operon.libraries import fetch_library_assets, install_library
 from library_fixtures import legacy_wheel
+from sales_library import RUNTIME, asset_bytes
+from scripts.build_operator_runtime import FILENAME
 from test_asset_install_cli import local_mirror
 from test_library_acquisition import _entry, _save, _sha
 from test_library_transfers import _serve
@@ -193,6 +195,7 @@ def test_packages_recheck_zero_on_every_supply_path(tmp_path, local_mirror, mode
     target = workspace / "现有/regions.csv"
     target.parent.mkdir(exist_ok=True, parents=True)
     target.write_bytes(FILES["regions"])
+    (workspace / FILENAME).write_bytes(asset_bytes(RUNTIME))
     directory = workspace / "fetched"
     prices = directory / "prices/prices.csv"
     prices.parent.mkdir(exist_ok=True, parents=True)
@@ -210,7 +213,7 @@ def test_packages_recheck_zero_on_every_supply_path(tmp_path, local_mirror, mode
         assert checks[0]["state"] == (plan.STATUS_MISMATCH if mode == "existing" else plan.STATUS_MISSING)
     else:
         result = local_files.deploy_selection(data, admin, doc, **options)
-        assert len(result["installed"]) + len(result["skipped"]) == 2
+        assert len(result["installed"]) + len(result["skipped"]) == 3
         assert plan.prepare_store_plan(doc, data / "assets")["status"] == plan.STATUS_READY
         assert (data / "assets/blobs" / doc["entries"][0]["sha256"]).read_bytes() == b""
     assert calls == (["/prices.csv"] if mode == "download" else [])
@@ -250,12 +253,13 @@ def test_approved_library_retries_a_broken_response_only_on_its_declared_mirror(
     local = Accounts.workspace_directory(data, "admin") / "现有/regions.csv"
     local.parent.mkdir(exist_ok=True, parents=True)
     local.write_bytes(FILES["regions"])
+    (local.parents[1] / FILENAME).write_bytes(asset_bytes(RUNTIME))
     install_library(data, legacy_wheel(folder))
     doc = library_files.installed_selection(data, NAME, VERSION, ["count"], None)
     options = {"dry_run": False, "max_bytes": None, "budget_bytes": None, "approved": True}
     if alternative == "valid":
         result = local_files.deploy_selection(data, admin, doc, **options)
-        assert len(result["installed"]) == 2 and result["network_downloads"] == 1
+        assert len(result["installed"]) == 3 and result["network_downloads"] == 1
         assert (data / "assets/blobs" / doc["entries"][0]["sha256"]).read_bytes() == raw
     else:
         with pytest.raises(AssetError) as exc:

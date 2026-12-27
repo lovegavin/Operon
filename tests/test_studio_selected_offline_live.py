@@ -13,7 +13,8 @@ from operon.assets import blob_store
 from operon.assets.inspection import reference, saved_match
 from operon.libraries import fetch_library_assets, verify_library_assets
 from operon.receipts import ReceiptStore
-from sales_library import FILES, NAME
+from sales_library import FILES, NAME, RUNTIME, asset_bytes
+from scripts.build_operator_runtime import FILENAME
 from test_asset_install_cli import local_mirror
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_library_supply_live import PICK, local_sources, two_versions
@@ -49,7 +50,7 @@ SELECT = PICK + r"""
     q('#asset-resolve-library').click();
     await wait('saved selection', () => !q('#asset-plan-editor').hidden &&
       !q('#asset-resolve-library').disabled && q('#asset-plan-edit-summary').textContent.includes(version));
-    check(doc.querySelectorAll('#asset-resources-list [data-resource-index]').length === 2, 'subset');
+    check(doc.querySelectorAll('#asset-resources-list [data-resource-index]').length === 3, 'subset');
     return q('.asset-plan-row').dataset.planId;
   };
 """
@@ -120,7 +121,7 @@ OFFLINE = SELECT + r"""
     const review = q('#credential-detail').innerText;
     check(path.disabled && use.disabled && fill.disabled, 'locked during approval');
     check(review.includes(id) && review.includes(directory) && !review.includes('https://') &&
-      review.includes('regions.csv') && review.includes('prices') && !review.includes('totals') &&
+      review.includes('cpython-3.12.16') && review.includes('regions.csv') && review.includes('prices') && !review.includes('totals') &&
       review.includes('SHA-256') && /不会下载|No downloads/.test(review) &&
       /硬链接|hardlink/.test(review), 'review only offline sources');
   };
@@ -152,9 +153,9 @@ OFFLINE = SELECT + r"""
   await wait('restore folder', () => !fill.disabled && path.value === dest);
   const done = await approve(dest, 'succeeded');
   const linked = [...info.querySelectorAll('[data-deployed="installed"] strong')].map(node => node.textContent);
-  check(linked.join() === 'Linked,Linked' && !info.innerText.includes('totals'), 'links only');
+  check(linked.join() === 'Linked,Linked,Linked' && !info.innerText.includes('totals'), 'links only');
   q('#asset-plan-verify').click();
-  await wait('verification', () => q('#asset-verification').innerText.includes('2 of 2 verified'));
+  await wait('verification', () => q('#asset-verification').innerText.includes('3 of 3 verified'));
   check(!q('#asset-saved-rows').textContent.includes(dest), 'private selection');
   await logout();
   check(panel.hidden && !path.value && !use.checked && !q('#command-result').textContent, 'logout clears paths');
@@ -177,6 +178,8 @@ def test_studio_subset_deploys_only_selected_downloads(two_versions, live_studio
     local = workspace / "现有/regions.csv"
     local.parent.mkdir(parents=True, exist_ok=True)
     local.write_bytes(FILES["regions"])
+    runtime = workspace / FILENAME
+    runtime.write_bytes(asset_bytes(RUNTIME))
     resume.set()
     cancelled = events.get(timeout=60)
     assert cancelled.get("probe") == "cancelled", cancelled
@@ -195,11 +198,11 @@ def test_studio_subset_deploys_only_selected_downloads(two_versions, live_studio
     final = events.get(timeout=45)
     assert final.get("id") == first["id"] and final["posts"] == 5, final
     assert final["reads"] == [{"library": NAME, "version": "1.9.0"}] * 2
-    assert not mirror_connections and not calls and len(blob_store.list_assets(data)) == 2
+    assert not mirror_connections and not calls and len(blob_store.list_assets(data)) == 3
     _, published = saved_match(data, first["id"])
     assert reference(published) == reference(document)
     assert json.dumps(str(dest), ensure_ascii=False)[1:-1] not in json.dumps(published, ensure_ascii=False)
-    for item, source in zip(document["entries"], (dest / "prices/prices.csv", local), strict=True):
+    for item, source in zip(document["entries"], (dest / "prices/prices.csv", local, runtime), strict=True):
         assert (data / "assets/blobs" / item["sha256"]).samefile(source)
     receipts = {row["request_id"]: row for row in ReceiptStore(data).list() if row["command"] == DEPLOY_ASSETS}
     assert set(receipts) == {missing["failed"], final["done"]}
@@ -266,7 +269,7 @@ PERSONAL = "/* deploy with lost replies */" + SELECT + r"""
     q('#credential-confirm').click();
     await wait('recover after lost response', () => !run.disabled && info.dataset.state === 'succeeded');
     const observed = [...info.querySelectorAll('[data-deployed] strong')].map(el => el.innerText);
-    check(observed.length === 2 && observed.every(text => text === method), 'recovered ' + method);
+    check(observed.length === 3 && observed.every(text => text === method), 'recovered ' + method);
     const token = request.value;
     check(token === signed.at(-1) && token === unsigned.at(-1) && reads.includes(token), 'correlated');
     const before = signed.length;
@@ -342,11 +345,12 @@ def test_studio_offline_recovery_and_account_generation(two_versions, live_studi
     calls.clear()
     local_mirror[1].clear()
     verified = verify_library_assets(data, account=admin, plan=str(path), dest=downloaded["dest"])
-    assert verified["verified"] and verified["digest_checked"] == 1 and verified["link_files"] == 1
+    assert verified["verified"] and verified["digest_checked"] == 1 and verified["link_files"] == 2
     workspace = Accounts.workspace_directory(data, "curator")
     source = workspace / "现有/regions.csv"
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_bytes(FILES["regions"])
+    (workspace / FILENAME).write_bytes(asset_bytes(RUNTIME))
     resume.set()
     cancelled = events.get(timeout=60)
     assert cancelled == {"probe": "cancelled"}, cancelled
@@ -357,7 +361,7 @@ def test_studio_offline_recovery_and_account_generation(two_versions, live_studi
     assert retired.get("probe") == "retired", (retired, deliveries)
     assert [r["transport"] for r in deliveries] == ["disconnect", "truncate"]
     assert [r["request"] for r in deliveries] == [retired["first"], retired["second"]]
-    assert not mirror_connections and not calls and len(blob_store.list_assets(data)) == 2
+    assert not mirror_connections and not calls and len(blob_store.list_assets(data)) == 3
     accounts.delete("curator")
     new = accounts.create("curator", "admin", password="Curator-Test-12345")["account"]
     assert new["created_at"] != admin["created_at"]
@@ -374,7 +378,8 @@ def test_studio_offline_recovery_and_account_generation(two_versions, live_studi
         assert task["state"] == "succeeded" and task["correlation"] == row["request"]
         assert task["plan_ref"] == reference(document) and task["result"]["network_downloads"] == 0
         receipt = store.get(task["receipt_id"])
-        assert {item["id"]: item["mode"] for item in receipt["artifacts"]} == {"prices": method, "regions": method}
+        assert {item["id"]: item["mode"] for item in receipt["artifacts"]} == {
+            "prices": method, "regions": method, RUNTIME: method}
         row.update(receipt=task["receipt_id"], method=method, network_downloads=task["result"]["network_downloads"])
     record_property("studio_offline_selection", json.dumps({**done, "responses": deliveries,
         "verified_downloads": verified["digest_checked"], "mirror_requests_after_prefetch": len(calls),

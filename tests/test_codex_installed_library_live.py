@@ -8,6 +8,8 @@ import pytest
 
 from operon import command_tasks
 from operon.accounts import Accounts
+from sales_library import RUNTIME, RUNTIME_REF, asset_bytes
+from scripts.build_operator_runtime import FILENAME
 from test_asset_install_cli import local_mirror
 from test_codex_asset_plan_live import _detail
 from test_codex_mcp_live import _codex, _payload, native_client
@@ -54,8 +56,8 @@ def test_codex_pinned_library_scope_and_reuse_across_accounts(tmp_path, local_mi
             first = _detail(call("resolve", **selection), app.root)["plan"]
             assert first["source"]["library_version"] == VERSION
             assert sorted(first["operators"]) == [f"{NAME}@{VERSION}:{name}" for name in names]
-            assert first["operators"][f"{NAME}@{VERSION}:empty"] == []
-            assert [e["id"] for e in first["entries"]] == sorted(FILES)
+            assert first["operators"][f"{NAME}@{VERSION}:empty"] == [RUNTIME_REF]
+            assert [e["id"] for e in first["entries"]] == sorted([*FILES, RUNTIME])
             alice_ref, = _detail(call("list"), app.root)["verification_refs"]
             assert alice_ref == _approved(first)
             cli("mcp-token", "revoke", key)
@@ -81,7 +83,7 @@ def test_codex_pinned_library_scope_and_reuse_across_accounts(tmp_path, local_mi
             denied = call("verify_assets", **bob_ref)
             assert denied["isError"] and "asset_plan_not_found" in denied["content"][0]["text"]
             before = _payload(call("verify_assets", **alice_ref))
-            assert before["verified_count"] == 0 and before["entry_count"] == len(FILES)
+            assert before["verified_count"] == 0 and before["entry_count"] == len(FILES) + 1
             with httpx.Client(base_url=owner.base_url, trust_env=False, timeout=30) as user:
                 _login(user, "alice", app.analyst)
                 assert _execute(user, "analysis.verify-assets", **alice_ref) == before
@@ -93,16 +95,20 @@ def test_codex_pinned_library_scope_and_reuse_across_accounts(tmp_path, local_mi
                 source = Accounts.workspace_directory(data, "supplier") / "现有/regions.csv"
                 source.parent.mkdir(parents=True, exist_ok=True)
                 source.write_bytes(FILES["regions"])
+                runtime = source.parents[1] / FILENAME
+                runtime.write_bytes(asset_bytes(RUNTIME))
                 task = submit(user, first, password)
-                assert task["result"]["network_downloads"] == 2 and len(task["result"]["installed"]) == 3
+                assert task["result"]["network_downloads"] == 2 and len(task["result"]["installed"]) == 4
                 assert sorted(calls) == ["/prices.csv", "/totals.csv"]
                 assert command_tasks.list_tasks(data) == [task]
                 assert source.samefile(data / "assets/blobs" / first["entries"][1]["sha256"])
+                assert runtime.samefile(data / "assets/blobs" / first["entries"][2]["sha256"])
                 source.unlink()
+                runtime.unlink()
                 files.clear()
                 calls.clear()
             checked = _payload(call("verify_assets", **alice_ref))
-            assert checked["verified_count"] == len(FILES)
+            assert checked["verified_count"] == len(FILES) + 1
             assert str(app.root) not in str(checked) and url not in str(checked)
             cli("mcp-token", "revoke", key)
             with pytest.raises(RuntimeError, match="401|Unauthorized"):
@@ -116,14 +122,14 @@ def test_codex_pinned_library_scope_and_reuse_across_accounts(tmp_path, local_mi
         with _codex(config, tmp_path / "重启后复用") as (tools, call):
             assert set(tools) == {"analysis__verify_assets"}
             reviewed = _payload(call("verify_assets", **bob_ref))
-            assert reviewed["entries"] == checked["entries"] and reviewed["verified_count"] == len(FILES)
+            assert reviewed["entries"] == checked["entries"] and reviewed["verified_count"] == len(FILES) + 1
             with httpx.Client(base_url=owner.base_url, trust_env=False, timeout=30) as admin:
                 _login(admin, "supplier", password)
                 recovered, = admin.get("/api/tasks", params=query).raise_for_status().json()["tasks"]
                 assert recovered == task and recovered["receipt_id"]
                 repeat = submit(admin, other, password)
             assert repeat["receipt_id"] != task["receipt_id"] and repeat["result"]["network_downloads"] == 0
-            assert not repeat["result"]["installed"] and len(repeat["result"]["skipped"]) == len(FILES)
+            assert not repeat["result"]["installed"] and len(repeat["result"]["skipped"]) == len(FILES) + 1
             assert _payload(call("verify_assets", **bob_ref)) == reviewed
             assert {t["task_id"] for t in command_tasks.list_tasks(data)} == {task["task_id"], repeat["task_id"]}
             assert task["correlation"] != repeat["correlation"]

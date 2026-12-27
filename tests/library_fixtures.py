@@ -71,7 +71,7 @@ def _fixture_environment(metadata, source, resources=None):
         yield env, python_runtime.executable(cache)
 
 
-def counting_wheel(folder, *, sample="table", feature="count", dependency=None):
+def counting_wheel(folder, *, sample="table", feature="count", dependency=None, resources_by_id=None):
     """Measure only the synthetic counters authored in these tests, in a clean interpreter."""
     from operon.assets import library_files, local_files, plan
     from operon.capsules.sources import collect
@@ -99,11 +99,15 @@ def counting_wheel(folder, *, sample="table", feature="count", dependency=None):
         assert function == "run"
         resources = {}
         for asset in metadata["assets"]:
+            if resources_by_id and asset["id"] in resources_by_id:
+                payload_bytes = resources_by_id[asset["id"]]
+                assert sha256(payload_bytes).hexdigest() == asset["selector"]["sha256"]
+                resources[asset["mount"]] = payload_bytes
             if asset["mount"].endswith(".whl"):
                 assert dependency and asset["selector"]["sha256"] == sha256(dependency.read_bytes()).hexdigest()
                 resources[asset["mount"]] = dependency.read_bytes()
         with _fixture_environment(metadata, source, resources) as (env, binary):
-            paths = [str(folder), *(str(Path(env["HOME"]) / name) for name in resources)]
+            paths = [str(folder), *(str(Path(env["HOME"]) / name) for name in resources if name.endswith(".whl"))]
             proc = subprocess.run(
                 [str(binary), "-I", "-B", "-S", "-c",
                  "import importlib, json, sys\n"

@@ -11,7 +11,8 @@ from operon.accounts import Accounts
 from operon.assets import AssetError, blob_store, inspection, local_files, plan, saved
 from operon.capsules import frozen, interpreter
 from operon.libraries import LibraryError, deploy_assets, install_library, uninstall_library
-from sales_library import FILES, NAME, _requirement, _source, measured_sales_wheel
+from sales_library import FILES, NAME, RUNTIME, RUNTIME_REF, _environment, _requirement, _source, asset_bytes, measured_sales_wheel
+from scripts.build_operator_runtime import SIZE
 
 
 OLD, NEW = NAME + "@2.0.0:count", NAME + "@3.0.0:count"
@@ -28,7 +29,7 @@ def _frozen_versions(root, actor, *, assets=True):
         source = root / release
         manifest = _source(source, "https://example.invalid", version=release, separate=False)
         names = ["prices", second] if assets else []
-        manifest["operators"][0].update(environment=names, assets=[_requirement(name) for name in names])
+        manifest["operators"][0].update(_environment(names))
         (source / "library.json").write_bytes(json.dumps(manifest).encode())
         install_library(ws.data, measured_sales_wheel(source))
 
@@ -86,11 +87,11 @@ def test_extract_supply_and_recheck_two_versions_from_own_capsule(tmp_path, monk
     assert document["source"] == preview["plan"]["source"] == {
         "type": "capsule", "implementations": {
             OLD: _operator("2.0.0"), NEW: _operator("3.0.0"), EMPTY: _operator("2.0.0", "empty")},
-        "files": [_requirement(name) for name in sorted(FILES)]}
-    assert document["operators"] == {OLD: [_ref("prices"), _ref("regions")],
-                                     NEW: [_ref("prices"), _ref("totals")], EMPTY: []}
+        "files": [_requirement(name) for name in sorted([*FILES, RUNTIME])]}
+    assert document["operators"] == {OLD: [_ref("prices"), _ref("regions"), RUNTIME_REF],
+                                     NEW: [_ref("prices"), _ref("totals"), RUNTIME_REF], EMPTY: [RUNTIME_REF]}
     assert not any(text in str(document) for text in ("private rows", "def run", "https://"))
-    assert document["entries"] == preview["entries"] and len(document["entries"]) == len(FILES)
+    assert document["entries"] == preview["entries"] and len(document["entries"]) == len(FILES) + 1
     assert plan.load_plan(file) == _resolve(tmp_path, capsule)["plan"] == document
     reference = inspection.reference(document)
     assert inspection.verify(data, **reference, authorize=lambda: access)["verified_count"] == 0
@@ -116,9 +117,9 @@ def test_extract_supply_and_recheck_two_versions_from_own_capsule(tmp_path, monk
     for entry in edited["entries"]:
         local = directory / entry["sources"][0]["path"]
         local.parent.mkdir(parents=True, exist_ok=True)
-        local.write_bytes(FILES[entry["id"]])
-    limit = max(map(len, FILES.values()))
-    total = sum(map(len, FILES.values()))
+        local.write_bytes(asset_bytes(entry["id"]))
+    limit = SIZE
+    total = SIZE + sum(map(len, FILES.values()))
     assert document["bytes_total"] == total
     for limits in ({"max_bytes": limit - 1}, {"budget_bytes": total - 1}):
         with pytest.raises(LibraryError):
@@ -126,15 +127,15 @@ def test_extract_supply_and_recheck_two_versions_from_own_capsule(tmp_path, monk
         assert not blob_store.list_assets(data)
     supplied = supply(max_bytes=limit, budget_bytes=total)
     assert supplied["bytes_installed"] == total and supplied["network_downloads"] == 0
-    assert {row["id"] for row in supplied["installed"]} == set(FILES)
+    assert {row["id"] for row in supplied["installed"]} == {*FILES, RUNTIME}
     for entry in edited["entries"]:
         assert (data / "assets/blobs" / entry["sha256"]).samefile(directory / entry["sources"][0]["path"])
     reused = supply(budget_bytes=0)
     assert not reused["installed"] and reused["bytes_skipped"] == total
     verified = inspection.verify(data, **reference, authorize=lambda: access)
-    assert verified["verified_count"] == verified["entry_count"] == len(FILES)
+    assert verified["verified_count"] == verified["entry_count"] == len(FILES) + 1
     assert {v["id"]: (v["sha256"], v["bytes"]) for v in verified["entries"]} == {
-        key: (_requirement(key)["selector"]["sha256"], len(raw)) for key, raw in FILES.items()}
+        key: (_requirement(key)["selector"]["sha256"], len(asset_bytes(key))) for key in [*FILES, RUNTIME]}
     with pytest.raises(analysis.AnalysisError) as rejected:
         ws.run(capsule)
     assert rejected.value.code == "invalid_plan"
@@ -145,12 +146,13 @@ def test_extract_supply_and_recheck_two_versions_from_own_capsule(tmp_path, monk
         "bytes_reused": reused["bytes_skipped"], "verified": verified, "run_rejected": rejected.value.code}))
 
 
-def test_frozen_versions_without_assets_keep_distinct_empty_references(tmp_path):
+def test_frozen_versions_without_extra_assets_each_reference_the_same_runtime(tmp_path):
     actor = {"username": "reader", "created_at": "fixture"}
     ws, capsule = _frozen_versions(tmp_path, actor, assets=False)
     document = ws.asset_plan({"username": "reader"}, capsule=capsule)
-    assert document["operators"] == {OLD: [], NEW: [], EMPTY: []}
-    assert document["source"]["files"] == document["entries"] == [] and document["bytes_total"] == 0
+    assert document["operators"] == {key: [RUNTIME_REF] for key in (OLD, NEW, EMPTY)}
+    assert document["source"]["files"] == [_requirement(RUNTIME)]
+    assert [item["id"] for item in document["entries"]] == [RUNTIME] and document["bytes_total"] == SIZE
     _, _, operators = frozen.verify(json.loads((ws.capsules / capsule / "plan.json").read_bytes()))
     reordered = dict(reversed(list(operators.items())))
     assert local_files.selection(reordered, document["created_by"], capsule=capsule)["plan_id"] == document["plan_id"]

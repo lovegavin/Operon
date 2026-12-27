@@ -3,19 +3,35 @@
 import hashlib
 import json
 
-from operon.assets import plan
+from operon.assets import local_files, plan
+from runtime_assets import runtime_path
+from scripts.build_operator_runtime import FILENAME, SHA256, runtime_declaration
 
 
 NAME = "sample-sales"
 VERSION = "1.0.0"
 FILES = {"prices": b"item,price\nA,34\n", "regions": b"area,tax\nwest,0\n", "totals": b"count\n7\n"}
+RUNTIME = "runtime"
+RUNTIME_REF = f"{RUNTIME}@any@{SHA256}"
+
+
+def asset_bytes(name):
+    return runtime_path().read_bytes() if name == RUNTIME else FILES[name]
 
 
 def _requirement(name):
+    if name == RUNTIME:
+        return dict(runtime_declaration()["assets"][0], id=RUNTIME)
     raw = FILES[name]
     return {"id": name, "kind": "file", "mount": name + ".csv", "required": True,
             "selector": {"sha256": hashlib.sha256(raw).hexdigest(), "min_bytes": len(raw),
                          "max_bytes": len(raw), "media_type": "text/csv"}}
+
+
+def _environment(resources):
+    names = [*resources, RUNTIME]
+    runtime = dict(runtime_declaration()["python_runtime"], asset=RUNTIME)
+    return dict(python_runtime=runtime, environment=names, assets=[_requirement(name) for name in names])
 
 
 def _declarations(version=VERSION):
@@ -23,13 +39,14 @@ def _declarations(version=VERSION):
     for short, files in (("count", ["prices", "regions"]), ("total", ["totals", "prices"]), ("empty", [])):
         operators.append({"id": short, "title": short.title(),
                           "entry": f"operators.{short}:run", "inputs": {"csv": "text"},
-                          "outputs": {"rows": "form"}, "parameters": {}, "environment": files,
-                          "assets": [_requirement(name) for name in files]})
+                          "outputs": {"rows": "form"}, "parameters": {}, **_environment(files)})
     return {"library": {"name": NAME, "version": version}, "operators": operators}
 
 
 def _entry(name, url):
     item = _requirement(name)
+    if name == RUNTIME:
+        return local_files._entry(item, FILENAME)
     if name == "regions":
         sources = [{"kind": "local", "path": "现有/" + item["mount"], "mode": "link"}]
     else:
@@ -59,7 +76,7 @@ def _source(folder, url, *, version=VERSION, separate=True, union=False):
             '                     "labels": {"sample": {"file": 0}, "feature": {"rows": 0}},\n'
             '                     "info": {"missing_code": None}, "axis_info": {}}}\n', encoding="utf-8", newline="\n")
         selected = [_entry(item["id"], url) for item in operator["assets"]]
-        mapping[name] = [entry["id"] + "@any@1" for entry in selected]
+        mapping[name] = [entry["id"] + "@any@" + entry["version"] for entry in selected]
         entries.update({entry["id"]: entry for entry in selected})
         if separate and selected:
             _write(target / (name + ".asset-plan.json"),
@@ -73,7 +90,7 @@ def _source(folder, url, *, version=VERSION, separate=True, union=False):
 def measured_sales_wheel(folder):
     from library_fixtures import counting_wheel
 
-    return counting_wheel(folder, sample="file", feature="rows")
+    return counting_wheel(folder, sample="file", feature="rows", resources_by_id=FILES)
 
 
 def _install(root, url, *, version=VERSION, separate=True, union=False, measured=False):

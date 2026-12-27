@@ -95,23 +95,23 @@ REOPEN = PICK + r"""
     }
     return id;
   };
-  const old = await read('alice','1.9.0',['count','total'],3);
+  const old = await read('alice','1.9.0',['count','total'],4);
   selectLibrary('1.10.0');
   await loaded();
   check(q('#asset-editor-title').innerText.endsWith(old) && q('#asset-plan-edit-summary').innerText.includes('1.9.0'),
         'choosing a different release does not relabel the open plan');
-  await read('alice','1.10.0',['count','total'],3);
-  await read('alice','1.9.0',['count'],2);
-  await read('alice','1.9.0',['total'],2);
+  await read('alice','1.10.0',['count','total'],4);
+  await read('alice','1.9.0',['count'],3);
+  await read('alice','1.9.0',['total'],3);
   await reopen('Curator');
   const admin = inventories.at(-1);
   check(rows().length === 5, 'admin sees all plans');
-  check(old === await read('alice','1.9.0',['count','total'],3,true), 'admin reviews the exact plan');
-  const other = await read('bob','1.9.0',['count','total'],3,true);
+  check(old === await read('alice','1.9.0',['count','total'],4,true), 'admin reviews the exact plan');
+  const other = await read('bob','1.9.0',['count','total'],4,true);
   await reopen('Bob');
   check(rows().length === 1 && rows()[0].dataset.planId === other && !q('#page-assets').textContent.includes(old),
         'previous account cleared');
-  check(other === await read('bob','1.9.0',['count','total'],3), 'own plan');
+  check(other === await read('bob','1.9.0',['count','total'],4), 'own plan');
   await observe({admin,bob:inventories.at(-1),requests});
 """
 
@@ -180,7 +180,7 @@ UNAVAILABLE = PICK + r"""
   q('#asset-saved-load').click();
   await wait('by ID', () => q('#asset-editor-title').innerText.includes(id));
   q('#asset-plan-verify').click();
-  await wait('read by ID', () => q('#asset-verification').innerText.includes('0 of 2 verified'));
+  await wait('read by ID', () => q('#asset-verification').innerText.includes('0 of 3 verified'));
   await observe({id,available:available.dataset.planId});
 """
 

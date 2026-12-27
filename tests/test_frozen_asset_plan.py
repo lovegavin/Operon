@@ -13,7 +13,9 @@ from operon.analysis_queue import LocalQueue, work_once
 from operon.assets import AssetError, fetch, install, local_files, plan, saved
 from operon.capsules import frozen, interpreter
 from operon.libraries import LibraryError, deploy_assets, uninstall_library
-from sales_library import FILES, NAME, VERSION, _install
+from runtime_assets import install as install_runtime, runtime_path
+from sales_library import FILES, NAME, RUNTIME, RUNTIME_REF, VERSION, _install
+from scripts.build_operator_runtime import FILENAME, SIZE
 from test_analysis_delegation import pair
 from test_asset_install_cli import local_mirror
 from test_frozen import canonical, repack
@@ -75,12 +77,14 @@ def test_extract_original_after_uninstall_and_keep_edits_separate(
     body = json.loads(original)
     assert canonical(body) == original and set(body) == {"schema", "source", "entries", "operators", "bytes_total"}
     assert body["schema"] == "asset-plan" and body["source"]["type"] == "capsule"
-    assert set(body["operators"]) == {COUNT} and len(body["operators"][COUNT]) == 2
+    assert set(body["operators"]) == {COUNT} and len(body["operators"][COUNT]) == 3
+    assert body["operators"][COUNT].count(RUNTIME_REF) == 1
     assert body["source"]["implementations"] == {
         COUNT: {"library_id": NAME, "library_version": VERSION, "operator_id": "count"}}
-    assert [e["id"] for e in body["entries"]] == ["prices", "regions"]
+    assert [e["id"] for e in body["entries"]] == ["prices", "regions", RUNTIME]
     assert not any(s in original for s in ("alice", "private", "def run", "totals", cap, "created_at"))
-    prices, regions = body["entries"]
+    prices, regions, runtime = body["entries"]
+    assert runtime["size"] == SIZE and runtime["sources"][0]["path"] == FILENAME
     if separate or union:
         assert prices["sources"] == [{"kind": "https", "url": "https://example.invalid/prices.csv"}]
         assert regions["sources"] == [{"kind": "local", "mode": "hardlink", "path": "现有/regions.csv"}]
@@ -117,7 +121,7 @@ def test_extract_original_after_uninstall_and_keep_edits_separate(
 
 
 def test_exact_runtime_plan_and_m49_link(actors):
-    from scripts.build_operator_runtime import SHA256, SIZE
+    from scripts.build_operator_runtime import SHA256
 
     _, _, _, ws = actors
     for graph, n in [(analysis._group_graph("team", "price"), 1), (analysis._region_graph("team", "price"), 2)]:
@@ -188,6 +192,7 @@ def test_capsule_mirrors_require_exact_approval_and_original(actors, tmp_path, l
     local = ws.data / "workspaces/admin/现有/regions.csv"
     local.parent.mkdir(parents=True, exist_ok=True)
     local.write_bytes(FILES["regions"])
+    (local.parents[1] / FILENAME).write_bytes(runtime_path().read_bytes())
     access = saved.PlanAccess(accounts, user, saved.local_identity(tmp_path, ws.data))
     altered = deepcopy(doc)
     altered["entries"][0]["sources"][0]["url"] = url + "/other.csv"
@@ -226,7 +231,7 @@ def test_capsule_mirrors_require_exact_approval_and_original(actors, tmp_path, l
     assert not calls
     report = deploy_assets(ws.data, **options)
     assert calls == ["/prices.csv"] and {e["id"]: e["mode"] for e in report["installed"]} == {
-        "prices": "download", "regions": "hardlink"}
+        "prices": "download", "regions": "hardlink", RUNTIME: "hardlink"}
     assert (ws.data / "assets/blobs" / doc["entries"][1]["sha256"]).samefile(local)
     assert not deploy_assets(ws.data, **options)["installed"] and calls == ["/prices.csv"]
     assert before == path.read_bytes()
@@ -237,6 +242,7 @@ def test_capsule_mirrors_require_exact_approval_and_original(actors, tmp_path, l
 
 def test_archived_without_plan_remains_read_only_and_accounted(actors, pair, monkeypatch):
     accounts, user, _, ws = actors
+    install_runtime(ws.data)
     result = ws.group("group,value\nA,1\nB,4\n", "group", "value")
     now = ws.capsules / result["capsule_id"] / "plan.json"
     files = json.loads(now.read_bytes())["files"]

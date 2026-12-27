@@ -11,6 +11,8 @@ import pytest
 from operon.accounts import Accounts
 from operon.assets import blob_store
 from operon.assets.plan import prepare_store_plan
+from sales_library import RUNTIME, asset_bytes
+from scripts.build_operator_runtime import FILENAME
 from test_asset_install_cli import local_mirror
 from test_library_acquisition import _entry, _save
 from test_mixed_library_supply import _fixture, _link
@@ -171,6 +173,7 @@ def _workspace_with_local_file(root, username="curator"):
     source = workspace / "现有/regions.csv"
     source.parent.mkdir(exist_ok=True, parents=True)
     source.write_bytes(FILES["regions"])
+    (workspace / FILENAME).write_bytes(asset_bytes(RUNTIME))
     return workspace
 
 
@@ -257,7 +260,7 @@ def test_whole_library_downloads_are_rechecked_and_supplied(cli, local_mirror, r
     calls.clear()
     deploy = [*args, "--fetched-dir", dest, "--mode", "link"]
     dry = run("deploy-assets", *deploy, "--dry-run")
-    assert "3 entries selected" in dry and "0 downloads" in dry
+    assert "4 entries selected" in dry and "0 downloads" in dry
     assert "asset_path_denied" in run("deploy-assets", *args, "--fetched-dir", root, code=4)
     local = dest / "prices/prices.csv"
     local.write_bytes(b"!" * len(FILES["prices"]))
@@ -265,20 +268,21 @@ def test_whole_library_downloads_are_rechecked_and_supplied(cli, local_mirror, r
     assert not (root / "data/assets/store.json").exists() and not calls
     local.write_bytes(FILES["prices"])
     first = run("deploy-assets", *deploy)
-    assert "3 installed now" in first and str(dest) in first and "Root file library" in first
-    assert "3 already installed" in run("deploy-assets", *deploy)
+    assert "4 installed now" in first and str(dest) in first and "Root file library" in first
+    assert "4 already installed" in run("deploy-assets", *deploy)
     reuse = run("deploy-assets", *args, "--dry-run")
-    assert "3 entries selected" in reuse and "3 already installed" in reuse and "0 downloads" in reuse
+    assert "4 entries selected" in reuse and "4 already installed" in reuse and "0 downloads" in reuse
     assert "Studio" not in reuse
     replay = run("deploy-assets", *args, "--budget-bytes", "0", machine=True)
     assert replay["store_kind"] == "root_files" and replay["network_downloads"] == 0
-    assert not replay["installed"] and len(replay["skipped"]) == len(FILES)
-    for name, expected in FILES.items():
+    assert not replay["installed"] and len(replay["skipped"]) == len(FILES) + 1
+    for name in [*FILES, RUNTIME]:
+        expected = asset_bytes(name)
         actual = io.BytesIO()
         blob_store.supply(root / "data", _requirement(name)["selector"], actual)
         assert actual.getvalue() == expected
     assert not calls
-    record_property("root_supply", json.dumps({"installed": len(FILES), "verified": len(FILES),
+    record_property("root_supply", json.dumps({"installed": len(FILES) + 1, "verified": len(FILES) + 1,
                                                "reused": len(replay["skipped"]), "extra_requests": len(calls)}))
 
 
