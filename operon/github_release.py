@@ -143,7 +143,7 @@ def current_platform():
     else:
         name = 'linux'
     machine = (_platform.machine() or '').lower()
-    if machine in {'x86_64', 'amd64', 'x64'}:
+    if machine in {'x86_64', 'x86-64', 'amd64', 'x64'}:
         arch = 'x64'
     elif machine in {'arm64', 'aarch64'}:
         arch = 'arm64'
@@ -226,7 +226,7 @@ def asset_platform(name):
         found = ''
     if 'arm64' in lowered or 'aarch64' in lowered:
         arch = 'arm64'
-    elif 'x64' in lowered or 'amd64' in lowered:
+    elif any(value in lowered for value in ('x64', 'amd64', 'x86_64', 'x86-64')):
         arch = 'x64'
     elif 'x86' in lowered:
         arch = 'x86'

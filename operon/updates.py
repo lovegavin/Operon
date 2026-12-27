@@ -216,16 +216,11 @@ def _receipt(identity, state, message, **extra):
 
 
 def _platform_setup_asset(release, identity):
-    """Return the setup asset for this platform, preferring an arch match."""
-    for attempt in (
-        {'platform': identity.platform, 'arch': identity.arch},
-        {'platform': identity.platform},
-    ):
-        try:
-            return release.asset('setup', **attempt)
-        except UnsupportedAsset:
-            continue
-    return None
+    """An unqualified setup can match any CPU, an explicit architecture must match."""
+    try:
+        return release.asset('setup', platform=identity.platform, arch=identity.arch)
+    except UnsupportedAsset:
+        return None
 
 
 def check(*, identity=None, client=None, repository=None, channel='stable', refresh=False,

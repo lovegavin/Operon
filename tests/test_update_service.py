@@ -405,3 +405,32 @@ def test_apply_uses_environment_installer_without_a_download(tmp_path, monkeypat
     monkeypatch.setenv('OPERON_UPDATE_INSTALLER', str(installer))
     receipt = run_apply(identity, version=VERSION)
     assert receipt['state'] == 'applied'
+
+
+@pytest.mark.parametrize(('host_arch', 'expected'), [
+    ('x64', 'update_available'), ('x86', 'unsupported_platform'), ('arm64', 'unsupported_platform'),
+])
+def test_setup_requires_compatible_architecture(tmp_path, host_arch, expected):
+    from dataclasses import replace
+
+    identity = replace(make_identity(tmp_path), arch=host_arch)
+    asset = replace(setup_asset(), name='operon-1.0.0-setup-windows-x86_64.exe')
+    client = FakeClient(release(asset))
+    result = updates.check(identity=identity, client=client)
+    assert result['state'] == expected
+    if host_arch == 'x64':
+        assert result['asset']['arch'] == 'x64'
+    else:
+        assert 'asset' not in result
+        with pytest.raises(updates.UpdateError):
+            updates.prepare(identity=identity, client=client)
+        assert not updates.read_state(identity)
+
+
+def test_setup_accepts_an_unspecified_architecture(tmp_path):
+    from dataclasses import replace
+
+    asset = replace(setup_asset(), name='Operon_Setup_Windows.exe')
+    status = updates.check(identity=make_identity(tmp_path), client=FakeClient(release(asset)))
+    assert status['state'] == 'update_available'
+    assert status['asset']['arch'] is None

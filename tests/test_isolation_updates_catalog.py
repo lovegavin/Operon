@@ -58,31 +58,34 @@ def _seed_download(identity: updates.Identity, payload: bytes, version='5.12.26'
     return setup
 
 
-def _stub_installer(path: Path, exit_code: int = 0, record: Path | None = None) -> Path:
-    path.write_text(
+def _stub_installer(record: Path) -> bytes:
+    return (
         'import json, pathlib, sys\n'
         f'record = pathlib.Path({str(record) !r})\n'
         'record.write_text(json.dumps(sys.argv[1:]), encoding="utf-8")\n'
         'args = sys.argv[1:]\n'
+        'manifest = pathlib.Path(args[args.index("--install-dir") + 1]) / "installation.json"\n'
+        'info = json.loads(manifest.read_text(encoding="utf-8"))\n'
+        'info["version"] = "5.12.26"\n'
+        'manifest.write_text(json.dumps(info), encoding="utf-8")\n'
         'result = pathlib.Path(args[args.index("--result") + 1])\n'
         'result.parent.mkdir(parents=True, exist_ok=True)\n'
-        'result.write_text(json.dumps({"status": "ok" if %d == 0 else "failed"}), encoding="utf-8")\n'
-        'sys.exit(%d)\n' % (exit_code, exit_code),
-        encoding='utf-8')
-    return path
+        'result.write_text(json.dumps({"status": "ok"}), encoding="utf-8")\n'
+    ).encode('utf-8')
 
 
 def test_apply_uses_the_documented_installer_arguments_and_keeps_the_current_version(tmp_path):
     identity, root, workspace = _identity(tmp_path)
-    payload = b'MZ' + b'0' * 256
-    _seed_download(identity, payload)
     argv_record = tmp_path / 'argv.json'
-    stub = _stub_installer(tmp_path / 'setup.py', record=argv_record)
+    payload = _stub_installer(argv_record)
+    _seed_download(identity, payload)
 
-    receipt = updates.apply(identity=identity, installer=stub,
-                            command_prefix=[sys.executable], close_jobs=True)
+    receipt = updates.apply(identity=identity, command_prefix=[sys.executable], close_jobs=True)
 
     assert receipt['state'] == 'applied'
+    assert receipt['verified'] is True
+    assert receipt['installed_version_after'] == '5.12.26'
+    assert receipt['executed_sha256'] == receipt['download']['sha256'] == _hash(payload)
     assert 'restart' in receipt['message']
     argv = json.loads(argv_record.read_text(encoding='utf-8'))
     assert '--quiet' in argv
@@ -103,13 +106,24 @@ def test_apply_refuses_a_payload_that_changed_after_download(tmp_path):
     identity, root, _ = _identity(tmp_path)
     setup = _seed_download(identity, b'MZ' + b'0' * 64)
     setup.write_bytes(b'tampered')
-    stub = _stub_installer(tmp_path / 'setup.py')
 
     with pytest.raises(updates.DigestMismatch):
-        updates.apply(identity=identity, installer=stub, command_prefix=[sys.executable], close_jobs=True)
+        updates.apply(identity=identity, command_prefix=[sys.executable], close_jobs=True)
     # nothing ran and the current version is untouched
     assert not (updates.update_directory(identity) / 'install-result.json').exists()
     assert (root / 'versions' / '5.12.25-abc' / 'marker.txt').is_file()
+
+
+def test_apply_refuses_a_different_installer_while_download_is_selected(tmp_path):
+    identity, _, _ = _identity(tmp_path)
+    record = tmp_path / 'argv.json'
+    selected = _seed_download(identity, _stub_installer(record))
+    other = selected.with_name('other.exe')
+    other.write_bytes(selected.read_bytes())
+    with pytest.raises(updates.UpdateError, match='already selected'):
+        updates.apply(identity=identity, installer=other, command_prefix=[sys.executable])
+    assert not record.exists()
+    assert updates.read_state(identity)['download']['path'] == str(selected)
 
 
 class _FakeClient:
@@ -125,7 +139,7 @@ class _FakeClient:
         return destination
 
 
-def _entry(version='2.6.15', minimum='5.11.4', payload_sha='a' * 64):
+def _entry(version='2.6.15', minimum='1.0.0', payload_sha='a' * 64):
     name = f'Operon-Library-v{version}-Windows.operon-library.zip'
     return {
         'name': 'main',

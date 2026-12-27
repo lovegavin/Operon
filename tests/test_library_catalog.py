@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -176,10 +177,12 @@ def test_fetch_index_falls_back_to_cache_on_network_error(tmp_path):
     assert stale['stale'] is True
 
 
-def test_install_hands_the_verified_bundle_to_the_installer(tmp_path):
+@pytest.mark.parametrize(('platform', 'asset_index'), [('windows', 0), ('linux', 1)])
+def test_install_hands_the_verified_bundle_to_the_installer(tmp_path, platform, asset_index):
     payload = b'bundle-bytes'
-    index = _index(_entry('main'))
-    index['libraries'][0]['assets'][0]['sha256'] = __import__('hashlib').sha256(payload).hexdigest()
+    index = _index(_entry('main', minimum='1.0.0'))
+    target = index['libraries'][0]['assets'][asset_index]
+    target['sha256'] = hashlib.sha256(payload).hexdigest()
 
     class Downloader(FakeClient):
         def download(self, asset, destination, *, expected_sha256=None, progress=None):
@@ -195,10 +198,11 @@ def test_install_hands_the_verified_bundle_to_the_installer(tmp_path):
         return {'state': 'installed', 'name': 'main'}
 
     receipt = catalog.install(index, 'main', installer=installer, workspace=tmp_path,
-                              client=Downloader(payload))
+                              client=Downloader(payload), platform=platform, arch='x64')
     assert receipt['state'] == 'installed'
     assert seen['path'].name.endswith('.operon-library.zip')
-    assert receipt['sha256'] == index['libraries'][0]['assets'][0]['sha256']
+    assert receipt['sha256'] == target['sha256']
+    assert seen['path'].name == target['name']
     assert 'Installed' in receipt['message']
 
 
@@ -217,7 +221,7 @@ def test_install_reports_unknown_names(tmp_path):
 
 def test_install_detects_a_corrupted_download(tmp_path):
     payload = b'bundle-bytes'
-    index = _index(_entry('main'))
+    index = _index(_entry('main', minimum='1.0.0'))
     index['libraries'][0]['assets'][0]['sha256'] = 'c' * 64
 
     class Downloader(FakeClient):
@@ -229,7 +233,7 @@ def test_install_detects_a_corrupted_download(tmp_path):
 
     with pytest.raises(DigestMismatch):
         catalog.install(index, 'main', installer=lambda path: {}, workspace=tmp_path,
-                        client=Downloader(payload))
+                        client=Downloader(payload), platform='windows', arch='x64')
 
 
 def test_catalog_can_be_disabled(tmp_path, monkeypatch):
@@ -239,11 +243,12 @@ def test_catalog_can_be_disabled(tmp_path, monkeypatch):
 
 def _multi_version_index():
     entries = [{'name': 'main', 'library_version': v, 'release_tag': f'library-v{v}',
-                'minimum_application': '5.6.0', 'operator_count': 10, 'reader_count': 2,
+                'minimum_application': '1.0.0', 'operator_count': 10, 'reader_count': 2,
                 'environment_count': 3, 'annotations': {'display_name': f'main {v}'},
                 'assets': [{'name': f'operon-library-main-v{v}.zip',
-                            'url': f'https://example.invalid/{v}', 'size_bytes': 1,
-                            'sha256': '', 'platform': 'windows', 'arch': 'x64'}]}
+                            'url': f'https://example.invalid/{v}', 'size_bytes': 3,
+                            'sha256': hashlib.sha256(b'zip').hexdigest(),
+                            'platform': 'windows', 'arch': 'x64'}]}
                for v in ('2.6.16', '2.6.17', '2.6.18')]
     return {'format': catalog.INDEX_FORMAT, 'generated_at': '2026-12-03T00:00:00Z',
             'repository': 'acme/operon', 'libraries': entries}
@@ -279,7 +284,7 @@ def test_install_honours_the_requested_version(tmp_path):
             return target
 
     receipt = catalog.install(index, 'main', installer=installer, workspace=tmp_path,
-                              client=Client(), version='2.6.17')
+                              client=Client(), version='2.6.17', platform='windows', arch='x64')
     assert receipt['library_version'] == '2.6.17'
     assert '2.6.17' in str(seen['path'])
 

@@ -418,3 +418,16 @@ def test_rejected_resume_range_restarts_from_zero(tmp_path):
 
     assert path.read_bytes() == data
     assert seen == ['bytes=40-', ''], seen
+
+
+@pytest.mark.parametrize(('name', 'expected'), [
+    ('operon-1.0.0-setup-windows-x86_64.exe', ('windows', 'x64')),
+    ('operon-1.0.0-portable-windows-x86_64.zip', ('windows', 'x64')),
+    ('operon-1.0.0-portable-linux-x86_64.tar.gz', ('linux', 'x64')),
+    ('Operon_Setup_1.0.0_Windows_X86-64.exe', ('windows', 'x64')),
+    ('Operon_Setup_1.0.0_Windows_x86.exe', ('windows', 'x86')),
+    ('Operon_Setup_1.0.0_Windows_ARM64.exe', ('windows', 'arm64')),
+    ('Operon_Setup_1.0.0_Windows.exe', ('windows', '')),
+])
+def test_asset_architecture_matches_release_filename(name, expected):
+    assert gh.asset_platform(name) == expected
