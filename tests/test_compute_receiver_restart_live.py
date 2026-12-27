@@ -15,6 +15,7 @@ from operon.root_maintenance import tls_rotate
 from operon.root_remote import RemoteAdapter
 from operon.root_state import root_fingerprint
 from operon.serve import create_gateway
+from runtime_assets import install as install_runtime
 from test_analysis_surfaces import analysts
 from test_compute_transfer_live import _collect, _limits, _sha
 from test_studio_analysis_live import _serve_studio
@@ -119,6 +120,7 @@ def _connect(tmp_path, peer, accounts, port, *, runs, steps):
 def test_collect_after_receiver_restart(restart_case, tmp_path, monkeypatch, record_property, pause):
     alice, peer, accounts, capsule, plan = restart_case
     frozen = plan.read_bytes()
+    runtime = install_runtime(accounts.data_root)
     wire, post = [], root_remote._https_post
 
     def observe(address, path, request, *rest):
@@ -203,7 +205,8 @@ def test_collect_after_receiver_restart(restart_case, tmp_path, monkeypatch, rec
     usage = final["quota"]["usage"]
     assert usage == dict(accepted_runs=1, running=0, queued=0, stored_plan_bytes=len(frozen), reserved_steps=0,
                          recorded_steps=0 if pause == "step" else 3, interrupted_steps=3 if pause == "step" else 0)
-    record_property("receiver_restart", json.dumps(dict(
+    assert not list(incoming.parent.glob(".rt-*"))
+    record_property("receiver_restart", json.dumps(dict(runtime=runtime["sha256"],
         pause=pause, peer=pin, port=port, processes=[first.pid, second.pid], exitcodes=[first.exitcode, second.exitcode],
         capsule=capsule, run=run, calls_before=calls, calls_after=after, actions=actions,
         cache_before=cache_before, cache_after=cache_after,
@@ -217,6 +220,7 @@ def test_collect_after_receiver_restart(restart_case, tmp_path, monkeypatch, rec
 def test_resume_after_https_receiver_restart(restart_case, tmp_path, record_property, pause, count):
     alice, peer, accounts, capsule, plan = restart_case
     frozen = plan.read_bytes()
+    runtime = install_runtime(accounts.data_root)
     local_runs = plan.parent / "runs"
     outgoing = plan.parent.parent.parent / "outgoing"
     remaining = 3 - count
@@ -230,8 +234,8 @@ def test_resume_after_https_receiver_restart(restart_case, tmp_path, record_prop
         assert control.poll(30) and control.recv() == pause
         busy = alice.cli("collect", run=old, **dest)
         assert busy["state"] == "started" and not busy["collected"]
-        current = (dict(library_id="tables", library_version="1.3.0", operator_id=expected[count])
-                   if remaining else None)
+        nodes = json.loads(json.loads(frozen)["files"]["graph.json"])["nodes"]
+        current = nodes[count]["operator"] if remaining else None
         assert busy["progress"] == dict(completed=count, total=3, current=count + 1 if remaining else None,
                                          operator=current, reused=0)
         assert (outgoing / (old + ".progress")).is_file()
@@ -282,7 +286,8 @@ def test_resume_after_https_receiver_restart(restart_case, tmp_path, record_prop
                          recorded_steps=remaining, interrupted_steps=3)
     assert not list((incoming / "cache").glob("*")) and not list((incoming / "running").glob("*.progress"))
     assert not list(outgoing.glob("*.progress"))
-    record_property("https_receiver_resume", json.dumps(dict(
+    assert not list(incoming.parent.glob(".rt-*"))
+    record_property("https_receiver_resume", json.dumps(dict(runtime=runtime["sha256"],
         peer=pin, port=port, processes=[first.pid, second.pid], exitcodes=[first.exitcode, second.exitcode],
         capsule=capsule, source=old, run=run, retry=retry["run_id"], progress=busy["progress"],
         interrupted=record["error"]["code"], reused=result["reused_steps"], calls=calls, usage=usage,

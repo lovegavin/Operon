@@ -1,5 +1,14 @@
-"""Test fixtures representing plans delivered before scientific evidence was packaged."""
+"""Read archived plans and check current records under docs/protocol/capsule-run.md."""
 
+from copy import deepcopy
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from operon import analysis
 from operon.capsules import documentation, frozen, validation
 
 
@@ -13,3 +22,32 @@ def historical_plan(graph, inputs, operators, *, sources=None):
     plan = {"files": files, "manifest": manifest, "capsule_id": frozen._identity(manifest)}
     frozen.verify(plan)
     return plan
+
+
+def prior_form_pair():
+    if not os.getenv("OPERON_TEST_PRIOR_FORM_PAIR"):
+        pytest.skip("Requires the original seed 2.4.1 two-writer export")
+    folder = Path(os.environ["OPERON_TEST_PRIOR_FORM_PAIR"])
+    plan, record = ((folder / name).read_bytes() for name in ("plan.json", "record.json"))
+    assert sha256(plan).hexdigest() == "9ac847a265bb9dbb6235c7333f4152c75927950b26794161f9d16fb1062eb052"
+    assert sha256(record).hexdigest() == "eaa6cfbc8ef258e58b09db69a663a0d55bce7f68df94a652d4fa6cf94f5db332"
+    return plan, record
+
+
+def current_two_writers(ws):
+    graph = analysis._group_graph("id", "value")
+    graph["outputs"] = {"x": "chart.svg"}
+    revision = ws.save(json.dumps(graph))["revision"]
+    return ws.build(revision, json.dumps({"csv": "id,value\n001,4\n1,8\n0009,7\n"}))["capsule_id"]
+
+
+def without_port_digests(audit, run):
+    """Invalid current record using the field layout of an earlier result."""
+    changed = deepcopy(audit)
+    changed["run_id"] = run
+    del changed["retain_forms"], changed["file_sha256"]
+    for step in changed["steps"]:
+        del step["port_sha256"]
+    changed["result"].pop("summary.report")
+    changed["result_sha256"] = analysis._digest(changed["result"])
+    return changed

@@ -5,13 +5,16 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 import json
+import os
+import subprocess
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZipInfo
 
 import pytest
 
 from operon import analysis
 from operon.assets import blob_store, local_files
-from operon.capsules import interpreter
+from operon.capsules import interpreter, python_runtime, wheels
 from operon.graphs.bindings import operator_ref
 from runtime_assets import archive, declare
 
@@ -94,12 +97,54 @@ _PINS = {
 }
 
 
+_DIRECT = """
+import hashlib, json, sys
+from pathlib import Path
+assert sys.flags.isolated and sys.flags.no_site
+paths = set()
+for name, digest in json.loads(sys.argv[1]).items():
+    path = Path(name)
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
+    sys.path.append(name)
+    paths.add(path)
+import rate_math
+assert Path(rate_math.__file__).parent in paths
+print(json.dumps([rate_math.__version__, rate_math.apply(int(sys.argv[2]))]))
+"""
+
+
+def _measure_rate(parent, key, pair, files, args):
+    meta, source = pair
+    interpreter.check_trusted({key: pair})
+    with TemporaryDirectory(dir=parent) as temp:
+        root = Path(temp).resolve()
+        data, directory = root / "data", root / "worker"
+        for item in meta["assets"]:
+            name, payload = files[item["id"]]
+            path = root / name
+            path.write_bytes(payload)
+            assert blob_store.add_asset(data, str(path))["sha256"] == item["selector"]["sha256"]
+        env = interpreter._prepare(directory, meta, data)
+        release, modules, missing = python_runtime.prepare(meta, env, source, 30)
+        packages = interpreter._wheels(meta)
+        wheels.validate_environment(directory, packages, meta["assets"], source,
+                                    python_version=release, stdlib_names=modules, missing_stdlib=missing)
+        observed = interpreter._run(env, pair, args, {})["form"]
+        value = int(args["raw"]) if "raw" in args else args["form"]["data"][0][0]
+        paths = {str(directory / name): digest for name, digest in packages.items()}
+        exe = str(python_runtime.executable(directory))
+        result = subprocess.run([exe, "-I", "-B", "-S", "-c", _DIRECT, json.dumps(paths), str(value)],
+                                check=True, env=env, capture_output=True, timeout=30,
+                                executable=exe if os.name == "nt" else None)
+        version, expected = json.loads(result.stdout)
+        assert observed["data"] == [[expected]]
+        return observed, expected, version, ".".join(map(str, release)), packages
+
+
 def _rate_capsule(ws, graph, catalog, files, monkeypatch, *, invalid):
     from historical_capsule import historical_plan
     from operon.assets import plan
     from operon.capsules import documentation, validation
-    from types import ModuleType
-    import sys
 
     raw = {"value": "2"}
     if invalid:
@@ -114,22 +159,13 @@ def _rate_capsule(ws, graph, catalog, files, monkeypatch, *, invalid):
     args = {"raw": "2"}
     for key, pair in catalog.items():
         meta, source = pair
-        with ZipFile(BytesIO(files[meta["environment"][0]][1])) as wheel:
-            implementation = ModuleType("rate_math")
-            exec(wheel.read("rate_math.py"), vars(implementation))
-        with monkeypatch.context() as ctx:
-            ctx.setitem(sys.modules, "rate_math", implementation)
-            module = {}
-            exec(source, module)
-            observed = module["run"](args, {})["form"]
-        value = int(args["raw"]) if "raw" in args else args["form"]["data"][0][0]
-        expected = implementation.apply(value)
-        assert observed["data"] == [[expected]]
-        case = dict(reference=dict(implementation="rate_math.apply", version=implementation.__version__),
-                    input=dict(source="Integer fixture, direct wheel function and wrapper", inputs=args),
+        observed, expected, version, release, packages = _measure_rate(ws.data.parent, key, pair, files, args)
+        case = dict(reference=dict(implementation="rate_math.apply", version=version),
+                    input=dict(source="Integer fixture, direct wheel function and isolated wrapper", **args,
+                               python=release, wheel_sha256=packages),
                     parameters={}, expected=[[expected]], observed=observed["data"], metric="exact",
                     tolerance=0, deviation=0, scope="Integer conversion and arithmetic on one value.",
-                    limitations="Host Python only. Runtime and environment checks are separate.")
+                    limitations="Only the fixture wheel, declared CPython and one integer input.")
         entries = [local_files._entry(item, item["mount"]) for item in meta["assets"]]
         raw_case = validation.canonical(dict(source_sha256=validation.source_digest(source), cases=[case]))
         operators.companions[key] = {

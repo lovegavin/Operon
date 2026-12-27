@@ -8,8 +8,10 @@ import csv
 from email.parser import BytesParser
 import hashlib
 from io import StringIO
+import os
 from pathlib import Path
 import stat
+import sys
 import zipfile
 import zlib
 
@@ -17,7 +19,7 @@ from packaging.metadata import Metadata
 from packaging.tags import compatible_tags, parse_tag
 from packaging.utils import canonicalize_name, parse_wheel_filename
 
-from .sources import check_imports
+from .sources import _loader_targets, check_imports
 
 
 def _members(archive):
@@ -107,9 +109,81 @@ def _inspect(path, expected, python_version, stdlib_names):
             return _contents(path.name, archive, python_version, stdlib_names)
 
 
-def _imports(tree, package):
-    # Only unconditional module-level imports; optional branches run in the worker.
-    for node in tree.body:
+def _handles_missing_import(handler):
+    if any(isinstance(statement, ast.Raise) for statement in handler.body):
+        return False
+    kind = handler.type
+    errors = kind.elts if isinstance(kind, ast.Tuple) else (kind,)
+    return any(isinstance(exc, ast.Name) and exc.id in {"ImportError", "ModuleNotFoundError"} for exc in errors)
+
+
+def _bindings(tree):
+    """Top-level names and explicit aliases, without importing the module."""
+    names = {}
+    for statement in tree.body:
+        if isinstance(statement, ast.Import):
+            for alias in statement.names:
+                name = alias.name.partition(".")[0]
+                names[alias.asname or name] = alias.name if alias.asname else name
+        elif isinstance(statement, ast.ImportFrom) and statement.module:
+            for alias in statement.names:
+                origin = None if statement.level else f"{statement.module}.{alias.name}"
+                names[alias.asname or alias.name] = origin
+        elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names[statement.name] = None
+        elif isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None:
+            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+            names.update((target.id, None) for target in targets if isinstance(target, ast.Name))
+    return names
+
+
+def _branch(test, names):
+    # Only recognize literal guards on the executing platform. An unknown
+    # condition leaves both branches subject to the dependency checks.
+    def origin(node):
+        if isinstance(node, ast.Name):
+            return names.get(node.id)
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            return f"{names.get(node.value.id)}.{node.attr}"
+
+    if isinstance(test, ast.Constant):
+        return bool(test.value)
+    if origin(test) == "typing.TYPE_CHECKING":
+        return False
+    if (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], (ast.Eq, ast.NotEq))
+            and isinstance(test.comparators[0], ast.Constant)):
+        actual = {"sys.platform": sys.platform, "os.name": os.name}.get(origin(test.left))
+        if actual is not None:
+            return (actual == test.comparators[0].value) == isinstance(test.ops[0], ast.Eq)
+
+
+def _required_nodes(tree, names):
+    # Inspect deferred code without importing a dependency. An explicit fallback
+    # for an unavailable platform module may run inside the isolated worker.
+    pending = [(tree, False)]
+    while pending:
+        node, optional = pending.pop()
+        if isinstance(node, (ast.Try, ast.TryStar)) and any(map(_handles_missing_import, node.handlers)):
+            pending.extend((child, True) for child in node.body)
+            children = [*node.handlers, *node.orelse, *node.finalbody]
+        elif isinstance(node, ast.If) and (active := _branch(node.test, names)) is not None:
+            children = node.body if active else node.orelse
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)) and optional:
+            # An exception handler around a definition cannot catch imports when the function runs.
+            body = [node.body] if isinstance(node, ast.Lambda) else node.body
+            pending.extend((child, False) for child in body)
+            continue
+        else:
+            children = ast.iter_child_nodes(node)
+        pending.extend((child, optional) for child in children)
+        if not optional and isinstance(node, (ast.Import, ast.ImportFrom, ast.Call)):
+            yield node
+
+
+def _imports(tree, package, names, members=None):
+    nodes = list(_required_nodes(tree, names))
+    yield from _loader_targets(tree, nodes=nodes)
+    for node in nodes:
         if isinstance(node, ast.Import):
             yield from (alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -117,14 +191,20 @@ def _imports(tree, package):
                 yield node.module
             elif node.level > len(package):
                 raise ValueError("invalid relative import in dependency")
-            elif node.module:
-                yield ".".join([*package[:len(package) + 1 - node.level], node.module])
+            else:
+                base = ".".join(package[:len(package) + 1 - node.level])
+                if node.module:
+                    yield f"{base}.{node.module}"
+                else:
+                    # "from . import x" can name a package attribute or a submodule.
+                    members.update(f"{base}.{a.name}" for a in node.names if a.name != "*")
 
 
 def _contents(filename, archive, python_version, stdlib_names):
     members = _members(archive)
     info, = {name.split("/")[0] for name in members if name.split("/")[0].endswith(".dist-info")}
     headers, modules, packages, required = {}, set(), set(), set()
+    attributes, relative = set(), set()
     for name, payload in _verified_files(archive, members, info + "/RECORD"):
         if name.startswith(info + "/"):
             if name in (info + "/METADATA", info + "/WHEEL"):
@@ -145,8 +225,12 @@ def _contents(filename, archive, python_version, stdlib_names):
             raise ValueError("invalid or conflicting Python module")
         tree = ast.parse(payload, name, feature_version=python_version[:2])
         compile(tree, name, "exec", dont_inherit=True)
-        required.update(_imports(tree, parts if module in packages else parts[:-1]))
+        names = _bindings(tree)
+        if module in packages:
+            attributes.update(f"{module}.{name}" for name in names)
+        required.update(_imports(tree, parts if module in packages else parts[:-1], names, relative))
         modules.add(module)
+    required.update(relative - attributes)
     if not modules or any("." in m and m.rpartition(".")[0] not in packages for m in modules):
         raise ValueError("missing wheel module or package")
     project, meta = _metadata(filename, info, headers, python_version)
@@ -191,8 +275,8 @@ def validate_environment(directory: Path, wheels: dict[str, str], assets: list, 
         raise ValueError("operator requires a different Python version") from exc
     check_imports(tree, assets, available=available, stdlib_names=stdlib_names)
     # The CPython catalog includes modules built only on other platforms.
-    # Probe top-level names only, without importing packages or optional branches.
-    required.update(_imports(tree, ()))
+    # The runtime reports availability by top-level name, including deferred imports.
+    required.update(_imports(tree, (), _bindings(tree)))
     for root in sorted({name.partition(".")[0] for name in required} & stdlib_names):
         if root in missing_stdlib:
             raise ValueError(f"standard library module unavailable: {root}")

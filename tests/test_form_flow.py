@@ -9,6 +9,7 @@ import pytest
 from operon import analysis, analysis_queue
 from operon.capsules import interpreter
 from operon.graphs import bindings
+from historical_capsule import current_two_writers, prior_form_pair, without_port_digests
 from test_analysis_checkpoints import _fail_at
 from test_analysis_queue import failure, local, stored
 from test_analysis_surfaces import analysts, provisioned
@@ -262,53 +263,72 @@ def test_sync_audit_request_bound_to_record_and_resumption(local, request_id):
 
 
 @pytest.mark.parametrize("request_id", [None, "named"])
-def test_prior_form_only_capsule_comparison_and_request_binding(tmp_path, request_id, record_property):
-    import os
-    from pathlib import Path
-
-    if not os.getenv("OPERON_TEST_PRIOR_FORM_PAIR"):
-        pytest.skip("Requires a verified two-writer export from the original 2.4.1 library")
-    folder = Path(os.environ["OPERON_TEST_PRIOR_FORM_PAIR"])
-    plan = (folder / "plan.json").read_bytes()
-    old = (folder / "record.json").read_bytes()
-    assert sha256(plan).hexdigest() == "9ac847a265bb9dbb6235c7333f4152c75927950b26794161f9d16fb1062eb052"
+def test_prior_form_only_capsule_is_read_only(local, request_id, monkeypatch, record_property):
+    _, _, queue, ws, _ = local
+    plan, old = prior_form_pair()
     original = json.loads(old)["record"]
     cap, prior = original["capsule_id"], original["run_id"]
-    from operon.accounts import Accounts
-    accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
-    queue = analysis_queue.LocalQueue(accounts, accounts.create("alice")["account"])
-    ws = queue.workspace
-    ws.import_capsule(plan.decode(), cap)
-    preview = ws.preview(cap, expanded=True)
-    assert preview["accepts_legacy_records"] and "run_supported" not in preview
-    assert preview["writer_outputs"] == {"x": "w.csv", "z.csv": "z.csv"}
     parent = ws.capsules / cap
+    preview = ws.inspect_capsule(plan.decode())
+    assert preview["run_supported"] is False
+    assert preview["missing_python_runtime"] == sorted(
+        [original["steps"][i]["operator"] for i in (0, 1)], key=lambda op: op["operator_id"])
+    failure("invalid_plan", ws.import_capsule, plan.decode(), cap)
+    assert not parent.exists()
     directory = parent / "runs"
-    directory.mkdir(exist_ok=True)
+    directory.mkdir(parents=True)
+    (parent / "plan.json").write_bytes(plan)
     reference = directory / (prior + ".json")
     reference.write_bytes(old)
+    assert ws.preview(cap, expanded=True) == preview
     assert ws.result(cap, prior) == original and original["result"].keys() == {"x"}
     expected = "x,id\r\n4.0,001\r\n8.0,1\r\n7.0,0009\r\n"
     assert original["result"]["x"] == original["steps"][2]["outputs"]["csv"] == expected
+    assert original["steps"][1]["outputs"]["csv"] == expected
+    files = ws.export_capsule(cap, prior)["files"]
+    assert files["plan.json"]["content"].encode() == plan
+    assert files["record.json"]["content"].encode() == old
+    with monkeypatch.context() as guard:
+        guard.setattr(interpreter, "_prepare", lambda *a, **kw: pytest.fail("prepared an archived plan"))
+        guard.setattr(interpreter, "_run", lambda *a, **kw: pytest.fail("executed an archived plan"))
+        failure("invalid_plan", lambda: ws.run(cap, request_id, retain_forms=True))
+        failure("invalid_plan", lambda: ws.run(cap, resume_from=prior))
+        failure("invalid_plan", queue.submit, cap, "queued")
+        failure("invalid_plan", queue.submit, cap, "resume", prior)
+        assert not queue.jobs()["jobs"]
+    assert list(directory.iterdir()) == [reference]
+    assert reference.read_bytes() == old and (parent / "plan.json").read_bytes() == plan
+    record_property("prior_form_read_only", json.dumps(dict(
+        capsule=cap, run=prior, missing=preview["missing_python_runtime"], unchanged=True,
+        original_sha256=sha256(old).hexdigest(), plan_sha256=sha256(plan).hexdigest(),
+        rejected=["import", "sync", "resume", "queue", "queue_resume"], executions=0)))
+
+
+@pytest.mark.parametrize("request_id", [None, "named"])
+def test_current_two_writer_comparison_and_request_binding(local, request_id, record_property):
+    accounts, _, queue, ws, _ = local
+    cap = current_two_writers(ws)
+    preview = ws.preview(cap, expanded=True)
+    assert preview["writer_outputs"] == {"x": "chart.svg", "summary.report": "summary.report"}
+    parent = ws.capsules / cap
+    plan = (parent / "plan.json").read_bytes()
+    directory = parent / "runs"
     current = ws.run(cap, request_id, retain_forms=True)
     run = current["run_id"]
-    assert current["result"] == {"x": expected, "z.csv": expected}
+    assert set(current["result"]) == {"x", "summary.report"}
     path = directory / (run + ".json")
-    forward = ws.compare(cap, run, old.decode())
-    reverse = ws.compare(cap, prior, path.read_text(encoding="utf-8"))
-    assert forward["reference_stored_result_sha256"] == reverse["stored_result_sha256"] == original["result_sha256"]
-    assert "stored_result_sha256" not in forward and "reference_stored_result_sha256" not in reverse
-    for report in (forward, reverse):
-        assert report["result_match"] and report["match"] and not report["port_differences"]
-        assert report["result_sha256"] == report["reference_result_sha256"] == current["result_sha256"]
-        assert {item["source"] for item in report["outputs"]} == {"w.csv", "z.csv"}
     queued = queue.submit(cap, "queued")["run_id"]
     assert analysis_queue.work_once(accounts) and queue.status(queued)["state"] == "succeeded"
     compact = ws.result(cap, queued)
     assert compact["result"] == current["result"] and "retain_forms" not in compact
+    forward = ws.compare(cap, run, (directory / (queued + ".json")).read_text(encoding="utf-8"))
+    reverse = ws.compare(cap, queued, path.read_text(encoding="utf-8"))
+    for report in (forward, reverse):
+        assert report["match"] and report["result_match"] and not report["port_differences"]
+        assert report["result_sha256"] == report["reference_result_sha256"] == current["result_sha256"]
+        assert {item["source"] for item in report["outputs"]} == {"chart.svg", "summary.report"}
     for item in (current, ws.run(cap), compact):
-        # The legacy values and checksums are valid only as a prior run.
-        changed = dict(original, run_id=item["run_id"])
+        changed = without_port_digests(current, item["run_id"])
         target = directory / (item["run_id"] + ".json")
         target.write_bytes(analysis._encode(dict(record=changed, sha256=analysis._digest(changed))))
         failure("integrity_error", ws.result, cap, item["run_id"])
@@ -317,6 +337,6 @@ def test_prior_form_only_capsule_comparison_and_request_binding(tmp_path, reques
         failure("integrity_error", lambda: ws.run(cap, request_id, retain_forms=True))
     failure("integrity_error", queue.status, queued)
     assert ws.list(capsule=cap)["unavailable_count"] == 3
-    assert reference.read_bytes() == old and (parent / "plan.json").read_bytes() == plan
-    record_property("prior_form_comparison", json.dumps(dict(
-        original_sha256=sha256(old).hexdigest(), current=current, forward=forward, reverse=reverse)))
+    assert (parent / "plan.json").read_bytes() == plan
+    record_property("current_form_comparison", json.dumps(dict(
+        capsule=cap, plan_sha256=sha256(plan).hexdigest(), forward=forward, reverse=reverse)))

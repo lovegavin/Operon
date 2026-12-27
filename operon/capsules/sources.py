@@ -21,7 +21,7 @@ def entry_text(source: str | SourceTree) -> str:
     return source.files[source.entry] if isinstance(source, SourceTree) else source
 
 
-def _loader_targets(tree):
+def _loader_targets(tree, *, nodes=None):
     """Identify direct standard loader calls without evaluating their arguments."""
     loaders = {"importlib": "import_module", "builtins": "__import__"}
     functions = {"__import__": "__import__"}
@@ -35,7 +35,7 @@ def _loader_targets(tree):
             for alias in node.names:
                 if alias.name == loaders[node.module]:
                     functions[alias.asname or alias.name] = alias.name
-    for call in ast.walk(tree):
+    for call in ast.walk(tree) if nodes is None else nodes:
         if not isinstance(call, ast.Call):
             continue
         func = call.func

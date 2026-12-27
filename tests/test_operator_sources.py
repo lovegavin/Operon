@@ -7,6 +7,7 @@ import pytest
 
 from operon import analysis, analysis_catalog
 from operon.capsules import frozen, interpreter
+from operon.graphs import bindings
 from operon.libraries import install_library, uninstall_library
 from library_fixtures import counter_entry, counting_wheel, ledger_dependency, legacy_wheel
 from test_analysis_surfaces import analysts
@@ -181,10 +182,10 @@ def test_resigned_inconsistent_source_tree_is_rejected_by_review_and_asset_extra
 ])
 def test_data_asset_cannot_supply_an_undeclared_package(ws, statement):
     folder, manifest = make_package(ws.data.parent)
-    manifest["operators"][0].update(
-        environment=["rates"], assets=[{"id": "rates", "kind": "file", "mount": "rates.csv",
-                                        "required": True, "selector": {"sha256": "a" * 64}}],
-    )
+    operator = manifest["operators"][0]
+    operator["environment"].append("rates")
+    operator["assets"].append({"id": "rates", "kind": "file", "mount": "rates.csv",
+                               "required": True, "selector": {"sha256": "a" * 64}})
     (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
     entry = folder / "operators/count.py"
     entry.write_bytes(statement.encode() + b"\n" + entry.read_bytes())
@@ -216,7 +217,9 @@ def test_nested_external_import_needs_an_unambiguous_declaration(ws, local):
     assert frozen.freeze(*frozen.verify(plan)) == plan
     metadata, = [n for n in plan["files"] if n.endswith("/operator.json")]
     declaration = json.loads(plan["files"][metadata])
-    declaration.update(assets=[], environment=[])
+    declaration["environment"].remove("ledger_rates")
+    declaration["assets"] = [asset for asset in declaration["assets"] if asset["id"] != "ledger_rates"]
+    bindings.validate_declaration(declaration)
     plan["files"][metadata] = canonical(declaration)
     with pytest.raises(ValueError, match="undeclared"):
         frozen.verify(repack(plan["files"]))
