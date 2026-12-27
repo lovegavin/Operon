@@ -51,6 +51,8 @@ def verify_output(record, values=VALUES, ids=IDS):
 def verify_adjustments(record, out, raw, values, ids, source_column, tolerance):
     import pandas as pd
 
+    fields = raw["axis_info"]["sample"]
+    assert fields in (["test_id"], ["test_id", "batch"]) and raw["info"]["test_id"] == ids
     checks = {}
     for name in METHODS:
         ref, method, expected = reference(name, values)
@@ -71,8 +73,9 @@ def verify_adjustments(record, out, raw, values, ids, source_column, tolerance):
         assert record["result"][name] == out["write_" + name]["csv"]
         frame = pd.read_csv(StringIO(record["result"][name]), keep_default_na=False,
                             dtype={"test_id": str, "batch": str}, float_precision="round_trip")
-        assert frame.columns.tolist() == [column, "test_id", "batch"]
-        assert frame["test_id"].tolist() == ids and frame["batch"].tolist() == raw["info"]["batch"]
+        assert frame.columns.tolist() == [column, *fields]
+        for field in fields:
+            assert frame[field].tolist() == raw["info"][field]
         assert frame[column].tolist() == observed
         checks[name] = dict(reference=ref, method=method, test_ids=ids, expected=expected, observed=observed,
                             tolerance=tolerance, max_abs=maximum, max_relative=relative, writer_reread=pd.__version__)

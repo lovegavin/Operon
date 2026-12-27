@@ -19,6 +19,78 @@ from ..graphs.bindings import OperatorKey, _identity, normalize, validate_declar
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-statistics", "1.2.0", "statistics.anova"): (
+        "8e01a94303e17abe7350a120275816c2b9a124d09604abe9efe4accbae6e3174",
+        "60b1e86c18eb2e4a331bcb132d2fc4c89c4385117b903e7fac3fd08ae6a23612",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.bartlett"): (
+        "18ea7fec7769290d4b6a999d44905bb642d9cbe4c7d9464c6dd82673ef7f8a44",
+        "19d3750c19f722f6e665678e01bd1fdc44690c7135e427f28caa5817de119f2b",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.bh_adjust"): (
+        "fca2108004bdcf883e28907e70828ae3078d9fe1526321fb18b3fc0091edc9f7",
+        "d7e89dfa5affb82f0ec30de76e55535420ea7229d6ae48528e0f25de06e98428",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.bonferroni"): (
+        "7c765a438b8fd81c023468d49b890d43fa92d20e7cef519450a94083dfeb15ae",
+        "72e2420ea5ed54b5e2777e06e8a6338073f119b7daf4d7d34c4a119281dcfe5d",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.by_adjust"): (
+        "49477504c42df56f7d33ed650b2cce2f504f6ea9d37f013fc937de13518f7fc3",
+        "1de3ec0b9930d136e585e56ed7d2761cb83ecf0dc8a6696759a9208dc1a20001",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.fisher_exact"): (
+        "41329be683c80d97377fa06417f3fd56b080b2a0c57c0fd3ae7e6f1216a26544",
+        "349d555c614ed437674e8cf804e6ae93cd90245180fd4d7d90df722b146b349b",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.friedman"): (
+        "d10bd4a0b87f3e9534a1b730ceb0e7b054ac827c3820203ceaca9d56147d7b48",
+        "d99b40d2d5d088be3c1fc4c9892c9f81b4a822d68f091be7e18df911b27b5315",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.holm_adjust"): (
+        "1412a5eeaad5241dd8eafd901accb2b34b7146d053e421b1906d2382fcfe50f2",
+        "104ff26b3d2dce0b5d7ddf9daa676db235c7deaad6fe866932dbf9239fb63d29",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.kruskal"): (
+        "e83830d948b1e0cab793f43226b4158a2aabcbac7985c0cc29e3c1cf7d4a6c97",
+        "701501378640069c2b1b2a99cbbf464bdd33a640cb0d7993c8ab4f6374a7e65d",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.levene"): (
+        "bb8918d0860157dd6a11ff859f872d4aa2ce5490e19f91f65103f938ff47f90b",
+        "80e3772b96347660a993ce6c4357c7fed159eca9695cee9848faefb2d3d2c9c3",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.mann_whitney"): (
+        "26f5173af424093e6ca9853ce78f1cce23e264cc08b918955d1745a285567a31",
+        "845f93131ab4a4f8cea2b06ce48c6e606e1b1403d394c85b4467d9081930d9e7",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.mcnemar"): (
+        "e0b1eca3b4ad704f8fd583260a2e130fbc5a875774da3fda0b45a8cdb8a97468",
+        "d851ccdfbcda0c98d852b90c8d7778fa018868b7bf581f011d840fa53340ab5c",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.sign_test"): (
+        "c63125cd6c3557edf16f0d8e0e12ace35729cb7fe0cc66ee7d7f83261e6e7dfb",
+        "6925b6839d34a77b65eb8fe837c0f2e186a19430fc5831dc638354c5cf3f759c",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.ttest_independent"): (
+        "e04526c978201d30fd09d9ea6fea1d80c567e47fe5148fea9e7d6fc11a29eb5d",
+        "782d4d3b90826a4209eb05311b81daafa6cb2b5bffbb24a2b3e9c0ae58643865",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.ttest_one_sample"): (
+        "0da57fd1d4a9be17ae517771e6d45d22e6622e830547b475a554b2322b514475",
+        "b70a177cba583b35d69418750c899891ff4bfeea892f7fac60f082b46d05b70e",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.ttest_paired"): (
+        "b1090d69518aef82b1dc9b98257560474466c440405ecad595927f8dfcd91f6f",
+        "560e60a07fcfffeab8ab23ae747629a1b07569e9c3479b3d64fe796ec3cd5520",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.var_test"): (
+        "70bd5f094760425770b43ad5b038c6f3abd7a0fa5f58c2dcfcb93398540793ef",
+        "e7dd178ff28d3042016cdda7d8835a1b10b6cb3083374716437f5a89a3037fbf",
+    ),
+    ("operon-statistics", "1.2.0", "statistics.welch_anova"): (
+        "12e075300798eac353c556ef9219372ff44a5ddf853e0d614e098158a173931f",
+        "57bdb32ef7a07707db6992cafe78bc99afc798e3c41bafdfd1a2473ceef6e625",
+    ),
     ("operon-statistics", "1.1.0", "statistics.bh_adjust"): (
         "aa5369d885f22a056a8a6944737beccc6cf6621946eb99fdd0fdd9c933dcc49b",
         "d7e89dfa5affb82f0ec30de76e55535420ea7229d6ae48528e0f25de06e98428",

@@ -16,6 +16,42 @@ from .sources import SourceTree
 # Bind the reviewed evidence as well as the implementation. A recalculated
 # manifest alone cannot distinguish a rewritten comparison from an original.
 _REVIEWED = {
+    ("operon-statistics", "1.2.0", "statistics.anova"):
+        "c21819e224f828921d073e7ba516e150f012530bff6cf1eff473f0dbbf8657ad",
+    ("operon-statistics", "1.2.0", "statistics.bartlett"):
+        "3a597037e1364652faa51700d1c8e783ed3d6b10c802d02524e15593d0103be7",
+    ("operon-statistics", "1.2.0", "statistics.bh_adjust"):
+        "fdabb523fcf6db39d115f4de1bd316c3129bce0e11009e1be503654499b2e98c",
+    ("operon-statistics", "1.2.0", "statistics.bonferroni"):
+        "64f46d002dd3017df8df25e017c9ea61b4403cedca41649fab04cdeda290b421",
+    ("operon-statistics", "1.2.0", "statistics.by_adjust"):
+        "5eb184be4d9afa75ccd9052eeea846a182e95bc9c5a164671b2e9043c8bf8e53",
+    ("operon-statistics", "1.2.0", "statistics.fisher_exact"):
+        "82d589912f6bb3ff2e5b737cab0211ca590b59c26f48c5eec4d8ccf624f367f3",
+    ("operon-statistics", "1.2.0", "statistics.friedman"):
+        "924a228bfbc77e650f7e1917a667d31d5613c5e4e3191876c2f3758ce6a124fa",
+    ("operon-statistics", "1.2.0", "statistics.holm_adjust"):
+        "51c2affb0c4f83510cd7731c9378976a7a3c46b02a5f9183d35df54c208b2e20",
+    ("operon-statistics", "1.2.0", "statistics.kruskal"):
+        "37f806f94f9e32618b43a8628b0812623c7b1db593b18824a81106b564928dea",
+    ("operon-statistics", "1.2.0", "statistics.levene"):
+        "4b9694a1b92ebeb397217947aeed2197ab8aed9556265b903c031364e6aa1515",
+    ("operon-statistics", "1.2.0", "statistics.mann_whitney"):
+        "1aa30cd302a636ef77e245b82711e0c470069d858f516b30e97fed4cac9ec9a3",
+    ("operon-statistics", "1.2.0", "statistics.mcnemar"):
+        "bf764c88513e38164e863d381a631672b11a09861c397baac31ca22200bda4fa",
+    ("operon-statistics", "1.2.0", "statistics.sign_test"):
+        "928f4413e0d14cdb0d38b22c2155e19265f279c421d9bfa2ff64aa941e9216f8",
+    ("operon-statistics", "1.2.0", "statistics.ttest_independent"):
+        "8d3eb7c96efb62b6dcd70406ed4b18a23855c9f8e625776ce816f853058cb57f",
+    ("operon-statistics", "1.2.0", "statistics.ttest_one_sample"):
+        "bb59500736cca351fc3dc104081467cca423939005cbcbc916cb99fa62d67d73",
+    ("operon-statistics", "1.2.0", "statistics.ttest_paired"):
+        "de0c42b867eb57011b60af8820b0df471d5de4d7102185d2a3016ecd98a1c3b6",
+    ("operon-statistics", "1.2.0", "statistics.var_test"):
+        "0eb6273d956f27f6394124957bfbd97035df595f3fc9a9eb81ec21b4b6b574c1",
+    ("operon-statistics", "1.2.0", "statistics.welch_anova"):
+        "9148dceec336ffc3c4ae952d1220a9dee2cd43475b27f2d9f2ddea372d7c5541",
     ("operon-statistics", "1.1.0", "statistics.bh_adjust"):
         "6c30b3c8377929b90b89a473c57b01952703dd1c3584b5b0484f97632b5761e6",
     ("operon-statistics", "1.1.0", "statistics.bonferroni"):

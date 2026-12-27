@@ -22,6 +22,7 @@ from test_codex_queue_live import _select
 from test_public_case_matrix import _hash, _store, _verify, _write
 from test_statistics_adjustment_graph import graph as adjustment_graph, source, verify_output
 import test_statistics_exact_graph as exact
+import test_statistics_observation_graph as inference
 from test_studio_analysis_live import studio_chrome
 from test_supplied_library_live import _execute
 
@@ -39,8 +40,12 @@ REFERENCES = {"fisher_exact": "scipy.stats.fisher_exact", "sign_test": "scipy.st
 def _study(name):
     if name == "adjustments":
         return adjustment_graph(_statistics_version()), source(), verify_output
-    assert _statistics_version() == "1.1.0" and name in REFERENCES
-    return exact.graph(name), exact.source(name), partial(exact.verify_output, name=name)
+    version = _statistics_version()
+    if name in inference.METHODS:
+        assert version == "1.2.0"
+        return inference.graph(name), inference.source(name), partial(inference.verify_output, name=name)
+    assert version in ("1.1.0", "1.2.0") and name in REFERENCES
+    return exact.graph(name, version=version), exact.source(name), partial(exact.verify_output, name=name, version=version)
 
 
 def _install(app, tmp_path):
@@ -70,6 +75,8 @@ def _in_studio(app, web, chrome, revision, tmp_path, out, g, text):
     references = ["statsmodels.stats.multitest.multipletests"]
     if g["graph_id"] in REFERENCES:
         references.append(REFERENCES[g["graph_id"]])
+    elif g["graph_id"] in inference.METHODS:
+        references.append("scipy.stats." + inference.METHODS[g["graph_id"]][0])
     with _browser(web, tmp_path / "studio", chrome) as browser:
         ui = browser("canvas-statistics", password=app.analyst, revision=revision, files={"source": str(raw)},
                      directory=str(folder), results=files, nodes=len(g["nodes"]) + 1, references=references)
@@ -84,7 +91,7 @@ def _in_studio(app, web, chrome, revision, tmp_path, out, g, text):
     frozen = json.loads(exchange.unpack(plan.read_bytes()))["files"]
     stored, = [v.encode() for k, v in frozen.items() if k.startswith("inputs/")]
     assert stored == raw.read_bytes() == text.encode()
-    assert stored.count(b"\r\n") == (11 if g["graph_id"] == "adjustments" else 7)
+    assert stored.count(b"\r\n") == text.count("\r\n") > 1
     ui.update(frozen_input_sha256=_hash(raw), frozen_bytes=len(stored), preview_bytes=len(preview))
     for frame in ui["frames"]:
         assert frame["revision"] == revision and _hash(folder / frame["file"]) == frame["sha256"]
@@ -141,6 +148,13 @@ def test_packaged_exact_on_all_interfaces(name, tmp_path, record_property, studi
     _exercise(name, Path(os.environ["OPERON_EXACT_OUT"]) / name, tmp_path, record_property, studio_chrome)
 
 
+@native_client
+@pytest.mark.parametrize("name", sorted(inference.METHODS))
+@pytest.mark.skipif(not os.getenv("OPERON_INFERENCE_OUT"), reason="Requires the packaged inference library")
+def test_packaged_inference_on_all_interfaces(name, tmp_path, record_property, studio_chrome):
+    _exercise(name, Path(os.environ["OPERON_INFERENCE_OUT"]) / name, tmp_path, record_property, studio_chrome)
+
+
 def _exercise(task, out, tmp_path, record_property, studio_chrome):
     g, text, verify = _study(task)
     assert g["graph_id"] == task
@@ -194,6 +208,15 @@ def test_recompute_exact_in_empty_installation(name, tmp_path, record_property):
     pins = json.loads(os.environ["OPERON_EXACT_PEER_SHA256"])
     assert set(pins) == set(REFERENCES)
     _recompute(name, root, pins[name], Path(os.environ["OPERON_EXACT_REPLAY"]) / name, tmp_path, record_property)
+
+
+@pytest.mark.parametrize("name", sorted(inference.METHODS))
+@pytest.mark.skipif(not os.getenv("OPERON_INFERENCE_PEER"), reason="Requires the other system's Studio exports")
+def test_recompute_inference_in_empty_installation(name, tmp_path, record_property):
+    root = Path(os.environ["OPERON_INFERENCE_PEER"]) / name
+    pins = json.loads(os.environ["OPERON_INFERENCE_PEER_SHA256"])
+    assert set(pins) == set(inference.METHODS)
+    _recompute(name, root, pins[name], Path(os.environ["OPERON_INFERENCE_REPLAY"]) / name, tmp_path, record_property)
 
 
 def _recompute(task, root, digest, out, tmp_path, record_property):

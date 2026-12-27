@@ -126,6 +126,30 @@ _EXACT_TESTS = {
     'statistics.sign_test': ('对配对差值的正负次数做精确符号检验。positive 为正，negative 为负，ties 为零且不参与检验。',
                              'Run the exact sign test on positive and negative paired differences. Supply ties separately.'),
 }
+_OBSERVATIONS = {
+    'statistics.ttest_one_sample': ('单样本 t 检验。',
+                                    'One-sample t-test.'),
+    'statistics.ttest_paired': ('配对 t 检验。',
+                                'Paired t-test.'),
+    'statistics.ttest_independent': ('独立双样本 t 检验，可选等方差或 Welch 方法。',
+                                     'Student or Welch independent two-sample t-test.'),
+    'statistics.anova': ('等方差独立组单因素方差分析。',
+                         'One-way ANOVA for independent groups with equal variances.'),
+    'statistics.welch_anova': ('Welch 单因素方差分析，适用于独立组。',
+                               'Welch one-way ANOVA for independent groups.'),
+    'statistics.levene': ('Levene 方差齐性检验。',
+                          'Levene test of equal group variances.'),
+    'statistics.bartlett': ('正态独立组 Bartlett 方差齐性检验。',
+                            'Bartlett test of equal variances for independent normal groups.'),
+    'statistics.var_test': ('两独立正态总体的方差比 F 检验。',
+                            'F-test of the ratio of two independent normal population variances.'),
+    'statistics.kruskal': ('Kruskal-Wallis 秩检验，校正并列秩并用卡方近似。',
+                           'Kruskal-Wallis rank test with tie correction and chi-square approximation.'),
+    'statistics.friedman': ('完整区组 Friedman 秩检验，校正并列秩并用卡方近似。',
+                            'Friedman rank test for complete blocks with tie correction and chi-square approximation.'),
+    'statistics.mann_whitney': ('Mann-Whitney U 检验，使用并列秩校正、正态近似和连续性校正。',
+                                'Mann-Whitney U test with tie correction, normal approximation and continuity correction.'),
+}
 _TEST_SIDE = {
     'choices': [{'value': 'two-sided', 'zh': '双侧', 'en': 'Two-sided'},
                 {'value': 'less', 'zh': '较小', 'en': 'Less'},
@@ -248,6 +272,45 @@ _DESCRIPTIONS = {
 }
 
 
+_OBSERVATION_HINTS = {
+    'output_key': {'zh': '指定新表保存原特征名的注释列，如 test_id。后续校正用该列识别检验。',
+                   'en': 'Choose an annotation for feature names, e.g. test_id. Use this column for p-value adjustment.'},
+    'sample_key': {'zh': '指定样本轴上每行唯一的文本标识列。', 'en': 'Sample annotation with a unique text ID per row.'},
+    'group_key': {'zh': '分组列须为文本。独立组使用 2 到 100 组，双组检验仅用两组。',
+                  'en': 'Text sample annotation for 2 to 100 groups. Two-sample tests require exactly two.'},
+    'pair_key': {'zh': '按文本标识匹配同一对象。每组须有且仅有一行。',
+                 'en': 'Text block ID. Each block must have exactly one observation in each group.'},
+    'first': {'zh': '填写第一组名称。计算第一组减第二组、第一组与第二组的方差比或第一组的 U。',
+              'en': 'First group for the difference, variance ratio numerator or U statistic.'},
+    'alternative': {**_TEST_SIDE, 'zh': '选择双侧、较小或较大。均值与指定值比较，方差比与 1 比较，秩检验按第一组方向。',
+                    'en': 'Compare means with the null value, variance ratios with one, or ranks in the first group.'},
+    'popmean': {'zh': '原假设均值，须与所有测量列单位一致。', 'en': 'Null mean in the units of all input columns.'},
+    'equal_var': {'zh': '等方差时合并方差，否则用 Welch 检验。', 'en': 'Pool equal variances or use Welch’s test if false.'},
+    'center': {'zh': '选择均值或中位数计算组内绝对偏差。', 'en': 'Center for the absolute deviations in each group.',
+               'choices': [{'value': 'mean', 'zh': '均值', 'en': 'Mean'}, {'value': 'median', 'zh': '中位数', 'en': 'Median'}]},
+}
+_OBSERVATION_PARAMETERS = {
+    'statistics.ttest_one_sample': ('one_sample', 'popmean alternative'),
+    'statistics.ttest_paired': ('paired', 'group_key pair_key first alternative'),
+    'statistics.ttest_independent': ('independent', 'group_key first equal_var alternative'),
+    'statistics.anova': ('independent', 'group_key'),
+    'statistics.welch_anova': ('independent', 'group_key'),
+    'statistics.levene': ('independent', 'group_key center'),
+    'statistics.bartlett': ('independent', 'group_key'),
+    'statistics.var_test': ('independent', 'group_key first alternative'),
+    'statistics.kruskal': ('independent', 'group_key'),
+    'statistics.friedman': ('paired', 'group_key pair_key'),
+    'statistics.mann_whitney': ('independent', 'group_key first alternative'),
+}
+for _name, (_design, _parameters) in _OBSERVATION_PARAMETERS.items():
+    _PARAMETER_HELP['operon-statistics', '1.2.0', _name] = {
+        'design': {'zh': f'确认定量数据适合本检验，研究设计填写 {_design}。',
+                   'en': f'Confirm suitable quantitative measurements and enter {_design} for the study design.'},
+        **{key: _OBSERVATION_HINTS[key] for key in ['sample_key', 'output_key', *_parameters.split()]},
+    }
+for _name in (*_ADJUSTMENTS, *_EXACT_TESTS):
+    _PARAMETER_HELP['operon-statistics', '1.2.0', _name] = _PARAMETER_HELP['operon-statistics', '1.1.0', _name]
+
 for _operator in ('matrix.select', 'matrix.score_difference'):
     _PARAMETER_HELP['operon-matrix', '1.1.0', _operator] = _PARAMETER_HELP['operon-matrix', '1.0.0', _operator]
 for _operator in ('matrix.select', 'matrix.score_difference', 'matrix.cpm'):
@@ -263,10 +326,12 @@ def reviewed(key):
         labels = None
         if key in _READER_DESCRIPTIONS:
             labels = _READER_DESCRIPTIONS[key]
-        elif library == 'operon-statistics' and version in ('1.0.0', '1.1.0'):
+        elif library == 'operon-statistics' and version in ('1.0.0', '1.1.0', '1.2.0'):
             labels = _ADJUSTMENTS.get(name)
-            if version == '1.1.0' and name in _EXACT_TESTS:
+            if version in ('1.1.0', '1.2.0') and name in _EXACT_TESTS:
                 labels = _EXACT_TESTS[name]
+            if version == '1.2.0' and name in _OBSERVATIONS:
+                labels = _OBSERVATIONS[name]
         elif library == 'operon-matrix' and version in ('1.0.0', '1.1.0', '1.2.0'):
             labels = {
                 'matrix.select': ('按样本标识和特征名筛选并重排矩阵。', 'Select and reorder matrix rows and columns by ID.'),

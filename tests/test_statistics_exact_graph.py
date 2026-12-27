@@ -36,12 +36,12 @@ def source(name, rows=None, ids=IDS):
     return stream.getvalue()
 
 
-def graph(name, side="two-sided"):
-    g = adjustment_graph()
+def graph(name, side="two-sided", version=stats.LIBRARY["version"]):
+    g = adjustment_graph(version)
     g["graph_id"] = name
     reader, *others = g["nodes"]
     reader["params"].update(columns=",".join(reversed(counts(name)[0])), representation="counts")
-    binding = dict(library_id=stats.LIBRARY["name"], library_version=stats.LIBRARY["version"],
+    binding = dict(library_id=stats.LIBRARY["name"], library_version=version,
                    operator_id="statistics." + name)
     test = dict(id=name, operator=binding, inputs={"form": "read_table.form"}, params=params(name, side))
     for node in others:
@@ -51,13 +51,13 @@ def graph(name, side="two-sided"):
     return g
 
 
-def verify_output(record, name, side="two-sided", reverse=False):
+def verify_output(record, name, side="two-sided", reverse=False, version=stats.LIBRARY["version"]):
     labels, rows = counts(name)
     ids = IDS[::-1] if reverse else IDS
     if reverse:
         rows = rows[::-1]
     assert record["status"] == "succeeded" and record["retain_forms"]
-    g = graph(name, side)
+    g = graph(name, side, version)
     assert record["revision"] == analysis._digest(g)
     assert list(g["outputs"].keys()) == sorted(METHODS) and set(record["result"]) == set(METHODS)
     for node, step in zip(g["nodes"], record["steps"], strict=True):
@@ -110,7 +110,7 @@ def test_frozen_counts_to_four_corrected_files(installed, name, side, record_pro
         folder = frozen._operator_dir(key)
         validation.check(key, pair, plan["files"][folder + "/validation.json"].encode())
         if key[0] == stats.LIBRARY["name"]:
-            assert key[1] == "1.1.0" and pair[1].encode() == stats.source(key[-1].split(".")[1])
+            assert key[1] == stats.LIBRARY["version"] and pair[1].encode() == stats.source(key[-1].split(".")[1])
         if key[-1] == "statistics." + name:
             text = plan["files"][folder + "/operator.md"]
             assert all(term in text for term in (DESIGN[name], "info.representation", "sample_key", "1000"))

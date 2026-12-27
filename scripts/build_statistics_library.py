@@ -13,7 +13,7 @@ if __name__ == "__main__":
 from operon.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 
-LIBRARY = {"name": "operon-statistics", "version": "1.1.0"}
+LIBRARY = {"name": "operon-statistics", "version": "1.2.0"}
 SOURCES = ROOT / "library/statistics"
 ADJUSTMENTS = {"bh_adjust": "Benjamini-Hochberg adjusted p-values",
                "bonferroni": "Bonferroni adjusted p-values",
@@ -22,8 +22,21 @@ ADJUSTMENTS = {"bh_adjust": "Benjamini-Hochberg adjusted p-values",
 EXACT = {"fisher_exact": "Fisher's exact test for independent samples",
          "mcnemar": "Exact McNemar test for paired binary observations",
          "sign_test": "Exact sign test for paired differences"}
-TITLES = {**ADJUSTMENTS, **EXACT}
-MEMBERS = {"1.0.0": tuple(ADJUSTMENTS), "1.1.0": tuple(TITLES)}
+OBSERVATIONS = {
+    "ttest_one_sample": ("One-sample t-test", ("_beta", "_t")),
+    "ttest_paired": ("Paired t-test", ("_beta", "_t")),
+    "ttest_independent": ("Student or Welch independent two-sample t-test", ("_beta", "_t")),
+    "anova": ("One-way ANOVA for independent groups with equal variances", ("_beta", "_anova")),
+    "welch_anova": ("Welch one-way ANOVA for independent groups", ("_beta",)),
+    "levene": ("Levene test of equal group variances", ("_beta", "_anova")),
+    "bartlett": ("Bartlett test of equal variances for independent normal groups", ("_chi",)),
+    "var_test": ("F-test of the ratio of two independent normal population variances", ("_beta",)),
+    "kruskal": ("Kruskal-Wallis rank test with tie correction and chi-square approximation", ("_ranks", "_chi")),
+    "friedman": ("Friedman rank test for complete blocks with tie correction and chi-square approximation", ("_ranks", "_chi")),
+    "mann_whitney": ("Mann-Whitney U test with tie correction, normal approximation and continuity correction", ("_ranks", "_chi")),
+}
+TITLES = {**ADJUSTMENTS, **EXACT, **{name: row[0] for name, row in OBSERVATIONS.items()}}
+MEMBERS = {"1.0.0": tuple(ADJUSTMENTS), "1.1.0": (*ADJUSTMENTS, *EXACT), "1.2.0": tuple(TITLES)}
 
 
 def source(name):
@@ -31,6 +44,10 @@ def source(name):
         raise ValueError("Unknown statistical method")
     # Each frozen entry contains the actual shared checks and only its own calculation.
     method = (SOURCES / (name + ".py")).read_text(encoding="utf-8")
+    if name in OBSERVATIONS:
+        parts = [(SOURCES / (stem + ".py")).read_text(encoding="utf-8")
+                 for stem in ("_observations", "_tails", *OBSERVATIONS[name][1])]
+        return "\n\n".join([*parts, method]).encode()
     if name in EXACT:
         parts = [(SOURCES / "_exact.py").read_text(encoding="utf-8")]
         if name in ("mcnemar", "sign_test"):

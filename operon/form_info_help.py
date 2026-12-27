@@ -1,6 +1,17 @@
 """Display behavior of reviewed bindings under docs/protocol/form-info.md."""
 
 
+_OBSERVATIONS = {"statistics." + name for name in (
+    "ttest_one_sample", "ttest_paired", "ttest_independent", "anova", "welch_anova", "levene", "bartlett",
+    "var_test", "kruskal", "friedman", "mann_whitney",
+)}
+_MINIMUM = {
+    "kruskal": ("每组至少 5 条。", "At least five observations per group."),
+    "mann_whitney": ("每组至少 9 条。", "At least nine observations per group."),
+    "friedman": ("须有 7 到 100 组，至少 11 个完整区组。", "Use 7 to 100 groups and at least 11 complete blocks."),
+}
+
+
 _MATRIX = {
     "read_table": (
         "写入 info.missing_code=null。info_columns 指定的列按原名写入 info，绑定 axis_info.sample。空注释与 JSON null 都写为空文本。不推断处理状态。",
@@ -165,7 +176,20 @@ def description(binding):
                     "Omits other columns, annotations and properties. Input is unchanged.")
         else:
             return None
-    elif library == "operon-statistics" and version == "1.1.0" and operator in (
+    elif library == "operon-statistics" and version == "1.2.0" and operator in _OBSERVATIONS:
+        name = operator.split(".")[1]
+        pair = ("每列一个检验，每组至少两条完整观测。使用样本轴上的文本标识与分组列，不按行号配对。"
+                "仅接受确认适用的定量数据。拒绝缺失值、测量和分组的 info.encoders 及冲突的 info.representation、"
+                "info.transform、info.method、info.normal_score、info.lower、info.upper、info.alphabet、info.ploidy。"
+                f"原特征名按列序写入新样本轴上由 output_key 指定的注释。输出列 {name}_p，写入 info.representation=pvalue。"
+                "不继承原观测、注释、编码或单位。统计量按相同顺序写入 JSON 日志。" + _MINIMUM.get(name, ("", ""))[0],
+                "Test each quantitative column with at least two complete observations per group. Use sample annotations "
+                "for IDs, group and block membership. Reject missing data, info.encoders on measurements or keys and "
+                "conflicting info.representation, info.transform, info.method, info.normal_score, info.lower, info.upper, "
+                "info.alphabet and info.ploidy. Feature names bind to output_key on the new sample axis in column "
+                f"order. Write raw {name}_p with info.representation=pvalue. Drop old observations, annotations, encodings "
+                "and units. Log the statistic in feature order. " + _MINIMUM.get(name, ("", ""))[1])
+    elif library == "operon-statistics" and version in ("1.1.0", "1.2.0") and operator in (
             "statistics.fisher_exact", "statistics.mcnemar", "statistics.sign_test"):
         name = operator.split(".")[1]
         shape = "positive, negative, ties" if name == "sign_test" else "n00, n01, n10, n11"
@@ -180,7 +204,7 @@ def description(binding):
                 "and info.ploidy. Keeps sample order, labels, sample annotations and their info.encoders. "
                 f"Drops old features and other Form properties. Returns raw p-values as {name}_p with "
                 "info.representation=pvalue. Counts alone cannot establish the study design.")
-    elif library == "operon-statistics" and version in ("1.0.0", "1.1.0") and operator in (
+    elif library == "operon-statistics" and version in ("1.0.0", "1.1.0", "1.2.0") and operator in (
             "statistics.bh_adjust", "statistics.by_adjust", "statistics.holm_adjust", "statistics.bonferroni"):
         name = operator.split(".")[1]
         pair = ("每行一个检验，单列 p 值须完整且在 [0, 1] 内。须明确确认原始值。若有 info.representation，"
@@ -299,9 +323,10 @@ def usage(binding):
     elif library == "operon-statistics":
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
-        updates.add("encoders")
+        if name not in _OBSERVATIONS:
+            updates.add("encoders")
         removes.add("encoders")
-        if name in ("statistics.fisher_exact", "statistics.mcnemar", "statistics.sign_test"):
+        if name in _OBSERVATIONS or name in ("statistics.fisher_exact", "statistics.mcnemar", "statistics.sign_test"):
             writes.add("representation")
         else:
             writes.add("transform")

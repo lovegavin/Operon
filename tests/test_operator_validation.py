@@ -25,6 +25,7 @@ def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_
     install_library(workspace.data, build_matrix_library.build(tmp_path / "wheels", version="1.1.0"))
     install_library(workspace.data, build_matrix_library.build(tmp_path / "wheels"))
     install_library(workspace.data, build_statistics_library.build(tmp_path / "wheels", version="1.0.0"))
+    install_library(workspace.data, build_statistics_library.build(tmp_path / "wheels", version="1.1.0"))
     install_library(workspace.data, build_statistics_library.build(tmp_path / "wheels"))
     catalog, _, ambiguous = analysis._available(workspace.data, analysis._catalog())
     assert not ambiguous
@@ -48,8 +49,10 @@ def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_
     assert len(current) == 29 and sum(row["cases"] for row in current) == 35
     previous = current + [row for row in rows if row["identity"][:2] == ("operon-statistics", "1.0.0")]
     assert len(previous) == 33 and sum(row["cases"] for row in previous) == 45
-    current += [row for row in rows if row["identity"][:2] == ("operon-statistics", "1.1.0")]
-    assert len(rows) == 45 and len(current) == 36 and sum(row["cases"] for row in current) == 52
+    exact = current + [row for row in rows if row["identity"][:2] == ("operon-statistics", "1.1.0")]
+    assert len(exact) == 36 and sum(row["cases"] for row in exact) == 52
+    current += [row for row in rows if row["identity"][:2] == ("operon-statistics", "1.2.0")]
+    assert len(rows) == 63 and len(current) == 47 and sum(row["cases"] for row in current) == 77
     record_property("scientific_evidence", json.dumps(current))
 
 

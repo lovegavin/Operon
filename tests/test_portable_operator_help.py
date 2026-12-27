@@ -33,7 +33,8 @@ def _install(app):
     wheels, pins = {}, {}
     libraries = [seed.LIBRARY, spatial.LIBRARY]
     counts = {"operon-seed": 14, "operon-spatial": 6, "tables": 4}
-    for library, number in ((matrix.LIBRARY, 5), (dict(stats.LIBRARY, version="1.0.0"), 4), (stats.LIBRARY, 7)):
+    versions = [(dict(stats.LIBRARY, version=v), len(methods)) for v, methods in stats.MEMBERS.items()]
+    for library, number in [(matrix.LIBRARY, 5), *versions]:
         wheel = wheel_filename(library["name"], library["version"])
         if wheel in sums or (folder / wheel).exists():
             assert library["name"] not in counts
