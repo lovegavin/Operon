@@ -97,7 +97,7 @@ def _measure(key, parts, root, monkeypatch):
         else:
             import test_statistics_validation_evidence as statistics
         return [statistics.measurement(name, path / (name + ".py"))]
-    assert key[:2] == MATRIX
+    assert library == MATRIX[0] and key[:2] in validation.RELEASES
     module = cpm if name == "cpm" else market if name in {"read_mtx", "to_mtx"} else matrix
     monkeypatch.setattr(module, "SOURCES", path)
     return [cpm.measurement() if module is cpm else module.measurement(name)]
