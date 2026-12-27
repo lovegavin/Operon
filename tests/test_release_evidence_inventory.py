@@ -58,9 +58,7 @@ def _snapshot(base, index, expected, out):
     return paths
 
 
-def _historical_rows(pair, path):
-    # Inspect only. Never supply files absent from the original release.
-    raw = path.read_bytes()
+def _historical_payload(pair, raw):
     with ZipFile(BytesIO(raw)) as archive:
         names = archive.namelist()
         assert len(set(names)) == len(names)
@@ -75,11 +73,17 @@ def _historical_rows(pair, path):
             manifest = json.loads(files["library.json"])
             assert (manifest["library"]["name"], manifest["library"]["version"]) == pair
             entries = [(meta, entry) for meta, entry, _ in operator_entries(manifest, files)]
+    return [(meta, files[entry]) for meta, entry in entries]
+
+
+def _historical_rows(pair, path):
+    # Inspect only. Never supply files absent from the original release.
+    raw = path.read_bytes()
     rows = {}
-    for meta, entry in entries:
+    for meta, source in _historical_payload(pair, raw):
         key = (*pair, meta["operator_id"])
         assert key not in rows and key not in validation._REVIEWED
-        interpreter.check_trusted({key: (meta, files[entry].decode())}, history=True)
+        interpreter.check_trusted({key: (meta, source.decode())}, history=True)
         try:
             validate_declaration(meta)
         except ValueError as exc:
@@ -90,7 +94,7 @@ def _historical_rows(pair, path):
             assert inputs or outputs
             role, reason = ("computation" if inputs and outputs else "reader" if outputs else "writer"), None
         rows[key] = dict(identity=key, wheel=path.name, wheel_sha256=_sha(raw), role=role,
-                         source_sha256=_sha(files[entry]), metadata_sha256=_sha(validation.canonical(meta)),
+                         source_sha256=_sha(source), metadata_sha256=_sha(validation.canonical(meta)),
                          inputs=meta["inputs"], outputs=meta["outputs"], incompatible_declaration=reason,
                          validation_sha256=None, comparisons=[], replay=[])
     assert rows.keys() == {key for key in interpreter.PUBLISHED_IDENTITIES if key[:2] == pair}
