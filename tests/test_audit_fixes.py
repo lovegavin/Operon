@@ -85,17 +85,6 @@ def source_context(directory, path, **memory):
 
 
 @pytest.mark.parametrize('compressed', [False, True])
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "An operator that declares resources.environment is executed through "
-        "operon.environments.proxy_step, and EnvironmentStep.supports_streaming is False. "
-        "The runner therefore materialises the input before the step and the 1 MB test "
-        "budget is exceeded (MemoryBudgetError); the source preparation itself still "
-        "streams and its event assertions run before the step. Streaming across the "
-        "isolated-environment boundary is not implemented yet."
-    ),
-)
 def test_mtx_preparation_streams_without_full_densification(tmp_path, monkeypatch, compressed):
     path = make_mtx(tmp_path, compressed=compressed)
     from src.reader.readers.mtx_reader import MtxReader
@@ -109,6 +98,7 @@ def test_mtx_preparation_streams_without_full_densification(tmp_path, monkeypatc
         assert entry.form is None and entry.disk
         actual = np.load(entry.disk / 'data.npy', mmap_mode='r')
         assert actual[0, 0] == 5 and actual[-1, -1] == 7 and actual[1, 2] == -1
+        assert actual.shape == (1000, 1000) and np.count_nonzero(actual) == 3
         assert float(actual.sum()) == 11
         del actual
         events = [json.loads(line) for line in ctx.memory.event_path.read_text().splitlines()]
