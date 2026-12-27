@@ -11,6 +11,7 @@ from mcp.client.stdio import stdio_client
 import pytest
 
 from test_analysis_stdio_live import SOURCE
+from test_analysis_surfaces import provisioned
 from test_iris_table_capsule import DATA, FIELDS, _bars, _check_groups, _expected, _json, _reference
 from test_mcp_agent_contracts import tool_json
 from test_studio_analysis_live import live_studio, studio_chrome
@@ -26,7 +27,9 @@ async def _draft(root, key):
             await session.initialize()
             tools = {tool.name for tool in (await session.list_tools()).tools}
             assert tools == {'analysis__' + verb for verb in 'discover draft show check build preview'.split()}
-            graph = (await tool_json(session, 'analysis__discover'))['example']['graph']
+            info = await tool_json(session, 'analysis__discover', bindings=True, library_id='tables')
+            graph, = info['example_graphs']
+            assert all(row['python_runtime']['asset'] for row in info['bindings'])
             graph.update(graph_id='iris_review', name='鸢尾花 · 分组复核')
             graph['nodes'][0]['params'] = {'group': 'species', 'value': 'sepal_length'}
             draft = await tool_json(session, 'analysis__draft', graph=_json(graph))
@@ -119,6 +122,7 @@ def _handoff(request):
 """
 
 
+@pytest.mark.usefixtures('provisioned')
 @pytest.mark.parametrize('live_studio', [_handoff], indirect=True, ids=['mcp-draft'])
 def test_mcp_draft_review_edit_and_submit(live_studio, other_client, iris, tmp_path, record_property):
     observations, resume, api, _ = other_client

@@ -653,8 +653,54 @@ def _table_assets(data, names=None, version=None):
     return selected
 
 
-def discover(query=None, operator_id=None, library_version=None, *, library_id=None, data=None):
+def _binding(metadata, description):
+    """Project an approved declaration for graph editing under docs/protocol/operator.md."""
+    runtime = metadata['python_runtime']
+    wheels = interpreter._wheels(metadata)
+    assets = [item for item in metadata['assets'] if item['id'] != runtime['asset']]
+    params = deepcopy(metadata['parameters'])
+    for name, help_text in description.get('parameter_help', {}).items():
+        if name in params and help_text.get('choices'):
+            params[name]['choices'] = [choice['value'] for choice in help_text['choices']]
+
+    def ports(kind):
+        return [key for key, value in metadata['outputs'].items() if value == kind]
+
+    return {
+        'operator': operator_ref(_identity(metadata)),
+        'inputs': dict(metadata['inputs']), 'params': params,
+        'form_outputs': ports('form'), 'file_outputs': ports('text'), 'log_outputs': ports('json'),
+        'python_runtime': dict(runtime),
+        'dependencies': [item['id'] for item in assets if item['mount'] in wheels],
+        'resources': [item['id'] for item in assets if item['mount'] not in wheels],
+    }
+
+
+def _binding_examples(visible):
+    """Show only graphs whose complete bindings are in this filtered catalog."""
+    graphs = []
+    for graph in (_group_graph('group', 'value'), _region_graph('region', 'value')):
+        if all(_identity(node['operator']) in visible for node in graph['nodes']):
+            graphs.append(graph)
+            break
+    for reader in reversed(_TABLE_READERS):
+        if reader in visible:
+            graph = _reader_example(reader)['graph']
+            graph['nodes'][0]['params'] = dict(format='csv_header', info_columns='batch', columns='value')
+            writer = (*reader[:2], 'operon-seed.to_csv')
+            if writer in visible:
+                graph['nodes'].append(dict(id='writer', operator=operator_ref(writer), params={},
+                                           inputs={'form': 'reader.form'}))
+                graph['outputs'] = {'measurements': 'writer.csv'}
+            graphs.append(graph)
+            break
+    return graphs
+
+
+def discover(query=None, operator_id=None, library_version=None, *, library_id=None, data=None, bindings=False):
     """Find declarations by library release and local ID (docs/protocol/operator-library.md)."""
+    if type(bindings) is not bool:
+        raise AnalysisError('invalid_argument', 'Expected a boolean bindings flag')
     filters = (library_id, library_version, operator_id)
     for field, value in zip(('query', 'library_id', 'library_version', 'operator_id'), (query, *filters)):
         if value is not None and (not isinstance(value, str) or not value.strip()):
@@ -665,7 +711,7 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
 
     words = (query or '').casefold().split()
     tables = _catalog()
-    original = {} if not words and not any(filters) else None
+    original = {} if not bindings and not words and not any(filters) else None
     catalog, titles, conflicts = _available(data, tables, original_catalog=original)
     if filters in conflicts:
         raise _ambiguous(filters)
@@ -713,6 +759,19 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
             if not approved:
                 unsupported.append(operator_ref(key))
 
+    ambiguous = [operator_ref(key) for key in sorted(conflicts)
+                 if matches(key) and all(word in ' '.join((*key, f'{key[0]}@{key[1]}')).casefold() for word in words)]
+    if bindings:
+        visible = supported.intersection(_identity(op) for op in operators)
+        return {
+            'bindings': [_binding(op, desc) for op, desc in zip(operators, descriptions, strict=True)
+                         if _identity(op) in visible],
+            'example_graphs': _binding_examples(visible),
+            'target': 'local', 'table_library': tables.public(),
+            'unsupported_operators': unsupported, 'missing_validation': missing_validation,
+            'ambiguous_operators': ambiguous,
+        }
+
     example = None
     if operator_id == _REGION or (len(operators) == 1 and _identity(operators[0]) == _table_key(_REGION)):
         graph = _region_graph('region', 'value')
@@ -744,8 +803,6 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
         }
     if original:
         result['official_catalog'] = original
-    ambiguous = [operator_ref(key) for key in sorted(conflicts)
-                 if matches(key) and all(word in ' '.join((*key, f'{key[0]}@{key[1]}')).casefold() for word in words)]
     if ambiguous:
         result['ambiguous_operators'] = ambiguous
     return result

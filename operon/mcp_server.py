@@ -73,7 +73,7 @@ MODULE_FAMILIES = {
 
 INSTRUCTIONS = (
     "Operon root tools. Every tool is one command from the root command catalog. "
-    "Use only listed tools. For a proposed graph, start with analysis__discover. Confirm ambiguous "
+    "Use only listed tools. For a proposed graph, start with analysis__discover(bindings=true). Confirm ambiguous "
     "inputs and final outputs before saving. Use analysis__draft with a new graph_id and exact "
     "operator triples. Review analysis__show and analysis__check. A check does not verify raw inputs. "
     "Only when asked to package supplied inputs, use analysis__build and analysis__preview(expanded=true). "
@@ -360,6 +360,8 @@ def input_schema(
                 and not _scope_allows(account.get("scope"), "analysis.show")):
             continue
         properties[arg.name] = _argument_schema(arg)
+        if command.id in ("analysis.draft", "analysis.save") and arg.name == "graph":
+            properties[arg.name]["contentMediaType"] = "application/json"
         if command.id in ("workspace.build", "analysis.build-files") and arg.name == "files":
             properties[arg.name].update(minProperties=1, additionalProperties={
                 "type": "object", "additionalProperties": False,

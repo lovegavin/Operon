@@ -11,7 +11,7 @@ import pytest
 
 from operon import analysis
 from operon.graphs.bindings import BindingError, normalize
-from test_analysis_surfaces import analysts
+from test_analysis_surfaces import analysts, provisioned
 from test_graph_bindings import catalog, graph
 
 
@@ -48,6 +48,7 @@ def test_collect_connections_after_declarations_including_forward_references(gra
         ("a", "inputs.left"), ("a", "inputs.right"), ("b", "inputs.csv"), (None, "graph.outputs.invalid")]
     assert [v["sources"] for v in more[:3]] == [["b.rows"], ["c.rows"], ["input.data"]]
     assert more[-1]["writer_outputs"] == []
+    assert more[2]["node_example"] == {"inputs": {"csv": "input.data"}}
     assert "private-value" not in json.dumps(more)
     more[0]["inputs"].clear()
     assert more[1]["inputs"] == catalog["prices", "2.0.0", "table.merge"]["inputs"]
@@ -115,6 +116,7 @@ def test_rejected_draft_returns_same_binding_locations_across_surfaces(analysts,
     assert d["misplaced_inputs"] == ["groups"] and d["node"] == "summary"
     raw, form, output = d["additional_errors"]
     assert (raw["node"], raw["field"], raw["sources"]) == ("grouped", "inputs.csv", ["input.csv"])
+    assert raw["node_example"] == {"inputs": {"csv": "input.csv"}}
     assert (form["node"], form["field"], form["sources"]) == ("chart", "inputs.groups", ["grouped.form"])
     assert output == dict(field="graph.outputs.wrong", writer_outputs=["chart.svg", "summary.report"])
     del g["inputs"]["csv"]["file"]
@@ -170,6 +172,7 @@ def test_form_suggestions_exclude_logs_raw_inputs_and_self(graph, catalog, bad, 
     assert error.details["expected"] == "form"
     assert error.details["field"] == "inputs.left"
     assert error.details["sources"] == available
+    assert "node_example" not in error.details
 
 
 @pytest.mark.parametrize("bad", ["input.missing", "a.rows", None, "b.header", "input.csv.more"])
@@ -178,6 +181,23 @@ def test_reader_uses_logical_inputs_only(graph, catalog, bad):
     error = _error(graph, catalog)
     assert error.details["sources"] == ["input.data"] and error.details["expected"] == "text"
     assert graph["inputs"]["data"]["file"] not in str(error) + json.dumps(error.details)
+    assert error.details["node_example"] == {"inputs": {"csv": "input.data"}}
+
+
+@pytest.mark.parametrize("wrong", [{"data": "data"}, {"csv": "data"}, {}, None])
+def test_reader_examples_do_not_guess_or_change_a_draft(graph, catalog, wrong):
+    graph["nodes"][1]["inputs"] = wrong
+    error = _error(graph, catalog)
+    assert error.details["node_example"] == {"inputs": {"csv": "input.data"}}
+    fixed = deepcopy(graph)
+    fixed["nodes"][1].update(error.details["node_example"])
+    assert normalize(fixed, catalog)
+    graph["inputs"]["other"] = {"file": "hidden.csv", "type": "text"}
+    error = _error(graph, catalog)
+    assert "node_example" not in error.details and "hidden.csv" not in json.dumps(error.details)
+    del graph["inputs"]["other"]
+    catalog["prices", "1.0.0", "table.read"]["inputs"]["extra"] = "text"
+    assert "node_example" not in _error(graph, catalog).details
 
 
 @pytest.mark.parametrize("source", ["input.data", "b.rows", "c.header", "a.unknown", "a", None])
@@ -196,6 +216,7 @@ def test_history_and_unavailable_releases_preserve_original_references(graph, ca
     assert _error(graph, catalog).details == dict(node="c", field="operator", operator=original)
 
 
+@pytest.mark.usefixtures('provisioned')
 def test_declared_inputs_and_outputs_on_all_surfaces(analysts, record_property):
     alice, _ = analysts
     example = alice.cli("discover")["example"]

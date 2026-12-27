@@ -5,6 +5,7 @@ import json
 import pytest
 
 from operon import analysis
+from scripts.build_operator_runtime import runtime_declaration
 from test_analysis_http_mcp import gateway
 from test_analysis_surfaces import analysts
 from test_codex_mcp_live import _codex, _payload, native_client
@@ -67,7 +68,7 @@ def test_unnamed_custom_writer_ports_survive_library_removal(tmp_path, monkeypat
     writer = dict(library_id='prices', library_version='2.0.0', operator_id='custom.export')
     catalog['prices', '2.0.0', 'custom.export'] = dict(
         writer, inputs={'rows': 'form'}, outputs={'invoice': 'text', 'totals': 'text', 'summary': 'json'},
-        parameters={}, assets=[], environment=[])
+        parameters={}, **runtime_declaration())
     graph['nodes'].append(dict(id='write', operator=writer, params={}, inputs={'rows': 'a.rows'}))
     with monkeypatch.context() as installed:
         installed.setattr(analysis, '_graph_catalog', lambda *a, **k: {key: (meta, '') for key, meta in catalog.items()})
@@ -92,7 +93,12 @@ def test_codex_lists_counts_without_access_to_show(gateway, tmp_path):
     config, owner, cli, key_id = gateway
     with _codex(config, tmp_path / '画布') as (tools, call):
         assert set(tools) == {'analysis__discover', 'analysis__save', 'analysis__list'}
-        draft = _payload(call('discover'))['example']['graph']
+        discovery = _payload(call('discover', library_id='tables', bindings=True))
+        draft, = discovery['example_graphs']
+        assert draft == _payload(call('discover'))['example']['graph']
+        assert {row['operator']['operator_id'] for row in discovery['bindings']} >= {
+            'table.group', 'report.summary', 'chart.bar'}
+        assert not _payload(call('list'))['graphs']
         first = _payload(call('save', graph=json.dumps(draft)))
         _expand(draft)
         second = _payload(call('save', graph=json.dumps(draft), base_revision=first['revision']))

@@ -5,6 +5,7 @@ from copy import deepcopy
 import pytest
 
 from operon.graphs.bindings import normalize, validate_declaration
+from scripts.build_operator_runtime import runtime_declaration
 
 
 @pytest.fixture
@@ -16,11 +17,11 @@ def catalog():
                        "title": {"type": "string", "required": False},
                        "ratio": {"type": "number", "required": False},
                        "trim": {"type": "boolean", "required": False}},
-        "assets": [], "environment": [],
+        **runtime_declaration(),
     }
     merge = {
         "library_id": "prices", "library_version": "2.0.0", "operator_id": "table.merge", "inputs": {"left": "form", "right": "form"},
-        "outputs": {"rows": "form"}, "parameters": {}, "assets": [], "environment": [],
+        "outputs": {"rows": "form"}, "parameters": {}, **runtime_declaration(),
     }
     return {(item["library_id"], item["library_version"], item["operator_id"]): item for item in (read, merge)}
 
@@ -66,7 +67,7 @@ def test_optional_name_and_shared_predecessor(graph, catalog):
     assert "name" not in normalize(graph, catalog)
 
 
-@pytest.mark.parametrize("field", ["library_id", "library_version", "operator_id", "inputs", "outputs", "parameters", "assets", "environment"])
+@pytest.mark.parametrize("field", ["library_id", "library_version", "operator_id", "inputs", "outputs", "parameters", "assets", "environment", "python_runtime"])
 def test_all_declaration_fields_required(catalog, field):
     declaration = catalog["prices", "1.0.0", "table.read"]
     del declaration[field]

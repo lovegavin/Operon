@@ -503,7 +503,7 @@ def _pid_alive(pid):
 COMMAND_TREE = """Operon root commands:
 
   version [--json]
-  analysis discover [--query TERMS] [--library-id NAME] [--library-version VERSION] [--operator-id ID]
+  analysis discover [--query TERMS] [--library-id NAME] [--library-version VERSION] [--operator-id ID] [--bindings]
   analysis assets [--capsule ID]
   analysis verify-assets --plan-id ID --content-sha256 SHA256  (read installed bytes for a saved plan)
   analysis stage-file --path RELATIVE.csv --sha256 SHA256 --csv-stdin  (admin prepares M49 before linking)
@@ -746,6 +746,9 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
                         "stage the exact 68-byte M49 CSV in your workspace (admin only)" if verb == "stage-file" else
                         "save UTF-8 CSV in this account on this root (up to 1 MiB)" if verb == "import-csv"
                         else "read UTF-8 CSV from stdin as the csv input (1 MiB as inputs JSON)"))
+            elif field == "bindings":
+                action.add_argument("--bindings", action="store_true",
+                                    help="show graph ports, parameters, required assets and matching examples")
             elif field == "create_only":
                 action.add_argument("--create-only", action="store_true",
                                     help="reject an existing graph ID, incompatible with --base-revision")
@@ -1265,7 +1268,7 @@ _ANALYSIS_JSON_STDIN = {"graph": "65536 bytes", "document": "65536 bytes", "inpu
                         "plan": "8 MiB", "reference": "32 MiB"}
 
 _ANALYSIS_ARGS = {
-    "discover": ("query", "operator_id", "library_id", "library_version"),
+    "discover": ("query", "operator_id", "library_id", "library_version", "bindings"),
     "assets": ("capsule",),
     "verify-assets": ("plan_id", "content_sha256"),
     "stage-file": ("path", "sha256", "csv"),

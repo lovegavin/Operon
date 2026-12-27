@@ -184,6 +184,14 @@ def _node_error(message, node, field, declaration, **extra):
                         inputs=inputs, parameters=parameters, **extra)
 
 
+def _reader_hint(declaration, raw):
+    """Show the exact inputs field only when both sides have a single possible name."""
+    inputs = declaration["inputs"]
+    if len(inputs) == len(raw) == 1 and next(iter(inputs.values())) == "text":
+        return {"node_example": {"inputs": {next(iter(inputs)): f"input.{next(iter(raw))}"}}}
+    return {}
+
+
 def _input_error(message, node, port, owner, raw, bound):
     declaration = bound[node]
     expected = declaration["inputs"][port]
@@ -198,7 +206,7 @@ def _input_error(message, node, port, owner, raw, bound):
     if sources:
         hint += f" Declared sources: {sources}."
     return _node_error(f"{message}. {hint}", node, f"inputs.{port}", declaration,
-                       expected=expected, sources=sources)
+                       expected=expected, sources=sources, **_reader_hint(declaration, raw))
 
 
 def _result_error(message, label, bound):
@@ -319,7 +327,8 @@ def _normalize(graph, declarations, history, issues, check):
             _fields(item["inputs"], f"{node}.inputs", set(declaration["inputs"]))
         except ValueError as error:
             hint = f"Required input ports: {sorted(declaration['inputs'])}."
-            _report(_node_error(f"{error}. {hint}", node, "inputs", declaration), issues)
+            _report(_node_error(f"{error}. {hint}", node, "inputs", declaration,
+                                **_reader_hint(declaration, raw)), issues)
         bound[node] = declaration
         nodes[node] = item
 
