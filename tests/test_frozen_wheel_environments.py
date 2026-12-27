@@ -13,6 +13,7 @@ from operon import analysis
 from operon.assets import blob_store, local_files
 from operon.capsules import interpreter
 from operon.graphs.bindings import operator_ref
+from runtime_assets import archive, declare
 
 
 _ACCOUNT = {"username": "alice", "created_at": "test"}
@@ -145,9 +146,13 @@ def _rate_capsule(ws, graph, catalog, files, monkeypatch, *, invalid):
 
 def _build(tmp_path, monkeypatch, case):
     catalog, files = _declarations(case)
-    for key in catalog:
+    runtime = archive("3.12")
+    files["cpython"] = ("cpython.zip", runtime)
+    for key, (meta, source) in catalog.items():
         assert key not in interpreter._APPROVED
-        monkeypatch.setitem(interpreter._APPROVED, key, _PINS[key[2]])
+        assert (interpreter._digest(meta), sha256(source.encode()).hexdigest()) == _PINS[key[2]]
+        declare(meta, "cpython", "3.12", runtime)
+        monkeypatch.setitem(interpreter._APPROVED, key, (interpreter._digest(meta), _PINS[key[2]][1]))
     interpreter.check_trusted(catalog)
     first, second = map(operator_ref, catalog)
     graph = dict(graph_id="rates", inputs={"value": {"type": "text", "file": "value.txt"}},
@@ -245,7 +250,7 @@ def test_independent_versions_pass_a_form_after_all_wheels_are_available(tmp_pat
         assert ws.result(cap, record["run_id"]) == record
         assert not list((ws.base / "cache").iterdir())
         assert path.read_bytes() == frozen and index.read_bytes() == before
-        assert len(blob_store.list_assets(ws.data)) == 2
+        assert len(blob_store.list_assets(ws.data)) == len(files) == 3
         for _, payload in files.values():
             assert (ws.data / "assets/blobs" / sha256(payload).hexdigest()).read_bytes() == payload
         runs.append(record)

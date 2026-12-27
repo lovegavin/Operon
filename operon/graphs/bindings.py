@@ -113,6 +113,12 @@ def writer_outputs(graph: dict, declarations: dict[OperatorKey, dict]) -> dict[s
 
 def validate_declaration(metadata: dict) -> None:
     validate_structure(metadata)
+    if "python_runtime" not in metadata:
+        raise ValueError(f"{metadata['operator_id']}.python_runtime: a Python runtime asset is required")
+    _validate_role(metadata)
+
+
+def _validate_role(metadata):
     counts = form_counts(metadata)
     inputs = set(metadata["inputs"].values())
     files = "text" in metadata["outputs"].values()
@@ -238,7 +244,7 @@ def normalize(graph: dict, declarations: dict[OperatorKey, dict], *, history=Fal
     """Return an independent graph ordered by dependency level, then by node ID."""
     issues = [] if collect_errors and not history else None
     try:
-        return _normalize(graph, declarations, history, issues)
+        return _normalize(graph, declarations, history, issues, validate_structure if history else validate_declaration)
     except ValueError:
         if not issues:
             raise
@@ -250,7 +256,16 @@ def normalize(graph: dict, declarations: dict[OperatorKey, dict], *, history=Fal
         raise first from None
 
 
-def _normalize(graph, declarations, history, issues):
+def inspect_form_graph(graph, declarations):
+    """Verify an archived Form graph without granting admission to a runtime-less declaration."""
+    def check(metadata):
+        validate_structure(metadata)
+        _validate_role(metadata)
+
+    return _normalize(graph, declarations, False, None, check)
+
+
+def _normalize(graph, declarations, history, issues, check):
     _fields(graph, "graph", {"graph_id", "inputs", "nodes", "outputs"}, {"name"})
     _identifier(graph["graph_id"], "graph_id")
     if "name" in graph and (not isinstance(graph["name"], str) or not graph["name"].strip()):
@@ -287,7 +302,7 @@ def _normalize(graph, declarations, history, issues):
             continue
         declaration = declarations[key]
         if key not in checked:
-            (validate_structure if history else validate_declaration)(declaration)
+            check(declaration)
             if _identity(declaration) != key:
                 raise ValueError(f"{node}: operator declaration does not match {key}")
             checked.add(key)

@@ -13,6 +13,7 @@ import sys
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
 import zlib
 
+from ..bytecode import io_path
 from ..graphs.bindings import _filename
 
 _EXECUTABLE = "python.exe" if os.name == "nt" else "bin/python3"
@@ -34,7 +35,10 @@ print(json.dumps([sys.implementation.name, list(sys.version_info[:3]), sys.execu
 
 
 def executable(directory: Path) -> Path:
-    return directory / ".python" / _EXECUTABLE
+    binary = directory / ".python" / _EXECUTABLE
+    if os.name == "nt" and len(str(binary).encode("utf-16-le")) // 2 >= 259:
+        return io_path(binary)
+    return binary
 
 
 def _unpack(stream, directory):
@@ -65,7 +69,7 @@ def _unpack(stream, directory):
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             with archive.open(item) as src, path.open("xb") as dst:
                 shutil.copyfileobj(src, dst, 1024 * 1024)
-            if path == executable(directory):
+            if name.removeprefix(prefix) == _EXECUTABLE:
                 path.chmod(0o500)
 
 
@@ -84,6 +88,7 @@ def prepare(metadata, env, source, timeout):
         raise ValueError("invalid Python runtime archive") from exc
     binary = executable(directory)
     process = subprocess.run([str(binary), "-I", "-B", "-S", "-c", _PROBE],
+                             executable=str(binary) if os.name == "nt" else None,
                              env=env, input=source.encode("utf-8"), capture_output=True, timeout=timeout,
                              cwd=directory if os.name != "nt" else None)
     if process.returncode:
@@ -91,12 +96,20 @@ def prepare(metadata, env, source, timeout):
     try:
         name, version, program, prefix, base, paths, modules, missing = json.loads(process.stdout)
         wanted = [int(part) for part in requirement["version"].split(".")]
-        root = (directory / ".python").resolve()
+        # Windows can return both extended and ordinary names in one probe.
+        root = io_path((directory / ".python").resolve())
+        def isolated(path):
+            if not isinstance(path, str) or not Path(path).is_absolute():
+                return False
+            relative = io_path(Path(path).resolve()).relative_to(root)
+            return not {"site-packages", "dist-packages"} & {part.casefold() for part in relative.parts}
+
         if (name != "cpython" or type(version) is not list or len(version) != 3
                 or not all(type(v) is int for v in version) or version[:len(wanted)] != wanted
-                or Path(program).resolve() != binary.resolve() or Path(prefix).resolve() != root
-                or Path(base).resolve() != root or not isinstance(paths, list) or not paths
-                or any(not Path(path).resolve().is_relative_to(root) for path in paths)
+                or io_path(Path(program).resolve()) != io_path(binary.resolve())
+                or io_path(Path(prefix).resolve()) != root or io_path(Path(base).resolve()) != root
+                or not isinstance(paths, list) or not paths
+                or not all(isolated(path) for path in paths)
                 or not isinstance(modules, list) or not all(isinstance(m, str) for m in modules)
                 or not isinstance(missing, list) or not set(missing).issubset(modules)):
             raise ValueError

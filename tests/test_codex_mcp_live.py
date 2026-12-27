@@ -185,7 +185,10 @@ def test_windows_codex_works_in_wsl_workspace(gateway):
 
 @native_client
 @pytest.mark.parametrize("gateway", [("@analysis", False)], indirect=True)
-def test_codex_client_calls_live_operon(gateway, tmp_path_factory, record_property):
+def test_codex_client_calls_live_operon(gateway, tmp_path, tmp_path_factory, record_property):
+    from runtime_assets import install
+
+    install(tmp_path / "data")
     config, admin, cli, key_id = gateway
     directory = tmp_path_factory.mktemp("codex-client")
     started = time.monotonic()
@@ -268,7 +271,7 @@ def test_codex_builds_then_recovers_after_admin_supplies_asset(gateway, tmp_path
     with _codex(config, directory / "建图") as (tools, call):
         assert {"analysis__assets", "analysis__save", "analysis__build", "analysis__run"} <= tools.keys()
         assert not {"analysis__link", "analysis__review", "asset__add"}.intersection(tools)
-        catalog = _payload(call("discover", library_id="tables", library_version="1.3.0", operator_id="table.m49_region"))
+        catalog = _payload(call("discover", library_id="tables", library_version="1.4.0", operator_id="table.m49_region"))
         graph = catalog["example"]["graph"]
         graph["nodes"][0]["params"] = {"column": "大区", "value": "实收"}
         saved = _payload(call("save", graph=json.dumps(graph, ensure_ascii=False)))
@@ -289,7 +292,8 @@ def test_codex_builds_then_recovers_after_admin_supplies_asset(gateway, tmp_path
         csv = "大区,实收,应收\r\n142,5,8\r\n002,11,14\r\n142,4,5\r\n"
         plan = _payload(call("build", revision=saved["revision"], inputs=json.dumps({"csv": csv})))
         capsule = plan["capsule_id"]
-        required, = _payload(call("assets", capsule=capsule))["files"]
+        runtime, required = _payload(call("assets", capsule=capsule))["files"]
+        assert runtime["id"] == "cpython_3_12_16_x86_64" and runtime["error"] == "asset_not_found"
         assert required["error"] == "asset_not_found"
         failure = call("run", capsule=capsule)
         assert failure["isError"]
@@ -302,13 +306,18 @@ def test_codex_builds_then_recovers_after_admin_supplies_asset(gateway, tmp_path
     selected.parent.mkdir(parents=True, exist_ok=True)
     selected.write_bytes(source.read_bytes())
     digest = required["selector"]["sha256"]
-    receipt = cli("analysis", "link", "--sources", json.dumps({digest: selected.name}))
-    assert receipt["files"][0]["sha256"] == digest
+    from runtime_assets import runtime_path
+
+    binary = selected.parent / runtime["mount"]
+    binary.write_bytes(runtime_path().read_bytes())
+    runtime_sha = runtime["selector"]["sha256"]
+    receipt = cli("analysis", "link", "--sources", json.dumps({runtime_sha: binary.name, digest: selected.name}))
+    assert [item["sha256"] for item in receipt["files"]] == [runtime_sha, digest]
     assert cli("analysis", "list") == {"graphs": [], "capsules": []}
     with _codex(config, directory / "接续") as (_, call):
         item, = _payload(call("list"))["capsules"]
         assert item["capsule_id"] == capsule and item["runs"] == [failed_run]
-        assert _payload(call("assets", capsule=capsule))["files"][0]["verified"]
+        assert all(row["verified"] for row in _payload(call("assets", capsule=capsule))["files"])
         record = _payload(call("run", capsule=capsule))
         assert record["run_id"] != failed_run and record["revision"] == saved["revision"]
         assert [s["id"] for s in record["steps"]] == ["regions", "chart", "summary"]

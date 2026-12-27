@@ -21,12 +21,14 @@ from test_library_acquisition import _sha
 from test_library_supply_routes import _invoke
 from test_selected_library_assets import _approved, _write
 from test_table_regions import _failed
+from runtime_assets import runtime_path
+from scripts.build_operator_runtime import FILENAME, SIZE, SHA256, runtime_declaration
 
 
 CODES = b"code,region\n002,Africa\n009,Oceania\n019,Americas\n142,Asia\n150,Europe\n"
 SALES = b"store,turnover\nA,31\nB,45\n"
 VERSION = "1.9.0"
-TRUSTED = "1.3.0"
+TRUSTED = "1.4.0"
 ARGS = ("--library", "tables", "--version", TRUSTED)
 
 
@@ -41,7 +43,7 @@ def _package(tmp_path, url, *, name="table", version=VERSION, sales=SALES):
     folder.mkdir(parents=True)
     (folder / "__init__.py").write_text("", encoding="utf-8")
     declared, source = analysis._catalog()["tables", TRUSTED, "table.m49_region"]
-    assert declared["assets"][0]["selector"]["sha256"] == _sha(CODES)
+    assert declared["assets"][1]["selector"]["sha256"] == _sha(CODES)
     (folder / "region.py").write_text(source, encoding="utf-8", newline="")
     library = {"name": name, "version": version}
     extra = {"id": "table.copies", "title": "Copies", "entry": "operators.copies:run",
@@ -49,11 +51,17 @@ def _package(tmp_path, url, *, name="table", version=VERSION, sales=SALES):
              "environment": ["copy", "local", "report"],
              "assets": [_file("copy", "副本.csv", CODES), _file("local", "门店.csv", sales),
                         _file("report", "report.csv", sales)]}
-    contract = {field: declared[field] for field in ("inputs", "outputs", "parameters", "environment", "assets")}
+    runtime = runtime_declaration()
+    extra["python_runtime"] = runtime["python_runtime"]
+    for key in ("environment", "assets"):
+        extra[key][:0] = runtime[key]
+    contract = {field: declared[field] for field in
+                ("inputs", "outputs", "parameters", "environment", "assets", "python_runtime")}
     operators = [{**contract, "id": "table.m49_region", "title": "Lookup", "entry": "operators.region:run"}, extra]
     document = {"library": library, "operators": operators}
     (root / "library.json").write_text(json.dumps(document), encoding="utf-8")
     locations = {
+        runtime["python_runtime"]["asset"]: {"kind": "local", "mode": "hardlink", "path": FILENAME},
         "copy": {"kind": "https", "url": url + "/backup/codes.csv"},
         "m49_regions": {"kind": "https", "url": url + "/codes.csv"},
         "local": {"kind": "local", "mode": "hardlink", "path": "已备/门店.csv"},
@@ -62,7 +70,9 @@ def _package(tmp_path, url, *, name="table", version=VERSION, sales=SALES):
     region = (table_companions(root, "operators/region.py", "table.m49_region")
               if name == "tables" and version == TRUSTED
               else measure_reader(root, "operators/region.py", library, operators[0]))
-    destinations = {"table.m49_region": region, "table.copies": csv_writer(root, library, extra)}
+    resources = {"副本.csv": CODES, "门店.csv": sales, "report.csv": sales}
+    destinations = {"table.m49_region": region,
+                    "table.copies": csv_writer(root, library, extra, resources=resources)}
     for operator in operators:
         entries = [{"id": item["id"], "version": version, "platform": "any", "kind": "resource",
                     "unpack": "none", "sha256": item["selector"]["sha256"],
@@ -84,6 +94,10 @@ def _local(data, raw=SALES):
     local = Accounts.workspace_directory(data, "supplier") / "已备/门店.csv"
     local.parent.mkdir(exist_ok=True, parents=True)
     local.write_bytes(raw)
+    binary = local.parent.parent / FILENAME
+    if not binary.exists():
+        shutil.copyfile(runtime_path(), binary)
+    assert _sha(binary.read_bytes()) == SHA256
     return local
 
 
@@ -159,7 +173,8 @@ def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
     assert combined["source"]["implementations"] == {
         f"tables@{TRUSTED}:{op}": {"library_id": "tables", "library_version": TRUSTED, "operator_id": op}
         for op in ("table.m49_region", "table.group")}
-    entry, = combined["entries"]
+    runtime, entry = combined["entries"]
+    assert runtime["sha256"] == SHA256
     assert entry["id"] == "m49_regions" and entry["sources"][0]["url"] == base + "/codes.csv"
     listed = _invoke(root, "asset", "list")["receipt"]["detail"]
     assert not listed.get("plans_incomplete")
@@ -170,7 +185,7 @@ def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
     assert document["source"]["implementations"] == {
         f"tables@{TRUSTED}:{op}": {"library_id": "tables", "library_version": TRUSTED, "operator_id": op}
         for op in ("table.m49_region", "table.copies")}
-    assert document["source"]["packaged"] is True and len(document["entries"]) == 4
+    assert document["source"]["packaged"] is True and len(document["entries"]) == 5
     ref = _approved(document)
     verified = []
 
@@ -208,7 +223,7 @@ def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
     folder = Path(fetched["dest"])
     assert folder == Accounts.workspace_directory(data, "supplier") / "asset-files" / fetched["plan_id"]
     assert fetched["verified"] and fetched["fetched"] == 2 and fetched["linked"] == 1
-    assert fetched["files_total"] == 3 and fetched["link_files"] == 1
+    assert fetched["files_total"] == 3 and fetched["link_files"] == 2
     assert sorted(calls) == ["/backup/codes.csv", "/codes.csv", "/sales.csv"]
     assert not (data / "assets/store.json").exists()
     addresses = sorted(calls)
@@ -220,9 +235,9 @@ def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
     missing = command("deploy-assets", *flags)
     assert missing.get("code") == "asset_source_missing" and not (data / "assets/store.json").exists()
     local = _local(data)
-    linked = command("deploy-assets", *flags, "--budget-bytes", str(len(CODES) + len(SALES)))
-    assert linked["exit"] == 0 and linked["network_downloads"] == 0 and len(linked["installed"]) == 2
-    assert len(linked["skipped"]) == 2 and len(blob_store.list_assets(data)) == 2
+    linked = command("deploy-assets", *flags, "--budget-bytes", str(len(CODES) + len(SALES) + SIZE))
+    assert linked["exit"] == 0 and linked["network_downloads"] == 0 and len(linked["installed"]) == 3
+    assert len(linked["skipped"]) == 2 and len(blob_store.list_assets(data)) == 3
     assert all(row["mode"] == "hardlink" for row in linked["installed"])
     blob = data / "assets/blobs" / _sha(CODES)
     codes = (folder / "copy/codes.csv", folder / "m49_regions/codes.csv")
@@ -230,7 +245,7 @@ def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
     assert local.samefile(data / "assets/blobs" / _sha(SALES))
     reused = command("deploy-assets", *flags, "--budget-bytes", "0")
     assert reused["exit"] == 0 and reused["network_downloads"] == reused["bytes_installed"] == 0
-    assert not reused["installed"] and len(reused["skipped"]) == 4
+    assert not reused["installed"] and len(reused["skipped"]) == 5
     assert all(row["mode"] == "existing" for row in reused["skipped"])
     assert all(path.read_bytes() == CODES for path in codes)
     report_csv = folder / "report/sales.csv"
@@ -242,7 +257,7 @@ def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
     assert _invoke(root, "logout")["exit"] == 0
     login("reader", reader["password"])
     assert not lookup()["operators"]
-    check_selection(4)
+    check_selection(5)
     assert run("before") == failure
     result = run("after")
     assert result["status"] == "succeeded" and result["revision"] == saved["revision"]
@@ -258,7 +273,7 @@ def test_installed_mixed_library_offline_deployment_then_real_frozen_lookup(
     assert replay["run_id"] != result["run_id"] and replay["result_sha256"] == result["result_sha256"]
     assert _invoke(root, "analysis", "export", "--capsule", capsule, "--run", replay["run_id"])["files"] == exported
     blob.write_bytes(CODES.replace(b"Asia", b"XXXX"))
-    check_selection(2)
+    check_selection(3)
     failed_again = _failed(workspace, capsule, "environment_failed")
     assert failed_again["steps"] == []
     assert len(list((plan.parent / "runs").glob("*.json"))) == 4
@@ -322,7 +337,7 @@ def test_same_paths_and_lengths_across_two_library_versions_keep_frozen_bytes(tm
     local = _local(data)
     first = fetch_library_assets(data, version=VERSION, **options)
     assert first["verified"] and first["library_version"] == VERSION
-    assert len(deploy_assets(data, version=VERSION, **deployment)["installed"]) == 2
+    assert len(deploy_assets(data, version=VERSION, **deployment)["installed"]) == 3
     old_blob = data / "assets/blobs" / _sha(SALES)
     assert old_blob.samefile(local)
     initial = (data / "assets/store.json").read_bytes()
@@ -356,7 +371,7 @@ def test_same_paths_and_lengths_across_two_library_versions_keep_frozen_bytes(tm
     result = deploy_assets(data, **deployment)
     assert result["network_downloads"] == 0 and result["bytes_installed"] == len(revised)
     assert not deploy_assets(data, version=VERSION, **deployment)["installed"]
-    assert len(blob_store.list_assets(data)) == 3
+    assert len(blob_store.list_assets(data)) == 4
     for path in destination.glob("*/*.csv"):
         path.unlink()
     local.unlink()
@@ -364,10 +379,10 @@ def test_same_paths_and_lengths_across_two_library_versions_keep_frozen_bytes(tm
         cache = tmp_path / declaration["library_version"]
         interpreter._prepare(cache, declaration, data)
         assert {p.name: p.read_bytes() for p in cache.iterdir()} == {
-            "副本.csv": CODES, "门店.csv": raw, "report.csv": raw}
+            FILENAME: runtime_path().read_bytes(), "副本.csv": CODES, "门店.csv": raw, "report.csv": raw}
     assert not calls and old_blob.read_bytes() == SALES
     record_property("versioned_supply", json.dumps({VERSION: _sha(SALES), next_version: _sha(revised),
-                    "retained_digests": 3, "offline_network_calls": len(calls)}))
+                    "retained_digests": 4, "offline_network_calls": len(calls)}))
 
 
 def test_default_fetch_preserves_offline_files_for_two_installed_versions(tmp_path, local_mirror, record_property):
@@ -411,4 +426,4 @@ def test_default_fetch_preserves_offline_files_for_two_installed_versions(tmp_pa
         assert outcome["network_downloads"] == 0
         blob = data / "assets/blobs" / _sha(payload)
         assert blob.read_bytes() == payload
-    assert not calls and len(blob_store.list_assets(data)) == 3
+    assert not calls and len(blob_store.list_assets(data)) == 4

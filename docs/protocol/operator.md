@@ -12,8 +12,11 @@ The metadata declares:
   enumerating every named Form port on each side;
 - every external file input, file output and JSON log output with its type;
 - every parameter, its type, and whether it is required;
-- the environment requirements needed to execute the operator;
-- the external assets the computation needs.
+- a mandatory `python_runtime` with a nonempty Python version and a nonempty
+  reference to a declared runtime asset;
+- the environment requirements and all required assets, including that runtime,
+  every dependency outside its standard library and every external resource.
+  The dependency and external resource lists may each be empty.
 
 An operator has no version of its own. Its complete identity is the triple
 `(library_id, library_version, operator_id)`. The library supplies the first
@@ -28,9 +31,9 @@ complete identity. They are the implementation source (including its entry
 module and any required modules), its own `operator.json` declaration, its
 `operator.md` description including relevant Form info definitions, its
 `asset-plan.json` and its `validation.json` with scientific validation evidence.
-An operator with no assets supplies an empty [asset plan](asset-plan.md).
-The plan describes acquisition only. Parameters and environment requirements
-belong to the declaration.
+Each [asset plan](asset-plan.md) includes at least the declared runtime
+asset, even for an operator with no imports. The plan describes acquisition
+only. Parameters and environment requirements belong to the declaration.
 
 ## Scientific validation evidence
 
@@ -114,13 +117,15 @@ The operator cannot select, supply or change the root's built-in Operon
 operator interpreter. It does not install or modify environments, invoke
 another operator directly, or modify the capsule.
 
-A reader, computation operator or writer may declare the Python version it
-needs and identify the corresponding Python runtime asset among its own
-requirements. Dependencies and external resources also belong to the individual
-operator. Different operators in one graph may require different versions of
-Python or of the same dependency. A required version cannot be silently
-substituted. A name used inside an operator environment does not determine
-where the asset library stores an artifact.
+Each reader, computation operator and writer uses its own declared Python
+runtime from the [asset library](asset-library.md). Standard library imports
+come from that runtime. All other imported packages and their dependencies
+must be declared and supplied through the asset library, as must all external
+resources. An operator cannot use the platform's or host's Python or packages.
+Different operators in one graph may require different versions of Python
+or of the same dependency. A required version cannot be substituted. A name
+used inside an operator environment does not determine where the asset library
+stores an artifact.
 
 An operator's source and metadata must be sufficient for the root to execute it
 without an installed operator library.

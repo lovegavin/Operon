@@ -13,15 +13,8 @@ from operon import analysis
 from operon.capsules import interpreter, python_runtime
 from operon.graphs.bindings import operator_ref, validate_declaration
 from operon.libraries.manifest import operator_declaration, validate_manifest
+from runtime_assets import archive as _archive, declare as _declare
 from test_frozen_wheel_environments import _ACCOUNT, _before_first_step, _declarations, _link, _rate_capsule
-
-
-def _declare(metadata, asset, version, payload):
-    metadata["python_runtime"] = {"asset": asset, "version": version}
-    metadata["environment"].append(asset)
-    metadata["assets"].append(dict(id=asset, mount=asset + ".zip", required=True, kind="file",
-                                   selector={"sha256": sha256(payload).hexdigest(), "min_bytes": len(payload),
-                                             "max_bytes": len(payload)}))
 
 
 def _manifest():
@@ -43,6 +36,7 @@ def test_manifest_preserves_declaration_without_changing_root():
 
 @pytest.mark.parametrize("declaration", [
     None, {}, {"version": "3.10"}, {"asset": "cpython"}, {"asset": "rate_v1", "version": "3.10"},
+    {"asset": "", "version": "3.10"}, {"asset": " ", "version": "3.10"},
     {"asset": "unknown", "version": "3.10"}, {"asset": "cpython", "version": "3.10", "path": "python"},
     *[{"asset": "cpython", "version": value} for value in (3.12, "", "3", "03.10", "3.010", "3.10.*", "3.10.01", ">=3.10", "3.10 ")],
 ])
@@ -70,15 +64,6 @@ def test_invalid_runtime_archive_does_not_reach_probe(tmp_path, monkeypatch, ent
     monkeypatch.setattr(python_runtime.subprocess, "run", lambda *a, **kwargs: pytest.fail("unexpected probe"))
     with pytest.raises(ValueError):
         python_runtime.prepare(meta, {"HOME": str(tmp_path)}, "pass", 10)
-
-
-def _archive(version):
-    key = "OPERON_TEST_CPYTHON_" + version.replace(".", "")
-    if not os.environ.get(key):
-        pytest.skip(f"{key} and its SHA256 are needed for the real runtime pair")
-    data = Path(os.environ[key]).read_bytes()
-    assert sha256(data).hexdigest() == os.environ[key + "_SHA256"]
-    return data
 
 
 def _freeze(tmp_path, monkeypatch, versions, payloads, *, extra_import=None):
@@ -155,7 +140,7 @@ def test_adjacent_runtime_assets(tmp_path, monkeypatch, record_property, wrong):
         records=previous, plan_sha256=sha256(original).hexdigest(), runs=runs, cache_cleared=True)))
 
 
-@pytest.mark.parametrize("failure", ["unavailable", "incompatible", "changed", "wrong-prefix", "outside-import"])
+@pytest.mark.parametrize("failure", ["unavailable", "incompatible", "changed", "wrong-prefix", "outside-import", "site-packages", "dist-packages"])
 def test_runtime_must_match_the_approved_asset_and_its_own_directory(tmp_path, monkeypatch, failure):
     binary = python_runtime._EXECUTABLE
     file = tmp_path / "rt.zip"
@@ -178,6 +163,8 @@ def test_runtime_must_match_the_approved_asset_and_its_own_directory(tmp_path, m
         root = str(tmp_path / ".python")
         prefix = str(tmp_path) if failure == "wrong-prefix" else root
         paths = [root, str(tmp_path)] if failure == "outside-import" else [root]
+        if failure in ("site-packages", "dist-packages"):
+            paths.append(str(Path(root) / "Lib" / failure))
         version = [3, 10, 12 if failure == "incompatible" else 11]
         reply = ["cpython", version, command[0], prefix, root, paths, ["sys"], []]
         return python_runtime.subprocess.CompletedProcess(command, 0, stdout=json.dumps(reply).encode())

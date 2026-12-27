@@ -17,11 +17,12 @@ if __name__ == "__main__":
 from operon.capsules import documentation, validation
 from operon.capsules.sources import check_imports
 from operon.libraries.manifest import operator_declaration, operator_entries, parse_manifest
+from scripts.build_operator_runtime import runtime_declaration
 from operon.libraries.package import build_library_wheel, canonical_json_bytes, read_library_wheel
 
 SEED = ROOT / "library/seed"
 SOURCES = ROOT / "library/official"
-LIBRARY = {"name": "operon-seed", "version": "2.6.0"}
+LIBRARY = {"name": "operon-seed", "version": "2.7.0"}
 INDEX = "catalog/original.json"
 READERS = {"read_table": ("CsvReader", "TsvReader", "JsonTableReader")}
 EXTRA = {"read_table": "Read numeric Form · CSV / TSV / JSON", "to_csv": "Export Form to CSV"}
@@ -112,7 +113,7 @@ def declaration(source, titles, dest):
     fields = stage_operator(source, dest, {"PARAMETERS", "OUTPUTS"})
     return dict(id=key, title=EXTRA[name] if name in EXTRA else titles[key],
                 entry=f"{name}.operator.run", inputs={"text": "text"} if name in READERS else {"form": "form"},
-                outputs=fields["OUTPUTS"], parameters=fields["PARAMETERS"], environment=[], assets=[])
+                outputs=fields["OUTPUTS"], parameters=fields["PARAMETERS"], **runtime_declaration())
 
 
 def build(out):

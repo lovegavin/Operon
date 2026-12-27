@@ -12,7 +12,8 @@ import pytest
 from operon import analysis, analysis_delegation, analysis_queue, mcp_server
 from operon.accounts import Accounts
 from test_analysis_http_mcp import gateway
-from test_analysis_surfaces import analysts
+from test_analysis_surfaces import analysts, provisioned
+from runtime_assets import install
 from test_codex_mcp_live import _codex, _payload, native_client
 
 
@@ -38,7 +39,7 @@ def _json(value):
 
 
 def _node(name, operator, inputs, **params):
-    ref = {'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': operator}
+    ref = {'library_id': 'tables', 'library_version': '1.4.0', 'operator_id': operator}
     return {'id': name, 'operator': ref, 'inputs': inputs, 'params': params}
 
 
@@ -98,6 +99,7 @@ def _check_branches(record):
 ])
 def test_only_final_bindings_are_exported_without_replay_or_library(tmp_path, monkeypatch, outputs):
     ws = analysis.Workspace(tmp_path, {'username': 'alice', 'created_at': 'test'})
+    install(ws.data)
     graph = {**analysis.discover()['example']['graph'], 'outputs': outputs}
     revision = ws.save(_json(graph))['revision']
     capsule = ws.build(revision, _json({'csv': 'group,value\n北,3\n南,8\n'}))['capsule_id']
@@ -126,6 +128,7 @@ def test_only_final_bindings_are_exported_without_replay_or_library(tmp_path, mo
     ({'z': 'summary.report', 'a': 'summary.report', '0': 'summary.report'},
      {'chart': 'chart.svg', 'report': '0'}, {'report': ['a', 'z']}),
 ])
+@pytest.mark.usefixtures("provisioned")
 def test_grouped_aliases_preserve_every_name_and_deliver_each_file_once(
         analysts, tmp_path, record_property, labels, names, aliases):
     alice, _ = analysts
@@ -171,6 +174,7 @@ def test_grouped_aliases_cannot_hide_another_writer(tmp_path, named):
 
     accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
     ws = analysis.Workspace(accounts.data_root, accounts.create('alice')['account'])
+    install(ws.data)
     install_library(ws.data, build(tmp_path / 'wheels'))
     graph = analysis._group_graph('id', 'v')
     graph['nodes'].append(seed_node('to_csv', 'grouped.form'))
@@ -196,6 +200,7 @@ def test_grouped_aliases_cannot_hide_another_writer(tmp_path, named):
 
 def test_format_and_mixed_groups_do_not_change_default_export_or_skip_verification(tmp_path):
     ws = analysis.Workspace(tmp_path, {'username': 'alice', 'created_at': 'test'})
+    install(ws.data)
     example = analysis.discover()['example']
     graph = example['graph']
     graph['nodes'].append({**graph['nodes'][0], 'id': 'another'})
@@ -226,7 +231,13 @@ def _supply(root, username, required):
     asset = root / 'data/workspaces' / username / '地区表.csv'
     asset.parent.mkdir(parents=True, exist_ok=True)
     asset.write_bytes((Path(__file__).resolve().parents[1] / 'assets/tables/m49-regions.csv').read_bytes())
-    return _json({required['selector']['sha256']: asset.name})
+    from runtime_assets import runtime_path
+    from scripts.build_operator_runtime import FILENAME, SHA256
+
+    assert required['id'] == 'm49_regions'
+    with (asset.parent / FILENAME).open("xb") as stream:
+        stream.write(runtime_path().read_bytes())
+    return _json({required['selector']['sha256']: asset.name, SHA256: FILENAME})
 
 
 def test_multiple_inputs_cross_client_failure_and_scoped_export(analysts, tmp_path):
@@ -240,7 +251,8 @@ def test_multiple_inputs_cross_client_failure_and_scoped_export(analysts, tmp_pa
         alice.mcp('build', revision=revision, inputs=_json(bad), error='build_failed')
     assert not alice.http('list')['capsules']
     capsule = alice.cli('build', revision=revision, inputs=_json(INPUTS))['capsule_id']
-    required, = alice.mcp('assets', capsule=capsule)['files']
+    runtime, required = alice.mcp('assets', capsule=capsule)['files']
+    assert not runtime['verified'] and runtime['id'] == 'cpython_3_12_16_x86_64'
     failed = alice.mcp('run', capsule=capsule, error='environment_failed')['details']
     assert failed['failed_step'] is None
     alice.http('export', capsule=capsule, run=failed['run_id'], format='json', error='environment_failed')
@@ -300,12 +312,14 @@ def test_codex_named_outputs_from_two_inputs_and_read_only_reconnect(gateway, tm
         files = json.loads(original)['files']
         assert len(files) == 20 and sum(p.endswith("/validation.json") for p in files) == 4 and all(text in files.values() for text in INPUTS.values())
         assert sum(path.endswith('/operator.md') for path in files) == 4
-        assert json.loads(files['asset-plan.json'])['entries'][0]['id'] == 'm49_regions'
+        assert [a['id'] for a in json.loads(files['asset-plan.json'])['entries']] == [
+            'cpython_3_12_16_x86_64', 'm49_regions']
         missing = call('run', capsule=capsule)
         assert missing['isError'] and 'environment_failed' in missing['content'][0]['text']
         failed, = (path.parent / 'runs').glob('*.json')
         assert json.loads(failed.read_bytes())['record']['steps'] == []
-        required, = _payload(call('assets', capsule=capsule))['files']
+        runtime, required = _payload(call('assets', capsule=capsule))['files']
+        assert not runtime['verified'] and runtime['id'] == 'cpython_3_12_16_x86_64'
         cli('analysis', 'link', '--sources', _supply(tmp_path, 'owner', required))
         record = _payload(call('run', capsule=capsule, request_id='two-inputs'))
         assert _payload(call('run', capsule=capsule, request_id='two-inputs')) == record
@@ -375,6 +389,7 @@ def test_codex_named_outputs_from_two_inputs_and_read_only_reconnect(gateway, tm
 
 @native_client
 @pytest.mark.parametrize('gateway', [('analysis.*', False)], indirect=True)
+@pytest.mark.usefixtures("provisioned")
 def test_codex_large_named_outputs_are_complete_json_and_not_individual_paths(gateway, tmp_path):
     config, _, cli, key = gateway
     names = ['east', 'west']
@@ -402,6 +417,7 @@ def test_codex_large_named_outputs_are_complete_json_and_not_individual_paths(ga
 
 def test_column_history_counts_each_run_once_and_only_follows_final_outputs(tmp_path):
     ws = analysis.Workspace(tmp_path, {'username': 'alice', 'created_at': 'test'})
+    install(ws.data)
     graph = {
         'graph_id': 'two_metrics',
         'inputs': {'csv': {'type': 'text', 'file': 'input.csv'}},
@@ -427,6 +443,7 @@ def test_column_history_counts_each_run_once_and_only_follows_final_outputs(tmp_
 @native_client
 @pytest.mark.parametrize('gateway', [
     ('analysis.save,analysis.build,analysis.run,analysis.list,analysis.export', False)], indirect=True)
+@pytest.mark.usefixtures("provisioned")
 def test_codex_traces_a_selected_figure_to_its_frozen_input_with_identical_columns(gateway, tmp_path, record_property):
     from test_codex_queue_live import _select
 
@@ -518,6 +535,7 @@ def _grouped_focus_case():
     return graph, inputs
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_standard_export_points_to_the_group_feeding_both_files(analysts, record_property):
     alice, bob = analysts
     graph, inputs = _grouped_focus_case()
@@ -552,6 +570,7 @@ def test_standard_export_points_to_the_group_feeding_both_files(analysts, record
 
 @native_client
 @pytest.mark.parametrize('gateway', [('@results', False)], indirect=True)
+@pytest.mark.usefixtures("provisioned")
 def test_codex_traces_crossed_named_figures_in_one_run(gateway, tmp_path, record_property):
     from test_analysis_metric_review import CSV, _expected, _sha
     from test_codex_queue_live import _denied, _select
@@ -687,6 +706,7 @@ def test_results_client_gets_named_output_guidance(gateway, record_property):
 
 @native_client
 @pytest.mark.parametrize('gateway', [('@analysis', False)], indirect=True)
+@pytest.mark.usefixtures("provisioned")
 def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path, record_property):
     import csv
     import re
@@ -799,7 +819,7 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
     record_property('native_group_precision', _json(dict(
         synthetic=True, model_judgement=False, acceptance=False, sessions=sessions, analysis_input_csv=raw,
         failures=failures, grouped=grouped, export=bundle, observations=observations, history_unchanged=True)))
-    assert grouped['operator'] == {'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': 'table.group'}
+    assert grouped['operator'] == {'library_id': 'tables', 'library_version': '1.4.0', 'operator_id': 'table.group'}
     assert set(observations) == set('ABCFG')
     assert not any(any(row['differs'].values()) for row in observations.values())
     assert observations['F']['width'] == '230.000' and observations['F']['recorded']['mean'] == '0.5'
@@ -808,4 +828,4 @@ def test_codex_group_precision_guidance_and_read_only_results(gateway, tmp_path,
     description = sessions['@results']['analysis__result']
     assert '精确' in description and '输入原文' in description and '零宽' in description
     hint = sessions['@analysis']['analysis__group']
-    assert all(term in hint for term in ('tables', '1.3.0', '浮点', '十进制', '下溢'))
+    assert all(term in hint for term in ('tables', '1.4.0', '浮点', '十进制', '下溢'))

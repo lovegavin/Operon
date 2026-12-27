@@ -1600,8 +1600,11 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
     async def download_file(name: str) -> Response:
         directory = _releases_dir()
         if directory is not None and Path(name).name == name:
-            if name == release_downloads.REGION_FILE or name.startswith("operon_table_library-"):
-                if name == release_downloads.REGION_FILE:
+            runtime = release_downloads.operator_runtime_asset
+            if name in (release_downloads.REGION_FILE, runtime.FILENAME) or name.startswith("operon_table_library-"):
+                if name == runtime.FILENAME:
+                    content = await run_in_threadpool(runtime.download, directory)
+                elif name == release_downloads.REGION_FILE:
                     content = await run_in_threadpool(release_downloads.region_file, directory)
                 else:
                     content = await run_in_threadpool(release_downloads.table_library, directory / name)

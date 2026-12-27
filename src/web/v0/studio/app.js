@@ -855,8 +855,8 @@ function elementBinding({dataset}) {
   return {library_id: dataset.library, library_version: dataset.version, operator_id: dataset.operator};
 }
 
-const TABLE_RELEASE = "1.3.0";
-const FORM_TABLE_RELEASES = [TABLE_RELEASE, "1.2.0"];
+const TABLE_RELEASE = "1.4.0";
+const FORM_TABLE_RELEASES = [TABLE_RELEASE, "1.3.0", "1.2.0"];
 
 function tableOperator(op, id) {
   return [...FORM_TABLE_RELEASES, "1.1.0", "1.0.2"].some(library_version =>
@@ -926,7 +926,7 @@ function checkedFileOutputs(plan) {
 
 function installedGroup(catalog, op) {
   const role = catalogRole(op);
-  if (role !== "invalid" && missingValidation(catalog, op)) return "historical";
+  if (role !== "invalid" && (!op.python_runtime || missingValidation(catalog, op))) return "historical";
   return role !== "invalid" && operatorUnsupported(catalog, op) ? "build" : role;
 }
 
@@ -939,7 +939,8 @@ function validOperator(op) {
     op.parameters && Object.values(op.parameters).every(p => typeof p?.type === "string" && typeof p.required === "boolean") &&
     Array.isArray(op.environment) && Array.isArray(op.assets) &&
     (op.python_runtime === undefined || (typeof op.python_runtime?.version === "string" &&
-      op.assets.some(asset => asset?.id === op.python_runtime.asset))) &&
+      op.python_runtime.version.trim() && op.environment.includes(op.python_runtime.asset) &&
+      op.assets.some(asset => asset?.id === op.python_runtime.asset && asset.required && /\.zip$/i.test(asset.mount)))) &&
     op.assets.every(asset => typeof asset?.mount === "string" && typeof asset.selector?.sha256 === "string");
 }
 
@@ -1018,6 +1019,7 @@ function executionUnavailable() {
 
 function operatorScope(catalog, op) {
   if (catalogRole(op) === "invalid") return L("端口不兼容，仅供查看", "Incompatible ports · View only");
+  if (!op.python_runtime) return L("未声明 Python 运行时，仅供查阅", "No declared Python runtime · View only");
   if (missingValidation(catalog, op)) return L("缺少验证证据，仅供查阅", "No validation evidence · View only");
   return operatorUnsupported(catalog, op) ? L("可打包，未获准运行", "Execution unavailable") : "";
 }
@@ -1037,8 +1039,13 @@ function operatorBindingIssue(catalog, refs) {
     if (catalog.ambiguous_operators?.some(matches)) {
       return {blocked: true, message: [id + " 存在实现冲突，请先处理算子库。", id + " has conflicting definitions. Check the installed libraries."]};
     }
-    if (!catalog.operators.some(matches)) {
+    const installed = catalog.operators.find(matches);
+    if (!installed) {
       return {blocked: true, message: [id + " 未安装，无法打包。", id + " is missing. Install it before building."]};
+    }
+    if (!installed.python_runtime) {
+      return {blocked: true, message: [id + " 未声明 Python 运行时，仅供查阅。",
+        id + " has no declared Python runtime and is available for inspection only."]};
     }
     if (missingValidation(catalog, op)) {
       return {blocked: true, message: [id + " 缺少科学验证证据，不能新建胶囊。已保存的胶囊仍可单独核验。",
@@ -1260,6 +1267,9 @@ function renderOperatorDetail() {
   const none = L("无", "None");
   const join = lines => lines.join(L("、", ", ")) || none;
   const ports = obj => join(Object.entries(obj).map(([key, kind]) => `${key} · ${kind}`));
+  const additional = op.assets.filter(asset => asset.id !== op.python_runtime?.asset);
+  const dependencies = additional.filter(asset => asset.mount.endsWith(".whl"));
+  const resources = additional.filter(asset => !asset.mount.endsWith(".whl"));
   const formInfo = selected.description?.form_info?.[currentLanguage()];
   const parameterHelp = selected.description?.parameter_help || {};
   const rows = Object.entries(op.parameters).map(([name, spec]) => {
@@ -1292,8 +1302,11 @@ function renderOperatorDetail() {
       <div><dt>Form</dt><dd class="form-counts">${formLabel(op)}</dd></div>
       <div><dt>${L("输入", "Inputs")}</dt><dd>${esc(ports(op.inputs))}</dd></div>
       <div><dt>${L("输出", "Outputs")}</dt><dd>${esc(ports(op.outputs))}</dd></div>
-      ${op.python_runtime ? `<div><dt>Python</dt><dd>${esc(op.python_runtime.version)} · ${esc(op.python_runtime.asset)}</dd></div>` : ""}
-      <div><dt>${L("环境要求", "Environment requirements")}</dt><dd>${esc(join(op.environment))}</dd></div>
+      <div><dt>${L("Python 运行时", "Python runtime")}</dt><dd>${op.python_runtime
+        ? `${esc(op.python_runtime.version)} · ${esc(op.python_runtime.asset)}`
+        : L("未声明，仅供查阅", "Undeclared, view only")}</dd></div>
+      <div><dt>${L("第三方依赖", "Third-party packages")}</dt><dd>${esc(join(dependencies.map(asset => asset.id)))}</dd></div>
+      <div><dt>${L("外部资源", "External resources")}</dt><dd>${esc(join(resources.map(asset => asset.id)))}</dd></div>
     </dl>
     ${formInfo ? `<div class="operator-form-info" data-no-i18n><h4>Form.info</h4><p>${esc(formInfo)}</p></div>` : ""}
     ${formInfoTable(operatorView.catalog)}
@@ -4429,7 +4442,7 @@ function renderCanvasPalette() {
   host.innerHTML = `<button type="button" class="ghost" data-add-input>${L("添加原始输入", "Add raw input")}</button>
     <p class="muted small">${L("保存仅记录图。打包才会将所有输入发送到当前工作空间。", "Save stores the graph only. Building sends all inputs to this workspace.")}</p>
     ${canvasState.catalog?.ambiguous_operators?.length ? `<p class="error-text small">${esc(operatorConflict(canvasState.catalog))}</p>` : ""}
-    ${visible.map(op => `<button type="button" class="palette-item" ${catalogRole(op) === "invalid" || missingValidation(catalog, op) ? "disabled" : 'draggable="true"'} data-operator="${esc(op.operator_id)}"
+    ${visible.map(op => `<button type="button" class="palette-item" ${catalogRole(op) === "invalid" || !op.python_runtime || missingValidation(catalog, op) ? "disabled" : 'draggable="true"'} data-operator="${esc(op.operator_id)}"
       data-library="${esc(op.library_id)}" data-version="${esc(op.library_version)}"
       title="${esc([bindingLabel(op),op.description?.[currentLanguage()]].filter(Boolean).join(" · "))}">
       <span class="palette-head">${operatorIconHtml(op)}<span class="palette-name" data-no-i18n>${esc(catalogName(op.library_id, op.operator_id))}</span></span>
@@ -4478,6 +4491,7 @@ function canvasNextPoint() {
 async function canvasAddNode(operator, point) {
   const spec = canvasSpec({operator});
   if (!spec) return canvasStatus("请先选择已安装的算子。", "Choose an installed operator.");
+  if (!spec.python_runtime) return canvasStatus("未声明 Python 运行时，仅供查阅。", "No declared Python runtime. View only.");
   if (missingValidation(canvasState.catalog, spec)) return canvasStatus("缺少验证证据，仅供查阅。", "Missing validation evidence. View only.");
   if (catalogRole(spec) === "invalid") return canvasStatus("端口不兼容，仅供查看。", "Incompatible ports. View only.");
   canvasPushHistory();
@@ -4917,6 +4931,9 @@ function renderCanvasInspector() {
   });
   host.insertAdjacentHTML("beforeend", `<p class="muted small">${esc(spec.description?.[currentLanguage()])}</p>
     <p class="form-counts">${formLabel(spec)}</p>
+    <p class="muted small" data-runtime>${spec.python_runtime
+      ? `Python ${esc(spec.python_runtime.version)} · ${esc(spec.python_runtime.asset)}`
+      : L("未声明 Python 运行时，仅供查阅。", "No declared Python runtime. View only.")}</p>
     ${catalogRole(spec) === "invalid" ? `<p class="small">${esc(operatorScope(canvasState.catalog, spec))}</p>` :
       operatorUnsupported(canvasState.catalog, spec) || missingValidation(canvasState.catalog, spec) ? `<p class="small">${esc(L(...operatorBindingIssue(canvasState.catalog, [spec]).message))}</p>` : ""}
     <div class="fields">${inputs.join("")}${fields.join("")}
@@ -5540,7 +5557,7 @@ async function freezeStudioGraph(revision, entries, limit = 1024 * 1024) {
 
 function spatialOutput(step, source, value) {
   if (step.operator.library_id !== "operon-spatial" ||
-      !["1.0.0","1.0.1","1.0.2","1.1.0","1.2.0","1.3.0"].includes(step.operator.library_version)) return;
+      !["1.0.0","1.0.1","1.0.2","1.1.0","1.2.0","1.3.0","1.4.0"].includes(step.operator.library_version)) return;
   const op = step.operator.operator_id;
   const index = (n, end) => Number.isInteger(n) && n >= 0 && n < end;
   const coord = n => index(n, 10000001);
@@ -5556,7 +5573,7 @@ function spatialOutput(step, source, value) {
     return {kind:"domains", title, total:points.length, points, sizes};
   }
   if (op !== "spatial.agreement" || !value) return;
-  if (["1.2.0","1.3.0"].includes(step.operator.library_version) && source === step.id + ".comparison") {
+  if (["1.2.0","1.3.0","1.4.0"].includes(step.operator.library_version) && source === step.id + ".comparison") {
     const {data, info} = value, summary = step.outputs.summary;
     if (!Array.isArray(data) || data.length !== summary?.total || data.length > 10000 ||
         !["x","y","spot"].every(key => Array.isArray(info?.[key]) && info[key].length === data.length) ||
@@ -6048,7 +6065,8 @@ const canvasRuns = (() => {
       ${jsonDetail(L(`输入 · ${frozen.inputs.length} 份 / ${frozen.input_bytes} B`, `Inputs · ${frozen.inputs.length} / ${frozen.input_bytes} B`), frozen.inputs)}
       ${jsonDetail(L(`计算图 · ${frozen.graph.nodes.length} 步`, `Graph · ${frozen.graph.nodes.length} steps`), frozen.graph)}
       <details><summary>${L("引用算子", "Referenced operators")} · ${names.length}</summary><ul>${names.join("")}</ul></details>
-      ${jsonDetail(L("环境需求","Environment requirements"), frozen.operators.map(op => ({...operatorBinding(op),environment:op.metadata.environment,python_runtime:op.metadata.python_runtime})))}
+      ${frozen.missing_python_runtime?.length ? `<p class="muted">${L("历史胶囊缺少 Python 运行时声明，仅供查阅。", "This historical capsule lacks Python runtime declarations and is read-only.")}</p>` : ""}
+      ${jsonDetail(L("环境需求","Environment requirements"), frozen.operators.map(op => ({...operatorBinding(op),environment:op.metadata.environment,python_runtime:op.metadata.python_runtime ?? null})))}
       ${jsonDetail(L("组合资产计划","Combined asset plan"), frozen.asset_plan)}
       ${jsonDetail(L("文件与摘要","Files and digests"), frozen.files)}`;
   }
@@ -7243,7 +7261,7 @@ const canvasRuns = (() => {
       const csv = file && step.operator.library_id === "operon-seed" && step.operator.operator_id === "operon-seed.to_csv" &&
         source === step.id + ".csv" && typeof data === "string";
       const report = file && tableOperator(step.operator, "report.summary") && source === step.id + ".report";
-      const matrix = file && step.operator.library_id === "operon-matrix" && step.operator.library_version === "1.2.0" &&
+      const matrix = file && step.operator.library_id === "operon-matrix" && ["1.2.0","1.3.0"].includes(step.operator.library_version) &&
         step.operator.operator_id === "matrix.to_mtx" && typeof data === "string";
       const matrixKind = matrix && "mtx." + source.slice(owner.length + 1);
       const kind = chart ? "chart" : groups ? "groups" : csv ? "csv" : report ? "report" :

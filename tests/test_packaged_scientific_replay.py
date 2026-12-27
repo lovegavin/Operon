@@ -16,20 +16,20 @@ from operon.libraries.package import wheel_filename
 from test_codex_portable_peer_live import _parse_sums, _release_sums
 from test_delivered_operator_inventory import _contents, _delivered
 
-SEED = ("operon-seed", "2.6.0")
-SPATIAL = ("operon-spatial", "1.3.0")
-TABLES = ("tables", "1.3.0")
-MATRIX = ("operon-matrix", "1.2.0")
-PARTITION = ("operon-partition", "1.0.0")
+SEED = ("operon-seed", "2.7.0")
+SPATIAL = ("operon-spatial", "1.4.0")
+TABLES = ("tables", "1.4.0")
+MATRIX = ("operon-matrix", "1.3.0")
+PARTITION = ("operon-partition", "1.1.0")
 ADJUSTMENTS = ("operon-statistics", "1.0.0")
 STATISTICS = ("operon-statistics", "1.1.0")
 OBSERVATIONS = ("operon-statistics", "1.2.0")
 NORMALITY = ("operon-statistics", "1.3.0")
-CONTINGENCY = ("operon-statistics", "1.4.0")
+CONTINGENCY = ("operon-statistics", "1.5.0")
 STATISTICS_RELEASES = {ADJUSTMENTS: (4, 10), STATISTICS: (7, 17), OBSERVATIONS: (18, 42),
                        NORMALITY: (22, 50), CONTINGENCY: (24, 53)}
 MAPPING = "m49-regions.csv"
-TABLE_PACKAGE = "operon_table_library-1.3.0-py3-none-any.whl"
+TABLE_PACKAGE = "operon_table_library-1.4.0-py3-none-any.whl"
 
 
 def _write(path, raw):
@@ -118,6 +118,45 @@ def _measure(key, parts, root, monkeypatch):
     return [cpm.measurement() if module is cpm else module.measurement(name)]
 
 
+def _runtime_measure(key, parts, root, data, monkeypatch):
+    """Use the independent reference harnesses, but launch the measured code only in its declared runtime."""
+    import runpy
+    import tempfile
+
+    from operon.capsules import interpreter, python_runtime, wheels
+
+    metadata = json.loads(parts["operator.json"])
+    source = parts["operator.py"].decode()
+    pair = metadata, source
+    interpreter.check_trusted({key: pair})
+    calls = []
+    with tempfile.TemporaryDirectory() as temp, monkeypatch.context() as patch:
+        directory = Path(temp).resolve() / "operator"
+        env = interpreter._prepare(directory, metadata, data)
+        version, modules, missing = python_runtime.prepare(metadata, env, source, 30)
+        wheels.validate_environment(directory, interpreter._wheels(metadata), metadata["assets"], source,
+                                    python_version=version, stdlib_names=modules, missing_stdlib=missing)
+        binary = python_runtime.executable(directory)
+        assert not binary.samefile(sys.executable)
+
+        def isolated(inputs, params):
+            output = interpreter._run(env, pair, inputs, params)
+            assert output.keys() == metadata["outputs"].keys()
+            calls.append(dict(inputs_sha256=sha256(canonical(inputs)).hexdigest(),
+                              parameters=params, outputs_sha256=sha256(canonical(output)).hexdigest()))
+            return output
+
+        def load_entry(path):
+            assert Path(path).read_bytes() == parts["operator.py"]
+            return {"run": isolated, "OUTPUTS": metadata["outputs"]}
+
+        patch.setattr(runpy, "run_path", load_entry)
+        measured = _measure(key, parts, root, patch)
+        assert calls
+        return measured, dict(declaration=metadata["python_runtime"], version=list(version),
+                              executable_sha256=sha256(binary.read_bytes()).hexdigest(), calls=calls)
+
+
 def _compare(metadata, saved, actual):
     fixed = ("input", "parameters", "scope", "limitations", "metric", "tolerance")
     for field in fixed:
@@ -145,6 +184,15 @@ def test_packaged_scientific_replay(tmp_path, monkeypatch, record_property):
     digest = os.environ["OPERON_TEST_SUMS_SHA256"]
     folder = Path(os.environ["OPERON_TEST_LIBRARY_DIR"]).resolve()
     rows, packages, mapping = _packages(folder, digest, tmp_path)
+    from operon.assets import blob_store
+    from scripts.build_operator_runtime import FILENAME, SHA256
+
+    runtime = folder / FILENAME
+    assert _release_sums(folder)[FILENAME] == SHA256 == sha256(runtime.read_bytes()).hexdigest()
+    data = tmp_path / "data"
+    data.mkdir()
+    for asset in (mapping, runtime):
+        blob_store.add_asset(data, str(asset))
     monkeypatch.chdir(tmp_path)
     results = []
     for key, row in sorted(rows.items()):
@@ -156,13 +204,13 @@ def test_packaged_scientific_replay(tmp_path, monkeypatch, record_property):
         metadata = json.loads(parts["operator.json"])
         assert evidence["source_sha256"] == row["files"]["operator.py"]
         try:
-            measured = _measure(key, parts, tmp_path, monkeypatch)
+            measured, execution = _runtime_measure(key, parts, tmp_path, data, monkeypatch)
         except pytest.skip.Exception as error:
             pytest.fail(f"Missing required reference for {key}: {error}")
         assert all(m["source_sha256"] == evidence["source_sha256"] for m in measured)
         live = [case for item in measured for case in item["cases"]]
         cases = [_compare(metadata, old, new) for old, new in zip(evidence["cases"], live, strict=True)]
-        results.append(dict(row, replay=cases))
+        results.append(dict(row, replay=cases, execution=execution))
     count = sum(len(row["replay"]) for row in results)
     modules = {k[:2] for k in rows}
     extra, cases = next((pair for lib, pair in STATISTICS_RELEASES.items() if lib in modules), (0, 0))
@@ -170,7 +218,7 @@ def test_packaged_scientific_replay(tmp_path, monkeypatch, record_property):
         extra += 8
         cases += 24
     assert (len(rows), count) == (24 + 5 * (MATRIX in modules) + extra, 28 + 7 * (MATRIX in modules) + cases)
-    summary = dict(acceptance=False, platform=sys.platform, sums_sha256=digest,
+    summary = dict(acceptance=False, platform=sys.platform, sums_sha256=digest, runtime_sha256=SHA256,
                    mapping_sha256=sha256(mapping.read_bytes()).hexdigest(), operators=len(rows), cases=count,
                    roles=Counter(row["role"] for row in results))
     report = canonical(dict(summary, results=results))

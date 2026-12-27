@@ -8,6 +8,7 @@ import re
 import stat
 from typing import Any
 
+from operon import operator_runtime_asset
 from operon.table_data import REGION_DIGEST, REGION_FILE, REGION_SIZE, read_reference
 from operon.table_wheel import release_bytes
 
@@ -89,6 +90,9 @@ def index(directory: Path) -> list[dict[str, Any]]:
                 continue
         rows.append({"name": path.name, "platform": platform, "sha256": digest,
                      "bytes": size, "build": build})
+    if operator_runtime_asset.download(directory) is not None:
+        rows.append({"name": operator_runtime_asset.FILENAME, "platform": "any",
+                     "sha256": operator_runtime_asset.SHA256, "bytes": operator_runtime_asset.SIZE, "build": 0})
     if region_file(directory) is not None:
         rows.append({"name": REGION_FILE, "platform": "any", "sha256": REGION_DIGEST,
                      "bytes": REGION_SIZE, "build": 0})
@@ -97,6 +101,8 @@ def index(directory: Path) -> list[dict[str, Any]]:
 
 def _title(row, zh):
     name = row["name"]
+    if name == operator_runtime_asset.FILENAME:
+        return "算子运行时 · CPython 3.12.16" if zh else "Operator runtime · CPython 3.12.16"
     if name == REGION_FILE:
         return "M49 大区对照表" if zh else "M49 region lookup"
     if name.startswith("operon_table_library-"):
@@ -117,7 +123,13 @@ def _title(row, zh):
 def _file(row, zh):
     name = escape(row["name"])
     steps = ""
-    if name.lower().endswith("-portable-windows-x86_64.zip"):
+    if name == operator_runtime_asset.FILENAME:
+        steps = ("<p>适用于 Windows 和 Linux x86-64。请管理员将原始 ZIP 放入执行端的个人工作空间，"
+                 "再按算子库或胶囊的资产计划核验并部署。保留原文件名，无需解压。</p>" if zh else
+                 "<p>For Windows and Linux x86-64. An administrator should place the original ZIP in their "
+                 "workspace on the execution host, then verify and deploy it using the library or capsule "
+                 "asset plan. Keep the original filename and leave the archive compressed.</p>")
+    elif name.lower().endswith("-portable-windows-x86_64.zip"):
         steps = (r"<p>解压到可写目录，在 Operon 文件夹中用 PowerShell 运行 <code>.\studio.cmd</code>。"
                  r"另开一个 PowerShell 窗口，在同一文件夹用 <code>.\operon.cmd</code> 按登录页提示创建首个账户。"
                  r"需要表格算子时，用 <code>.\tables.cmd</code> 安装独立表库。</p>"

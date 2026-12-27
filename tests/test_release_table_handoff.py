@@ -12,10 +12,12 @@ from fastapi.testclient import TestClient
 import pytest
 
 from operon.analysis import table_library
+from operon.operator_runtime_asset import FILENAME, SHA256, SIZE
+from runtime_assets import runtime_path
 from operon.serve import create_gateway
 from operon.table_data import REGION_DIGEST, REGION_FILE, REGION_SIZE
 from operon.table_wheel import ALL, layout, verified
-from scripts import build_portable, install_server, portable_tables
+from scripts import build_operator_runtime, build_portable, install_server, portable_tables
 from test_release_setup import APP, WHEEL, inputs
 from test_release_tables import _cli, _launcher
 
@@ -30,10 +32,16 @@ def test_release_and_portable_outputs_feed_a_clean_install_without_manual_restag
     assert csv == {"name": REGION_FILE, "bytes": REGION_SIZE, "sha256": REGION_DIGEST}
     assert wheel["name"] == WHEEL.name
     assert build_portable.publish_table_files(release, inputs / WHEEL) == report
-    assert {p.name for p in release.iterdir()} == {WHEEL.name, REGION_FILE}
+    runtime = build_operator_runtime.publish(runtime_path(), release)
+    assert runtime == {"filename": FILENAME, "size": SIZE, "sha256": SHA256}
+    assert {p.name for p in release.iterdir()} == {WHEEL.name, REGION_FILE, FILENAME}
     with TestClient(create_gateway(tmp_path / "host", releases_dir=release)) as web:
         listing = web.get("/api/downloads").raise_for_status().json()["files"]
         expected = {row["name"]: row for row in (wheel, csv)}
+        expected[FILENAME] = dict(name=FILENAME, bytes=SIZE, sha256=SHA256)
+        for lang, title in (("zh", "算子运行时"), ("en", "Operator runtime")):
+            page = web.get("/downloads?lang=" + lang).raise_for_status().text
+            assert FILENAME in page and title in page and SHA256 in page
         assert {row["name"] for row in listing} == set(expected)
         for row in listing:
             name = row["name"]
@@ -46,11 +54,13 @@ def test_release_and_portable_outputs_feed_a_clean_install_without_manual_restag
     assert install_server.main(["install", "--source", str(inputs / APP), "--install-root", str(root)]) == 0
     installer = capsys.readouterr().out
     assert "tables" in installer and REGION_FILE in installer
+    assert not list(root.rglob(FILENAME)) and "Python runtime" in installer
     assert not list(root.rglob(REGION_FILE)) and not list(root.rglob("table.m49_region"))
     manager = root / "bin" / ("tables.cmd" if os.name == "nt" else "tables")
     result = subprocess.run([manager, "install", WHEEL.name], cwd=tmp_path, capture_output=True,
                             text=True, timeout=40, check=True)
     assert REGION_FILE in result.stdout and REGION_DIGEST in result.stdout
+    assert FILENAME in result.stdout and SHA256 in result.stdout
     assert len(list(root.rglob("table.m49_region"))) == 1
     assert not list(root.rglob(REGION_FILE)) and not (root / "data/assets/blobs").exists()
     password = "Offline-Test-8675309"
@@ -72,13 +82,16 @@ def test_release_and_portable_outputs_feed_a_clean_install_without_manual_restag
                                  "--path", REGION_FILE, "--sha256", REGION_DIGEST, "--csv-stdin"],
                                 stdin=source, cwd=tmp_path, capture_output=True, timeout=40, check=True)
     assert json.loads(result.stdout)["created"] and not (root / "data/assets/blobs").exists()
-    staged, = _cli(root, "analysis", "assets", "--capsule", capsule)["files"]
-    assert staged["verified"] is False
+    runtime_file = root / "data/workspaces/alice" / FILENAME
+    shutil.copyfile(tmp_path / FILENAME, runtime_file)
+    pending, staged = _cli(root, "analysis", "assets", "--capsule", capsule)["files"]
+    assert not pending["verified"] and not staged["verified"] and pending["selector"]["sha256"] == SHA256
     linked = _cli(root, "analysis", "link", "--capsule", capsule,
-                  "--sources", json.dumps({REGION_DIGEST: REGION_FILE}))
-    assert linked["files"][0]["sha256"] == REGION_DIGEST
-    installed, = _cli(root, "analysis", "assets", "--capsule", capsule)["files"]
-    assert installed["verified"] is True
+                  "--sources", json.dumps({SHA256: FILENAME, REGION_DIGEST: REGION_FILE}))
+    assert [entry["sha256"] for entry in linked["files"]] == [SHA256, REGION_DIGEST]
+    verified_runtime, installed = _cli(root, "analysis", "assets", "--capsule", capsule)["files"]
+    assert installed["verified"] and verified_runtime["verified"]
+    assert runtime_file.samefile(root / "data/assets/blobs" / SHA256)
     subprocess.run([manager, "remove"], cwd=tmp_path, capture_output=True, timeout=40, check=True)
     run = _cli(root, "analysis", "run", "--capsule", capsule)
     assert run["result"].keys() == {"chart", "report"}
@@ -97,7 +110,7 @@ def test_release_and_portable_outputs_feed_a_clean_install_without_manual_restag
         assert exported["files"][name]["sha256"] == hashlib.sha256(run["result"][key].encode()).hexdigest()
     assert plan.read_bytes() == frozen
     record_property("separate_installer_inputs", json.dumps({
-        **report, "revision": saved["revision"], "capsule": capsule, "plan_sha256": hashlib.sha256(frozen).hexdigest(),
+        **report, "runtime": runtime, "revision": saved["revision"], "capsule": capsule, "plan_sha256": hashlib.sha256(frozen).hexdigest(),
         "staged_only_verified": staged["verified"], "linked_verified": installed["verified"],
         "run_without_wheel": run["run_id"],
         "reader_ports": reader["port_sha256"], "exports": {k: v["sha256"] for k, v in exported["files"].items()},
@@ -191,7 +204,8 @@ def test_replaced_csv_and_declaration_cannot_override_the_pinned_reference(tmp_p
     csv.write_bytes(b"x" * REGION_SIZE)
     manifest = Path("library/tables/table.m49_region/operator.json")
     operator = json.loads((build_portable.ROOT / manifest).read_bytes())
-    operator["assets"][0]["selector"]["sha256"] = hashlib.sha256(csv.read_bytes()).hexdigest()
+    region, = (entry for entry in operator["assets"] if entry["id"] == "m49_regions")
+    region["selector"]["sha256"] = hashlib.sha256(csv.read_bytes()).hexdigest()
     (base / manifest).parent.mkdir(parents=True)
     (base / manifest).write_text(json.dumps(operator), encoding="utf-8")
     monkeypatch.setattr(build_portable, "ROOT", base)

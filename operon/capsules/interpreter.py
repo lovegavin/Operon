@@ -13,12 +13,257 @@ from pathlib import Path
 
 from .. import nodes
 from ..assets import blob_store
-from ..graphs.bindings import OperatorKey, _identity, normalize, validate_declaration, validate_structure, writer_outputs
+from ..graphs.bindings import (OperatorKey, _identity, inspect_form_graph, normalize, validate_declaration,
+                               validate_structure, writer_outputs)
 
 
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-matrix", "1.3.0", "matrix.cpm"): (
+        "b115e926feb77fa5072bb7cc9dea6f38f0c5aaacf82d64411b101f6c9b243e9e",
+        "b89a7ebe25137266268f86375938620f83d1cd1b771c8b7281922fe6eac04b6e",
+    ),
+    ("operon-matrix", "1.3.0", "matrix.read_mtx"): (
+        "38f2bcebde379c75137ab2966544abde3b341d0beca3b5f303667b338f86cdba",
+        "0ea7486e6fb96e840338da8359304a2355ced52ce7c8089ee77007d93e99a874",
+    ),
+    ("operon-matrix", "1.3.0", "matrix.score_difference"): (
+        "3e14df28436df57de27c74069f8238109e38817dd110f0868410a8d114b99774",
+        "e01b309f9b6d83d214ff7af8696b758b4d182cf4bb5c517ca6514e4cf976c659",
+    ),
+    ("operon-matrix", "1.3.0", "matrix.select"): (
+        "985434708810944684755cbd984307ebdb616f5ceb53f402e313e334c55f4b7f",
+        "e685fda5f26396810fa338f4d3ae1987fd4213410197ae6e9fb6673de92eaf01",
+    ),
+    ("operon-matrix", "1.3.0", "matrix.to_mtx"): (
+        "0fe92c22b0938b0a01c6b8d7322ebc446a58be9a75dc92e46ed4a967d4ed41b5",
+        "06fd99be23d808082aca5b0865bd602babdd9bb0782c55e026a2382c860f340b",
+    ),
+    ("operon-partition", "1.1.0", "partition.adjusted_rand_index"): (
+        "9dc3dbae374bb7dda6f0b30d48061e3146f6b578d75f64eb4421c7d5b85fdd4a",
+        "82ec61c68ef23d67787a6eb2dd77ee1d42438c43d52ca3eaaee08913e47ff69c",
+    ),
+    ("operon-partition", "1.1.0", "partition.fowlkes_mallows"): (
+        "ff7040ce0d90bcdeab17ff8cfceec346621d867e37bd5b564b7c324cf21b0def",
+        "7af47a131689deb71f49eed95e77d262cdbedd79477e5d9afed810792ec5ea1f",
+    ),
+    ("operon-partition", "1.1.0", "partition.homogeneity_completeness_v_measure"): (
+        "e19f063c99587056811005dc1d3443218cbd254f8253278cddbb882d92e81fc7",
+        "90b0015df3e658640bafd3dfe7c9b9907bbd1ae8f8b5ea1e25e6840e9da61d60",
+    ),
+    ("operon-partition", "1.1.0", "partition.mutual_info_score"): (
+        "c65a96c8280f1206dd00a3fb669b32eb8abe613a0a3f9bbc4d6540b2cbdace37",
+        "c38e17148fa23bee188a34cd676352826cb083923a48cf21958d358b052defc8",
+    ),
+    ("operon-partition", "1.1.0", "partition.normalized_mutual_info"): (
+        "4ddc80963a0750612a8d5364c4180e8a35306658650d10e7e81be398a5b07e36",
+        "56c19e413cfe660aac82eb55610e5c595f4a369db8555a7b014ee4d81bb6df43",
+    ),
+    ("operon-partition", "1.1.0", "partition.pair_confusion_matrix"): (
+        "a958b3218164ee4884cee8a8bcc039ee149c1532985b25a24516773bb14050e7",
+        "c1f4667ce3d16b30f8ac09aba53d530d3fac36008cde957af636d549035a2845",
+    ),
+    ("operon-partition", "1.1.0", "partition.rand_index"): (
+        "aff578d73e41459c9b3bd75e9bdeec1292c1d64f70fd73c27cba4124a93a4be1",
+        "7d20742f0aeb36c8216b573efc602eaa9de2a74adc55fe93baca1a3b9cc847f5",
+    ),
+    ("operon-partition", "1.1.0", "partition.variation_of_information"): (
+        "12927567a129bdcf0d24afc8d9c623de1031ab90f427196dcb0aca28035bdce2",
+        "b2753177b57a3fe41e77b95d5dfed65d5ec9beadf8025906f778be203813fc42",
+    ),
+    ("operon-seed", "2.7.0", "operon-seed.describe"): (
+        "f650179c3026c1910cabade1ad52184b2efa21114ed3203c550cd3d6046e2f1b",
+        "eb237bada4f97b2f5d55820a49a127e7669ddb4e8db810a6837042bb7e60cff5",
+    ),
+    ("operon-seed", "2.7.0", "operon-seed.impute"): (
+        "c334dca5059f16ad85faeacb109730e53adb1cfdd61b2d37913116183e11d1ac",
+        "aedf24a95311b9fb5670039037e099b030a8960515d9404a82804d61eb83fe05",
+    ),
+    ("operon-seed", "2.7.0", "operon-seed.log_transform"): (
+        "b707bec333ac3b491436596ac3a21b48519c5255371741a63fa9151bc4580451",
+        "2aa32e8d2c0003e9cfa02d5f0ccadd3582e255481590dc70a5fb9cd1e4745921",
+    ),
+    ("operon-seed", "2.7.0", "operon-seed.min_max_scale"): (
+        "4658e8fbc128c0c224dbc2fc40cc575bb9c5811d9d94c0e9774df5b97bc4e2e7",
+        "9e87169922c06d6423ceb7aea3fb127cd97e2374b7ed1956b2fb4629957726c4",
+    ),
+    ("operon-seed", "2.7.0", "operon-seed.missing"): (
+        "c9f4a35b2c6b8399c3fb5bc4fefae640afa1952ac506ebdb1c5925234c578202",
+        "71e5e990a1c4d882d1ba65550c98bf34e6164cd8f321ddbd19a41690699c996a",
+    ),
+    ("operon-seed", "2.7.0", "operon-seed.rank_transform"): (
+        "7788463a7566744827909a8479b0b565ad2c0da61efe04feb70f66d4e90bd391",
+        "eecc5a4b1a86be428b537b6087409bede6cab98476504457a8bdcd922d0ebf3f",
+    ),
+    ("operon-seed", "2.7.0", "operon-seed.read_table"): (
+        "2b8f376597a78f8b017a995d2bda8823e394017a106fa0667f9d4365797e1dd4",
+        "8fa7f3103855179cd266c799dcdb33932bbe452d032f3a45271393a42a2a4660",
+    ),
+    ("operon-seed", "2.7.0", "operon-seed.robust_scale"): (
+        "171b601053c40466c28f021daf71ed27a56818ba3df6a7e54f7264da8a721beb",
+        "feea35dc5bfbf51f7038156b6f3ea34ded65b6eb5825ae48c351091173856a5a",
+    ),
+    ("operon-seed", "2.7.0", "operon-seed.scale_features"): (
+        "a644e7a0fa10237e33e6f6bdfa1d945e193dd574f1211c1f1dc8de066fd5107f",
+        "5ae45c28378b288a3b7ea055d78764b207bf7a8009ff0f49b7064b3cd350734f",
+    ),
+    ("operon-seed", "2.7.0", "operon-seed.softmax"): (
+        "5218136f8c022bca351b5dc9760e281d5b6696ba9380048a900790d001e5d2cd",
+        "4a40ac28c728bc1c370320c2921e2b01be1b7b149ec64e32b94efc4898b59c73",
+    ),
+    ("operon-seed", "2.7.0", "operon-seed.to_csv"): (
+        "ab0c2bb3b0845d298d2aba8cfc8d3e1c68ddb514dcd6eb79eac2c3c401de2037",
+        "509de3c5c42d9fe35c11eb16772086f5a314439425a9b6d6e6004796f4987e82",
+    ),
+    ("operon-seed", "2.7.0", "operon-seed.transpose"): (
+        "24fed4c1835a468da50896a81ad9ccfcaea254be91cdd5152a1f33f150888fdf",
+        "de1923151c85125cb24e234c4ee564d47a7c5218872b806f887daddd40fcc9ba",
+    ),
+    ("operon-seed", "2.7.0", "operon-seed.winsorize"): (
+        "6718530986cde30d777182bfaa5c82449b41b3cf0fe107b182595d58858d64ec",
+        "d47556644cf32e77cc1ff789b2007f90dca1ef01a4f190184da8bf93f6d61bce",
+    ),
+    ("operon-seed", "2.7.0", "operon-seed.zscore"): (
+        "e9eb59a367efd4ad1d4262d065b7993ebbdc5ee3af8ff97128cbcfd4bc7339c3",
+        "a65e43ea957cd91076d4a46664b551a0c7fc154c9a97dc7e6990a87361fe7684",
+    ),
+    ("operon-spatial", "1.4.0", "spatial.agreement"): (
+        "287ba3bb4688791b9e5ab7f1d0bb503d11f62416f535e5b2947dbb9263ac9801",
+        "13b0311435b5d2cb97a28a9fa4429384095d6fce4e71bec1937363eab00309c5",
+    ),
+    ("operon-spatial", "1.4.0", "spatial.neighbors"): (
+        "e9a5d5b674a2e32274d8b9009a7c5e781bcfe69247d334dc6a3c126ad80c7eac",
+        "b9a1361866f71032fc86467aa8bee60e1efa3d393b101e420a6907018da11b88",
+    ),
+    ("operon-spatial", "1.4.0", "spatial.normalize"): (
+        "36ea1073c887065668ca33844c0721569b13f6769f808bd32cfa2abdd803c358",
+        "61f1b8f8d35dcabb3c419ea7515450a3b76b09c9c43e7064a5465286e00649e2",
+    ),
+    ("operon-spatial", "1.4.0", "spatial.partition"): (
+        "9e6ddf214b8af4db3409f69d59631d1498a0cc387427cf44ff18628355578ab4",
+        "cabd6a0c3b2b0ab57cefc20f92e25a13d9aa437f23e45609e1bc211a89500c7a",
+    ),
+    ("operon-spatial", "1.4.0", "spatial.read_reference"): (
+        "7b34a9457b00c8425e91b7d2653c56b9cfc2e861215f30394f187543321bbd0f",
+        "0800ec83586424d4464cbe769999477e3011f18b5054eae571490c5383f09ba7",
+    ),
+    ("operon-spatial", "1.4.0", "spatial.smooth"): (
+        "2968a5192c0307d881991ce3ed6e418a3c1c7951cb6d47890f910000c54a0d69",
+        "50cdf9ce2bb45cfa6a8b0766d5e93e88e2022054dc671c7caec502f456621688",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.agostino_test"): (
+        "13492145f3ee4baeb65f7bed676fe100d7835993e36a8b323e7c429ec6cb5318",
+        "5847ca640191462674aa3f48279578c6f9b8b95f5d9c5beaaafba1baa4321ac1",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.anova"): (
+        "3b340937f2baec8413fd2d25ec03ef2043ffa484c14003718e7ece92fbb30674",
+        "60b1e86c18eb2e4a331bcb132d2fc4c89c4385117b903e7fac3fd08ae6a23612",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.anscombe_test"): (
+        "ad26c7c5395762bd63f860d84984a1a6d2a0ea464a9f2eab85713298efa69b1e",
+        "cc5ac18b393f59fa7664e001c3f05bbd84b70fa0863e4d4619d02f746d12efe6",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.bartlett"): (
+        "68df3a6a44c6fa2e5f9485b7420d6545f37fb10aaa8682b005521d4fcd664fd9",
+        "19d3750c19f722f6e665678e01bd1fdc44690c7135e427f28caa5817de119f2b",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.bh_adjust"): (
+        "59fcd23180bb629d9b6609712fde3d2b6e4f1a69abb3667d54e17117a90e3e37",
+        "d7e89dfa5affb82f0ec30de76e55535420ea7229d6ae48528e0f25de06e98428",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.bonferroni"): (
+        "aea729a281471eabdd69fba7bbf0ba9e06109a7d606d2da380b553c3a5c7a968",
+        "72e2420ea5ed54b5e2777e06e8a6338073f119b7daf4d7d34c4a119281dcfe5d",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.by_adjust"): (
+        "994091fd94fe32ea00776e9af8e1273bdfe4d5d0e7ee0ef01833136ac8c1fc72",
+        "1de3ec0b9930d136e585e56ed7d2761cb83ecf0dc8a6696759a9208dc1a20001",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.chi_square"): (
+        "bcc855845a73b78bd8ef9ff8461f351d91e316d8b1b17833bd5ab2df5068e798",
+        "c6c56d24ea7e9748593a5946ad628d5623f0b61300d88b0ce62e384b14a69676",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.fisher_exact"): (
+        "b985fe1776470ce48df5f309d5ce4b3a4b9382701ffb9cbd05caece2bc1c9755",
+        "349d555c614ed437674e8cf804e6ae93cd90245180fd4d7d90df722b146b349b",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.friedman"): (
+        "91e65661e06587999f0fff1561421e073023f90f17bbc88218af9dd9b4c331d9",
+        "d99b40d2d5d088be3c1fc4c9892c9f81b4a822d68f091be7e18df911b27b5315",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.g_test"): (
+        "f74e153d5e2dc69b4fb62a1fe4c4d3407e86c1da4a2b98735ec3b82b77860e5d",
+        "6414e4e842a19baa5fb90dc39ffbd5fa6c76c3cbe4a0d96e91ecf5afec576390",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.holm_adjust"): (
+        "40fdedeeba5f73b795d9e4382b1730991bfb4353643f1d7b6089d11b067de98b",
+        "104ff26b3d2dce0b5d7ddf9daa676db235c7deaad6fe866932dbf9239fb63d29",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.jarque_bera"): (
+        "5ed4c1c21536ec97d4085836cad2df0a50c848a1ad51bd6ae3400196a80ec84e",
+        "3950f5e588ee0bbbd596b5873466185dc1977bb23317352ad3209e1c31ead90b",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.kruskal"): (
+        "da3aafabf8132edd88bf51e6902cd05d302682e1e0fa174972a8b40982c9c28e",
+        "701501378640069c2b1b2a99cbbf464bdd33a640cb0d7993c8ab4f6374a7e65d",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.levene"): (
+        "3217d51c76cfcb957fbcd38265888a2403dfb87076da6c7c1c3978479bd2d43c",
+        "80e3772b96347660a993ce6c4357c7fed159eca9695cee9848faefb2d3d2c9c3",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.mann_whitney"): (
+        "e566931c9816ef516afc19a431cfa6b055e6a9a5df01dd74212d68eb36f889cc",
+        "845f93131ab4a4f8cea2b06ce48c6e606e1b1403d394c85b4467d9081930d9e7",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.mcnemar"): (
+        "877618e677ed3d4d96e1a6e08eb1bb30f2078e875a373f11a06bd6de6357711e",
+        "d851ccdfbcda0c98d852b90c8d7778fa018868b7bf581f011d840fa53340ab5c",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.normaltest"): (
+        "08e698c541bfc558bf885baa5ff66ed81a1b8b8ddebc58dd70187636d2b975d4",
+        "053453a941e2736a312eb00c307088f89219247ec17e02697d9494f59faf12ab",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.sign_test"): (
+        "83fee6900e48423eaba05747e90ed494776c717289858977ebf34342b31fda62",
+        "6925b6839d34a77b65eb8fe837c0f2e186a19430fc5831dc638354c5cf3f759c",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.ttest_independent"): (
+        "d63a752a25a88db71abd1a1ec51dd977d479cc1db375c2572eec7943e1481b6f",
+        "782d4d3b90826a4209eb05311b81daafa6cb2b5bffbb24a2b3e9c0ae58643865",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.ttest_one_sample"): (
+        "aa31ade9b63b5cda80eade0c386a4391f1db100710b19bad175c07799e1903d7",
+        "b70a177cba583b35d69418750c899891ff4bfeea892f7fac60f082b46d05b70e",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.ttest_paired"): (
+        "38439590887b06f880e24b5d8261baa1f3eab538fb18211237b1c57bfd95963e",
+        "560e60a07fcfffeab8ab23ae747629a1b07569e9c3479b3d64fe796ec3cd5520",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.var_test"): (
+        "b9e9398277820ccdbd52dfb492e08ce6d2414b7c3b97c3c820c0573c3aa7ab34",
+        "e7dd178ff28d3042016cdda7d8835a1b10b6cb3083374716437f5a89a3037fbf",
+    ),
+    ("operon-statistics", "1.5.0", "statistics.welch_anova"): (
+        "004da4152d4060acca4e5fc8ffbefdb21675599fe3809dabe5848b0513cb6da0",
+        "57bdb32ef7a07707db6992cafe78bc99afc798e3c41bafdfd1a2473ceef6e625",
+    ),
+    ("tables", "1.4.0", "chart.bar"): (
+        "77ae220ef02daaa4bc9423de323361db6049e5afaf1be2a8f78f9f2967b48b2c",
+        "de4469e7370c7c1d5cb53202da9a17ebbd1f76146c1f525ea1725f43fd08ce51",
+    ),
+    ("tables", "1.4.0", "report.summary"): (
+        "04296aea27a35028466a69a7ac4cd89c11fdda68ee542fb1cc9281ad91a77a6c",
+        "dda8a466e2f58643e508835e3a17fba067bb9ea1a9fc63a48275c9b265896128",
+    ),
+    ("tables", "1.4.0", "table.group"): (
+        "222400a7b4751cb5d80b841e3c45a953b3878e125826ef0524d30b0054b46cf9",
+        "7cf4715d465474eba6fed4eeacfab1ab707fc95ae5f6ab68605cc19664ccc5ce",
+    ),
+    ("tables", "1.4.0", "table.m49_region"): (
+        "a25c1ad68a286a12a3df39c89bf0326244bd06f3d53f1c3a4a63994586371731",
+        "b0552e1c544ff4cbdbb42979e1f399ec121a289f660de922eec8de34bc838a60",
+    ),
     ("operon-partition", "1.0.0", "partition.adjusted_rand_index"): (
         "5cd9c92e1ecc261e71b2a43a0f6f40b985daf4d7154f9bbc4fb6c1e7e41cca37",
         "82ec61c68ef23d67787a6eb2dd77ee1d42438c43d52ca3eaaee08913e47ff69c",
@@ -1339,6 +1584,11 @@ def historical_bindings(graph: dict, operators: _Operators) -> bool:
     return bool(graph["outputs"]) and operators.keys() <= _BEFORE_PORT_DIGESTS.keys()
 
 
+def missing_runtimes(operators: _Operators) -> list[OperatorKey]:
+    """Only for reporting verified historical declarations (docs/protocol/capsule.md)."""
+    return sorted(key for key, (metadata, _) in operators.items() if "python_runtime" not in metadata)
+
+
 def has_approved_identity(key: OperatorKey) -> bool:
     """A reserved identity still requires the exact declaration and source in check_trusted."""
     return key in _APPROVED
@@ -1375,7 +1625,7 @@ def _prepare(directory: Path, metadata: dict, data: Path | None = None) -> dict[
         except blob_store.BlobStoreError as exc:
             raise ValueError(f"{key}: {exc.code}: {exc.message}") from exc
     env = {"HOME": str(directory), "TMPDIR": str(directory)}
-    if sys.platform == "win32" and "python_runtime" in metadata:
+    if sys.platform == "win32":
         # CPython 3.10 on Windows needs the system directory to initialize.
         import os
 
@@ -1405,10 +1655,31 @@ elif os.name == "nt":
     os.chdir(os.environ["HOME"])
     os.environ.pop("SystemRoot", None)
 request = json.loads(sys.stdin.buffer.read())
-if "python_version" in request:
-    wanted = tuple(map(int, request["python_version"].split(".")))
-    if sys.version_info[:len(wanted)] != wanted:
-        sys.exit("Python runtime changed after preparation")
+wanted = tuple(map(int, request["python_version"].split(".")))
+def import_path(path):
+    resolved = os.path.normcase(os.path.realpath(path))
+    if os.name == "nt":
+        prefix = os.sep * 2 + "?" + os.sep
+        unc = prefix + "unc" + os.sep
+        if resolved.startswith(unc):
+            return os.sep * 2 + resolved[len(unc):]
+        return resolved.removeprefix(prefix)
+    return resolved
+
+runtime = os.path.join(os.environ["HOME"], ".python")
+binary = os.path.join(runtime, "python.exe" if os.name == "nt" else "bin/python3")
+if (not sys.path or not sys.flags.isolated or not sys.flags.no_site or not sys.flags.dont_write_bytecode
+        or sys.implementation.name != "cpython" or sys.version_info[:len(wanted)] != wanted
+        or not os.path.samefile(sys.executable, binary) or not os.path.samefile(sys.base_prefix, runtime)
+        or not os.path.samefile(sys.prefix, runtime)):
+    sys.exit("Python runtime changed after preparation")
+root = import_path(runtime)
+for entry in sys.path:
+    location = import_path(entry)
+    if not os.path.isabs(entry) or os.path.commonpath([location, root]) != root:
+        sys.exit("Unexpected Python import path")
+    if {"site-packages", "dist-packages"} & set(os.path.relpath(location, root).lower().split(os.sep)):
+        sys.exit("Unexpected Python package directory")
 if "wheels" in request:
     import hashlib
     for mount, expected in request["wheels"].items():
@@ -1444,8 +1715,8 @@ def _unique_fields(pairs):
 
 
 def _program(env: dict[str, str], metadata: dict) -> str:
-    if "python_runtime" not in metadata:
-        return sys.executable
+    if not metadata.get("python_runtime"):
+        raise ValueError("Missing mandatory python_runtime")
     from .python_runtime import executable
 
     return str(executable(Path(env["HOME"])))
@@ -1462,8 +1733,7 @@ def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: 
     if sys.platform == "win32" and len(directory.encode("utf-16-le")) // 2 >= 259:
         directory = None
     program = _program(env, metadata)
-    if "python_runtime" in metadata:
-        request["python_version"] = metadata["python_runtime"]["version"]
+    request["python_version"] = metadata["python_runtime"]["version"]
     command = [program, "-I", "-B", "-S", "-c", _WORKER]
     try:
         if node:
@@ -1472,6 +1742,7 @@ def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: 
             env = {**env, **nodes.scheduler_environment()}
         process = subprocess.run(
             command, env=env, cwd=directory, timeout=_TIMEOUT_SECONDS, capture_output=True,
+            executable=program if sys.platform == "win32" and not node else None,
             input=_encode(request),
         )
     except (RuntimeError, OSError) as exc:
@@ -1500,7 +1771,11 @@ def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: 
 
 def _bindings(graph: dict, operators: _Operators, *, history=False) -> tuple[dict, list[OperatorKey]]:
     check_trusted(operators, history=history)
-    graph = normalize(graph, {key: pair[0] for key, pair in operators.items()}, history=history)
+    declarations = {key: pair[0] for key, pair in operators.items()}
+    if history and not historical_bindings(graph, operators):
+        graph = inspect_form_graph(graph, declarations)
+    else:
+        graph = normalize(graph, declarations, history=history)
     keys = [_identity(node["operator"]) for node in graph["nodes"]]
     if set(keys) != operators.keys():
         raise ValueError("unexpected operator in frozen plan")
@@ -1709,19 +1984,14 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
             key: _prepare(Path(cache.name).absolute() / str(index), metadata, data)
             for index, (key, (metadata, _)) in enumerate(operators.items())
         }
+        from .python_runtime import prepare
+        from .wheels import validate_environment
+
         for key, (metadata, source) in operators.items():
             env = environments[key]
-            wheels = _wheels(metadata)
-            if wheels or "python_runtime" in metadata:
-                from .wheels import validate_environment
-
-                options = {}
-                if "python_runtime" in metadata:
-                    from .python_runtime import prepare
-
-                    version, modules, missing = prepare(metadata, env, source, _TIMEOUT_SECONDS)
-                    options.update(python_version=version, stdlib_names=modules, missing_stdlib=missing)
-                validate_environment(Path(env["HOME"]), wheels, metadata["assets"], source, **options)
+            version, modules, missing = prepare(metadata, env, source, _TIMEOUT_SECONDS)
+            validate_environment(Path(env["HOME"]), _wheels(metadata), metadata["assets"], source,
+                                 python_version=version, stdlib_names=modules, missing_stdlib=missing)
         run_step = _run
         if data is not None and len(reuse) < len(keys):
             code = "compute_node_unavailable"
@@ -1897,7 +2167,9 @@ def verify_record(record: dict, graph: dict, operators: _Operators) -> None:
     historical = historical_bindings(graph, operators)
     legacy = (historical and not record.get("retain_forms") and
               (not completed or (isinstance(record["steps"][0], dict) and "port_sha256" not in record["steps"][0])))
-    graph, keys = _bindings(graph, operators, history=historical)
+    # A missing runtime only permits reading an existing record. It does not
+    # relax the port digest requirements for records written after that change.
+    graph, keys = _bindings(graph, operators, history=historical or bool(missing_runtimes(operators)))
     code = record.get("error", {}).get("code")
     dispatched = code == "compute_node_unavailable" and "compute_node" in record
     if dispatched and not legacy and "interrupted_step" not in record:

@@ -10,11 +10,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
+from scripts.build_operator_runtime import runtime_declaration
 from operon.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 
 
-LIBRARY = {"name": "operon-matrix", "version": "1.2.0"}
+LIBRARY = {"name": "operon-matrix", "version": "1.3.0"}
 SOURCES = ROOT / "library/matrix"
 TITLES = {"read_mtx": "Read Matrix Market integers, feature IDs and barcodes",
           "to_mtx": "Write Matrix Market integers, feature IDs and barcodes",
@@ -28,21 +29,19 @@ def declaration(source, dest):
     fields = stage_operator(source, dest, {"PARAMETERS", "INPUTS", "OUTPUTS"})
     return dict(id="matrix." + name, title=TITLES[name], entry=name + ".operator.run",
                 inputs=fields["INPUTS"], outputs=fields["OUTPUTS"], parameters=fields["PARAMETERS"],
-                environment=[], assets=[])
+                **runtime_declaration())
 
 
 def build(out, *, version=LIBRARY["version"]):
-    members = {"1.0.0": ("select", "score_difference"),
-               "1.1.0": ("select", "score_difference", "cpm"), "1.2.0": tuple(TITLES)}
-    if version not in members:
-        raise ValueError("Unknown matrix library release")
+    if version != LIBRARY["version"]:
+        raise ValueError("Use the preserved original wheel for an earlier matrix release")
     library = dict(LIBRARY, version=version)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     operators = []
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         dest = Path(tmp)
-        for name in sorted(members[version]):
+        for name in sorted(TITLES):
             source = SOURCES / (name + ".py")
             operators.append(declaration(source, dest))
             stage_files(source, dest, operators[-1], library)

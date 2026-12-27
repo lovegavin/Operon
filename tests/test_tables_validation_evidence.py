@@ -81,7 +81,8 @@ def _reader(name, run, index):
         text, query = REGIONS, JOIN
         params = {"column": "code", "value": "amount"}
         raw = MAPPING.read_bytes()
-        asset = json.loads((TABLES / name / "operator.json").read_bytes())["assets"][0]
+        files = json.loads((TABLES / name / "operator.json").read_bytes())["assets"]
+        asset, = (item for item in files if item["id"] == "m49_regions")
         assert sha256(raw).hexdigest() == asset["selector"]["sha256"]
         inputs = dict(source="Synthetic measurements joined to the bundled M49 region table",
                       csv=text, mapping="assets/tables/m49-regions.csv", mapping_sha256=sha256(raw).hexdigest(),

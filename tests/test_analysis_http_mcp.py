@@ -135,7 +135,10 @@ async def connect(config, verify=True):
                 yield session, call
 
 
-def test_published_config_to_live_analysis_and_reconnect(gateway):
+def test_published_config_to_live_analysis_and_reconnect(gateway, tmp_path):
+    from runtime_assets import install
+
+    install(tmp_path / "data")
     config, admin, _, _ = gateway
 
     async def journey():
@@ -179,6 +182,9 @@ def test_published_config_to_live_analysis_and_reconnect(gateway):
 
 @pytest.mark.parametrize("gateway", [("@analysis", True)], indirect=True)
 def test_tls_studio_api_and_scoped_mcp_share_one_origin(gateway, tmp_path):
+    from runtime_assets import install
+
+    install(tmp_path / "data")
     config, admin, cli, key_id = gateway
     url = config["url"]
     assert url.startswith("https://")
@@ -253,6 +259,9 @@ def test_direct_tls_login_keeps_runs_at_the_host(gateway, tmp_path, tmp_path_fac
     from operon.accounts import Accounts
     from src.web.v0 import create_app
 
+    from runtime_assets import install
+
+    install(tmp_path / "data")
     config, _, _, _ = gateway
     source = tmp_path_factory.mktemp("source")
     accounts = Accounts(source / "data", source / "secrets")
@@ -306,6 +315,9 @@ async def read_on_windows(config, verify):
 @pytest.mark.skipif(not os.environ.get('OPERON_TEST_WINDOWS_PYTHON'), reason='opt-in Windows client from WSL')
 @pytest.mark.parametrize('gateway', [('@results', False), ('@results', True)], indirect=True)
 def test_windows_client_reads_linux_run_after_reconnect(gateway, tmp_path):
+    from runtime_assets import install
+
+    install(tmp_path / 'data')
     config, _, cli, key_id = gateway
     assert sys.platform == 'linux'
     script = subprocess.check_output(['wslpath', '-w', str(Path(__file__).resolve())], text=True).strip()

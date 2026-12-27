@@ -14,14 +14,20 @@ executing an operator.
 For an accepted capsule, the first runtime action is:
 
 1. Read every operator's declared environment requirements from the capsule.
+   Reject a missing or empty Python runtime declaration, version or asset
+   reference, or a runtime absent from the operator's requirements or plan.
+   This check applies to fresh runs, delegated runs, recomputations and resumes.
 2. Assemble all of those operator environments and place them in a cache belonging
    only to this run. Artifacts required for assembly are obtained and verified
    through the installed asset library carrying out the asset plan.
-3. For each operator that declares a Python version, use its verified runtime
-   asset and check that it provides the required version. Check dependencies
-   against that operator's environment. Other operators may use different
-   Python and dependency versions in the same run. The root must never
-   substitute its own Python for a missing or incompatible declared runtime.
+3. For every operator, verify that its runtime asset provides the declared
+   Python version and required standard library modules. Check all dependencies
+   and external resources against that operator's declaration. The dependency
+   and external resource lists may be empty. Other operators may use different
+   Python and dependency versions in the same run. The executing root must use
+   only the verified runtime and packages assembled from the declared assets.
+   It must never use Python or packages bundled with Operon or installed on
+   the host, even if the versions match.
 
 No operator may execute until every operator environment has been assembled and
 cached successfully. If any environment cannot be assembled, the run fails before

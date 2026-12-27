@@ -138,8 +138,24 @@ def _updates(version, name):
     return fields
 
 
+_SAME_FORM_BEHAVIOR = {
+    ("operon-seed", "2.7.0"): "2.6.0",
+    ("operon-matrix", "1.3.0"): "1.2.0",
+    ("operon-spatial", "1.4.0"): "1.3.0",
+    ("operon-partition", "1.1.0"): "1.0.0",
+    ("operon-statistics", "1.5.0"): "1.4.0",
+    ("tables", "1.4.0"): "1.3.0",
+}
+
+
+def description_key(binding):
+    """Only for help text shared by implementations with identical sources."""
+    library, version, name = binding
+    return library, _SAME_FORM_BEHAVIOR.get((library, version), version), name
+
+
 def description(binding):
-    library, version, operator = binding
+    library, version, operator = description_key(binding)
     if library == "operon-seed" and version in ("2.3.2", "2.3.3", "2.4.0", "2.4.1", "2.5.0", "2.6.0") and operator.startswith("operon-seed."):
         name = operator.removeprefix("operon-seed.")
         if name in _UPDATES:
@@ -338,7 +354,7 @@ _CLEARED = frozenset(("representation", "transform", "ploidy", "alphabet",
 
 def usage(binding):
     """Reviewed semantic uses for docs/protocol/form-info.md, independent of the table."""
-    library, version, name = binding
+    library, version, name = description_key(binding)
     if description(binding) is None:
         return None
     depends, writes, updates, removes = set(), set(), set(), set()

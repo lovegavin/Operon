@@ -7,7 +7,7 @@ from hashlib import sha256
 import json
 import math
 
-from ..graphs.bindings import _check_params, _identity, operator_ref
+from ..graphs.bindings import _check_params, _identity, operator_ref, validate_declaration
 from ..libraries.manifest import _unique_fields
 from . import documentation
 from .sources import SourceTree
@@ -16,6 +16,128 @@ from .sources import SourceTree
 # Bind the reviewed evidence as well as the implementation. A recalculated
 # manifest alone cannot distinguish a rewritten comparison from an original.
 _REVIEWED = {
+    ("operon-matrix", "1.3.0", "matrix.cpm"):
+        "882aa03174d50761b6df4db3e261e1681adfb82e11dac75e3f24aaba4b449809",
+    ("operon-matrix", "1.3.0", "matrix.read_mtx"):
+        "802edee48a7ef3be1b4101eccdc57380c776a714cebd41608ca6defe936d7056",
+    ("operon-matrix", "1.3.0", "matrix.score_difference"):
+        "d0568f0d8cff496bae3a8ccf44c739ba10eaaebad9bfe7df14dab156ad884863",
+    ("operon-matrix", "1.3.0", "matrix.select"):
+        "0ee0988e827cb9bce70c2f15fb3e2cca576f51d1ff714e5fdb0ebc73277d18be",
+    ("operon-matrix", "1.3.0", "matrix.to_mtx"):
+        "3478f069987f67c5f04c7655c7837cd883527ae1d8f18015e02aa1a53b95aa91",
+    ("operon-partition", "1.1.0", "partition.adjusted_rand_index"):
+        "1ba899b30e526f002ee33300a6b97554b446b5abf8b91f43a4fda2ff0b881bb0",
+    ("operon-partition", "1.1.0", "partition.fowlkes_mallows"):
+        "7c8312ea84dcb7d6ab13dae2627b1a78e3979bd2cdfcb1dede3497dbadbd7ba7",
+    ("operon-partition", "1.1.0", "partition.homogeneity_completeness_v_measure"):
+        "3484bd57e45fc8de777787937442c7300e4635e69a1e59ce757cad6cf40b11c6",
+    ("operon-partition", "1.1.0", "partition.mutual_info_score"):
+        "c1613546d13426c5452e5df90a058e620587cb7c2047786320f9798d1dc51ac5",
+    ("operon-partition", "1.1.0", "partition.normalized_mutual_info"):
+        "ce8d8f6696f4df7cca354421cd7ebf4d9727aba11f29b7b08847ae03eea70074",
+    ("operon-partition", "1.1.0", "partition.pair_confusion_matrix"):
+        "498c8cafeb24e347942a9fc7714dabedc922ff384d99f48d435b5461d4cfe163",
+    ("operon-partition", "1.1.0", "partition.rand_index"):
+        "ec7cba7c838db592c042856f142cb33e07cade51b483402f4449152a9dc9bd21",
+    ("operon-partition", "1.1.0", "partition.variation_of_information"):
+        "4a376a1ba2ad31fd5a1ac84d517da7d13c726d4402896111c112fa4e13607e20",
+    ("operon-seed", "2.7.0", "operon-seed.describe"):
+        "7096b5d50afe2be17b04c4bcaea4b2001df1ad9d9584d0e2f724b0f497cb42a1",
+    ("operon-seed", "2.7.0", "operon-seed.impute"):
+        "2656e23cfc64443fcb5ca9f4141072683350c7cf707f58a211edc53ab627ff00",
+    ("operon-seed", "2.7.0", "operon-seed.log_transform"):
+        "929366c4af96e8b8740c0c6be15375767399942414c6a10c28cac523dc4c6759",
+    ("operon-seed", "2.7.0", "operon-seed.min_max_scale"):
+        "b726769f385070f21987e7a0f1baf27f5eb7d60dd96b277621ce842971d626e7",
+    ("operon-seed", "2.7.0", "operon-seed.missing"):
+        "8cf686d43efcee66b3ae9498fa1ecf65fe77c584ca5b018c81ea321cac4c245d",
+    ("operon-seed", "2.7.0", "operon-seed.rank_transform"):
+        "bed008e1e785c7b71687647e7887f0f7db500ceb39e5b4a00aec406621207d8a",
+    ("operon-seed", "2.7.0", "operon-seed.read_table"):
+        "bb9369a0d96069266e6cbba9e50ff4dda71bab7ea660aaa57a54c290ec46ec57",
+    ("operon-seed", "2.7.0", "operon-seed.robust_scale"):
+        "a30ebbb798d3dab4ca885a73d607240edd99efcc8ed3bd55aea562aa52493679",
+    ("operon-seed", "2.7.0", "operon-seed.scale_features"):
+        "09bae1e20c9c3dd044ca6f74434873aa3f323653b4f5a3a66bad86eddc8aaa61",
+    ("operon-seed", "2.7.0", "operon-seed.softmax"):
+        "7b6183a2dd1a9b4429e4fe6014a81858acf8b582f1df985fc9ea800d19855579",
+    ("operon-seed", "2.7.0", "operon-seed.to_csv"):
+        "60c22906217e1f9ce00390a0120a8f7b038e4972ebce201e8d87d07f6bbc2354",
+    ("operon-seed", "2.7.0", "operon-seed.transpose"):
+        "ebabc698f7c4c3ff548ffe4c5234ede4acab0325d737a17ff6a88cbf9bd97e90",
+    ("operon-seed", "2.7.0", "operon-seed.winsorize"):
+        "5c1dffc91773cfe7a657075838883e7ea5da60dc1435775909a509cca6c85df8",
+    ("operon-seed", "2.7.0", "operon-seed.zscore"):
+        "b702d463176c3b362d7886e7f4dd233fc0e44c87784abaea2f1762128d83b858",
+    ("operon-spatial", "1.4.0", "spatial.agreement"):
+        "a3698761823a238dee79cbfecc9ff48dd4378532c842903d4a60693de160604c",
+    ("operon-spatial", "1.4.0", "spatial.neighbors"):
+        "0bd8efd03f70160e48572d1400fca5715608e446e4af8c9fefbfbe90c8e32384",
+    ("operon-spatial", "1.4.0", "spatial.normalize"):
+        "87836d3b5b761f4c4de2b530212bc5f66c57a93db7bd9323daa6ed7b4a8291e6",
+    ("operon-spatial", "1.4.0", "spatial.partition"):
+        "8b9af8649710cfdc6ffd8e8c39280a3916619cc4ce2f3bca32f670e882849ad4",
+    ("operon-spatial", "1.4.0", "spatial.read_reference"):
+        "b2123120043436d6e60308be0f8019df6d54bada057887af22ee872ffd558522",
+    ("operon-spatial", "1.4.0", "spatial.smooth"):
+        "03c225070bc956a6a4e6eb18a57553d2f52069f327d67a6e6291b19d35ca02ed",
+    ("operon-statistics", "1.5.0", "statistics.agostino_test"):
+        "f337eeb83f64d467e95f91dc09773dd34d17fc82c419dbd5cbf86e1e9c074645",
+    ("operon-statistics", "1.5.0", "statistics.anova"):
+        "d240f7c21137965d81db20182a606d2077764e4e17bc08cf8050f44715eda082",
+    ("operon-statistics", "1.5.0", "statistics.anscombe_test"):
+        "647f6614b26f487ed34ce9348ed8ebe4bcea3dbbf6bbf03a40f00f9d1d54e9f7",
+    ("operon-statistics", "1.5.0", "statistics.bartlett"):
+        "3a19b8aa66e3cdfb095a9bc20d625a83d2380dae282b8378bf93e81260191323",
+    ("operon-statistics", "1.5.0", "statistics.bh_adjust"):
+        "36735eb887482680f31175199bcdcad8de6773b4b708b6276223979fba7d5a35",
+    ("operon-statistics", "1.5.0", "statistics.bonferroni"):
+        "3aa5b8e7d24574cdaffe1259f12cbfe65534b5b6b342575de01f35e77c80153d",
+    ("operon-statistics", "1.5.0", "statistics.by_adjust"):
+        "02056c26ccd510ff673a3e4905b5de83bfa9c8246f91f0357c3c6d9e184d0ad7",
+    ("operon-statistics", "1.5.0", "statistics.chi_square"):
+        "d4110685ee85bca67fe1ce5a0f4d6659f8e0a59b4a503268b0e054aa383330de",
+    ("operon-statistics", "1.5.0", "statistics.fisher_exact"):
+        "5ffdd161edbb18b5575a2cb7cef00edab8e7ef726d53f9bfc70a74fbdda73c40",
+    ("operon-statistics", "1.5.0", "statistics.friedman"):
+        "2240e7832901fb4e37725d1d603f1eb54c238fe0d83ef5df579188e1675d3036",
+    ("operon-statistics", "1.5.0", "statistics.g_test"):
+        "7ec5da655acfd0ac3b06dca287b7b1984524419c35f01498a1fa389debd2dc62",
+    ("operon-statistics", "1.5.0", "statistics.holm_adjust"):
+        "4a6156d71e9f382755ff9dc48da8cfde8d4b76228d9c1cd8d6994fe6d2633d78",
+    ("operon-statistics", "1.5.0", "statistics.jarque_bera"):
+        "4d4ca55f3204a2e5398469c43d76d609da2263c537808e45c137c052f8d7c2b1",
+    ("operon-statistics", "1.5.0", "statistics.kruskal"):
+        "1701efd1f46fa290c0ac52b1e400a7ffa30ba2fc4327c0d8a8e27677db9c62d2",
+    ("operon-statistics", "1.5.0", "statistics.levene"):
+        "3fbab9302e23df675a66aa484770846a791e9905aab0924b2c1d7d36f3939db7",
+    ("operon-statistics", "1.5.0", "statistics.mann_whitney"):
+        "4316d4e782c80728392b093f69820c647808c01ccbd27e5ace079671cbd6a867",
+    ("operon-statistics", "1.5.0", "statistics.mcnemar"):
+        "d093f014847ed96f02afa5fe66857cb25d0a6c49294f5e5a6c91af6761f75f3f",
+    ("operon-statistics", "1.5.0", "statistics.normaltest"):
+        "4cbcb175f632895e9c06c90067e84ccb98ad83508d2234acdbd7224e31878af1",
+    ("operon-statistics", "1.5.0", "statistics.sign_test"):
+        "74f3525b93c2d1db40db2c6efafc93e92605fb0c5faca57aeebfce857f55f3a5",
+    ("operon-statistics", "1.5.0", "statistics.ttest_independent"):
+        "6431312fd572ca722cacd74906518273a4723acfdc295714da3cd624f6d76140",
+    ("operon-statistics", "1.5.0", "statistics.ttest_one_sample"):
+        "3fbe457f05a05a11778a53a44695d5e5f77a9d7f5ce7b4cc4c8148d3db1fbf45",
+    ("operon-statistics", "1.5.0", "statistics.ttest_paired"):
+        "cabc9ad252a58c5c3658254970ee9dcf8fedaa52cc1817309bd170d594e1ca2d",
+    ("operon-statistics", "1.5.0", "statistics.var_test"):
+        "21707804b3f79d914ee193f6d5b6fa1125da483a4db2df3d9a3ee0619771e685",
+    ("operon-statistics", "1.5.0", "statistics.welch_anova"):
+        "3a1adefad1c43651549beb1e9e73d84819d28fa90f9cca585b0b6c8768037dd3",
+    ("tables", "1.4.0", "chart.bar"):
+        "9f0ee532053481a0f69ae12707f77a29fad117fccd0d2e6105a82e391fa2f8c7",
+    ("tables", "1.4.0", "report.summary"):
+        "d68489de5d3301be0a08a64919a47e3a651c678fba57cbbc7e5c26c7105da2fa",
+    ("tables", "1.4.0", "table.group"):
+        "c5a5e0b2acb5b6b47aa74efff633b8af780621d0e9a6cf4df3e2900668b0f00f",
+    ("tables", "1.4.0", "table.m49_region"):
+        "1bb5fdd8f94db20e1c69edbae7c1bd3ac8286995f2cd9fb26129c10e8b94c05a",
     ("operon-partition", "1.0.0", "partition.adjusted_rand_index"):
         "24a89034d5f0126b9c7a765e15c79c63a6085d48b026a7feb4be975e1750a1cd",
     ("operon-partition", "1.0.0", "partition.fowlkes_mallows"):
@@ -378,7 +500,13 @@ def bind(metadata, source, measurements):
 
 
 def check_files(key, pair, files, *, definitions=None):
-    """Check the delivered files without importing an operator or its reference."""
+    """New deliveries require a complete declaration even if all companion files agree."""
+    validate_declaration(pair[0])
+    _check_contents(key, pair, files, definitions=definitions)
+
+
+def _check_contents(key, pair, files, *, definitions=None):
+    """Verify original bytes without granting admission to historical operators."""
     from ..assets import AssetError, library_files, plan
 
     metadata, source = pair

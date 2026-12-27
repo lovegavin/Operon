@@ -7,7 +7,8 @@
 # Use a build number greater than 80 and an empty output directory.
 #
 # Requires the dev build dependencies on Linux and Windows Python with csc
-# reachable through WSL interop.
+# reachable through WSL interop. Stage the ZIP from build_operator_runtime.py
+# in build/operator-assets or pass its path as OPERON_OPERATOR_RUNTIME.
 set -euo pipefail
 
 if [[ $# -lt 2 || $# -gt 3 ]]; then
@@ -37,9 +38,11 @@ if [[ -n "$(find "$OUT" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
 fi
 # Check the inputs before producing any archives or checksum files.
 missing=0
+RUNTIME_FILE=cpython-3.12.16-linux-windows-x86_64.zip
+OPERATOR_RUNTIME="${OPERON_OPERATOR_RUNTIME:-build/operator-assets/$RUNTIME_FILE}"
 for required in build/python-runtime-linux/bin/python3 build/python-runtime/python.exe \
                 "build/desktop/Operon Studio.exe" library/tables/pyproject.toml library/tables/setup.py \
-                assets/tables/m49-regions.csv; do
+                assets/tables/m49-regions.csv "$OPERATOR_RUNTIME"; do
   if [[ ! -f "$required" || ! -s "$required" ]]; then
     echo "error: missing or empty build input: $required" >&2
     missing=1
@@ -83,6 +86,7 @@ write_snapshot() {
     if [ -f "$f" ]; then sha256sum -- "$f"; fi
   done
   echo "--- ignored build inputs: sha256 path ---"
+  sha256sum -- "$OPERATOR_RUNTIME"
   for d in build/python-runtime build/python-runtime-linux build/desktop; do
     if [ -d "$d" ]; then
       find "$d" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum --
@@ -92,6 +96,15 @@ write_snapshot() {
 echo "=== source snapshot (before build) ==="
 echo "snapshot_before_at=$(date -Is)"
 write_snapshot > "$SNAP.before"
+
+echo "=== separate operator runtime asset ==="
+python3 - "$OPERATOR_RUNTIME" "$OUT" <<'PYTHON'
+from pathlib import Path
+import sys
+from scripts.build_operator_runtime import publish
+
+print(publish(Path(sys.argv[1]), Path(sys.argv[2])))
+PYTHON
 
 echo "=== separate table library wheel ==="
 python3 - "$OUT" <<'PYTHON'
@@ -140,9 +153,10 @@ echo "=== SHA256SUMS ==="
     "operon-1.0.0-$BUILD-windows-x64-setup.exe" \
     "operon-1.0.0-$BUILD-windows-x86_64.zip" \
     "operon-1.0.0-$BUILD.zip" \
-    packages/operon_table_library-1.3.0-py3-none-any.whl \
-    operon_table_library-1.3.0-py3-none-any.whl \
+    packages/operon_table_library-1.4.0-py3-none-any.whl \
+    operon_table_library-1.4.0-py3-none-any.whl \
     m49-regions.csv \
+    "$RUNTIME_FILE" \
     "studio-1.0.0-$BUILD.zip" > SHA256SUMS
   sha256sum -c SHA256SUMS
 ) | tee "$LOG_DIR/sha256sum-check.log"

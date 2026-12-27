@@ -17,13 +17,17 @@ from test_analysis_named_outputs import INPUTS, _check_branches, _graph, _json, 
 from test_analysis_surfaces import Analyst, analysts
 from test_compute_transfer_live import _collect, _limits, _sha, service
 from test_stage_table_file import DIGEST, RAW
+from runtime_assets import runtime_path
+from scripts.build_operator_runtime import FILENAME, SHA256, SIZE
 from test_web_tasks import _wait
 
 
 def _approve_and_deploy(admin, accounts, plan):
     client, data = admin.client, accounts.data_root
     headers = {"Authorization": "Bearer " + admin.token}
-    item, = plan["entries"]
+    runtime, item = plan["entries"]
+    assert runtime["sha256"] == SHA256 and runtime["size"] == SIZE
+    assert runtime["sources"] == [{"kind": "local", "path": FILENAME, "mode": "hardlink"}]
     source, = item["sources"]
     assert source["kind"] == "local" and source["mode"] == "hardlink" and item["sha256"] == DIGEST
     filename = source["path"]
@@ -31,6 +35,9 @@ def _approve_and_deploy(admin, accounts, plan):
         "created": True, "sha256": DIGEST, "path": filename, "bytes": len(RAW)}
     staged = Accounts.workspace_directory(data, "curator") / filename
     assert staged.read_bytes() == RAW
+    python_file = staged.parent / FILENAME
+    with python_file.open("xb") as stream:
+        stream.write(runtime_path().read_bytes())
     material = client.post("/api/plans", headers=headers, json={"document": plan}).raise_for_status().json()
     path = Path(material["path"])
     assert path.parent.parent == staged.parent and json.loads(path.read_bytes()) == plan
@@ -51,12 +58,14 @@ def _approve_and_deploy(admin, accounts, plan):
     assert task["state"] == "succeeded" and task["plan_ref"] == ref, task.get("error")
     assert task["result"]["network_downloads"] == 0 and staged.samefile(blob)
     assert _sha(blob.read_bytes()) == DIGEST
+    assert python_file.samefile(data / "assets/blobs" / SHA256) and _sha(python_file.read_bytes()) == SHA256
     receipt = ReceiptStore(data).get(task["receipt_id"])
     assert receipt["sha256"] == sha256_of({k: v for k, v in receipt.items() if k != "sha256"})
     assert receipt["plan_id"] == ref["plan_id"] and receipt["plan_sha256"] == ref["content_sha256"]
     assert receipt["task_id"] == task["task_id"] and receipt["request_id"] == request["request_id"]
-    assert receipt["artifacts"] == [{"id": "m49_regions", "mode": "hardlink", "outcome": "installed",
-                                     "size": len(RAW), "sha256": DIGEST}]
+    assert receipt["artifacts"] == [
+        {"id": runtime["id"], "mode": "hardlink", "outcome": "installed", "size": SIZE, "sha256": SHA256},
+        {"id": "m49_regions", "mode": "hardlink", "outcome": "installed", "size": len(RAW), "sha256": DIGEST}]
     assert approval["ticket"] not in str(receipt) and admin.token not in str(receipt)
     return dict(task=task["task_id"], receipt=task["receipt_id"], plan_ref=ref, sha256=receipt["sha256"],
                 installed=receipt["artifacts"], network_downloads=task["result"]["network_downloads"])
@@ -197,7 +206,7 @@ def test_https_missing_assets_admin_approval_then_explicit_new_run(analysts, ser
     assert alice.cli("request-assets", **destination, run=first) == sent
     assert pointer.read_bytes() == marker and not list((data / "analysis").glob("*/capsules/*"))
     assert [digest for method, digest in wire if method == "submit"] == [_sha(bundle)]
-    assert not alice.http("assets", capsule=capsule)["files"][0]["verified"]
+    assert not any(item["verified"] for item in alice.http("assets", capsule=capsule)["files"])
     renewed = alice.http("review", **preview)
     assert renewed["quota"]["usage"] == before and renewed["analysis_submission"] is True
     second = alice.mcp("delegate", **preview, confirmation=renewed["confirmation"], request_id="second")["run_id"]

@@ -8,6 +8,7 @@ import pytest
 
 from operon import analysis
 from operon.capsules import frozen
+from runtime_assets import install
 
 
 @pytest.fixture
@@ -83,6 +84,7 @@ def test_graph_cannot_choose_a_protocol_or_embed_runtime_state(workspace, extra)
 
 
 def test_changed_parameters_get_their_own_revision_and_freeze_only_the_selected_graph(workspace):
+    install(workspace.data)
     original = graph()
     first = save(workspace, original)
     changed = deepcopy(original)
@@ -127,6 +129,7 @@ def test_unusable_table_columns_do_not_save_or_replace_the_current_graph(workspa
 
 
 def test_existing_unusable_selection_remains_editable_and_keeps_the_actual_failure(workspace):
+    install(workspace.data)
     document = analysis._group_graph("门店", "")
     revision = analysis._digest(document)
     raw = {"csv": "门店,金额\n东,6\n"}
@@ -159,6 +162,7 @@ def test_existing_unusable_selection_remains_editable_and_keeps_the_actual_failu
 
 
 def test_group_column_missing_only_in_the_input_is_still_a_step_failure(workspace):
+    install(workspace.data)
     saved = save(workspace, analysis._group_graph("门店", "金额"))
     selected = workspace.build(saved["revision"], json.dumps({"csv": "门店,收入\n东,6\n"}))
     with pytest.raises(analysis.AnalysisError) as error:
@@ -168,7 +172,7 @@ def test_group_column_missing_only_in_the_input_is_still_a_step_failure(workspac
 
 def test_unapproved_source_with_same_identity_does_not_inherit_column_rules(workspace, monkeypatch):
     catalog = analysis._catalog()
-    key = "tables", "1.3.0", "table.group"
+    key = "tables", "1.4.0", "table.group"
     meta, _ = catalog[key]
     catalog[key] = (meta, "def run(inputs, params):\n    return {'groups': []}\n")
     monkeypatch.setattr(analysis, "_graph_catalog", lambda *args, **kwargs: catalog)

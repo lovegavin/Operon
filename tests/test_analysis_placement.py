@@ -14,7 +14,8 @@ from operon.accounts import Accounts
 from operon.analysis import AnalysisError
 from operon.analysis_delegation import Inbox, Outbox
 from operon.analysis_queue import LocalQueue, work_once
-from operon.capsules import interpreter
+from operon.capsules import interpreter, python_runtime
+from runtime_assets import install, prepare
 
 
 @pytest.fixture
@@ -22,6 +23,7 @@ def local(tmp_path):
     accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
     queue = LocalQueue(accounts, accounts.create('alice')['account'])
     ws = queue.workspace
+    install(ws.data)
     example = analysis.discover()['example']
     revision = ws.save(json.dumps(example['graph']))['revision']
     capsule = ws.build(revision, json.dumps(example['inputs']))['capsule_id']
@@ -57,6 +59,9 @@ class Scheduler:
         monkeypatch.setattr(subprocess, 'run', self.run)
 
     def run(self, argv, **kwargs):
+        if argv[-1] == python_runtime._PROBE:
+            assert argv[0] == str(python_runtime.executable(Path(kwargs['env']['HOME'])))
+            return self.launch(argv, **kwargs)
         if argv[0] == '/test/sinfo':
             assert kwargs['env'] == self.config
             self.snapshots += 1
@@ -69,13 +74,20 @@ class Scheduler:
             assert kwargs['env'] == self.config
             assert str(kwargs['cwd']) == worker[5]
             self.probes.append(name)
-            assert worker[1:5] == ['-x', sys.executable, '-a', '-d']
-            assert len(list(Path(worker[5]).iterdir())) == 3
+            homes = sorted(Path(worker[5]).iterdir())
+            assert len(homes) == 3
+            assert worker[1:6] == ['-x', str(python_runtime.executable(homes[0])), '-a', '-d', worker[5]]
+            assert worker[6:] == [part for home in homes[1:] for part in ('-a', '-x', str(python_runtime.executable(home)))]
             return subprocess.CompletedProcess(argv, int(name.startswith('unready')))
         assert argv[argv.index('--partition') + 1] == 'batch'
-        assert worker[:5] == [sys.executable, '-I', '-B', '-S', '-c']
         directory = kwargs['env']['HOME']
-        assert kwargs['env'] == {'HOME': directory, 'TMPDIR': directory, **self.config}
+        assert worker[:5] == [str(python_runtime.executable(Path(directory))), '-I', '-B', '-S', '-c']
+        assert worker[0] != sys.executable
+        expected = {'HOME': directory, 'TMPDIR': directory, **self.config}
+        if sys.platform == 'win32':
+            import os
+            expected['SystemRoot'] = os.environ['SystemRoot']
+        assert kwargs['env'] == expected
         assert worker[-2:] == [name, directory]
         overlong = interpreter.sys.platform == 'win32' and len(directory.encode('utf-16-le')) // 2 >= 259
         assert kwargs['cwd'] == (None if overlong else directory)
@@ -85,6 +97,9 @@ class Scheduler:
         if self.fail_at == len(self.steps):
             return subprocess.CompletedProcess(argv, 1, stderr=b'private scheduler diagnostics')
         kwargs['env']['SLURMD_NODENAME'] = self.identity
+        assert kwargs.get('executable') is None
+        if sys.platform == 'win32':
+            kwargs['executable'] = worker[0]
         result = self.launch(worker, **kwargs)
         if self.truncate_at == len(self.steps):
             assert result.returncode == 0 and json.loads(result.stdout)['outputs']
@@ -100,7 +115,9 @@ def test_long_windows_process_path_preserves_worker_directory(tmp_path, monkeypa
     source = ('def run(inputs, params):\n'
               '    import os\n'
               '    return {"worker_directory": os.path.samefile(os.getcwd(), os.environ["HOME"])}\n')
-    result = interpreter._run({'HOME': str(directory), 'TMPDIR': str(directory)}, ({}, source), {}, {},
+    metadata = {'assets': [], 'environment': []}
+    env = prepare(directory, metadata, source)
+    result = interpreter._run(env, (metadata, source), {}, {},
                               node={'name': 'roomy', 'partition': 'batch'})
     assert scheduler.steps == ['roomy'] and result == {'worker_directory': True}
     record_property('launch', json.dumps(dict(native=sys.platform, worker_directory=result['worker_directory'],
@@ -229,6 +246,7 @@ def test_delegated_progress_and_verified_result_match(local, monkeypatch, tmp_pa
     _, ws, capsule = local
     accounts = Accounts(tmp_path / 'b/data', tmp_path / 'b/secrets')
     accounts.create('worker')
+    install(accounts.data_root)
     token = accounts.issue_remote_session('worker')['session_token']
     accounts.create('owner', 'owner')
     accounts.set_compute_grant('worker', 'root-b', granted=True, actor='owner')

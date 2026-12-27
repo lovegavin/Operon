@@ -116,20 +116,26 @@ def test_extract_original_after_uninstall_and_keep_edits_separate(
                     "library_uninstalled": True, "original_unchanged": True}))
 
 
-def test_exact_empty_plan_and_m49_link(actors):
+def test_exact_runtime_plan_and_m49_link(actors):
+    from scripts.build_operator_runtime import SHA256, SIZE
+
     _, _, _, ws = actors
-    for graph, n in [(analysis._group_graph("team", "price"), 0), (analysis._region_graph("team", "price"), 1)]:
+    for graph, n in [(analysis._group_graph("team", "price"), 1), (analysis._region_graph("team", "price"), 2)]:
         path = _build(ws, graph)
         original = json.loads(path.read_bytes())
         body = json.loads(original["files"][FILE])
         assert len(body["entries"]) == n and len(body["operators"]) == len(graph["nodes"]) == 3
         assert frozen.freeze(*frozen.verify(original)) == original
-        if n:
-            entry, = body["entries"]
+        runtime = body["entries"][0]
+        assert runtime["sha256"] == SHA256 and runtime["size"] == SIZE
+        ref = runtime["id"] + "@any@" + SHA256
+        assert all(required.count(ref) == 1 for required in body["operators"].values())
+        if n == 2:
+            entry = body["entries"][1]
             assert entry["id"] == "m49_regions" and entry["sources"][0]["mode"] == "hardlink"
-            assert "placement" not in entry
+            assert "placement" not in entry and body["bytes_total"] == SIZE + entry["size"]
         else:
-            assert body["bytes_total"] == 0 and not any(body["operators"].values())
+            assert body["bytes_total"] == SIZE and all(items == [ref] for items in body["operators"].values())
 
 
 def test_original_cannot_be_replaced_by_repacking_invalid_instructions(actors, tmp_path):

@@ -10,6 +10,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 import pytest
 
 from operon.capsules import interpreter, sources, wheels
+from runtime_assets import prepare
 from test_analysis_placement import Scheduler
 from test_frozen_wheel_environments import _build, _link
 
@@ -76,7 +77,10 @@ def _package(tmp_path, *, project="ledger_rates", modules=None, headers="", chan
 
 def _validate(directory, assets, source="import ledger_rates", *, python_version=None):
     metadata = {"assets": assets, "environment": [item["id"] for item in assets]}
-    wheels.validate_environment(directory, interpreter._wheels(metadata), assets, source, python_version=python_version)
+    missing = "fcntl" if sys.platform == "win32" else "winreg"
+    wheels.validate_environment(directory, interpreter._wheels(metadata), assets, source,
+                                python_version=python_version or sys.version_info[:3],
+                                stdlib_names=sys.stdlib_module_names, missing_stdlib=frozenset({missing}))
     return metadata
 
 
@@ -158,7 +162,7 @@ def run(inputs, params):
     metadata = _validate(tmp_path, assets, source)
     assert not sentinel.exists()
     assert sys.path == before and "ledger_rates" not in sys.modules
-    env = {"HOME": str(tmp_path), "TMPDIR": str(tmp_path)}
+    env = prepare(tmp_path, metadata, source)
     result = interpreter._run(env, (metadata, source), {}, {})
     assert result == {"value": "12"} and sentinel.is_file()
     assert sys.path == before and "ledger_rates" not in sys.modules and not list(tmp_path.rglob("*.pyc"))
@@ -222,7 +226,8 @@ def test_source_syntax_incompatible_with_target_version_fails_during_assembly(tm
 
 
 def test_imports_follow_the_target_standard_library_even_without_wheels(tmp_path):
-    target = dict(python_version=(3, 10, 14), stdlib_names=sys.stdlib_module_names - {"tomllib"})
+    target = dict(python_version=(3, 10, 14), stdlib_names=sys.stdlib_module_names - {"tomllib"},
+                  missing_stdlib=frozenset())
     with pytest.raises(ValueError, match="undeclared"):
         wheels.validate_environment(tmp_path, {}, [], "import tomllib", **target)
     wheels.validate_environment(tmp_path, {}, [], "import csv", **target)
@@ -231,9 +236,10 @@ def test_imports_follow_the_target_standard_library_even_without_wheels(tmp_path
     with pytest.raises(ValueError, match="missing import"):
         wheels.validate_environment(tmp_path, pins, [asset], "import ledger_rates", **target)
     wheels.validate_environment(tmp_path, pins, [asset], "import ledger_rates", python_version=(3, 11, 1),
-                                stdlib_names=frozenset({"tomllib"}))
+                                stdlib_names=frozenset({"tomllib"}), missing_stdlib=frozenset())
     with pytest.raises(ValueError, match="invalid Python wheel"):
         wheels.validate_environment(tmp_path, pins, [asset], "import ledger_rates",
+                                    python_version=(3, 11, 1), missing_stdlib=frozenset(),
                                     stdlib_names=frozenset({"ledger_rates", "tomllib"}))
 
 

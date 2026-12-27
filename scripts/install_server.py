@@ -1295,8 +1295,9 @@ def main(argv=None) -> int:
                 print("data: %s" % report["data_root"])
                 tables = Path(report["install_root"]) / "bin" / ("tables.cmd" if os.name == "nt" else "tables")
                 print('For table operators, run "%s" install "<path-to-table-wheel>" separately.' % tables)
-                print("Only table.m49_region needs m49-regions.csv. Ask an administrator to verify and "
-                      "deploy the separate file through an asset plan on the execution host.")
+                print("Each operator needs its declared Python runtime. Ask an administrator to deploy it "
+                      "through the asset plan on each execution host.")
+                print("Only table.m49_region needs m49-regions.csv in addition to the runtime.")
                 token_path = report.get("bootstrap_token")
                 if token_path and Path(token_path).exists():
                     print("bootstrap token: %s" % token_path)

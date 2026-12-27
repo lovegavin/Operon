@@ -143,6 +143,11 @@ if __name__ == "__main__":
         else:
             remove(TABLES)
             print("Removed table library")
+        if args.action != "remove":
+            from operon.operator_runtime_asset import FILENAME, SHA256
+
+            print(f"All table operators require the separate runtime {FILENAME} (SHA-256 {SHA256}). "
+                  "Ask an administrator to deploy it through the asset plan on each execution host.")
         if args.action != "remove" and (TABLES / "table.m49_region").is_dir():
             from operon.table_data import REGION_DIGEST, REGION_FILE
 

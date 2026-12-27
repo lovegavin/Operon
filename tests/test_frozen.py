@@ -4,6 +4,7 @@ import hashlib
 import json
 import unittest
 from historical_capsule import historical_plan
+from scripts.build_operator_runtime import SHA256, runtime_declaration
 from copy import deepcopy
 
 from operon.capsules.frozen import asset_declarations, check_requirements, describe_verified, freeze, verify
@@ -30,7 +31,7 @@ SOURCE = ('raise AssertionError("source executed")\r\n'
 class FrozenTests(unittest.TestCase):
     def setUp(self):
         self.metadata = {"library_id": KEY[0], "library_version": KEY[1], "operator_id": KEY[2], "inputs": {"csv": "text"},
-                         "outputs": {"out": "form"}, "parameters": {}, "environment": [], "assets": []}
+                         "outputs": {"out": "form"}, "parameters": {}, **runtime_declaration()}
         self.operators = {KEY: (self.metadata, SOURCE), ("other", "7.0.0", "unused"): ({}, "not python")}
         self.inputs = {"data": "\ufeffitem,price\r\n\u8336,2\r\n", "DATA": "item,price\nwater,3\n"}
         self.graph = {
@@ -51,7 +52,8 @@ class FrozenTests(unittest.TestCase):
         self.assertEqual(len(self.files), 7)
         self.assertEqual(len({path.casefold() for path in self.files}), 7)
         self.assertIn("prices@1.0.0:table.copy", self.files[self.meta.removesuffix(".json") + ".md"])
-        self.assertEqual(json.loads(self.files["asset-plan.json"])["operators"], {"prices@1.0.0:table.copy": []})
+        self.assertEqual(json.loads(self.files["asset-plan.json"])["operators"], {
+            "prices@1.0.0:table.copy": ["cpython_3_12_16_x86_64@any@" + SHA256]})
         self.assertEqual(self.files[self.meta], canonical(self.metadata))
         self.assertEqual(self.files[self.source], SOURCE)
         self.assertEqual([n["id"] for n in self.graph["nodes"]], ["b", "a"])
@@ -132,7 +134,7 @@ class FrozenTests(unittest.TestCase):
                 verify(repack({**self.files, "graph.json": canonical(graph)}))
 
     def test_inventory_rejects_mismatched_identity_despite_recalculated_digests(self):
-        self.assertEqual(list(asset_declarations(self.plan)), [[]])
+        self.assertEqual(list(asset_declarations(self.plan)), [self.metadata['assets']])
         for change in ({"library_id": "other"}, {"library_version": "2.0.0"}, {"operator_id": "copy"},
                        {"version": KEY[1]}):
             invalid = repack({**self.files, self.meta: canonical({**self.metadata, **change})})
@@ -204,7 +206,7 @@ class FrozenTests(unittest.TestCase):
                            ("graph.json", graph.replace("prices.csv", "../prices.csv")),
                            ("graph.json", graph.replace("input.DATA", "a.out")),
                            ("graph.json", "null"), ("graph.json", '{"inputs":{},"nodes":[{}]}'),
-                           (self.meta, metadata.replace('"assets":[]', '"assets":[1],"assets":[]')),
+                           (self.meta, metadata.replace('"assets":', '"assets":[1],"assets":')),
                            (self.meta, canonical({**self.metadata, "operator_id": "other"})),
                            (self.meta, canonical({**self.metadata, "slot": "x"})),
                            (self.source, "def run(:")]:

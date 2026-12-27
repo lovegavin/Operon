@@ -14,6 +14,7 @@ from operon.libraries import (
     list_operators, read_library_wheel, show_operator, uninstall_library,
 )
 from library_fixtures import legacy_wheel
+from scripts.build_operator_runtime import runtime_declaration
 from operon.libraries.manifest import validate_manifest
 
 
@@ -22,7 +23,7 @@ def declaration(library="prices", name="count", version="2.0.0"):
         "library_id": library, "library_version": version, "operator_id": f"{library}.{name}",
         "inputs": {"csv": "text"}, "outputs": {"rows": "form"},
         "parameters": {"limit": {"type": "integer", "required": False}},
-        "environment": [], "assets": [],
+        **runtime_declaration(),
     }
 
 
@@ -96,7 +97,7 @@ def test_legacy_interpreter_requests_are_rejected_before_install(tmp_path):
     assert not list(tmp_path.rglob("*.whl"))
 
 
-@pytest.mark.parametrize("key", ["inputs", "outputs", "id", "parameters", "assets", "environment"])
+@pytest.mark.parametrize("key", ["inputs", "outputs", "id", "parameters", "assets", "environment", "python_runtime"])
 def test_each_packaged_operator_must_declare_all_fields(tmp_path, key):
     _, doc = make_package(tmp_path)
     del doc["operators"][1][key]

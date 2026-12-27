@@ -18,6 +18,8 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from operon import analysis, entry, mcp_server
 from operon.accounts import Accounts
 from src.web.v0 import create_app
+from runtime_assets import install, runtime_path
+from scripts.build_operator_runtime import FILENAME, SHA256
 
 
 class Analyst:
@@ -87,12 +89,19 @@ def analysts(tmp_path):
         yield tuple(Analyst(tmp_path, accounts, client, user) for user in ("alice", "bob"))
 
 
+@pytest.fixture
+def provisioned(tmp_path):
+    install(tmp_path / "data")
+
+
 def test_search_and_describe_file_operator_across_surfaces(analysts):
     alice, _ = analysts
-    criteria = dict(query="地区代码", library_id="tables", operator_id="table.m49_region", library_version="1.3.0")
+    criteria = dict(query="地区代码", library_id="tables", operator_id="table.m49_region", library_version="1.4.0")
     expected = alice.cli("discover", **criteria)
     op, = expected["operators"]
-    assert op["operator_id"] == criteria["operator_id"] and op["environment"] == ["m49_regions"]
+    assert op["operator_id"] == criteria["operator_id"]
+    assert op["python_runtime"] == {"asset": "cpython_3_12_16_x86_64", "version": "3.12.16"}
+    assert op["environment"] == [op["python_runtime"]["asset"], "m49_regions"]
     assert op["inputs"] == {"csv": "text"} and op["outputs"] == {"form": "form", "groups": "json"}
     assert expected["operator_descriptions"][0]["form_counts"] == {"inputs": 0, "outputs": 1}
     assert expected["example"]["graph"]["nodes"][0]["operator"]["operator_id"] == op["operator_id"]
@@ -101,10 +110,11 @@ def test_search_and_describe_file_operator_across_surfaces(analysts):
         assert read("discover", query="--group")["operators"] == []
         assert read("discover", library_version="2.0")["example"] is None
     for read in (alice.cli, alice.http, alice.mcp):
-        assert read("discover", query="tables@1.3.0 m49-regions.csv C6DDCD90") == expected
+        assert read("discover", query="tables@1.4.0 m49-regions.csv C6DDCD90") == expected
     assert alice.cli("list") == {"graphs": [], "capsules": []}
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path, record_property):
     from operon.libraries import install_library
     from scripts.build_official_library import LIBRARY, build
@@ -161,7 +171,7 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
              inputs={"form": "reader.form"}, params={}))
     graph["outputs"]["table"] = "write.csv"
     connected = dict(graph, nodes=[*graph["nodes"], dict(
-        id="summarize", operator=dict(library_id="tables", library_version="1.3.0", operator_id="table.group"),
+        id="summarize", operator=dict(library_id="tables", library_version="1.4.0", operator_id="table.group"),
         inputs={"csv": "write.csv"}, params={"group": "batch", "value": "value"})])
     for read in (alice.cli, alice.http, alice.mcp):
         read("save", graph=json.dumps(connected), error="invalid_graph")
@@ -184,6 +194,7 @@ def test_reader_example_and_identifier_groups_across_surfaces(analysts, tmp_path
                     groups=groups, result_sha256=result["result_sha256"])))
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_long_ids_and_exact_count_exports_across_surfaces(analysts, tmp_path, record_property):
     from hashlib import sha256
 
@@ -193,7 +204,7 @@ def test_long_ids_and_exact_count_exports_across_surfaces(analysts, tmp_path, re
 
     alice, _ = analysts
     installed = install_library(tmp_path / "data", build(tmp_path / "dist"))
-    assert installed["version"] == "2.6.0"
+    assert installed["version"] == "2.7.0"
     long_id = "0" * 131072 + '甲,"乙'
     quoted = '"' + long_id.replace('"', '""') + '"'
     ids = ["001", "1", long_id]
@@ -246,6 +257,7 @@ def test_long_ids_and_exact_count_exports_across_surfaces(analysts, tmp_path, re
         csv_sha256=table["sha256"], json_sha256=output["sha256"], runs=[r["run_id"] for r in records])))
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_source_confirmation_is_frozen_and_checked_on_all_surfaces(analysts, tmp_path, record_property):
     from operon.libraries import install_library, uninstall_library
     from scripts import build_official_library as seed, build_spatial_library as spatial
@@ -300,6 +312,7 @@ def test_source_confirmation_is_frozen_and_checked_on_all_surfaces(analysts, tmp
         normalized=computed[0]["steps"][1]["port_sha256"]["form"])))
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_transform_chain_and_failed_imputation_across_surfaces(analysts, tmp_path, record_property):
     from operon.libraries import install_library, uninstall_library
     from scripts.build_official_library import LIBRARY, build
@@ -387,9 +400,11 @@ def test_missing_asset_admin_supply_and_same_capsule_recovery(analysts, tmp_path
     capsule = alice.cli("build", revision=revision, inputs=json.dumps({"csv": "region,value\n142,7\n002,2\n142,4"}))["capsule_id"]
     required = alice.mcp("assets", capsule=capsule)
     assert required == alice.cli("assets", capsule=capsule) == alice.http("assets", capsule=capsule)
-    file, = required["files"]
-    assert file["error"] == "asset_not_found" and not file["verified"]
-    assert admin.cli("assets")["files"] == [file]
+    runtime, file = required["files"]
+    assert runtime["mount"] == FILENAME and runtime["selector"]["sha256"] == SHA256
+    assert file["id"] == "m49_regions"
+    assert all(item["error"] == "asset_not_found" and not item["verified"] for item in required["files"])
+    assert admin.cli("assets")["files"] == [runtime, file]
     assert not (tmp_path / "data/assets").exists()
     assert alice.cli("list")["capsules"][0]["runs"] == []
     bob.http("assets", capsule=capsule, error="not_found")
@@ -399,7 +414,7 @@ def test_missing_asset_admin_supply_and_same_capsule_recovery(analysts, tmp_path
 
     digest = file["selector"]["sha256"]
     source = "基础数据/大区.csv"
-    sources = json.dumps({digest: source})
+    sources = json.dumps({SHA256: FILENAME, digest: source})
     alice.cli("link", sources=sources, error="forbidden")
     alice.mcp("link", sources=sources, error="permission_denied")
     denied = alice.client.post("/api/execute", headers={"Authorization": "Bearer " + alice.token},
@@ -408,7 +423,10 @@ def test_missing_asset_admin_supply_and_same_capsule_recovery(analysts, tmp_path
     assert not (tmp_path / "data/assets").exists()
     error = admin.http("link", sources=sources, error="asset_source_missing")
     assert str(tmp_path) not in str(error)
-    admin.cli("link", sources=json.dumps({digest: "../other/file.csv"}), error="asset_path_denied")
+    folder = tmp_path / "data/workspaces/curator"
+    folder.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(runtime_path(), folder / FILENAME)
+    admin.cli("link", sources=json.dumps({SHA256: FILENAME, digest: "../other/file.csv"}), error="asset_path_denied")
     admin.mcp("link", sources="{}", error="asset_plan_incomplete")
     path = tmp_path / "data/workspaces/curator" / source
     path.parent.mkdir(parents=True)
@@ -418,12 +436,13 @@ def test_missing_asset_admin_supply_and_same_capsule_recovery(analysts, tmp_path
     shutil.copyfile(Path(__file__).parents[1] / "assets/tables/m49-regions.csv", path)
     receipt = admin.mcp("link", sources=sources)
     assert receipt == admin.http("link", sources=sources) == admin.cli("link", sources=sources)
-    assert receipt["files"][0]["sha256"] == digest and str(tmp_path) not in str(receipt)
+    assert {f["sha256"] for f in receipt["files"]} == {SHA256, digest} and str(tmp_path) not in str(receipt)
+    assert (folder / FILENAME).samefile(tmp_path / "data/assets/blobs" / SHA256)
     assert path.samefile(tmp_path / "data/assets/blobs" / digest)
     monkeypatch.setattr(analysis, "TABLES", tmp_path / "uninstalled")
     assert alice.cli("assets")["files"] == []
-    file, = alice.http("assets", capsule=capsule)["files"]
-    assert file["verified"] and file["error"] is None
+    linked = alice.http("assets", capsule=capsule)["files"]
+    assert len(linked) == 2 and all(f["verified"] and f["error"] is None for f in linked)
     success = alice.mcp("run", capsule=capsule)
     assert success["run_id"] != failed["run_id"]
     assert success["result"].keys() == {"chart", "report"}
@@ -441,7 +460,8 @@ def test_missing_asset_admin_supply_and_same_capsule_recovery(analysts, tmp_path
         assert record["status"] == "failed" and record["steps"] == [] and "result" not in record
         assert record["error"]["code"] == "environment_failed" and record["error"]["reason"] == "asset_not_found"
     path.write_bytes(path.read_bytes().replace(b"Asia", b"asia"))
-    damaged, = alice.cli("assets", capsule=capsule)["files"]
+    runtime, damaged = alice.cli("assets", capsule=capsule)["files"]
+    assert runtime["verified"] and runtime["selector"]["sha256"] == SHA256
     assert not damaged["verified"] and damaged["error"] == "asset_store_corrupt"
     alice.mcp("run", capsule=capsule, error="environment_failed")
     assert alice.http("result", **lookup) == success
@@ -457,6 +477,7 @@ def test_analysis_wildcard_cannot_publish_assets(analysts, tmp_path):
         assert response["error"]["code"] == ("asset_plan_incomplete" if allowed else "scope_denied")
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_discover_edit_freeze_run_and_reopen_across_surfaces(analysts):
     alice, _ = analysts
     discovery = alice.mcp("discover")
@@ -513,6 +534,7 @@ def test_discover_edit_freeze_run_and_reopen_across_surfaces(analysts):
     assert sorted(saved["runs"]) == sorted([run["run_id"], again["run_id"]])
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_agent_cannot_list_or_use_another_agents_analysis(analysts):
     alice, bob = analysts
     example = alice.cli("discover")["example"]
@@ -531,6 +553,7 @@ def test_agent_cannot_list_or_use_another_agents_analysis(analysts):
     assert alice.cli("list")["capsules"][0]["runs"] == [run]
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_invalid_graph_and_failed_runs_remain_errors_across_surfaces(analysts):
     alice, _ = analysts
     graph = alice.http("discover")["example"]["graph"]
@@ -554,6 +577,7 @@ def test_invalid_graph_and_failed_runs_remain_errors_across_surfaces(analysts):
     assert index["capsules"][0]["runs"] == [run]
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_failed_step_inspection_is_explicit_private_and_verified(analysts, tmp_path, record_property):
     alice, bob = analysts
     graph = alice.http("discover")["example"]["graph"]
@@ -633,6 +657,7 @@ def test_failed_step_inspection_is_explicit_private_and_verified(analysts, tmp_p
             assert "steps" not in str(error)
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_group_uses_only_explicit_inputs_and_keeps_real_failures(analysts):
     alice, bob = analysts
     for surface in (alice.cli, alice.http, alice.mcp):
@@ -651,6 +676,7 @@ def test_group_uses_only_explicit_inputs_and_keeps_real_failures(analysts):
         assert grouped["outputs"] == {"groups": [{"group": "A", "count": 2, "sum": 4, "mean": 2}]}
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_history_matches_verified_column_pairs_without_opening_other_runs(analysts, monkeypatch):
     alice, bob = analysts
     args = dict(group="门店", value="收入")

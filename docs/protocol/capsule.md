@@ -9,8 +9,8 @@ plan contains:
   graph, keyed by its exact `(library_id, library_version, operator_id)`;
 - one frozen Markdown description and one independent scientific validation
   evidence file for each of those operator identities;
-- the environment requirements of each operator, including its Python
-  version and runtime asset reference when declared;
+- the environment requirements of each operator, including its mandatory
+  Python version and runtime asset reference;
 - the asset requirements declared by those operators;
 - one asset plan combined from the asset plans of those operators;
 - a manifest with digests covering every plan file.
@@ -55,14 +55,19 @@ For each distinct referenced identity in a new capsule, freeze its
 and declaration digests and recorded comparisons. Cover the file with the
 manifest. Repeated uses of one identity share the same evidence. Combine
 only the referenced operators' individual asset plans into the capsule's
-single asset plan, including operators with no assets.
+single asset plan. Each operator must be covered by its declared runtime
+asset. Reject construction if the version, runtime reference or matching
+plan entry is missing or empty. Operators may share a verified runtime asset
+while retaining their individual declarations.
 
 Inspection exposes the frozen evidence and its scope. Execution never runs
 the reference implementation or looks up current validation data. These
 comparisons describe the operator implementation and are independent of
 the capsule's run records. Existing capsules retain their original bytes,
 identity, records and results. Report missing evidence on inspection and
-never backfill it from a newer library.
+never backfill it from a newer library. Inspection of a historical capsule
+without a declared runtime reports the omission. Preserve its original plan
+and records. It cannot be executed or resumed.
 
 ## Single-file exchange
 

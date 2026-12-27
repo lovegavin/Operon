@@ -10,11 +10,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
+from scripts.build_operator_runtime import runtime_declaration
 from operon.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 
 
-LIBRARY = {"name": "operon-partition", "version": "1.0.0"}
+LIBRARY = {"name": "operon-partition", "version": "1.1.0"}
 SOURCES = ROOT / "library/partition"
 PAIRS = {
     "pair_confusion_matrix": "Ordered pair confusion matrix",
@@ -46,7 +47,7 @@ def declaration(name, scratch, dest):
     fields = stage_operator(path, dest, {"PARAMETERS", "INPUTS", "OUTPUTS"})
     return dict(id="partition." + name, title=TITLES[name], entry=name + ".operator.run",
                 inputs=fields["INPUTS"], outputs=fields["OUTPUTS"], parameters=fields["PARAMETERS"],
-                environment=[], assets=[])
+                **runtime_declaration())
 
 
 def build(out):

@@ -1,15 +1,40 @@
 {
   "library_id": "tables",
-  "library_version": "1.3.0",
+  "library_version": "1.4.0",
   "operator_id": "table.m49_region",
-  "inputs": {"csv": "text"},
-  "outputs": {"form": "form", "groups": "json"},
-  "parameters": {
-    "column": {"type": "string", "required": true},
-    "value": {"type": "string", "required": true}
+  "inputs": {
+    "csv": "text"
   },
-  "environment": ["m49_regions"],
+  "outputs": {
+    "form": "form",
+    "groups": "json"
+  },
+  "parameters": {
+    "column": {
+      "type": "string",
+      "required": true
+    },
+    "value": {
+      "type": "string",
+      "required": true
+    }
+  },
+  "environment": [
+    "cpython_3_12_16_x86_64",
+    "m49_regions"
+  ],
   "assets": [
+    {
+      "id": "cpython_3_12_16_x86_64",
+      "kind": "file",
+      "required": true,
+      "mount": "cpython-3.12.16-linux-windows-x86_64.zip",
+      "selector": {
+        "sha256": "75dd84344c8c09a2be1c82f9998c08bc46fbef1cf1222122d539b354e648a2cc",
+        "min_bytes": 39613389,
+        "max_bytes": 39613389
+      }
+    },
     {
       "id": "m49_regions",
       "kind": "file",
@@ -21,5 +46,9 @@
         "max_bytes": 68
       }
     }
-  ]
+  ],
+  "python_runtime": {
+    "version": "3.12.16",
+    "asset": "cpython_3_12_16_x86_64"
+  }
 }

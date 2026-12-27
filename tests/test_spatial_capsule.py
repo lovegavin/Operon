@@ -12,6 +12,7 @@ import random
 import pytest
 
 from operon import analysis
+from runtime_assets import install
 from operon.libraries import install_library, uninstall_library
 from scripts import build_official_library as official, build_spatial_library as spatial
 from scripts.check_form_info import check_writes
@@ -50,6 +51,7 @@ def installed(tmp_path):
     ws = analysis.Workspace(tmp_path / "data", {"username": "alice", "created_at": "test"})
     for lib in [official, spatial]:
         install_library(ws.data, lib.build(tmp_path / "wheel"))
+    install(ws.data)
     return ws
 
 
@@ -289,7 +291,8 @@ def test_exact_spatial_catalog_and_bilingual_search(installed):
         assert not listing.get("unsupported_operators")
         return {op["operator_id"] for op in listing["operators"]}
 
-    assert search(library_version="1.3.0") == {"spatial." + name for name in spatial.TITLES}
+    assert search(library_version="1.4.0") == {"spatial." + name for name in spatial.TITLES}
+    assert not search(library_version="1.3.0")
     assert not search(library_version="1.1.0")
     assert not search(library_version="1.0.2")
     assert not search(library_version="1.0.1")

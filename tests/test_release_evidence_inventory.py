@@ -11,14 +11,15 @@ from zipfile import ZipFile
 
 import pytest
 
+from operon import table_wheel
 from operon.capsules import interpreter, validation
-from operon.graphs.bindings import validate_declaration
+from operon.graphs.bindings import _validate_role, validate_declaration
 from operon.libraries.manifest import operator_entries
 from operon.libraries.package import wheel_filename
 from scripts import build_matrix_library as matrix, build_statistics_library as statistics
 from scripts import build_partition_library as partition
 from test_delivered_operator_inventory import _contents, _delivered, _wheels
-from test_packaged_scientific_replay import MAPPING, TABLES, _compare, _measure, _write
+from test_packaged_scientific_replay import MAPPING, TABLES, _compare, _runtime_measure, _write
 from test_source_evidence_inventory import _review
 from test_source_role_inventory import _inventory
 
@@ -76,37 +77,85 @@ def _historical_payload(pair, raw):
     return [(meta, files[entry]) for meta, entry in entries]
 
 
+def _archived_files(pair, raw):
+    """Read all five original files directly, without installing or executing the old release."""
+    with ZipFile(BytesIO(raw)) as archive:
+        names = archive.namelist()
+        assert len(names) == len(set(names))
+        prefix = "library/tables/" if pair[0] == "tables" else f"operon_library/{pair[0]}/"
+        folders = [p.removesuffix("operator.json") for p in names if p.endswith("/operator.json")]
+        assert folders and len(folders) == sum(p.endswith("/validation.json") for p in names)
+        declarations = {}
+        if pair[0] != "tables":
+            manifest = json.loads(archive.read(prefix + "library.json"))
+            assert (manifest["library"]["name"], manifest["library"]["version"]) == pair
+            files = {p[len(prefix):] for p in names if p.startswith(prefix)}
+            declarations = {prefix + path: meta for meta, path, _ in operator_entries(manifest, files)}
+            assert len(declarations) == len(folders) == len(manifest["operators"])
+        definitions = {}
+        for folder in folders:
+            assert folder.startswith(prefix)
+            parts = {p: archive.read(folder + p) for p in table_wheel.OPERATOR_FILES}
+            meta = json.loads(parts["operator.json"])
+            key = (*pair, meta["operator_id"])
+            if declarations:
+                assert declarations[folder + "operator.py"] == meta
+            source = parts["operator.py"]
+            pair_data = meta, source.decode()
+            with pytest.raises(ValueError, match="python_runtime"):
+                validation.check_files(key, pair_data, parts)
+            validation._check_contents(key, pair_data, parts, definitions=definitions)
+            yield meta, source, parts
+
+
 def _historical_rows(pair, path):
-    # Inspect only. Never supply files absent from the original release.
     raw = path.read_bytes()
+    if pair in validation.RELEASES:
+        original = _archived_files(pair, raw)
+    else:
+        original = ((meta, source, {}) for meta, source in _historical_payload(pair, raw))
     rows = {}
-    for meta, source in _historical_payload(pair, raw):
+    for meta, source, parts in original:
         key = (*pair, meta["operator_id"])
-        assert key not in rows and key not in validation._REVIEWED
+        assert key not in rows and bool(parts) == (key in validation._REVIEWED)
         interpreter.check_trusted({key: (meta, source.decode())}, history=True)
-        try:
+        assert "python_runtime" not in meta
+        with pytest.raises(ValueError, match="python_runtime") as error:
             validate_declaration(meta)
+        # Preserve the separate structural role audit even if runtime admission fails.
+        try:
+            _validate_role(meta)
         except ValueError as exc:
-            role, reason = None, str(exc)
+            role, issue = None, str(exc)
         else:
             inputs = "form" in meta["inputs"].values()
             outputs = "form" in meta["outputs"].values()
             assert inputs or outputs
-            role, reason = ("computation" if inputs and outputs else "reader" if outputs else "writer"), None
-        rows[key] = dict(identity=key, wheel=path.name, wheel_sha256=_sha(raw), role=role,
+            role, issue = ("computation" if inputs and outputs else "reader" if outputs else "writer"), None
+        hashes = {name: _sha(data) for name, data in parts.items()}
+        cases = json.loads(parts["validation.json"])["cases"] if parts else []
+        rows[key] = dict(identity=key, wheel=path.name, wheel_sha256=_sha(raw), role=role, files=hashes,
                          source_sha256=_sha(source), metadata_sha256=_sha(validation.canonical(meta)),
-                         inputs=meta["inputs"], outputs=meta["outputs"], incompatible_declaration=reason,
-                         validation_sha256=None, comparisons=[], replay=[])
+                         inputs=meta["inputs"], outputs=meta["outputs"], incompatible_declaration=str(error.value),
+                         role_error=issue, python_runtime=None, execution=None, validation_sha256=hashes.get("validation.json"),
+                         comparisons=[{k: c[k] for k in ("reference", "metric", "tolerance", "deviation", "conclusion")}
+                                      for c in cases], replay=[])
     assert rows.keys() == {key for key in interpreter.PUBLISHED_IDENTITIES if key[:2] == pair}
     return rows
 
 
-def _reviewed_rows(paths, scratch, patch):
-    wheels = [path for pair, path in paths.items() if pair in validation.RELEASES]
+def _current_rows(wheels, scratch, patch):
+    from operon.assets import blob_store
+    from runtime_assets import install
+
     rows = _delivered(wheels)
-    assert rows.keys() == validation._REVIEWED.keys()
     payloads = {w.name: _contents(w) for w in wheels}
     result = {}
+    data = scratch / "data"
+    data.mkdir(parents=True)
+    install(data)
+    mapping = Path(__file__).resolve().parents[1] / "assets/tables" / MAPPING
+    blob_store.add_asset(data, str(mapping))
     for key, row in sorted(rows.items()):
         name = key[2] if key[:2] == TABLES else key[2].split(".", 1)[1]
         parts = {k: payloads[row["wheel"]][f"{name}/{k}"] for k in row["files"]}
@@ -114,20 +163,21 @@ def _reviewed_rows(paths, scratch, patch):
         saved = json.loads(parts["validation.json"])
         metadata = json.loads(parts["operator.json"])
         root = scratch / key[0] / key[1]
+        root.mkdir(parents=True, exist_ok=True)
         if key[:2] == TABLES and not (root / MAPPING).exists():
-            _write(root / MAPPING, (Path(__file__).resolve().parents[1] / "assets/tables" / MAPPING).read_bytes())
+            _write(root / MAPPING, mapping.read_bytes())
         with patch.context() as local:
-            if key[:2] == TABLES:
-                local.chdir(root)
+            local.chdir(root)
             try:
-                measured = _measure(key, parts, root, local)
+                measured, execution = _runtime_measure(key, parts, root, data, local)
             except pytest.skip.Exception as error:
                 pytest.fail(f"Missing reference for {key}: {error}")
         assert all(m["source_sha256"] == saved["source_sha256"] for m in measured)
         live = [c for m in measured for c in m["cases"]]
         replay = [_compare(metadata, old, new) for old, new in zip(saved["cases"], live, strict=True)]
         assert replay and all(r["measurement"]["conclusion"] == "pass" for r in replay)
-        result[key] = dict(row, replay=replay, source_sha256=saved["source_sha256"],
+        result[key] = dict(row, replay=replay, source_sha256=saved["source_sha256"], execution=execution,
+                           python_runtime=metadata["python_runtime"], role_error=None,
                            metadata_sha256=saved["metadata_sha256"], validation_sha256=row["files"]["validation.json"],
                            inputs=metadata["inputs"], outputs=metadata["outputs"], incompatible_declaration=None)
     return result
@@ -152,8 +202,14 @@ def _validate(rows, originals, current):
         assert row["identity"] == key
         assert (row["metadata_sha256"], row["source_sha256"]) == tuple(interpreter._APPROVED[key])
         assert row["validation_sha256"] == validation._REVIEWED.get(key)
-        assert bool(row["replay"]) == (key in validation._REVIEWED)
-        assert len(row["comparisons"]) == len(row["replay"])
+        assert bool(row["comparisons"]) == (key in validation._REVIEWED)
+        assert bool(row["replay"]) == bool(row["execution"]) == (key in current)
+        if key in current:
+            assert len(row["comparisons"]) == len(row["replay"])
+            assert row["python_runtime"] == row["execution"]["declaration"]
+            assert row["execution"]["calls"] and not row["incompatible_declaration"]
+        else:
+            assert not row["python_runtime"] and "python_runtime" in row["incompatible_declaration"]
     assert not {r["entry_file_sha256"] for r in originals} & {r["source_sha256"] for r in rows.values()}
     assert all(r["protocol_role"] is None and r["accepted_validation"] is None for r in originals)
     present = [rows[k] for k in sorted(current)]
@@ -169,6 +225,10 @@ def _validate(rows, originals, current):
                 original_protocol_validations=0, same_local_name_only=collisions,
                 registered_identities=len(rows), registered_source_digests=len({r["source_sha256"] for r in rows.values()}),
                 registered_counts=counts, active_counts=_count(present), active_identities=len(present),
+                archived_missing_runtime=sum(r["python_runtime"] is None for r in rows.values()),
+                archived_with_validation=sum(k not in current and bool(v["comparisons"]) for k, v in rows.items()),
+                archived_comparisons=sum(len(v["comparisons"]) for k, v in rows.items() if k not in current),
+                active_calls=sum(len(r["execution"]["calls"]) for r in present),
                 active_and_original_entries=len(originals) + len(present),
                 all_versioned_identities_and_original_entries=len(originals) + len(rows),
                 registered_without_validation=sum(r["validation_sha256"] is None for r in rows.values()))
@@ -179,30 +239,32 @@ def test_all_exact_releases_and_original_entries(tmp_path, monkeypatch, record_p
     index = Path(os.environ["OPERON_HISTORY_WHEELS"]).resolve()
     digest = os.environ["OPERON_HISTORY_WHEELS_SHA256"]
     paths = _snapshot(Path(os.environ["OPERON_HISTORY_ROOT"]), index, digest, tmp_path / "wheels")
-    rows = _reviewed_rows(paths, tmp_path / "replay", monkeypatch)
+    wheels = [*_wheels(tmp_path / "base"), matrix.build(tmp_path / "matrix"),
+              statistics.build(tmp_path / "statistics"), partition.build(tmp_path / "partition")]
+    pairs = {pair for pair, path in paths.items() if path.name in {w.name for w in wheels}}
+    assert len(pairs) == len(wheels)
+    rows = {}
     for pair, path in paths.items():
-        if pair not in validation.RELEASES:
+        if pair not in pairs:
             rows.update(_historical_rows(pair, path))
+    rows.update(_current_rows([paths[pair] for pair in sorted(pairs)], tmp_path / "replay", monkeypatch))
     _, sources = _review()
     originals = _inventory(sources)["rows"]
-    current = _delivered([*_wheels(tmp_path / "base"), matrix.build(tmp_path / "matrix"),
-                          statistics.build(tmp_path / "statistics"), partition.build(tmp_path / "partition")])
+    current = _delivered(wheels)
     for key, row in current.items():
         assert all(rows[key][name] == value for name, value in row.items())
     summary = _validate(rows, originals, current.keys())
-    added = ("operon-statistics", "1.4.0")
-    previous = [r for k, r in rows.items() if k[:2] != added]
-    assert len(paths.keys() - {added}) == 32 and len(previous) == 298
-    assert sum(len(r["replay"]) for r in previous) == 183
-    assert len(paths) == 33 and len(rows) == 322 and len(current) == 61
+    assert len(paths) == 39 and len(rows) == 383 and len(current) == 61
+    assert summary["archived_missing_runtime"] == 322 and summary["archived_with_validation"] == 117
+    assert summary["archived_comparisons"] == 236 and summary["active_calls"] == 110
     assert summary["original_entries"] == 1190 and summary["source_files"] == 1189
     assert summary["registered_source_digests"] == 102 and summary["registered_without_validation"] == 205
     assert len(summary["same_local_name_only"]) == 43
     counts = summary["registered_counts"]
-    assert {k: v["listed"] for k, v in counts.items()} == dict(reader=21, computation=250, writer=19, unresolved=32)
-    assert {k: v["checked"] for k, v in counts.items()} == dict(reader=5, computation=108, writer=4, unresolved=0)
+    assert {k: v["listed"] for k, v in counts.items()} == dict(reader=26, computation=302, writer=23, unresolved=32)
+    assert {k: v["checked"] for k, v in counts.items()} == dict(reader=5, computation=52, writer=4, unresolved=0)
     assert all(v["checked"] == v["passed"] for v in counts.values())
-    assert sum(v["comparisons"] for v in counts.values()) == 236
+    assert sum(v["comparisons"] for v in counts.values()) == 112
     assert sum(v["comparisons"] for v in summary["active_counts"].values()) == 112
     report = dict(summary, platform=sys.platform, wheel_list_sha256=digest, original=originals,
                   registered=[dict(rows[k], active=k in current) for k in sorted(rows)])

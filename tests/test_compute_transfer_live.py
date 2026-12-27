@@ -15,6 +15,7 @@ from operon.root_remote import RemoteAdapter
 from operon.root_state import root_fingerprint
 from operon.serve import create_gateway
 from test_analysis_named_outputs import INPUTS, _check_branches, _graph, _json, _supply, _verify
+from runtime_assets import install
 from test_analysis_surfaces import analysts
 from test_studio_analysis_live import _serve_studio
 
@@ -85,13 +86,14 @@ def test_review_missing_asset_then_six_steps_and_exact_receipts(analysts, servic
     dest = dict(target="lab", expected_root_id=pin, expected_account="worker")
     revision = alice.mcp("save", graph=_json(_graph()))["revision"]
     capsule = alice.cli("build", revision=revision, inputs=_json(INPUTS))["capsule_id"]
-    required, = alice.http("assets", capsule=capsule)["files"]
+    runtime, required = alice.http("assets", capsule=capsule)["files"]
+    assert runtime["id"] == "cpython_3_12_16_x86_64" and not runtime["verified"]
     plan, = (tmp_path / "data/analysis").glob(f"*/capsules/{capsule}/plan.json")
     original = plan.read_bytes()
     files = json.loads(original)["files"]
     assert len(files) == 20 and sum(p.endswith("/validation.json") for p in files) == 4 and all(value in files.values() for value in INPUTS.values())
     assert sum(path.endswith("/operator.md") for path in files) == 4
-    assert json.loads(files["asset-plan.json"])["entries"][0]["id"] == required["id"]
+    assert [item["id"] for item in json.loads(files["asset-plan.json"])["entries"]] == [runtime["id"], required["id"]]
     other = tmp_path / "data/workspaces/alice/keep-local.csv"
     other.parent.mkdir(exist_ok=True, parents=True)
     other.write_text("private-sibling-file", encoding="utf-8")
@@ -141,7 +143,7 @@ def test_review_missing_asset_then_six_steps_and_exact_receipts(analysts, servic
     assert not list((incoming / "cache").glob("*"))
     owner = remote.list(only="chief")[0]
     Workspace(remote.data_root, owner).link(_supply(remote.data_root.parent, "chief", required))
-    assert not alice.http("assets", capsule=capsule)["files"][0]["verified"]
+    assert not any(item["verified"] for item in alice.http("assets", capsule=capsule)["files"])
     second = alice.cli("delegate", **send, request_id="two")["run_id"]
     assert second != first
     busy = alice.http("review", **preview)
@@ -197,6 +199,7 @@ def test_cancel_between_steps_over_https(analysts, service, tmp_path, monkeypatc
     remote, pin, wire = service
     remote.set_compute_grant("worker", pin, granted=True, actor="chief")
     _limits(remote, pin, runs=1, steps=3)
+    install(remote.data_root)
     adapter = RemoteAdapter(tmp_path, tmp_path / "data", actor="alice")
     signed = adapter.login("lab", "Worker-Test-12345", "worker")
     assert signed["analysis_submission"]
@@ -358,6 +361,7 @@ def test_review_accumulates_storage_only_for_new_plans(analysts, service, tmp_pa
         return job["run_id"]
 
     allocate(sum(sizes) - 1)
+    install(remote.data_root)
     adapter.login("lab", "Worker-Test-12345", "worker")
     a = run(first, "first", alice.cli("review", capsule=first, **dest))
     mark = len(wire)

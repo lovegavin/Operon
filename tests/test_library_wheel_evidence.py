@@ -7,6 +7,8 @@ from zipfile import ZipFile
 import pytest
 
 from operon.assets.plan import finalize_plan
+from operon.assets.local_files import _entry
+from scripts.build_operator_runtime import runtime_declaration
 from operon.libraries import (
     LibraryError, build_library_wheel, install_library, list_libraries,
     payload_digest, payload_files, read_library_wheel, show_operator, wheel_filename,
@@ -53,10 +55,10 @@ def third_party(tmp_path):
     library = {"name": "numeric-tools", "version": "4.1.0"}
     writer = {"id": "numbers.csv", "title": "Export integers", "entry": "operators.copies:run",
               "inputs": {"form": "form"}, "outputs": {"csv": "text"}, "parameters": {},
-              "environment": [], "assets": []}
+              **runtime_declaration()}
     target = csv_writer(source, library, writer)
     plan = finalize_plan({"schema": "asset-plan", "source": {"type": "operator", "operator": writer["id"]},
-                          "entries": []})
+                          "entries": [_entry(asset, asset["mount"]) for asset in writer["assets"]]})
     (target / "asset-plan.json").write_bytes(json.dumps(plan).encode())
     (source / "library.json").write_bytes(json.dumps(dict(library=library, operators=[writer])).encode())
     return source
@@ -124,6 +126,8 @@ def test_historical_wheel_is_readable_but_new_build_requires_evidence(tmp_path):
 
 @pytest.mark.parametrize("library,release", [
     ("tables", "1.3.0"), ("operon-seed", "2.6.0"), ("operon-spatial", "1.3.0"),
+    ("tables", "1.4.0"), ("operon-seed", "2.7.0"), ("operon-spatial", "1.4.0"),
+    ("operon-statistics", "1.5.0"), ("operon-matrix", "1.3.0"), ("operon-partition", "1.1.0"),
 ])
 def test_new_official_release_cannot_strip_all_companions(tmp_path, library, release):
     source, _ = make_package(tmp_path, library, release)

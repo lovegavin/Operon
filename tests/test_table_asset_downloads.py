@@ -35,7 +35,8 @@ def listing(client):
 def test_index_separates_the_declared_reference_from_the_two_packages(release, monkeypatch, inputs):
     client, folder = release
     operator, = analysis.discover(operator_id='table.m49_region')['operators']
-    item, = operator['assets']
+    runtime, item = operator['assets']
+    assert operator['python_runtime']['asset'] == runtime['id']
     assert NAME == item['mount']
     selector = item['selector']
     content = REFERENCE.read_bytes()
@@ -68,6 +69,30 @@ def test_index_separates_the_declared_reference_from_the_two_packages(release, m
     assert reply.headers['content-type'] == 'application/octet-stream'
     assert 'attachment' in reply.headers['content-disposition'] and NAME in reply.headers['content-disposition']
     assert set(p.name for p in folder.iterdir()) == {*packages, NAME}
+
+
+def test_runtime_download_rechecks_exact_bytes_and_rejects_links(release, tmp_path):
+    from operon.operator_runtime_asset import FILENAME, SHA256, SIZE
+    from runtime_assets import runtime_path
+    from scripts.build_operator_runtime import publish
+
+    client, folder = release
+    url = '/downloads/' + FILENAME
+    assert client.get(url).status_code == 404
+    publish(runtime_path(), folder)
+    original = folder / FILENAME
+    assert listing(client) == [dict(name=FILENAME, platform='any', sha256=SHA256, bytes=SIZE, build=0)]
+    response = client.get(url).raise_for_status()
+    assert hashlib.sha256(response.content).hexdigest() == SHA256
+    assert FILENAME in response.headers['content-disposition'] and response.headers['cache-control'] == 'no-store'
+    alias = tmp_path / 'linked.zip'
+    os.link(original, alias)
+    assert client.get(url).status_code == 404 and not listing(client)
+    alias.unlink()
+    with original.open('r+b') as stream:
+        stream.write(b'wrong')
+    assert original.stat().st_size == SIZE
+    assert client.get(url).status_code == 404 and not listing(client)
 
 
 @pytest.mark.parametrize('case', ['wrong-name', 'wrong-bytes', 'too-long', 'missing', 'directory', 'hardlink', 'link'])

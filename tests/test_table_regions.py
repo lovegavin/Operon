@@ -12,6 +12,8 @@ from operon import analysis
 from operon.analysis import AnalysisError, Workspace
 from operon.assets import blob_store, local_files
 from operon.capsules import frozen
+from runtime_assets import install, runtime_path
+from scripts.build_operator_runtime import FILENAME, SHA256
 
 
 _REGIONS = Path(__file__).resolve().parents[1] / "assets" / "tables" / "m49-regions.csv"
@@ -34,13 +36,13 @@ def test_catalog_search_description_and_complete_examples():
     assert _names(analysis.discover("地区代码")) == {_NAME}
     assert _names(analysis.discover("bar SVG")) == {"chart.bar"}
     assert _names(analysis.discover("报告")) == {"report.summary"}
-    assert _names(analysis.discover(library_version="1.3.0")) == _BASE | {_NAME}
+    assert _names(analysis.discover(library_version="1.4.0")) == _BASE | {_NAME}
     assert _names(analysis.discover(library_version="1.0.1")) == set()
-    exact = analysis.discover("m49 column", operator_id=_NAME, library_version="1.3.0", library_id="tables")
+    exact = analysis.discover("m49 column", operator_id=_NAME, library_version="1.4.0", library_id="tables")
     assert _names(exact) == {_NAME}
     description = exact["operator_descriptions"][0]
     assert all("m49-regions.csv" in description[lang] for lang in ("en", "zh"))
-    assert exact["operators"] == [analysis._catalog()["tables", "1.3.0", _NAME][0]]
+    assert exact["operators"] == [analysis._catalog()["tables", "1.4.0", _NAME][0]]
     assert exact["example"]["graph"] == analysis._region_graph("region", "value")
     assert "source" not in exact["operators"][0]
     description.clear()
@@ -69,6 +71,7 @@ def test_missing_implementation_cannot_trigger_incomplete_examples(tmp_path, mon
     assert bool(full["example"]) == (missing == _NAME)
     assert bool(analysis.discover(operator_id=_NAME)["example"]) == (missing == "table.group")
     if missing == _NAME:
+        install(tmp_path / "data")
         result = Workspace(tmp_path / "data", _ACCOUNT).group("key,n\nA,2", "key", "n")
         assert result["steps"][0]["outputs"]["groups"][0]["sum"] == 2
 
@@ -126,11 +129,15 @@ def test_real_lookup_missing_asset_install_uninstall_replay_and_export(workspace
     assert {path for path, content in files.items() if "Africa" in content} == {evidence}
     requirements = local_files.requirements(workspace._verified(capsule)[2])
     assert requirements == local_files.requirements(analysis._catalog())
-    asset, = requirements["requirements"]
+    runtime, asset = requirements["requirements"]
+    assert runtime["selector"]["sha256"] == SHA256
     digest = hashlib.sha256(_REGIONS.read_bytes()).hexdigest()
     assert digest == asset["selector"]["sha256"]
     assert {case["input"]["mapping_sha256"] for case in json.loads(files[evidence])["cases"]} == {digest}
     assert not (workspace.data / "assets").exists()
+    no_runtime = _failed(workspace, capsule, "environment_failed")
+    assert no_runtime["steps"] == [] and SHA256 in no_runtime["error"]["message"]
+    install(workspace.data)
     failed = _failed(workspace, capsule, "environment_failed")
     assert failed["steps"] == [] and digest in failed["error"]["message"]
     regular = workspace.group(example["inputs"]["csv"], "region", "value")
@@ -141,7 +148,9 @@ def test_real_lookup_missing_asset_install_uninstall_replay_and_export(workspace
     workspace_file = workspace.data / "workspaces" / "alice" / "地区.csv"
     workspace_file.parent.mkdir(parents=True)
     shutil.copyfile(_REGIONS, workspace_file)
-    plan = local_files.link_plan(workspace.data, "alice", requirements, {digest: workspace_file.name}, capsule_id=capsule)
+    shutil.copyfile(runtime_path(), workspace_file.parent / FILENAME)
+    plan = local_files.link_plan(workspace.data, "alice", requirements,
+                                 {digest: workspace_file.name, SHA256: FILENAME}, capsule_id=capsule)
     local_files.link(workspace.data, "alice", requirements, plan)
     workspace_file.unlink()
     first = workspace.run(capsule)
@@ -180,7 +189,8 @@ def test_late_asset_failure_never_starts_ready_branch_or_cleans_another_run(work
     source.parent.mkdir(parents=True)
     source.write_bytes(reference)
     requirements = local_files.requirements(workspace._verified(capsule)[2])
-    selected = {hashlib.sha256(reference).hexdigest(): source.name}
+    shutil.copyfile(runtime_path(), source.parent / FILENAME)
+    selected = {hashlib.sha256(reference).hexdigest(): source.name, SHA256: FILENAME}
     link = local_files.link_plan(workspace.data, "alice", requirements, selected, capsule_id=capsule)
     local_files.link(workspace.data, "alice", requirements, link)
 
@@ -235,6 +245,7 @@ def test_all_region_codes_and_quoted_csv_fields(workspace):
     text = ('\ufeff金额, 大区 ,备注\r\n1,002,"两个,字段"\r\n2,009,"跨\n行"\r\n'
             '\r\n3,019,"双""引号"\r\n4, 142 ,\r\n-5,150,end\r\n,150,空值')
     graph = analysis._region_graph("大区", "金额")
+    install(workspace.data)
     blob_store.add_asset(workspace.data, str(_REGIONS))
     capsule = _build(workspace, graph, text)
     record = workspace.run(capsule, retain_forms=True)
@@ -250,6 +261,7 @@ def test_all_region_codes_and_quoted_csv_fields(workspace):
 
 @pytest.mark.parametrize("code", ["", "001", "156", "19", "0142", "Asia", "９９９"])
 def test_unknown_world_country_or_malformed_code_stops_before_grouping(workspace, code):
+    install(workspace.data)
     blob_store.add_asset(workspace.data, str(_REGIONS))
     capsule = _build(workspace, analysis._region_graph("r", "n"), f"r,n\n002,4\n{code},5\n")
     failed = _failed(workspace, capsule, "step_failed")
@@ -264,6 +276,7 @@ def test_unknown_world_country_or_malformed_code_stops_before_grouping(workspace
     ('r,n\n"unterminated,4', "line 2"),
 ])
 def test_invalid_csv_keeps_the_failing_region_step(workspace, text, detail):
+    install(workspace.data)
     blob_store.add_asset(workspace.data, str(_REGIONS))
     capsule = _build(workspace, analysis._region_graph("r", "n"), text)
     failed = _failed(workspace, capsule, "step_failed")
@@ -280,6 +293,7 @@ def test_long_working_directory_keeps_the_mounted_file_and_run_cache_private(tmp
     accounts = Accounts(data, data.parent / "secrets")
     queue = LocalQueue(accounts, accounts.create("alice")["account"])
     workspace = queue.workspace
+    install(data)
     blob_store.add_asset(data, str(_REGIONS))
     example = analysis.discover(operator_id=_NAME)["example"]
     capsule = _build(workspace, example["graph"], example["inputs"]["csv"])

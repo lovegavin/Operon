@@ -71,7 +71,8 @@ def verify_build(archive: Path, build: int) -> str:
 
 def _table_data() -> bytes:
     operator = ROOT / "library/tables/table.m49_region/operator.json"
-    asset, = parse_table_metadata(operator.read_bytes())["assets"]
+    assets = parse_table_metadata(operator.read_bytes())["assets"]
+    asset, = (entry for entry in assets if entry["id"] == "m49_regions")
     selector = asset["selector"]
     payload = read_reference(ROOT / "assets/tables" / REGION_FILE)
     if (asset["mount"] != REGION_FILE or payload is None

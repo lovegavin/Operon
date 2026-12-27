@@ -25,11 +25,11 @@ def tables(tmp_path, monkeypatch):
 
 
 def _binding(name):
-    return dict(library_id='tables', library_version='1.3.0', operator_id=name)
+    return dict(library_id='tables', library_version='1.4.0', operator_id=name)
 
 
 def _add_group(tmp_path):
-    folder, manifest = make_package(tmp_path, library='alternate', version='1.3.0')
+    folder, manifest = make_package(tmp_path, library='alternate', version='1.4.0')
     manifest['operators'][0].update(id='table.group', title='Alternate grouping')
     (folder / 'library.json').write_text(json.dumps(manifest), encoding='utf-8')
     install_library(tmp_path / 'data', legacy_wheel(folder))
@@ -82,13 +82,13 @@ DRIVER = r"""
 
 
 DETAILS = DRIVER + r"""
-  check(Array.from(versions.options, o => o.value).sort().join() === ',tables@1.3.0' && versions.value === '' &&
+  check(Array.from(versions.options, o => o.value).sort().join() === ',tables@1.4.0' && versions.value === '' &&
     el('prev').disabled && el('next').disabled && health.hidden, 'installed version and pagination');
   const catalog = {};
   for (const name of names()) {
     const item = row(name);
-    check(item.dataset.library === 'tables' && item.dataset.version === '1.3.0' &&
-          item.innerText.includes('tables@1.3.0'), 'exact library release');
+    check(item.dataset.library === 'tables' && item.dataset.version === '1.4.0' &&
+          item.innerText.includes('tables@1.4.0'), 'exact library release');
     const metadata = await inspect(name);
     const zh = detail.innerText, zhRow = row(name).innerText;
     language('en');
@@ -98,13 +98,13 @@ DETAILS = DRIVER + r"""
     check(detail.innerText === zh, 'translate back');
   }
   const reads = calls.length;
-  change(versions, 'tables@1.3.0');
+  change(versions, 'tables@1.4.0');
   check(names().length === 4, 'all operators belong to one library release');
-  change(search, '有效值数量  CSV 1.3.0');
+  change(search, '有效值数量  CSV 1.4.0');
   check(names().join() === 'table.group' && clear(), 'Chinese query hides unrelated selection');
   language('en');
   check(names().join() === 'table.group' && search.value.includes('有效值数量'), 'search survives language change');
-  check(versions.value === 'tables@1.3.0', 'version survives language change');
+  check(versions.value === 'tables@1.4.0', 'version survives language change');
   change(versions, '');
   change(search, '  BAR   svg ');
   check(names().join() === 'chart.bar', 'case-insensitive English search');
@@ -143,16 +143,75 @@ def test_versioned_operator_details_and_local_search(tables, live_studio, record
             text = item[lang]
             summary = descriptions[name][lang]
             assert summary in text and summary in item[lang + 'Row']
-            assert name in text and 'tables@1.3.0' in text
+            assert name in text and 'tables@1.4.0' in text
             for port, kind in (op['inputs'] | op['outputs']).items():
                 assert port in text and kind in text
             for param, spec in op['parameters'].items():
                 assert param in text and spec['type'] in text
                 assert ('必填' if lang == 'zh' else 'Required') in text
+            assert ('Python 运行时' if lang == 'zh' else 'Python runtime') in text
+            assert op['python_runtime']['version'] in text
+            assert ('第三方依赖' if lang == 'zh' else 'Third-party packages') in text
+            assert ('外部资源' if lang == 'zh' else 'External resources') in text
             for requirement in op['environment']:
                 assert requirement in text
             for asset in op['assets']:
                 assert asset['mount'] in text and asset['selector']['sha256'] in text
+
+
+@pytest.fixture
+def spatial_library(tmp_path):
+    from scripts import build_spatial_library as spatial
+
+    install_library(tmp_path / 'data', spatial.build(tmp_path / 'releases'))
+
+
+SMOOTH_RUNTIME = r"""/* canvas */
+  const q = selector => doc.querySelector(selector);
+  const smooth = '[data-library="operon-spatial"][data-version="1.4.0"][data-operator="spatial.smooth"]';
+  const item = () => q('#canvas-palette ' + smooth);
+  await wait('installed smooth operator', () => item()?.draggable && !item().disabled);
+  item().click();
+  const runtime = () => q('#canvas-inspector [data-runtime]');
+  await wait('visible canvas runtime', () => runtime()?.getClientRects().length);
+  const canvas = runtime().innerText;
+  await workspacePage('operators');
+  await wait('smooth in catalog', () => q('#operator-list ' + smooth));
+  q('#operator-list ' + smooth).click();
+  const detail = q('#operator-detail');
+  const raw = () => detail.querySelector('.operator-raw-json');
+  await wait('loaded smooth details', () => !detail.hidden && raw() &&
+    JSON.parse(raw().textContent).operator_id === 'spatial.smooth');
+  const fields = () => Object.fromEntries([...detail.querySelectorAll('dl dt')].filter(el =>
+    el.getClientRects().length).map(el => [el.innerText, el.nextElementSibling.innerText]));
+  const zh = fields(), metadata = JSON.parse(raw().textContent);
+  q('#lang').value = 'en';
+  q('#lang').dispatchEvent(new doc.defaultView.Event('change', {bubbles:true}));
+  await wait('translated runtime', () => fields()['Python runtime']);
+  await observe({canvas, metadata, zh, en:fields()});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [SMOOTH_RUNTIME], indirect=True, ids=['spatial.smooth'])
+def test_smooth_has_explicit_runtime_without_packages_or_resources(spatial_library, live_studio, record_property):
+    from scripts.build_operator_runtime import runtime_declaration
+
+    seen = live_studio[0].get(timeout=45)
+    assert 'metadata' in seen, seen
+    op = seen['metadata']
+    assert (op['library_id'], op['library_version'], op['operator_id']) == ('operon-spatial', '1.4.0', 'spatial.smooth')
+    expected = runtime_declaration()
+    assert {name: op[name] for name in expected} == expected
+    runtime = '{version} · {asset}'.format(**expected['python_runtime'])
+    assert seen['canvas'] == 'Python ' + runtime
+    assert seen['zh']['Python 运行时'] == seen['en']['Python runtime'] == runtime
+    assert seen['zh']['第三方依赖'] == seen['zh']['外部资源'] == '无'
+    assert seen['en']['Third-party packages'] == seen['en']['External resources'] == 'None'
+    asset, = op['assets']
+    for lang in ('zh', 'en'):
+        assert asset['mount'] in seen[lang][asset['id']]
+        assert asset['selector']['sha256'] in seen[lang][asset['id']]
+    record_property('smooth_runtime', json.dumps(seen, ensure_ascii=False))
 
 
 CHANGES = DRIVER + r"""
@@ -218,7 +277,7 @@ def test_operator_catalog_tracks_broken_missing_and_restored_files_without_resta
 
 LATE = DRIVER + r"""
   change(search, 'M49');
-  change(versions, 'tables@1.3.0');
+  change(versions, 'tables@1.4.0');
   hold = true;
   if (pending === 'list') refresh();
   else row('table.m49_region').click();
@@ -330,11 +389,11 @@ PAGER = DRIVER + r"""
   change(versions, 'tables@2.1.0');
   check(rows().length === 1 && row('table.group').dataset.version === '2.1.0' && el('next').disabled,
     'filter by release');
-  change(versions, 'alternate@1.3.0');
+  change(versions, 'alternate@1.4.0');
   check(rows().length === 1 && row('table.group').dataset.library === 'alternate', 'filter by library');
-  change(versions, 'tables@1.3.0');
+  change(versions, 'tables@1.4.0');
   change(search, 'table.group');
-  check(rows().length === 1 && row('table.group').dataset.version === '1.3.0' && row('table.group').dataset.library === 'tables', 'narrow by name and version');
+  check(rows().length === 1 && row('table.group').dataset.version === '1.4.0' && row('table.group').dataset.library === 'tables', 'narrow by name and version');
   win.fetch = originalFetch;
   row('table.group').dispatchEvent(new win.KeyboardEvent('keydown', {bubbles:true,key:'Enter'}));
   await wait('keyboard detail', () => raw());
@@ -350,7 +409,10 @@ def test_operator_pager_and_exact_version_with_extended_browser_response(tables,
 
 
 @pytest.fixture
-def stale_example(tables, monkeypatch):
+def stale_example(tables, monkeypatch, tmp_path):
+    from runtime_assets import install
+
+    install(tmp_path / 'data')
     discover = analysis.discover
 
     def earlier_template(*args, **kwargs):
@@ -366,7 +428,7 @@ SWAP = r"""
   const graph = () => JSON.parse(field('graph').textContent);
   const version = () => graph().nodes.find(n => n.operator.operator_id === 'table.group' &&
     n.operator.library_id === 'tables').operator.library_version;
-  check(version() === '1.3.0' && graph().name === 'Previous CSV template', 'stale template');
+  check(version() === '1.4.0' && graph().name === 'Previous CSV template', 'stale template');
   await observe({lease:'replace'});
   const win = doc.defaultView, send = win.fetch, calls = [];
   win.fetch = async (url, init) => {
@@ -397,7 +459,7 @@ SWAP = r"""
     await click('lookup');
     check(field('run-id').value === id && field('capsule').value === capsule, 'same IDs');
   } else {
-    check(version() === '1.3.0' && failed.rev === rev && field('result-revision').textContent === rev,
+    check(version() === '1.4.0' && failed.rev === rev && field('result-revision').textContent === rev,
       'actual grouping version');
   }
   const out = await result();
@@ -405,7 +467,7 @@ SWAP = r"""
   if (!damage) {
     input('value', 'other');
     const edited = await save();
-    check(edited !== rev && version() === '1.3.0', 'retain the executed binding on edit');
+    check(edited !== rev && version() === '1.4.0', 'retain the executed binding on edit');
     edit = {rev:edited, saved:graph()};
   }
   await observe({failed, out, shown, rev, status, edit, calls, damage});
@@ -449,7 +511,7 @@ MIXED_TABLES = r"""
   check(labels.length === 4 && new Set(labels.map(row => row[0])).size === 4, 'unique tables');
   for (const name of ['table.group','table.m49_region']) {
     const el = boxes().find(item => item.value === name);
-    check(el && el.closest('label').textContent.includes('tables@1.3.0'), 'standalone version ' + name);
+    check(el && el.closest('label').textContent.includes('tables@1.4.0'), 'standalone version ' + name);
     el.click();
   }
   const button = q('#asset-resolve-library'), editor = q('#asset-plan-editor');
@@ -464,7 +526,7 @@ MIXED_TABLES = r"""
     const reply = await send(url, init);
     if (url !== '/api/execute' || JSON.parse(init.body).command !== 'asset.resolve') return reply;
     const data = await reply.json();
-    data.result.plan.source.implementations['tables@1.3.0:table.group'].library_id = 'alternate';
+    data.result.plan.source.implementations['tables@1.4.0:table.group'].library_id = 'alternate';
     return win.Response.json(data);
   };
   button.click();
@@ -500,8 +562,8 @@ def test_table_plan_tracks_the_standalone_versions_only(tables, live_studio, tmp
     saved = plans[0]
     assert saved['plan_id'] in seen['status']
     assert saved['source']['implementations'] == {
-        'tables@1.3.0:' + name: _binding(name) for name in ('table.group', 'table.m49_region')}
-    assert len(saved['entries']) == 1 and saved['entries'][0]['id'] == 'm49_regions'
+        'tables@1.4.0:' + name: _binding(name) for name in ('table.group', 'table.m49_region')}
+    assert [row['id'] for row in saved['entries']] == ['cpython_3_12_16_x86_64', 'm49_regions']
     record_property('studio_table_plan', json.dumps(dict(view=seen, plan=saved, acceptance=False)))
 
 
@@ -520,7 +582,7 @@ COMBINED = r"""
   select('7.0.0');
   await wait('other table release', () => ids() === 'table.copies,table.m49_region');
   check(boxes().every(box => box.closest('label').innerText.includes('tables@7.0.0')), 'exact release');
-  select('1.3.0');
+  select('1.4.0');
   await wait('combined table release', () => ids() === 'chart.bar,report.summary,table.copies,table.group,table.m49_region');
   for (const box of boxes()) if (['table.group','table.m49_region'].includes(box.value)) box.click();
   const button = q('#asset-resolve-library');
@@ -528,7 +590,7 @@ COMBINED = r"""
   await wait('confirmed mixed selection', () => !button.disabled);
   check(!q('#asset-plan-editor').hidden, 'saved selection: ' + q('#asset-status').textContent);
   const rows = [...doc.querySelectorAll('#asset-deps-list .asset-dep-row')];
-  check(rows.length === 2 && rows.every(r => r.innerText.includes('tables@1.3.0')), 'same release');
+  check(rows.length === 2 && rows.every(r => r.innerText.includes('tables@1.4.0')), 'same release');
   await observe({names: rows.map(r => r.querySelector('.asset-dep-id').textContent).sort()});
 """
 
@@ -538,7 +600,7 @@ def combined_tables(tmp_path, tables):
     from test_library_supply_journey import _package
 
     data = tmp_path / 'data'
-    for version in ('1.3.0', '7.0.0'):
+    for version in ('1.4.0', '7.0.0'):
         install_library(data, _package(tmp_path, 'https://mirror.invalid', name='tables', version=version))
     (tables / 'table.m49_region').rename(tmp_path / 'missing-m49')
     return data
@@ -552,8 +614,9 @@ def test_combined_table_sources_in_one_release(combined_tables, live_studio, rec
     plans, incomplete = saved_inventory(combined_tables)
     assert not incomplete and len(plans) == 1
     plan, = plans
-    assert plan['source']['implementations'] == {'tables@1.3.0:' + name: _binding(name) for name in names}
-    entry, = plan['entries']
+    assert plan['source']['implementations'] == {'tables@1.4.0:' + name: _binding(name) for name in names}
+    runtime, entry = plan['entries']
+    assert runtime['id'] == 'cpython_3_12_16_x86_64'
     assert entry['id'] == 'm49_regions' and {'kind': 'https', 'url': 'https://mirror.invalid/codes.csv'} in entry['sources']
     record_property('studio_combined_table_plan', json.dumps(plan))
 
@@ -608,7 +671,7 @@ OFFICIAL_INDEX = r"""/* canvas */
                               ['写出器 operon-seed','operon-seed.to_csv'],
                               ['  TABLE.group  ', 'table.group'],
                               ['positive integer 1.0 table.group', 'report.summary'],
-                              ['tables@1.3.0 m49-regions.csv C6DDCD90','table.m49_region']]) {
+                              ['tables@1.4.0 m49-regions.csv C6DDCD90','table.m49_region']]) {
       query(terms);
       const results = list.querySelectorAll('[data-operator]');
       check(results.length === 1 && results[0].dataset.operator === id, 'only matching operator for ' + terms);

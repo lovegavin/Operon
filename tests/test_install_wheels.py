@@ -139,7 +139,7 @@ def check_table_members(content, source):
             assert content[f"{name}/{part}"] == (source / name / part).read_bytes()
         metadata = json.loads(content[f"{name}/operator.json"])
         key = metadata["library_id"], metadata["library_version"], metadata["operator_id"]
-        assert key == ("tables", "1.3.0", name)
+        assert key == ("tables", "1.4.0", name)
         assert {"name", "version", "implementation_version"}.isdisjoint(metadata)
         operators[key] = metadata, content[f"{name}/operator.py"].decode("utf-8")
     descriptions = documentation.build({"nodes": []}, operators)
@@ -167,7 +167,7 @@ def test_wheel_resources_are_complete_and_separate(wheels):
                          for p in (stage / "operon/module_manifests").glob("*/*/*.json"))
         for name in set(resources) | _declared_resources(stage):
             assert bundle.read(name) == (stage / name).read_bytes()
-    assert library.name == "operon_table_library-1.3.0-py3-none-any.whl"
+    assert library.name == "operon_table_library-1.4.0-py3-none-any.whl"
     with zipfile.ZipFile(library) as bundle:
         files = {name for name in bundle.namelist() if ".dist-info/" not in name}
         assert all(name.startswith("library/tables/") for name in files)
@@ -208,7 +208,7 @@ def _codex_table_library_cycle(command, env, tmp_path, stage, cli, web, install,
     started = time.monotonic()
     base = ["table.group", "chart.bar", "report.summary"]
     region = "table.m49_region"
-    exact = {"library_id": "tables", "library_version": "1.3.0", "operator_id": region}
+    exact = {"library_id": "tables", "library_version": "1.4.0", "operator_id": region}
     launcher = Path(command[0])
     portable = {"linux": "linux", "win32": "windows", "darwin": "macos"}[sys.platform] if len(command) == 1 else None
     prefix = launcher.parent / "python" if portable else launcher.parent.parent
@@ -221,7 +221,7 @@ def _codex_table_library_cycle(command, env, tmp_path, stage, cli, web, install,
 
     def check(state, operators, *, missing=(), invalid=()):
         expected = {"state": state, "operators": operators, "missing": list(missing),
-                    "library_id": "tables", "library_version": "1.3.0",
+                    "library_id": "tables", "library_version": "1.4.0",
                     "invalid": list(invalid), "portable": portable}
         catalog = _payload(call("discover"))
         assert [item["operator_id"] for item in catalog["operators"]] == operators
@@ -309,6 +309,8 @@ def _codex_table_library_cycle(command, env, tmp_path, stage, cli, web, install,
 def check_installed_gateway(command, env, tmp_path, stage, root, record_property, install, remove, *,
                             reference=ROOT / "assets/tables/m49-regions.csv"):
     from test_analysis_http_mcp import connect
+    from runtime_assets import runtime_path
+    from operon.operator_runtime_asset import FILENAME, SHA256
 
     def cli(*args, stdin=""):
         process = subprocess.run([*command, "--json", *args], cwd=tmp_path, env=env, input=stdin,
@@ -346,9 +348,23 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
                 login = web.post("/api/auth/login", json={"account": "alice", "password": password})
                 web.headers["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]
                 assert web.get("/api/bootstrap").json()["bootstrap_required"] is False
-                if os.getenv("OPERON_TEST_CODEX"):
-                    _codex_table_library_cycle(command, env, tmp_path, stage, cli, web, install, remove, record_property)
+                runtime_source = root / "data/workspaces/alice" / FILENAME
+                runtime_source.parent.mkdir(exist_ok=True, parents=True)
+                with runtime_source.open("xb") as stream:
+                    stream.write(runtime_path().read_bytes())
                 install()
+                example = cli("analysis", "discover")["example"]
+                revision = cli("analysis", "save", "--graph", json.dumps(example["graph"]))["revision"]
+                cap = cli("analysis", "build", "--revision", revision, "--inputs",
+                          json.dumps(example["inputs"]))["capsule_id"]
+                needed, = cli("analysis", "assets", "--capsule", cap)["files"]
+                assert needed["selector"]["sha256"] == SHA256 and not needed["verified"]
+                linked, = cli("analysis", "link", "--capsule", cap, "--sources", json.dumps({SHA256: FILENAME}))["files"]
+                assert linked["sha256"] == SHA256 and runtime_source.samefile(root / "data/assets/blobs" / SHA256)
+                if os.getenv("OPERON_TEST_CODEX"):
+                    remove()
+                    _codex_table_library_cycle(command, env, tmp_path, stage, cli, web, install, remove, record_property)
+                    install()
                 assert len(cli("analysis", "discover")["operators"]) == 4
                 started = time.monotonic()
                 issued = cli("mcp-token", "issue", "--account", "alice", "--scope", "@analysis")
@@ -397,7 +413,7 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
             server.terminate()
             server.wait(timeout=15)
 
-    example = cli("analysis", "discover", "--library-id", "tables", "--library-version", "1.3.0",
+    example = cli("analysis", "discover", "--library-id", "tables", "--library-version", "1.4.0",
                   "--operator-id", "table.m49_region")["example"]
     revision = cli("analysis", "save", "--graph", json.dumps(example["graph"]))["revision"]
     capsule = cli("analysis", "build", "--revision", revision, "--inputs",
@@ -407,7 +423,8 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
     assert verification["plan_id"] == selected["plan_id"]
     inspect = ("analysis", "verify-assets", "--plan-id", verification["plan_id"],
                "--content-sha256", verification["content_sha256"])
-    missing, = cli("analysis", "assets", "--capsule", capsule)["files"]
+    runtime, missing = cli("analysis", "assets", "--capsule", capsule)["files"]
+    assert runtime["verified"] and runtime["selector"]["sha256"] == SHA256
     assert missing["verified"] is False and missing["mount"] == "m49-regions.csv"
     failed = subprocess.run([*command, "--json", "analysis", "run", "--capsule", capsule],
                             cwd=tmp_path, env=env, capture_output=True, timeout=30)
@@ -426,23 +443,24 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
                                           "--sha256", digest, "--csv-stdin"], stdin=content, cwd=tmp_path, env=env,
                                          capture_output=True, check=True, timeout=30)
         assert json.loads(result_copy.stdout) == {**expected, "created": created}
-        assert not cli("analysis", "assets", "--capsule", capsule)["files"][0]["verified"]
+        assert not cli("analysis", "assets", "--capsule", capsule)["files"][1]["verified"]
         if created:
             initial = source.stat().st_mtime_ns
     assert source.stat().st_mtime_ns == initial
     assert source.read_bytes() == reference.read_bytes() and not reference.samefile(source)
     prior = cli(*inspect)
-    assert prior["verified_count"] == 0 and prior["entries"][0]["state"] == "missing"
+    assert prior["verified_count"] == 1 and prior["entries"][1]["state"] == "missing"
     previous = reference.stat().st_mtime_ns
     linked = cli("analysis", "link", "--capsule", capsule, "--sources",
-                 json.dumps({digest: source.name}, ensure_ascii=False))
-    assert linked["files"][0]["sha256"] == digest
+                 json.dumps({SHA256: FILENAME, digest: source.name}, ensure_ascii=False))
+    assert [item["sha256"] for item in linked["files"]] == [SHA256, digest]
     assert source.samefile(root / "data/assets/blobs" / digest)
     source.unlink()
-    assert cli("analysis", "assets", "--capsule", capsule)["files"][0]["verified"] is True
+    assert all(entry["verified"] for entry in cli("analysis", "assets", "--capsule", capsule)["files"])
     installed = cli(*inspect)
-    checked, = installed["entries"]
-    assert installed["verified_count"] == 1 and checked["state"] == "verified"
+    runtime, checked = installed["entries"]
+    assert runtime["sha256"] == SHA256 and runtime["state"] == "verified"
+    assert installed["verified_count"] == 2 and checked["state"] == "verified"
     assert checked["sha256"] == digest and checked["bytes"] == reference.stat().st_size
     record_property("installed_verification", json.dumps([prior, installed]))
     regions = cli("analysis", "run", "--capsule", capsule)

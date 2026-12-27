@@ -45,7 +45,8 @@ def pending(receiver):
 
 def _material(peer, request):
     admin, = peer.accounts.list(only="owner")
-    required, = Workspace(peer.accounts.data_root, admin).assets()["files"]
+    runtime, required = Workspace(peer.accounts.data_root, admin).assets()["files"]
+    assert runtime["id"] == "cpython_3_12_16_x86_64" and not runtime["verified"]
     Workspace(peer.accounts.data_root, admin).link(_supply(peer.accounts.data_root.parent, "owner", required))
     return peer.accounts.data_root / "assets/blobs" / required["selector"]["sha256"]
 
@@ -372,7 +373,10 @@ def test_two_roots_real_tls_collect_request_and_manual_retry(service, tmp_path, 
     material = delegation.read_asset_request(accounts, pin, base.name, run, admin=owner)
     assert material["frozen_asset_plan"] == dict(content=json.loads(original[1])["files"]["asset-plan.json"],
                                                   sha256=digest)
-    required, = out.workspace.assets(capsule)["files"]
+    runtime, required = out.workspace.assets(capsule)["files"]
+    assert runtime["id"] == "cpython_3_12_16_x86_64" and not runtime["verified"]
+    assert [row["id"] for row in json.loads(material["frozen_asset_plan"]["content"])["entries"]] == [
+        runtime["id"], required["id"]]
     Workspace(accounts.data_root, owner).link(_supply(accounts.data_root.parent, "chief", required))
     assert send("request_assets", run=run) == expected
     assert len([1 for method, _ in wire if method == "submit"]) == 1

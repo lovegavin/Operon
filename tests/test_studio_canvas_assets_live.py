@@ -17,7 +17,7 @@ from test_studio_canvas_capsule_live import BUILD, CSV, SETUP, _digest, _termina
 
 SALES = '门店,金额,地区\n北店,7,142\n北店,5,002\n'
 
-# The first independent group has no asset requirements and must still wait for node two.
+# Both readers need the same runtime. Only the second also needs the M49 resource.
 RECOVER = SETUP.replace(json.dumps(CSV), json.dumps(SALES)) + r"""
   win.frameElement.width = 1280;
   win.frameElement.height = 900;
@@ -28,7 +28,8 @@ RECOVER = SETUP.replace(json.dumps(CSV), json.dumps(SALES)) + r"""
 """ + BUILD + r"""
   const frozenAsset = () => {
     const sections = [...dialog.querySelectorAll('pre')].map(el => JSON.parse(el.textContent));
-    const plan = sections.find(item => item.entries?.[0]?.id === 'm49_regions');
+    const plan = sections.find(item => Array.isArray(item.entries) && item.entries.some(entry => entry.id === 'm49_regions'));
+    check(plan?.entries.length === 2 && plan.entries[0].id === 'cpython_3_12_16_x86_64', 'one shared runtime');
     const files = sections.find(item => Array.isArray(item) && item.some(f => f.path === 'asset-plan.json'));
     check(plan && files && c('target').value === 'local', 'review frozen asset plan and local target');
     return {plan, sha256:files.find(file => file.path === 'asset-plan.json').sha256};
@@ -139,7 +140,8 @@ def test_canvas_zero_steps_then_admin_supplies_and_user_reruns(live_studio, tmp_
         approved = {key: row[key] for key in selection}
         assert approved == selection and '北店' not in str(row)
         deployment = _approve_and_deploy(admin, accounts, approved)
-    assert deployment['installed'][0]['sha256'] == DIGEST
+    assert len(deployment['installed']) == 2
+    assert deployment['installed'][1]['sha256'] == DIGEST
     assert not attempted and list(runs.glob('*.json')) == [first]
     resume.set()
     done = observed.get(timeout=45)

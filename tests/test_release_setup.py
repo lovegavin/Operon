@@ -14,7 +14,7 @@ import zipfile
 
 import pytest
 
-from scripts import build_platform_packages, install_server
+from scripts import build_operator_runtime, build_platform_packages, install_server
 from scripts import build_windows_setup as setup, package_release, package_studio, portable_tables
 from test_install_wheels import check_table_members
 
@@ -279,7 +279,8 @@ def test_compile_setup_sources_without_creating_an_installer(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="WSL release coordinator")
-def test_release_coordinator_reports_missing_inputs_before_writing_archives(tmp_path):
+def test_release_coordinator_reports_missing_inputs_before_writing_archives(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPERON_OPERATOR_RUNTIME", raising=False)
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     script = shutil.copyfile(ROOT / "scripts/build_release.sh", scripts / "build_release.sh")
@@ -289,8 +290,27 @@ def test_release_coordinator_reports_missing_inputs_before_writing_archives(tmp_
     assert result.returncode == 1
     for name in ("build/python-runtime-linux/bin/python3", "build/python-runtime/python.exe",
                  "build/desktop/Operon Studio.exe", "library/tables/pyproject.toml", "library/tables/setup.py",
-                 "assets/tables/m49-regions.csv"):
+                 "assets/tables/m49-regions.csv", "build/operator-assets/" + build_operator_runtime.FILENAME):
         assert name in result.stderr
     assert not list((tmp_path / "out").iterdir())
     checksums = script.read_text(encoding="utf-8").split("=== SHA256SUMS ===", 1)[1].split("> SHA256SUMS", 1)[0]
-    assert {WHEEL.name, "m49-regions.csv"} <= set(checksums.split())
+    assert {WHEEL.name, "m49-regions.csv", '"$RUNTIME_FILE"'} <= set(checksums.split())
+
+
+def test_publish_runtime_only_by_digest_as_a_separate_file(tmp_path):
+    from runtime_assets import runtime_path
+
+    wrong = tmp_path / "wrong.zip"
+    wrong.write_bytes(b"uncertified archive")
+    target = tmp_path / build_operator_runtime.FILENAME
+    with pytest.raises(ValueError):
+        build_operator_runtime.publish(wrong, tmp_path)
+    assert not target.exists()
+    original = runtime_path()
+    receipt = build_operator_runtime.publish(original, tmp_path)
+    assert receipt == {"filename": target.name, "sha256": build_operator_runtime.SHA256,
+                       "size": build_operator_runtime.SIZE}
+    assert hashlib.sha256(target.read_bytes()).hexdigest() == receipt["sha256"]
+    with pytest.raises(FileExistsError):
+        build_operator_runtime.publish(original, tmp_path)
+    assert original.read_bytes() == target.read_bytes()

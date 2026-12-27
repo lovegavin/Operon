@@ -7,11 +7,9 @@ from base64 import urlsafe_b64encode
 import csv
 from email.parser import BytesParser
 import hashlib
-import importlib.util
 from io import StringIO
 from pathlib import Path
 import stat
-import sys
 import zipfile
 import zlib
 
@@ -156,14 +154,9 @@ def _contents(filename, archive, python_version, stdlib_names):
 
 
 def validate_environment(directory: Path, wheels: dict[str, str], assets: list, source: str, *,
-                         python_version: tuple[int, int, int] | None = None,
-                         stdlib_names: frozenset[str] | None = None,
-                         missing_stdlib: frozenset[str] | None = None) -> None:
-    """Read only this operator's verified cache. Do not import or install its dependencies."""
-    if python_version is None:
-        python_version = sys.version_info[:3]
-    if stdlib_names is None:
-        stdlib_names = sys.stdlib_module_names
+                         python_version: tuple[int, int, int], stdlib_names: frozenset[str],
+                         missing_stdlib: frozenset[str]) -> None:
+    """Require the asset probe's results. Never import or install the operator's dependencies."""
     full_version = ".".join(map(str, python_version))
     markers = {"implementation_name": "cpython", "implementation_version": full_version,
                "platform_python_implementation": "CPython", "python_full_version": full_version,
@@ -201,9 +194,5 @@ def validate_environment(directory: Path, wheels: dict[str, str], assets: list, 
     # Probe top-level names only, without importing packages or optional branches.
     required.update(_imports(tree, ()))
     for root in sorted({name.partition(".")[0] for name in required} & stdlib_names):
-        if missing_stdlib is None:
-            unavailable = importlib.util.find_spec(root) is None
-        else:
-            unavailable = root in missing_stdlib
-        if unavailable:
+        if root in missing_stdlib:
             raise ValueError(f"standard library module unavailable: {root}")

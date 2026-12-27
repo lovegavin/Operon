@@ -8,7 +8,13 @@ from xml.etree import ElementTree
 import pytest
 
 from operon.capsules import interpreter
+from runtime_assets import install
 from test_studio_analysis_live import live_studio, studio_chrome
+
+
+@pytest.fixture
+def runtime(tmp_path):
+    install(tmp_path / 'data')
 
 
 CSV = '门店,金额\n北店,7\n北店,5\n'
@@ -81,7 +87,7 @@ BUILD = r"""
 """
 DRIVER = SETUP + CHART + BUILD + r"""
   const subtitle = q('.workflow-node[data-node="n1"] .node-copy p');
-  check(subtitle?.title === subtitle?.textContent && subtitle.title.includes('n1 · tables@1.3.0') &&
+  check(subtitle?.title === subtitle?.textContent && subtitle.title.includes('n1 · tables@1.4.0') &&
     subtitle.title.endsWith('参数 2') && subtitle.scrollWidth <= subtitle.clientWidth,
     'full library and parameter count fits node; hover exposes exact text');
   const sections = Array.from(dialog.querySelectorAll('pre'), el => JSON.parse(el.textContent));
@@ -183,7 +189,7 @@ TWO_METRICS = SETUP.replace(json.dumps(CSV), json.dumps("门店,金额,差额\n�
 
 
 @pytest.mark.parametrize('live_studio', [TWO_METRICS], indirect=True, ids=['two-metrics'])
-def test_chart_captions_follow_their_own_frozen_group_inputs(live_studio, record_property):
+def test_chart_captions_follow_their_own_frozen_group_inputs(runtime, live_studio, record_property):
     result = live_studio[0].get(timeout=45)
     assert result.get('captions') == {
         'chart': '金额 均值 · 按 门店 分组 · 独立刻度 0 至 7',
@@ -224,7 +230,7 @@ INVALID_POINT = FAILURE_GRAPH + r"""
 
 
 @pytest.mark.parametrize('live_studio', [INVALID_POINT], indirect=True, ids=['unexpected-checkpoint'])
-def test_canvas_rejects_checkpoint_on_ineligible_failure(live_studio):
+def test_canvas_rejects_checkpoint_on_ineligible_failure(runtime, live_studio):
     assert live_studio[0].get(timeout=40) == {'submits': 1, 'queries': 2}
 
 
@@ -275,7 +281,7 @@ RESUME = SETUP + CHART + BUILD + r"""
 
 
 @pytest.mark.parametrize('live_studio', [RESUME], indirect=True)
-def test_canvas_explicit_resume_and_fresh_rerun(live_studio, tmp_path, monkeypatch, record_property):
+def test_canvas_explicit_resume_and_fresh_rerun(runtime, live_studio, tmp_path, monkeypatch, record_property):
     seen, proceed, _, _ = live_studio
     ready = seen.get(timeout=40)
     assert ready.get('lease') == 'ready', ready
@@ -337,7 +343,7 @@ def _digest(value):
 
 
 @pytest.mark.parametrize('live_studio', [FAILURE], indirect=True, ids=['failed'])
-def test_canvas_failed_run_shows_verified_prefix(live_studio, tmp_path, record_property):
+def test_canvas_failed_run_shows_verified_prefix(runtime, live_studio, tmp_path, record_property):
     seen = live_studio[0].get(timeout=40)
     assert 'steps' in seen, seen
     path, = (tmp_path / 'data/analysis').glob('*/capsules/*/runs/*.json')
@@ -357,7 +363,7 @@ def test_canvas_failed_run_shows_verified_prefix(live_studio, tmp_path, record_p
 
 
 @pytest.mark.parametrize('live_studio', [DRIVER], indirect=True, ids=['local'])
-def test_canvas_check_build_submit_progress_and_rerun(live_studio, tmp_path, monkeypatch, record_property):
+def test_canvas_check_build_submit_progress_and_rerun(runtime, live_studio, tmp_path, monkeypatch, record_property):
     observed, resume, _, _ = live_studio
     frozen = observed.get(timeout=40)
     assert frozen.get('lease') == 'frozen', frozen

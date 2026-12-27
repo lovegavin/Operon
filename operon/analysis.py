@@ -30,7 +30,8 @@ from .operator_help import (_CSV_WRITERS, _DESCRIPTIONS, _MATRIX_RELEASES, _READ
                             _FORM_TABLE_RELEASES, _REGION, _TABLE_READERS, _TABLE_RELEASES, _TABLE_VERSION)
 from .capsules import documentation, exchange, frozen, interpreter, validation
 from .graphs import exchange as graph_exchange
-from .graphs.bindings import BindingError, _identifier, _identity, form_counts, normalize, operator_ref, writer_outputs
+from .graphs.bindings import (BindingError, _identifier, _identity, form_counts, inspect_form_graph,
+                              normalize, operator_ref, writer_outputs)
 from .nodes import placement_fields
 
 
@@ -1177,7 +1178,7 @@ class _RunStorage:
             except AnalysisError as exc:
                 raise ValueError('Cannot publish this step checkpoint') from exc
 
-        if os.name == 'nt' and binding and any('python_runtime' in meta for meta, _ in operators.values()):
+        if os.name == 'nt' and binding:
             options['runtime_cache'] = _runtime_cache(cache)
         result = interpreter.execute(graph, raw, operators, cache, reuse=reuse, on_placement=placement.update,
                                      checkpoint=checkpoint if binding else None, **_retention(retain_forms), **options)
@@ -1575,6 +1576,8 @@ class Workspace(_RunStorage):
         }
         if frozen.historical(plan, graph, operators):
             result['run_supported'] = False
+            if missing := interpreter.missing_runtimes(operators):
+                result['missing_python_runtime'] = [operator_ref(key) for key in missing]
             if frozen.ASSET_PLAN not in plan['files']:
                 result['includes'].remove('asset_plan')
         elif expanded:
@@ -1609,9 +1612,10 @@ class Workspace(_RunStorage):
             graph, _, operators = verified
             if inspect_only and frozen.historical(plan, graph, operators):
                 if not interpreter.historical_bindings(graph, operators):
-                    raise ValueError('Invalid current plan')
-            else:
-                _check_table_columns(graph, operators)
+                    if not interpreter.missing_runtimes(operators):
+                        raise ValueError('Invalid current plan')
+                    inspect_form_graph(graph, {key: pair[0] for key, pair in operators.items()})
+            _check_table_columns(graph, operators)
             return plan, verified, original
         except (AnalysisError, ValueError, TypeError, KeyError, OverflowError, RecursionError) as exc:
             raise AnalysisError('invalid_plan', 'Cannot verify the frozen plan or its operator implementations') from exc
@@ -2180,13 +2184,16 @@ class Workspace(_RunStorage):
             value = result[output]
             if key in _CSV_WRITERS and port == 'csv':
                 artifacts = [('result.csv', 'text/csv', value)]
-            elif key == ('operon-matrix', '1.2.0', 'matrix.to_mtx') and port in _MTX_FILES:
+            elif (key[0] == 'operon-matrix' and key[1] in ('1.2.0', '1.3.0')
+                  and key[2] == 'matrix.to_mtx' and port in _MTX_FILES):
                 artifacts = [(*_MTX_FILES[port], value)]
-            elif key == _table_key('chart.bar') and port == 'svg':
+            elif (key[0] == 'tables' and key[1] in _FORM_TABLE_RELEASES
+                  and key[2] == 'chart.bar' and port == 'svg'):
                 if not _static_chart(value):
                     raise AnalysisError('integrity_error', 'Invalid static chart')
                 artifacts = [('result.svg', 'image/svg+xml', value)]
-            elif key == _table_key('report.summary') and port == 'report':
+            elif (key[0] == 'tables' and key[1] in _FORM_TABLE_RELEASES
+                  and key[2] == 'report.summary' and port == 'report'):
                 if not value.strip():
                     raise AnalysisError('integrity_error', 'Invalid text report')
                 artifacts = [('result.txt', 'text/plain', value)]
