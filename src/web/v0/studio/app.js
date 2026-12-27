@@ -764,6 +764,7 @@ async function runQuery(command, args = {}) {
   if (!document.ok) {
     const error = new Error((document.error && document.error.message) || "command failed");
     error.code = (document.error && document.error.code) || "command_failed";
+    if (document.error?.detail) error.detail = document.error.detail;
     throw error;
   }
   return document.result || {};
@@ -5285,6 +5286,35 @@ function canvasSyncActions() {
     canvasState.checked ? L("已检查", "Checked") : pristine ? L("已保存", "Saved") : L("草稿", "Draft");
 }
 
+function canvasGraphError(error) {
+  if (error?.code !== "invalid_graph" || currentLanguage() !== "zh") return b80ErrorBrief(error);
+  const d = error.detail;
+  if (typeof d?.field !== "string") return b80ErrorBrief(error);
+  if (d.field.startsWith("graph.outputs.") && Array.isArray(d.writer_outputs)) {
+    const hint = d.writer_outputs.length ? `请改用写出器产生的文件 ${d.writer_outputs.join("、")}。` :
+      "请添加写出器，或将 graph.outputs 留空。";
+    return `${d.field} 只能命名最终文件。${hint}`;
+  }
+  if (!d.node || !validBinding(d.operator)) return b80ErrorBrief(error);
+  const where = `${d.node}.${d.field}`;
+  if (d.field === "operator")
+    return `${where} 找不到 ${bindingLabel(d.operator)}。请核对已安装的算子库、库版本和算子 ID。`;
+  if (d.field === "params") {
+    if (Array.isArray(d.misplaced_inputs) && d.misplaced_inputs.length)
+      return `${where} 中的 ${d.misplaced_inputs.join("、")} 是输入端口，请在 ${d.node}.inputs 中连接。`;
+    const keys = Object.keys(d.parameters || {}).sort();
+    return keys.length ? `${where} 参数有误，请检查名称、类型和必填项。可用参数有 ${keys.join("、")}。` :
+      `${where} 应为空对象，此算子没有参数。`;
+  }
+  if (d.field === "inputs" && d.inputs)
+    return `${where} 需要连接 ${Object.keys(d.inputs).sort().join("、")}。`;
+  if (d.field.startsWith("inputs.") && Array.isArray(d.sources)) {
+    const hint = d.expected === "text" ? "请按 input.<ID> 的格式连接原始文件。" : "请连接上游节点的 Form 输出，注意大小写。";
+    return `${where} 的来源无效。${hint}` + (d.sources.length ? `已声明的来源有 ${d.sources.join("、")}。` : "");
+  }
+  return b80ErrorBrief(error);
+}
+
 async function canvasOperation(work) {
   if (canvasState.busy || !state.token) return;
   const epoch = state.sessionEpoch;
@@ -5300,7 +5330,7 @@ async function canvasOperation(work) {
   } catch (error) {
     if (current()) {
       if (error.status === 401) return signOutLocal();
-      canvasResult(b80ErrorBrief(error));
+      canvasResult(canvasGraphError(error));
       canvasStatus("操作失败，草稿已保留。", "Operation failed. Your draft is still here.");
     }
   } finally {

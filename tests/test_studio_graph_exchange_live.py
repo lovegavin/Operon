@@ -24,6 +24,62 @@ FILE_DRIVER = DRIVER + r"""
 """
 
 
+INVALID_BINDINGS = FILE_DRIVER + r"""
+  group();
+  op('chart.bar').click();
+  edit(port('groups'), 'n1.form', 'change');
+  const saved = await saveGraph(), capsule = await build();
+  const base = JSON.parse(saves[0].graph);
+  delete base.inputs.csv1.file;
+  node('input.csv1').click();
+  let confirmations = 0;
+  win.confirm = () => { confirmations++; return false; };
+  const messages = [];
+  const cases = [
+    [g => g.nodes[1].params.groups = 'private-value', 'n2.params', 'n2.inputs', '输入端口', 'Bind'],
+    [g => g.nodes[1].params.format = 'private-value', 'n2.params', '', '没有参数', 'Declared parameters'],
+    [g => g.nodes[1].inputs.groups = 'n1.Form', 'n2.inputs.groups', 'n1.form', '大小写', 'including case'],
+    [g => delete g.nodes[1].inputs.groups, 'n2.inputs', 'groups', '需要连接', 'Required input ports'],
+    [g => g.nodes[1].operator.library_version = '0.0.1', 'n2', '0.0.1', '算子库', 'unavailable operator'],
+    [g => g.outputs.bad = 'n1.form', 'graph.outputs.bad', 'n2.svg', '写出器', 'writer output'],
+  ];
+  for (const locale of ['zh', 'en']) {
+    if (q('#lang').value !== locale) {
+      await workspacePage('profile');
+      edit(q('#lang'), locale, 'change');
+      await workspacePage('canvas');
+      await wait('translated draft', () => enabled(raw()) && enabled(c('submit')));
+    }
+    for (const [mutate, where, target, zh, en] of cases) {
+      const bad = JSON.parse(JSON.stringify(base));
+      mutate(bad);
+      select(c('graph-file'), JSON.stringify(bad), 'invalid.opgraph');
+      await wait('failed import', () => !q('#page-canvas').inert);
+      const result = c('result'), message = result.textContent;
+      check(!result.hidden && message.includes(where) && message.includes(target) &&
+        message.includes(locale === 'zh' ? zh : en) && !message.includes('private-value'),
+        locale + ' error for ' + where + ' : ' + message);
+      messages.push(message);
+      check(revision() === saved && raw().value === original && enabled(c('submit')) &&
+        !confirmations && saves.length === 1 && builds.length === 1, 'preserved original draft and preview');
+    }
+  }
+  await observe({saved, capsule, messages});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [INVALID_BINDINGS], indirect=True, ids=["invalid-bindings"])
+def test_studio_explains_invalid_graph_bindings_in_both_languages(live_studio, tmp_path, record_property):
+    observations, _, accounts, _ = live_studio
+    seen = observations.get(timeout=45)
+    assert len(seen.get("messages", [])) == 12, seen
+    alice = Workspace(tmp_path / "data", accounts.list(only="alice")[0])
+    assert alice.show(seen["saved"])["graph"]["nodes"][1]["inputs"] == {"groups": "n1.form"}
+    assert len(alice.list()["graphs"]) == len(alice.list()["capsules"]) == 1
+    assert alice.list()["capsules"][0]["runs"] == []
+    record_property("invalid_graph_imports", json.dumps(seen, ensure_ascii=False))
+
+
 EXCHANGE = FILE_DRIVER + r"""
   const privateName = 'private-original.csv', initial = '00000001,41\n';
   const incoming = '001,2\r\n1,8\r\n9007199254740993,4\r\n';

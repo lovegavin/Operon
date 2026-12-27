@@ -30,7 +30,7 @@ from .operator_help import (_CSV_WRITERS, _DESCRIPTIONS, _MATRIX_RELEASES, _READ
                             _FORM_TABLE_RELEASES, _REGION, _TABLE_READERS, _TABLE_RELEASES, _TABLE_VERSION)
 from .capsules import documentation, exchange, frozen, interpreter, validation
 from .graphs import exchange as graph_exchange
-from .graphs.bindings import _identifier, _identity, form_counts, normalize, operator_ref, writer_outputs
+from .graphs.bindings import BindingError, _identifier, _identity, form_counts, normalize, operator_ref, writer_outputs
 from .nodes import placement_fields
 
 
@@ -1330,6 +1330,8 @@ class Workspace(_RunStorage):
             obj = normalize(obj, declarations)
             _check_graph_limits(obj)
             _check_table_columns(obj, catalog)
+        except BindingError as exc:
+            raise AnalysisError('invalid_graph', str(exc), exc.details) from exc
         except ValueError as exc:
             raise AnalysisError('invalid_graph', str(exc)) from exc
         return obj, declarations

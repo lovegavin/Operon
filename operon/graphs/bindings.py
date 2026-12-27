@@ -163,6 +163,46 @@ def validate_structure(metadata: dict) -> None:
             raise ValueError(f"{name}.{key}: invalid parameter declaration")
 
 
+class BindingError(ValueError):
+    """A graph authoring error. Keep supplied data and parameter values out of the repair context."""
+
+    def __init__(self, message, **details):
+        super().__init__(message)
+        self.details = details
+
+
+def _node_error(message, node, field, declaration, **extra):
+    parameters = {k: dict(v) for k, v in declaration["parameters"].items()}
+    inputs = dict(declaration["inputs"])
+    return BindingError(message, node=node, field=field, operator=operator_ref(_identity(declaration)),
+                        inputs=inputs, parameters=parameters, **extra)
+
+
+def _input_error(message, node, port, owner, raw, bound):
+    declaration = bound[node]
+    expected = declaration["inputs"][port]
+    if expected == "text":
+        sources = sorted(f"input.{key}" for key in raw)
+        hint = "Use input.<id> for a declared raw input."
+    else:
+        # Only describe the referenced producer. Other nodes could depend on this one.
+        outputs = bound[owner]["outputs"] if owner in bound and owner != node else {}
+        sources = sorted(f"{owner}.{key}" for key, kind in outputs.items() if kind == "form")
+        hint = f"Connect {node}.inputs.{port} to a Form output using the exact node ID and port, including case."
+    if sources:
+        hint += f" Declared sources: {sources}."
+    return _node_error(f"{message}. {hint}", node, f"inputs.{port}", declaration,
+                       expected=expected, sources=sources)
+
+
+def _result_error(message, label, bound):
+    files = sorted(f"{node}.{port}" for node, spec in bound.items()
+                   for port, kind in spec["outputs"].items() if kind == "text")
+    hint = (f"Use a writer output from {files}." if files else
+            "Add a writer for file results or leave graph.outputs empty.")
+    return BindingError(f"{message}. {hint}", field=f"graph.outputs.{label}", writer_outputs=files)
+
+
 def _check_params(params: dict, specs: dict, node: str) -> None:
     required = {key for key, spec in specs.items() if spec["required"]}
     _fields(params, f"{node}.params", required, specs)
@@ -214,15 +254,29 @@ def normalize(graph: dict, declarations: dict[OperatorKey, dict], *, history=Fal
             raise ValueError(f"duplicate or reserved node ID {node}")
         key = reference_key(item["operator"], f"{node}.operator")
         if key not in declarations:
-            raise ValueError(f"{node}: unavailable operator {key}")
+            raise BindingError(f"{node}: unavailable operator {key}. Check the exact library ID, version and "
+                               "operator ID in the installed catalog.", node=node, field="operator",
+                               operator=operator_ref(key))
         declaration = declarations[key]
         if key not in checked:
             (validate_structure if history else validate_declaration)(declaration)
             if _identity(declaration) != key:
                 raise ValueError(f"{node}: operator declaration does not match {key}")
             checked.add(key)
-        _check_params(item["params"], declaration["parameters"], node)
-        _fields(item["inputs"], f"{node}.inputs", set(declaration["inputs"]))
+        try:
+            _check_params(item["params"], declaration["parameters"], node)
+        except ValueError as error:
+            params = item["params"] if isinstance(item["params"], dict) else {}
+            misplaced = sorted((params.keys() & declaration["inputs"].keys()) - declaration["parameters"].keys())
+            hint = (f"Bind {misplaced} under {node}.inputs." if misplaced else
+                    f"Declared parameters: {sorted(declaration['parameters'])}.")
+            raise _node_error(f"{error}. {hint}", node, "params", declaration,
+                              misplaced_inputs=misplaced) from error
+        try:
+            _fields(item["inputs"], f"{node}.inputs", set(declaration["inputs"]))
+        except ValueError as error:
+            hint = f"Required input ports: {sorted(declaration['inputs'])}."
+            raise _node_error(f"{error}. {hint}", node, "inputs", declaration) from error
         bound[node] = declaration
         nodes[node] = {"id": node, "operator": dict(item["operator"]),
                        "params": dict(item["params"]), "inputs": dict(item["inputs"])}
@@ -233,7 +287,10 @@ def normalize(graph: dict, declarations: dict[OperatorKey, dict], *, history=Fal
     for node, item in nodes.items():
         dependencies = set()
         for port, source in item["inputs"].items():
-            owner, output = _source(source, f"{node}.inputs.{port}")
+            try:
+                owner, output = _source(source, f"{node}.inputs.{port}")
+            except ValueError as error:
+                raise _input_error(str(error), node, port, None, raw, bound) from error
             if owner == "input" and output in raw:
                 used.add(output)
                 kind = raw[output]["type"]
@@ -241,11 +298,14 @@ def normalize(graph: dict, declarations: dict[OperatorKey, dict], *, history=Fal
                 dependencies.add(owner)
                 kind = bound[owner]["outputs"][output]
                 if not history and kind != "form":
-                    raise ValueError(f"{node}.{port}: only Form outputs can feed another operator")
+                    message = f"{node}.{port}: only Form outputs can feed another operator"
+                    raise _input_error(message, node, port, owner, raw, bound)
             else:
-                raise ValueError(f"{node}.{port}: unknown source {source}")
+                message = f"{node}.{port}: unknown source {source}"
+                raise _input_error(message, node, port, owner, raw, bound)
             if kind != bound[node]["inputs"][port]:
-                raise ValueError(f"{node}.{port}: incompatible type from {source}")
+                message = f"{node}.{port}: incompatible type from {source}"
+                raise _input_error(message, node, port, owner, raw, bound)
         sorter.add(node, *dependencies)
     if unused := raw.keys() - used:
         raise ValueError(f"unused raw inputs: {sorted(unused)}")
@@ -253,11 +313,15 @@ def normalize(graph: dict, declarations: dict[OperatorKey, dict], *, history=Fal
     outputs = _mapping(graph["outputs"], "graph.outputs")
     for label, source in outputs.items():
         _identifier(label, "graph.outputs")
-        owner, port = _source(source, f"graph.outputs.{label}")
+        try:
+            owner, port = _source(source, f"graph.outputs.{label}")
+        except ValueError as error:
+            raise _result_error(str(error), label, bound) from error
         if owner not in bound or port not in bound[owner]["outputs"]:
-            raise ValueError(f"graph.outputs.{label}: unknown node output {source}")
+            raise _result_error(f"graph.outputs.{label}: unknown node output {source}", label, bound)
         if not history and bound[owner]["outputs"][port] != "text":
-            raise ValueError(f"graph.outputs.{label}: only writer files can be named as results")
+            message = f"graph.outputs.{label}: only writer files can be named as results"
+            raise _result_error(message, label, bound)
 
     try:
         sorter.prepare()
