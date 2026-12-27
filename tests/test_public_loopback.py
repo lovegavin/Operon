@@ -72,16 +72,25 @@ def _verify_delivery(web, source, peer, target, reference, original, receipt, pl
     assert json.loads((job / "claim.json").read_bytes()) == {"action": "execute"}
     request = (job / "request.json").read_bytes()
     assert request == (a / "outgoing" / (run + ".json")).read_bytes()
-    binding = dict(root_id=target["root_id"], account=target["account"], binding=b.name)
+    root = Path("capsules") / cap
+    record_file = root / "runs" / (run + ".json")
+    assert (a / record_file).read_bytes() == (b / record_file).read_bytes()
+    assert plan == (b / root / "plan.json").read_bytes()
+    assert not (b / "cache" / run).exists()
+    return _verify_collected(web, source, target, b.name, reference, original, receipt, plan, output)
+
+
+def _verify_collected(web, source, target, account_binding, reference, original, receipt, plan, output):
+    cap, run = receipt["capsule_id"], receipt["run_id"]
+    a, = (source.root / "data/analysis").iterdir()
+    request = (a / "outgoing" / (run + ".json")).read_bytes()
+    binding = dict(root_id=target["root_id"], account=target["account"], binding=account_binding)
     body = dict(capsule_id=cap, run_id=run, target=binding, retain_forms=True)
     stored = dict(request=body, retain_forms=True)
     assert json.loads(request) == dict(stored, sha256=analysis._digest(stored))
-    root = Path("capsules") / cap
-    record_file = root / "runs" / (run + ".json")
-    raw = (a / record_file).read_bytes()
-    assert raw == (b / record_file).read_bytes()
-    assert plan == (a / root / "plan.json").read_bytes() == (b / root / "plan.json").read_bytes()
-    assert not (b / "cache" / run).exists()
+    root = a / "capsules" / cap
+    raw = (root / "runs" / (run + ".json")).read_bytes()
+    assert plan == (root / "plan.json").read_bytes()
     graph, _, operators = analysis.Workspace._verify_plan(cap, json.loads(plan), history=True)
     actual = analysis.Workspace._verify_record(cap, run, graph, operators, json.loads(raw))
     assert not actual.get("reused_steps") and "resume_from" not in actual
