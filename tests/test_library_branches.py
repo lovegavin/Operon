@@ -1,23 +1,24 @@
-"""Equal-status named libraries coexist, conflict, and uninstall independently."""
+"""Exercise named releases and archival inspection under docs/protocol/operator-library.md."""
 from __future__ import annotations
 
 import hashlib
 import io
 import json
 from pathlib import Path
+import shutil
 import zipfile
 
 import pytest
 
 import operon
+from operon import libraries
 from operon.library_install import (
-    LibraryConflict,
-    install_library,
-    libraries_view,
-    uninstall_library,
+    LibraryFormatError, _conflicts, _wheel_modules, inspect_library, install_library, libraries_view,
 )
 from operon.plugins import PluginManager
 from operon_sdk.declarations import declaration_hash
+from library_fixtures import counting_wheel
+from test_fixed_library_package import make_package
 
 
 def _zip(entries: dict[str, bytes]) -> bytes:
@@ -114,83 +115,78 @@ def _library(directory: Path, *, name: str, module: str, operator: str,
     return target
 
 
-def _manager(tmp_path: Path) -> PluginManager:
-    return PluginManager(tmp_path / "data")
+def _release(directory, name, version):
+    source, _ = make_package(directory, library=name, version=version)
+    return Path(counting_wheel(source))
 
 
 def test_two_libraries_coexist_with_metadata(tmp_path):
-    manager = _manager(tmp_path)
-    main = _library(tmp_path, name="main-lib", module="alpha_step", operator="alpha_scale",
-                    package="operon-alpha")
-    fork = _library(tmp_path, name="fork-lib", module="beta_step", operator="beta_scale",
-                    package="operon-beta", version="0.2.0", library_version="0.2.0")
-    install_library(manager, main, name="main")
-    result = install_library(manager, fork, name="fork-v0.0.0")
-    assert result["library"] == "fork-v0.0.0"
-    assert result["libraries"] == ["fork-v0.0.0", "main"]
-    view = libraries_view(manager)
-    assert view["count"] == 2
-    records = {record["name"]: record for record in view["libraries"]}
-    assert set(records) == {"main", "fork-v0.0.0"}
-    assert records["main"]["operators"] == 1
-    library_root = Path(manager.directory) / "libraries"
-    assert (library_root / "main" / "version.json").is_file()
-    assert (library_root / "main" / "archive.zip").is_file()
-    operator_dir = Path(manager.directory) / "operators"
-    index = json.loads((operator_dir / "index.json").read_text())
-    assert {"alpha_scale", "beta_scale"} <= set(index)
-    labels = {
-        json.loads((operator_dir / index[key]).read_text())["library"]
-        for key in ("alpha_scale", "beta_scale")
-    }
-    assert labels == {"main", "fork-v0.0.0"}
-    state = manager.state()
-    by_id = {item["id"]: item for item in state["descriptors"]}
-    assert by_id["alpha_scale"]["library"] == "main"
-    assert by_id["beta_scale"]["library"] == "fork-v0.0.0"
+    data = tmp_path / "data"
+    pins = {}
+    for name, version in (("main", "1.0.0"), ("fork", "1.0.0"), ("main", "1.1.0")):
+        wheel = _release(tmp_path, name, version)
+        row = libraries.install_library(data, wheel)
+        pins[name, version] = hashlib.sha256(wheel.read_bytes()).hexdigest()
+        assert row["digest"] == pins[name, version]
+        assert len(libraries.list_libraries(data)) == len(pins)
+    records = libraries.list_libraries(data)
+    assert {(row["name"], row["version"]): row["digest"] for row in records} == pins
+    operators = libraries.list_operators(data)
+    expected = {(n, v, n + "." + op) for n, v in pins for op in ("count", "length")}
+    assert len(operators) == len(expected)
+    assert {(r["library_id"], r["library_version"], r["operator_id"]) for r in operators} == expected
+    with pytest.raises(libraries.LibraryError) as error:
+        libraries.show_operator(data, "main", "main.count")
+    assert error.value.code == "operator_ambiguous"
+    for n, v, op in expected:
+        info = libraries.show_operator(data, n, op, library_version=v)["declaration"]
+        assert (info["library_id"], info["library_version"], info["operator_id"]) == (n, v, op)
 
 
-def test_duplicate_operator_id_is_rejected(tmp_path):
-    manager = _manager(tmp_path)
-    base = _library(tmp_path, name="one", module="alpha_step", operator="alpha_scale",
-                    package="operon-alpha")
-    clash = _library(tmp_path, name="two", module="beta_step", operator="alpha_scale",
-                     package="operon-beta")
-    install_library(manager, base, name="main")
-    with pytest.raises(LibraryConflict) as caught:
-        install_library(manager, clash, name="fork")
-    assert any(item["kind"] == "identifier" and item["id"] == "alpha_scale"
-               for item in caught.value.conflicts)
-    assert libraries_view(manager)["count"] == 1
+def _inspect_historical_archive(path):
+    result = inspect_library(path)
+    try:
+        package, = result["manifest"]["packages"]
+        return dict(identifiers=list(package["entry_points"]), package_names=[package["name"]],
+                    modules=_wheel_modules(result["directory"] / package["wheel"]))
+    finally:
+        shutil.rmtree(result["directory"])
 
 
-def test_duplicate_package_name_is_rejected(tmp_path):
-    manager = _manager(tmp_path)
-    base = _library(tmp_path, name="one", module="alpha_step", operator="alpha_scale",
-                    package="operon-alpha")
-    clash = _library(tmp_path, name="two", module="alpha_step", operator="beta_scale",
-                     package="operon-alpha")
-    install_library(manager, base, name="main")
-    with pytest.raises(LibraryConflict) as caught:
-        install_library(manager, clash, name="fork")
-    kinds = {(item["kind"], item["id"]) for item in caught.value.conflicts}
-    assert ("package", "operon-alpha") in kinds
-    assert ("module", "alpha_step") in kinds
+@pytest.mark.parametrize(("module", "operator", "package", "expected"), [
+    ("beta_step", "alpha_scale", "operon-beta", {("identifier", "alpha_scale")}),
+    ("alpha_step", "beta_scale", "operon-alpha", {("package", "operon-alpha"), ("module", "alpha_step")}),
+    ("beta_step", "beta_scale", "operon-beta", set()),
+])
+def test_historical_zip_conflicts_are_inspectable_without_install(tmp_path, module, operator, package, expected):
+    base = _library(tmp_path, name="one", module="alpha_step", operator="alpha_scale", package="operon-alpha")
+    other = _library(tmp_path, name="two", module=module, operator=operator, package=package)
+    manager = PluginManager(tmp_path / "data")
+    installed = {"main": dict(_inspect_historical_archive(base), library_name="main", library_version="0.0.0")}
+    conflicts = _conflicts(installed, "fork", "fork", "0.0.0", **_inspect_historical_archive(other))
+    assert {(c["kind"], c["id"]) for c in conflicts} == expected
+    for archive in (base, other):
+        before = archive.read_bytes()
+        with pytest.raises(LibraryFormatError) as error:
+            install_library(manager, archive)
+        assert error.value.code == "wheel_required"
+        assert archive.read_bytes() == before
+    assert libraries_view(manager)["count"] == 0
 
 
 def test_uninstall_keeps_other_library(tmp_path):
-    manager = _manager(tmp_path)
-    main = _library(tmp_path, name="main-lib", module="alpha_step", operator="alpha_scale",
-                    package="operon-alpha")
-    fork = _library(tmp_path, name="fork-lib", module="beta_step", operator="beta_scale",
-                    package="operon-beta")
-    install_library(manager, main, name="main")
-    install_library(manager, fork, name="fork")
-    result = uninstall_library(manager, "main")
-    assert result["removed"] == "main"
-    view = libraries_view(manager)
-    assert [record["name"] for record in view["libraries"]] == ["fork"]
-    state = manager.state()
-    assert [item["id"] for item in state["descriptors"] if item.get("library")] == ["beta_scale"]
-    assert set(state["libraries"]) == {"fork"}
-    assert not (Path(state["_runtime_root"]) / "libraries" / "main" / "library.json").exists()
+    data = tmp_path / "data"
+    for name in ("main", "fork"):
+        libraries.install_library(data, _release(tmp_path, name, "1.0.0"))
+    other, = libraries.list_libraries(data, name="fork")
+    remaining = libraries.library_path(data, "fork", "1.0.0")
+
+    def snapshot():
+        return {p.relative_to(remaining): p.read_bytes() for p in remaining.rglob("*") if p.is_file()}
+
+    before = snapshot()
+    removed = libraries.uninstall_library(data, "main", "1.0.0")
+    assert removed["name"] == "main" and not Path(removed["path"]).exists()
+    assert before and snapshot() == before
+    assert libraries.list_libraries(data) == [other]
+    assert {item["operator_id"] for item in libraries.list_operators(data)} == {"fork.count", "fork.length"}

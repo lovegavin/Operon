@@ -145,7 +145,7 @@ def test_role_filter_uses_shared_account_policy():
 
     catalog = command_catalog.load_catalog()
     scope = ",".join(command.id for command in catalog.commands)
-    for role, expected in (("owner", 124), ("admin", 102), ("agent", 80)):
+    for role, expected in (("owner", 127), ("admin", 105), ("agent", 83)):
         account = {"role": role, "status": "active", "scope": scope}
         specs = mcp_server.tool_definitions(account=account)
         ids = {spec.command.id for spec in specs}
@@ -156,6 +156,7 @@ def test_role_filter_uses_shared_account_policy():
         assert ids & grant_tools == (grant_tools if role == "owner" else set())
         assert "analysis.assets" in ids and ("analysis.link" in ids) == (role != "agent")
         assert "analysis.verify-assets" in ids
+        assert {"analysis.import-graph", "analysis.export-graph", "analysis.trace"} <= ids
         assert ("analysis.stage-file" in ids) == (role != "agent")
         assert "analysis.request-assets" in ids
         for name in ("analysis.asset-requests", "analysis.save-asset-request"):
@@ -221,7 +222,7 @@ def test_build_server_lists_the_same_tools(tmp_path):
     account = _accounts.verify_mcp_key(key)
     expected = mcp_server.tool_definitions(account=account)
     assert account["role"] == "owner"
-    assert len(tools) == len(expected) == 120
+    assert len(tools) == len(expected) == 123
     assert "analysis__draft" in {tool.name for tool in tools}
     assert {tool.name for tool in tools} == {spec.name for spec in expected}
     assert "account__create" in {tool.name for tool in tools}

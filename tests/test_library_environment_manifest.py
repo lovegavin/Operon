@@ -3,7 +3,7 @@ import zipfile
 from pathlib import Path
 
 from operon.environments import manifest_path
-from operon.library_bundle import build_bundle, unpack_bundle
+from operon.library_bundle import build_bundle
 from operon.plugins import _runtime_class
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,14 +11,23 @@ LIBRARY_VERSION = json.loads((ROOT / "library/release.json").read_text(encoding=
 
 
 def test_bundle_carries_environment_manifest(tmp_path):
-    result = build_bundle(ROOT, tmp_path / "out", LIBRARY_VERSION)
+    from test_library_install_500 import OPERATOR, READER, _synthetic_library_root
+
+    root = _synthetic_library_root(tmp_path)
+    spec = json.loads((ROOT / "library/seed/operon/environments.json").read_bytes())
+    spec["environments"]["core"].update(operators=[OPERATOR], readers=[READER])
+    manifest = json.dumps(spec, indent=2).encode()
+    (root / "operon/environments.json").write_bytes(manifest)
+    release = (ROOT / "library/release.json").read_bytes()
+    (root.parent / "release.json").write_bytes(release)
+    result = build_bundle(root, tmp_path / "out", LIBRARY_VERSION)
     with zipfile.ZipFile(result["bundle"]) as archive:
         names = set(archive.namelist())
         document = json.loads(archive.read("library.json"))
         environment = archive.read("sources/operon/environments.json")
     assert "sources/operon/environments.json" in names
-    release = json.loads((ROOT / "library/release.json").read_text(encoding="utf-8"))
-    assert document["minimum_application"] == release["minimum_application"]
+    assert environment == manifest
+    assert document["minimum_application"] == json.loads(release)["minimum_application"]
     assert "openmm81" in json.loads(environment)["environments"]
 
 

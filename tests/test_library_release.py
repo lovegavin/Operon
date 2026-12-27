@@ -41,10 +41,23 @@ def test_wrong_released_application_is_rejected(tmp_path):
     *[(name, 'rdkit') for name in ('rdkit_atom_environment_histogram', 'rdkit_charge_profile',
                                   'rdkit_fragment_profile', 'rdkit_reaction_smarts_apply')]])
 def test_optional_dependencies_are_not_imported_during_registration(name, dependency):
+    import numpy
+
     source = Path(__file__).resolve().parents[1] / 'library/seed/src/task/step/steps' / (name + '.py')
-    code = ("import os,runpy,sys; sys.modules[sys.argv[1]]=None; "
-            "import src.task.step.steps as steps; "
-            "steps.__path__.append(os.path.join(sys.argv[3], 'src', 'task', 'step', 'steps')); "
-            "runpy.run_path(sys.argv[2])")
+    code = """
+from importlib.util import find_spec
+import os, runpy, sys
+
+_, dependency, source, seed, checkout, numpy_parent = sys.argv
+sys.modules[dependency] = None
+if find_spec('operon') is None or find_spec('src') is None:
+    sys.path.insert(0, checkout)
+if find_spec('numpy') is None:
+    sys.path.append(numpy_parent)
+import src.task.step.steps as steps
+steps.__path__.append(os.path.join(seed, 'src', 'task', 'step', 'steps'))
+runpy.run_path(source)
+"""
     subprocess.run([sys.executable, '-I', '-c', code, dependency, str(source),
-                    str(source.parents[4])], check=True)
+                    str(source.parents[4]), str(Path(__file__).resolve().parents[1]),
+                    str(Path(numpy.__file__).resolve().parents[1])], check=True)

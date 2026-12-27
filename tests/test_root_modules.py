@@ -134,14 +134,26 @@ def test_old_graph_store_is_read_only_even_for_admin(tmp_path):
 
 
 def test_asset_status_counts_plans_and_assets(tmp_path):
+    from operon.assets.plan import finalize_plan, publish_plan
+
     data = tmp_path / "data"
     (data / "plans").mkdir(parents=True)
     (data / "plans" / "one.json").write_text("{}", encoding="utf-8")
     (data / "assets" / "entry-a").mkdir(parents=True)
-    result = root_modules.handle({"module": "asset", "kind": "status"}, context(tmp_path))
+    ctx = dict(context(tmp_path), role="admin")
+    query = {"module": "asset", "kind": "status"}
+    assert root_modules.handle(query, ctx)["plans"] == 0
+    plan = finalize_plan({"schema": "asset-plan", "entries": [],
+                          "source": {"type": "library", "name": "demo", "library_version": "1.0.0"}})
+    saved = publish_plan(data, plan, origin={"kind": "library", "name": "demo", "library_version": "1.0.0"})
+    result = root_modules.handle(query, ctx)
     assert result["status"] == "succeeded"
     assert result["plans"] == 1
     assert result["assets"] == 1
+    damaged = saved.parent / ("a" * 64 + ".json")
+    damaged.write_bytes(b"{}")
+    invalid = root_modules.handle(query, ctx)
+    assert invalid["plans"] == 1 and invalid["plans_incomplete"] is True
 
 
 def test_history_cannot_create_a_capsule_or_start_a_run(tmp_path):

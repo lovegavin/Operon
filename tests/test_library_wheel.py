@@ -31,6 +31,7 @@ from test_library_install_500 import (  # noqa: E402
     READER,
     _library_wheel,
     _synthetic_library_root,
+    historical_studio_201,
 )
 
 from operon.library_install import install_library  # noqa: E402
@@ -199,7 +200,7 @@ def test_duplicate_operator_names_within_one_library_are_rejected(tmp_path):
     assert list(output.glob("**/*.whl")) == []
 
 
-def test_wheel_installs_through_the_regular_library_entry_point(tmp_path):
+def test_wheel_installs_through_the_regular_library_entry_point(tmp_path, historical_studio_201):
     wheel = _library_wheel(tmp_path)
     manager = PluginManager(tmp_path / "data")
 
@@ -218,7 +219,7 @@ def test_wheel_installs_through_the_regular_library_entry_point(tmp_path):
     assert second["idempotent"] is True
 
 
-def test_whole_library_wheel_installs_operator_and_reader(tmp_path):
+def test_whole_library_wheel_installs_operator_and_reader(tmp_path, historical_studio_201):
     root = _synthetic_library_root(tmp_path)
     built = build_library_wheel(root, tmp_path / "dist", name="main", version=LIBRARY_VERSION)
     manager = PluginManager(tmp_path / "data")
@@ -246,7 +247,7 @@ def test_zip_archives_are_not_an_import_format(tmp_path):
     assert inspect_error.value.code == "library_format_unsupported"
     assert list(Path(manager.directory).glob("packages/*")) == []
 
-def test_wheel_install_registers_the_asset_plan_it_ships(tmp_path):
+def test_wheel_install_registers_the_asset_plan_it_ships(tmp_path, historical_studio_201):
     """Publication carries the plan; installation must publish it, not drop it."""
     wheel = _library_wheel(tmp_path)
     manager = PluginManager(tmp_path / "data")

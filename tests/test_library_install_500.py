@@ -238,7 +238,21 @@ def _plain_wheel(directory: Path, name: str, version: str) -> Path:
     return target
 
 
-def test_new_library_install_records_manifest_identity(tmp_path):
+@pytest.fixture
+def historical_studio_201(monkeypatch):
+    """Exercise the older installer using its minimum application version in this test only."""
+    monkeypatch.setattr(operon, "__version__", "2.0.1")
+
+
+def test_minimum_application_newer_than_running_is_rejected(tmp_path, monkeypatch):
+    monkeypatch.setattr(operon, "__version__", "1.0.0")
+    manager = PluginManager(tmp_path / "data")
+    with pytest.raises(ValueError, match="Library requires Operon 2.0.1 or newer"):
+        install_library(manager, _library_wheel(tmp_path))
+    assert not manager.state().get("libraries")
+
+
+def test_new_library_install_records_manifest_identity(tmp_path, historical_studio_201):
     library = _library_wheel(tmp_path)
     manager = PluginManager(tmp_path / "data")
 
@@ -270,7 +284,7 @@ def test_new_library_install_records_manifest_identity(tmp_path):
     assert len(installed[OPERATOR]["code_sha"]) == 64
 
 
-def test_second_import_is_idempotent(tmp_path):
+def test_second_import_is_idempotent(tmp_path, historical_studio_201):
     library = _library_wheel(tmp_path)
     manager = PluginManager(tmp_path / "data")
     first = install_library(manager, library)
@@ -285,7 +299,7 @@ def test_second_import_is_idempotent(tmp_path):
     assert [package["name"] for package in state["packages"]].count(LIBRARY_NAME) == 1
 
 
-def test_installing_a_newer_version_replaces_the_installed_branch(tmp_path):
+def test_installing_a_newer_version_replaces_the_installed_branch(tmp_path, historical_studio_201):
     manager = PluginManager(tmp_path / "data")
     first = install_library(manager, _library_wheel(tmp_path, library_version="2.0.0"))
     second = install_library(manager, _library_wheel(tmp_path, library_version="2.0.1"))
@@ -359,7 +373,9 @@ def studio(tmp_path_factory):
     root = tmp_path_factory.mktemp("studio")
     settings = Settings(root, root / "studio", ROOT / "frontend/dist", testing=True, code_root=ROOT, desktop=True)
     service = create_app(settings).state.service
-    install_library(service.plugins, _library_wheel(root, scope="library"))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(operon, "__version__", "2.0.1")
+        install_library(service.plugins, _library_wheel(root, scope="library"))
     return service
 
 
@@ -596,7 +612,7 @@ def test_libraries_install_endpoint_returns_400_for_a_legacy_archive(tmp_path, c
 
 
 
-def test_control_api_uses_bundle_namespace_and_removes_named_library(tmp_path, client):
+def test_control_api_uses_bundle_namespace_and_removes_named_library(tmp_path, client, historical_studio_201):
     web, app = client
     library = _library_wheel(tmp_path, library_name='fork')
     installed = web.post("/api/v1/libraries/install", json={"path": str(library), "name": "caller-override"})
@@ -615,7 +631,7 @@ def test_control_api_uses_bundle_namespace_and_removes_named_library(tmp_path, c
 
 
 
-def test_control_api_installs_a_library_and_a_route_collection(tmp_path, client):
+def test_control_api_installs_a_library_and_a_route_collection(tmp_path, client, historical_studio_201):
     web, app = client
     library = _library_wheel(tmp_path, scope="library")
 
