@@ -25,16 +25,16 @@ def group(request):
     return request.param
 
 
-def graph(group):
+def graph(group, key="object_id"):
     operators = {"pairs": partition.PAIRS, "information": partition.INFORMATION}[group]
     sources = {side: {"type": "text", "file": side + ".csv"} for side in ("left", "right")}
     nodes = [dict(_node("read_table", "input." + side, format="csv_header",
-                        columns="cluster", info_columns="object_id"), id=side) for side in sources]
+                        columns="cluster", info_columns=key), id=side) for side in sources]
     writers, outputs = [], {}
     for name in sorted(operators):
         binding = dict(library_id="operon-partition", library_version="1.0.0", operator_id="partition." + name)
         nodes.append(dict(id=name, operator=binding, inputs=dict(left="left.form", right="right.form"),
-                          params=dict(sample_key="object_id")))
+                          params=dict(sample_key=key)))
         writers.append(dict(_node("to_csv", name + ".form"), id="write_" + name))
         outputs[name] = "write_" + name + ".csv"
     return dict(graph_id="partition_" + group, inputs=sources, nodes=nodes + writers, outputs=outputs)
@@ -56,7 +56,7 @@ def raw(invalid=False):
     return output
 
 
-def verify_run(record, g):
+def verify_run(record, g, *, key="object_id", columns=None):
     import pandas as pd
 
     assert record["status"] == "succeeded" and record["retain_forms"] and not record.get("reused_steps")
@@ -68,12 +68,15 @@ def verify_run(record, g):
         assert step["port_sha256"] == {k: analysis._digest(v) for k, v in step["outputs"].items()}
         outputs[step["id"]] = step["outputs"]
     inputs = {side: outputs[side]["form"] for side in ("left", "right")}
-    assert inputs["left"]["info"]["object_id"] == inputs["right"]["info"]["object_id"][::-1] == IDS
-    assert inputs["left"]["data"] == [[v] for v in LEFT]
-    assert inputs["right"]["data"] == [[v] for v in reversed(RIGHT)]
+    if columns is None:
+        columns = dict(left=dict(zip(IDS, LEFT, strict=True)), right=dict(zip(IDS[::-1], RIGHT[::-1], strict=True)))
+    for side, form in inputs.items():
+        assert form["info"] == {key: list(columns[side]), "missing_code": None}
+        assert form["axis_info"] == {"sample": [key]}
+        assert form["data"] == [[v] for v in columns[side].values()]
     checks = {}
     for name in g["outputs"]:
-        ref, expected, actual, error, limit = verify(name, inputs, outputs[name])
+        ref, expected, actual, error, limit = verify(name, inputs, outputs[name], key)
         text = record["result"][name]
         assert outputs["write_" + name]["csv"] == text
         assert sha256(text.encode()).hexdigest() == record["file_sha256"][name]
@@ -83,18 +86,20 @@ def verify_run(record, g):
     return checks
 
 
-def save(ws, folder, row, g, graph_bytes):
+def save(ws, folder, row, g, graph_bytes, *, inputs=None):
+    if inputs is None:
+        inputs = raw()
     folder.mkdir(parents=True)
     files = ws.export_capsule(row["capsule_id"], row["run_id"], format="operon")["files"]
     filename = g["graph_id"] + ".opgraph"
     items = {filename: graph_bytes, exchange.NAME: exchange.decode(files[exchange.NAME]["content"]),
              "record.json": files["record.json"]["content"].encode()}
-    for key, value in {**raw(), **row["result"]}.items():
+    for key, value in {**inputs, **row["result"]}.items():
         items[key + ".csv"] = value.encode()
     for name, data in items.items():
         with (folder / name).open("xb") as f:
             f.write(data)
-    return _verify(row, folder, g["graph_id"], g, raw(), folder / filename)
+    return _verify(row, folder, g["graph_id"], g, inputs, folder / filename)
 
 
 @pytest.fixture(scope="module")

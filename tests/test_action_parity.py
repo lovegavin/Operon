@@ -133,7 +133,7 @@ def test_current_root_and_retired_paths_never_become_generic_tools(tmp_path):
 
     routes = scanned_routes()
     current = {(row["method"], row["path"]) for row in routes if route_owner(row) == "root"}
-    app = create_app(tmp_path)
+    app = create_app(tmp_path, accept_capsules=True)
     assert current == {(method, route.path) for route in app.routes
                        for method in getattr(route, "methods", ()) if route.path not in
                        {app.openapi_url, app.docs_url, app.swagger_ui_oauth2_redirect_url, app.redoc_url}}
