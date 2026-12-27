@@ -21,6 +21,7 @@ from test_codex_portable_peer_live import Initiator, _browser, _login, _release_
 from test_codex_queue_live import _select
 from test_public_case_matrix import _hash, _store, _verify, _write
 from test_statistics_adjustment_graph import graph as adjustment_graph, source, verify_output
+import test_statistics_contingency_graph as contingency
 import test_statistics_exact_graph as exact
 import test_statistics_observation_graph as inference
 from test_studio_analysis_live import studio_chrome
@@ -45,7 +46,10 @@ def _study(name):
         assert name in stats.MEMBERS[version]
         return (inference.graph(name, version), inference.source(name),
                 partial(inference.verify_output, name=name, version=version))
-    assert version in ("1.1.0", "1.2.0", "1.3.0") and name in REFERENCES
+    if name in contingency.METHODS:
+        return (contingency.graph(name, version), contingency.source(),
+                partial(contingency.verify_output, name=name, version=version))
+    assert name in stats.MEMBERS[version] and name in REFERENCES
     return exact.graph(name, version=version), exact.source(name), partial(exact.verify_output, name=name, version=version)
 
 
@@ -76,6 +80,8 @@ def _in_studio(app, web, chrome, revision, tmp_path, out, g, text):
     references = ["statsmodels.stats.multitest.multipletests"]
     if g["graph_id"] in REFERENCES:
         references.append(REFERENCES[g["graph_id"]])
+    elif g["graph_id"] in contingency.METHODS:
+        references.append("scipy.stats.chi2_contingency")
     elif g["graph_id"] in inference.normality.METHODS:
         references.append("scipy.stats." + inference.normality.METHODS[g["graph_id"]][0])
     elif g["graph_id"] in inference.METHODS:
@@ -165,6 +171,13 @@ def test_packaged_normality_on_all_interfaces(name, tmp_path, record_property, s
     _exercise(name, Path(os.environ["OPERON_NORMALITY_OUT"]) / name, tmp_path, record_property, studio_chrome)
 
 
+@native_client
+@pytest.mark.parametrize("name", sorted(contingency.METHODS))
+@pytest.mark.skipif(not os.getenv("OPERON_CONTINGENCY_OUT"), reason="Requires packaged independent count tests")
+def test_packaged_contingency_on_all_interfaces(name, tmp_path, record_property, studio_chrome):
+    _exercise(name, Path(os.environ["OPERON_CONTINGENCY_OUT"]) / name, tmp_path, record_property, studio_chrome)
+
+
 def _exercise(task, out, tmp_path, record_property, studio_chrome):
     g, text, verify = _study(task)
     assert g["graph_id"] == task
@@ -236,6 +249,15 @@ def test_recompute_normality_in_empty_installation(name, tmp_path, record_proper
     pins = json.loads(os.environ["OPERON_NORMALITY_PEER_SHA256"])
     assert set(pins) == set(inference.normality.METHODS)
     _recompute(name, root, pins[name], Path(os.environ["OPERON_NORMALITY_REPLAY"]) / name, tmp_path, record_property)
+
+
+@pytest.mark.parametrize("name", sorted(contingency.METHODS))
+@pytest.mark.skipif(not os.getenv("OPERON_CONTINGENCY_PEER"), reason="Requires the other system's Studio exports")
+def test_recompute_contingency_in_empty_installation(name, tmp_path, record_property):
+    root = Path(os.environ["OPERON_CONTINGENCY_PEER"]) / name
+    pins = json.loads(os.environ["OPERON_CONTINGENCY_PEER_SHA256"])
+    assert set(pins) == set(contingency.METHODS)
+    _recompute(name, root, pins[name], Path(os.environ["OPERON_CONTINGENCY_REPLAY"]) / name, tmp_path, record_property)
 
 
 def _recompute(task, root, digest, out, tmp_path, record_property):

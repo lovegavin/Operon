@@ -196,11 +196,14 @@ def test_cli_http_mcp_shuffled_pairs(analysts, tmp_path, official, inference_whe
                                                runs={k: v["run_id"] for k, v in records.items()})))
 
 
-def test_upgrade_preserves_previous_graph_and_frozen_plan(workspace, tmp_path, inference_wheel, record_property):
+@pytest.mark.parametrize("old,new,expected", [
+    ("1.2.0", "1.3.0", "f6409106ae5b5bd4e6cec03c2564ad2e5c213efc269c1141ef3ee7e997454bf6"),
+    ("1.3.0", "1.4.0", "f916ae7502a36b206926175ba2ebed3f5317f333e24189697f9e78e16f05c5c1"),
+])
+def test_upgrade_preserves_previous_graph_and_frozen_plan(workspace, tmp_path, old, new, expected, record_property):
     name = "ttest_one_sample"
-    old, new = "1.2.0", "1.3.0"
     previous = stats.build(tmp_path / "old", version=old)
-    assert _hash(previous) == "f6409106ae5b5bd4e6cec03c2564ad2e5c213efc269c1141ef3ee7e997454bf6"
+    assert _hash(previous) == expected
     install_library(workspace.data, previous)
     text = source(name)
     cap = _build(workspace, graph(name, old), text)
@@ -208,7 +211,7 @@ def test_upgrade_preserves_previous_graph_and_frozen_plan(workspace, tmp_path, i
     before = path.read_bytes()
     first = workspace.run(cap, retain_forms=True)
     verify_output(first, name, old)
-    install_library(workspace.data, inference_wheel)
+    install_library(workspace.data, stats.build(tmp_path / "new", version=new))
     assert _build(workspace, graph(name, old), text) == cap
     other = _build(workspace, graph(name, new), text)
     assert other != cap

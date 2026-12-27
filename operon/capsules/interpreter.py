@@ -51,6 +51,102 @@ _APPROVED = {
         "3e4ee9754bb1b19b6f91932153ca85495352bbdf28eb83143278e8225355b06b",
         "b2753177b57a3fe41e77b95d5dfed65d5ec9beadf8025906f778be203813fc42",
     ),
+    ("operon-statistics", "1.4.0", "statistics.agostino_test"): (
+        "4f56b09cc1ff7fca90de23e7958c9e17022776d282c2f83835ff7415b96c15d4",
+        "5847ca640191462674aa3f48279578c6f9b8b95f5d9c5beaaafba1baa4321ac1",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.anova"): (
+        "68d7b190862315a8e1dc08569f7b98549bf230903e24400cfa85a8866bdef2cb",
+        "60b1e86c18eb2e4a331bcb132d2fc4c89c4385117b903e7fac3fd08ae6a23612",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.anscombe_test"): (
+        "4f11f1a41b1a6f11b1330e01439ab41c0c45511742b0c9d5bc93b15401588f47",
+        "cc5ac18b393f59fa7664e001c3f05bbd84b70fa0863e4d4619d02f746d12efe6",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.bartlett"): (
+        "cdba379c72b049c8de286e0fb4be3443873a56d545526b5f4e6cf6094392c671",
+        "19d3750c19f722f6e665678e01bd1fdc44690c7135e427f28caa5817de119f2b",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.bh_adjust"): (
+        "e2a48874d65d2d7b711bf8f0350fd680afedb1e6709f52618ca576e0a4452bd0",
+        "d7e89dfa5affb82f0ec30de76e55535420ea7229d6ae48528e0f25de06e98428",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.bonferroni"): (
+        "2fece488cdc481d8ae3aedabe970719f4f219acfe569224901c1198ffca3699a",
+        "72e2420ea5ed54b5e2777e06e8a6338073f119b7daf4d7d34c4a119281dcfe5d",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.by_adjust"): (
+        "12549b75230506f934d4942e519053b6fee2ef76b3a3670e46ff80f4f3b1d0af",
+        "1de3ec0b9930d136e585e56ed7d2761cb83ecf0dc8a6696759a9208dc1a20001",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.chi_square"): (
+        "c7de7a6056dea4627353ff41fe4fc1abb81b7a5b1ec2711495cb8feabcdc7e54",
+        "c6c56d24ea7e9748593a5946ad628d5623f0b61300d88b0ce62e384b14a69676",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.fisher_exact"): (
+        "59cb8f5ecb82a8ccec68482743fc77a508b18315436e53e8bd8651076201138c",
+        "349d555c614ed437674e8cf804e6ae93cd90245180fd4d7d90df722b146b349b",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.friedman"): (
+        "783b1298cc5634e4fddb1e8eec3535497f0761873c71c34b76927b6b0800b816",
+        "d99b40d2d5d088be3c1fc4c9892c9f81b4a822d68f091be7e18df911b27b5315",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.g_test"): (
+        "269b4d066b571c8dd862012c9ec6b47eddd282e4de51282b915896834a94e030",
+        "6414e4e842a19baa5fb90dc39ffbd5fa6c76c3cbe4a0d96e91ecf5afec576390",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.holm_adjust"): (
+        "68774ad69becaf512268d9bb1618b0729b87734706ddc87ce58c258a8da63590",
+        "104ff26b3d2dce0b5d7ddf9daa676db235c7deaad6fe866932dbf9239fb63d29",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.jarque_bera"): (
+        "3a7bc3e0f536930a75ce978059e885e776cbb68b8852e076261f43112fda455e",
+        "3950f5e588ee0bbbd596b5873466185dc1977bb23317352ad3209e1c31ead90b",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.kruskal"): (
+        "26c7fb566b343902893d63eb958ab8c83d1dc1f7ca69d30aa297f1613627601e",
+        "701501378640069c2b1b2a99cbbf464bdd33a640cb0d7993c8ab4f6374a7e65d",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.levene"): (
+        "0effb85da6b3f710079a75d76e5c9f656e9534807cd510685a29d3101083ad0b",
+        "80e3772b96347660a993ce6c4357c7fed159eca9695cee9848faefb2d3d2c9c3",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.mann_whitney"): (
+        "5b029e10b53a9c10f8bca136e50ced08995a3eee0f725d71a32e36a497cc9fcd",
+        "845f93131ab4a4f8cea2b06ce48c6e606e1b1403d394c85b4467d9081930d9e7",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.mcnemar"): (
+        "949361aa0dab20e0643273f8572cc58fded9a8a031cb476f2b46988d219db78c",
+        "d851ccdfbcda0c98d852b90c8d7778fa018868b7bf581f011d840fa53340ab5c",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.normaltest"): (
+        "070e6428f5fab2edff61dfc8cdb6b25fbe40e2af759aa8d2db727c93eb1b7c79",
+        "053453a941e2736a312eb00c307088f89219247ec17e02697d9494f59faf12ab",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.sign_test"): (
+        "18d75b936a74b813a0d14f6ede8270c7aa83107893ade6554ec6c94182ed4b36",
+        "6925b6839d34a77b65eb8fe837c0f2e186a19430fc5831dc638354c5cf3f759c",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.ttest_independent"): (
+        "85f3d8b46fced0e175ad9e92cadc2bc8e6fea4d883edda0a2987eb24beb4a878",
+        "782d4d3b90826a4209eb05311b81daafa6cb2b5bffbb24a2b3e9c0ae58643865",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.ttest_one_sample"): (
+        "60adffe482507d96a9d53a28b83e8f247f8acbb5fd1bc8bc5d5226c25d239f68",
+        "b70a177cba583b35d69418750c899891ff4bfeea892f7fac60f082b46d05b70e",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.ttest_paired"): (
+        "970530ad50331380fe4a747ecf901195b5449f3a055a47ba18516b213d731a93",
+        "560e60a07fcfffeab8ab23ae747629a1b07569e9c3479b3d64fe796ec3cd5520",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.var_test"): (
+        "38d69c144a8077892c856e31bf5b0cacc5b6a67416d637ed44119a7212636735",
+        "e7dd178ff28d3042016cdda7d8835a1b10b6cb3083374716437f5a89a3037fbf",
+    ),
+    ("operon-statistics", "1.4.0", "statistics.welch_anova"): (
+        "d227b0c18235cef008c9f5246259c015dc2cc19c6e01d1c370ee53ee67c3a76b",
+        "57bdb32ef7a07707db6992cafe78bc99afc798e3c41bafdfd1a2473ceef6e625",
+    ),
     ("operon-statistics", "1.3.0", "statistics.agostino_test"): (
         "4ed3b4fddf09273d5759d90b95e7adbeb9b7a938f9005bade4fc930880366a7a",
         "5847ca640191462674aa3f48279578c6f9b8b95f5d9c5beaaafba1baa4321ac1",

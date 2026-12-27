@@ -118,6 +118,12 @@ _ADJUSTMENT_HELP = {
                     'en': 'Confirm that the single column holds all raw p-values in one family. '
                           'Include nonsignificant tests.'},
 }
+_CONTINGENCY = {
+    'statistics.chi_square': ('对 2×2 独立样本列联表做 Pearson 卡方检验。可选 Yates 连续性校正。',
+                              'Pearson chi-square test of independence for 2×2 tables with optional Yates correction.'),
+    'statistics.g_test': ('对 2×2 独立样本列联表做似然比 G 检验，使用未校正的卡方近似。',
+                          'Likelihood-ratio G test for independent samples in 2×2 tables, using the uncorrected chi-square approximation.'),
+}
 _EXACT_TESTS = {
     'statistics.fisher_exact': ('对独立样本的 2×2 列联表做 Fisher 精确检验。列顺序由 n00、n01、n10、n11 的名称确定。',
                                 'Run Fisher’s exact test on independent samples. Use n00, n01, n10 and n11 for the 2×2 table.'),
@@ -338,6 +344,20 @@ for _name in _NORMALITY:
                   'tail or two-sided for either direction.',
         }
 
+for _name in (*_ADJUSTMENTS, *_EXACT_TESTS, *_OBSERVATIONS, *_NORMALITY):
+    _PARAMETER_HELP['operon-statistics', '1.4.0', _name] = _PARAMETER_HELP['operon-statistics', '1.3.0', _name]
+for _name in _CONTINGENCY:
+    _PARAMETER_HELP['operon-statistics', '1.4.0', _name] = {
+        'sample_key': _TEST_ID,
+        'design': {'zh': '确认样本独立后填 independent。列为 n00、n01、n10、n11。期望频数低于 5 时请检查近似条件。',
+                   'en': 'Enter independent for independent samples. Use n00, n01, n10 and n11. '
+                         'Check the approximation if any expected count is below five.'},
+    }
+_PARAMETER_HELP['operon-statistics', '1.4.0', 'statistics.chi_square']['correction'] = {
+    'zh': '勾选后将每格观测频数向期望频数移动至多 0.5。取消勾选计算未校正的 Pearson 统计量。',
+    'en': 'Move each observed cell toward its expected count by up to 0.5. Leave unchecked for uncorrected Pearson X².',
+}
+
 for _operator in ('matrix.select', 'matrix.score_difference'):
     _PARAMETER_HELP['operon-matrix', '1.1.0', _operator] = _PARAMETER_HELP['operon-matrix', '1.0.0', _operator]
 for _operator in ('matrix.select', 'matrix.score_difference', 'matrix.cpm'):
@@ -378,14 +398,9 @@ def reviewed(key):
             labels = _READER_DESCRIPTIONS[key]
         elif library == 'operon-partition' and version == '1.0.0':
             labels = _PARTITIONS.get(name)
-        elif library == 'operon-statistics' and version in ('1.0.0', '1.1.0', '1.2.0', '1.3.0'):
-            labels = _ADJUSTMENTS.get(name)
-            if version in ('1.1.0', '1.2.0', '1.3.0') and name in _EXACT_TESTS:
-                labels = _EXACT_TESTS[name]
-            if version == '1.3.0' and name in _NORMALITY:
-                labels = _NORMALITY[name]
-            if version in ('1.2.0', '1.3.0') and name in _OBSERVATIONS:
-                labels = _OBSERVATIONS[name]
+        elif library == 'operon-statistics' and key in _PARAMETER_HELP:
+            labels = next((group[name] for group in (_ADJUSTMENTS, _EXACT_TESTS, _OBSERVATIONS, _NORMALITY, _CONTINGENCY)
+                           if name in group), None)
         elif library == 'operon-matrix' and version in ('1.0.0', '1.1.0', '1.2.0'):
             labels = {
                 'matrix.select': ('按样本标识和特征名筛选并重排矩阵。', 'Select and reorder matrix rows and columns by ID.'),

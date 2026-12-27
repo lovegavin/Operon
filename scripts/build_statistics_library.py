@@ -13,7 +13,7 @@ if __name__ == "__main__":
 from operon.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 
-LIBRARY = {"name": "operon-statistics", "version": "1.3.0"}
+LIBRARY = {"name": "operon-statistics", "version": "1.4.0"}
 SOURCES = ROOT / "library/statistics"
 ADJUSTMENTS = {"bh_adjust": "Benjamini-Hochberg adjusted p-values",
                "bonferroni": "Bonferroni adjusted p-values",
@@ -42,9 +42,12 @@ NORMALITY = {
     "jarque_bera": ("Jarque-Bera normality test", ("_moments", "_chi")),
 }
 COLUMN_TESTS = {**OBSERVATIONS, **NORMALITY}
-TITLES = {**ADJUSTMENTS, **EXACT, **{name: row[0] for name, row in COLUMN_TESTS.items()}}
+CONTINGENCY = {"chi_square": "Pearson chi-square test of independence for 2 by 2 tables",
+               "g_test": "Likelihood-ratio test of independence for 2 by 2 tables"}
+TITLES = {**ADJUSTMENTS, **EXACT, **{name: row[0] for name, row in COLUMN_TESTS.items()}, **CONTINGENCY}
 MEMBERS = {"1.0.0": tuple(ADJUSTMENTS), "1.1.0": (*ADJUSTMENTS, *EXACT),
-           "1.2.0": (*ADJUSTMENTS, *EXACT, *OBSERVATIONS), "1.3.0": tuple(TITLES)}
+           "1.2.0": (*ADJUSTMENTS, *EXACT, *OBSERVATIONS), "1.3.0": (*ADJUSTMENTS, *EXACT, *COLUMN_TESTS),
+           "1.4.0": tuple(TITLES)}
 
 
 def source(name):
@@ -56,8 +59,12 @@ def source(name):
         parts = [(SOURCES / (stem + ".py")).read_text(encoding="utf-8")
                  for stem in ("_observations", "_tails", *COLUMN_TESTS[name][1])]
         return "\n\n".join([*parts, method]).encode()
+    if name in CONTINGENCY:
+        parts = [(SOURCES / (stem + ".py")).read_text(encoding="utf-8")
+                 for stem in ("_count_inputs", "_tails", "_chi", "_contingency")]
+        return "\n\n".join([*parts, method]).encode()
     if name in EXACT:
-        parts = [(SOURCES / "_exact.py").read_text(encoding="utf-8")]
+        parts = [(SOURCES / (stem + ".py")).read_text(encoding="utf-8") for stem in ("_count_inputs", "_exact")]
         if name in ("mcnemar", "sign_test"):
             parts.append((SOURCES / "_symmetric.py").read_text(encoding="utf-8"))
         return "\n\n".join([*parts, method]).encode()

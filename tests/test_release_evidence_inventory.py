@@ -190,20 +190,20 @@ def test_all_exact_releases_and_original_entries(tmp_path, monkeypatch, record_p
     for key, row in current.items():
         assert all(rows[key][name] == value for name, value in row.items())
     summary = _validate(rows, originals, current.keys())
-    added = ("operon-statistics", "1.3.0")
+    added = ("operon-statistics", "1.4.0")
     previous = [r for k, r in rows.items() if k[:2] != added]
-    assert len(paths.keys() - {added}) == 31 and len(previous) == 276
-    assert sum(len(r["replay"]) for r in previous) == 133
-    assert len(paths) == 32 and len(rows) == 298 and len(current) == 59
+    assert len(paths.keys() - {added}) == 32 and len(previous) == 298
+    assert sum(len(r["replay"]) for r in previous) == 183
+    assert len(paths) == 33 and len(rows) == 322 and len(current) == 61
     assert summary["original_entries"] == 1190 and summary["source_files"] == 1189
-    assert summary["registered_source_digests"] == 100 and summary["registered_without_validation"] == 205
-    assert len(summary["same_local_name_only"]) == 41
+    assert summary["registered_source_digests"] == 102 and summary["registered_without_validation"] == 205
+    assert len(summary["same_local_name_only"]) == 43
     counts = summary["registered_counts"]
-    assert {k: v["listed"] for k, v in counts.items()} == dict(reader=21, computation=226, writer=19, unresolved=32)
-    assert {k: v["checked"] for k, v in counts.items()} == dict(reader=5, computation=84, writer=4, unresolved=0)
+    assert {k: v["listed"] for k, v in counts.items()} == dict(reader=21, computation=250, writer=19, unresolved=32)
+    assert {k: v["checked"] for k, v in counts.items()} == dict(reader=5, computation=108, writer=4, unresolved=0)
     assert all(v["checked"] == v["passed"] for v in counts.values())
-    assert sum(v["comparisons"] for v in counts.values()) == 183
-    assert sum(v["comparisons"] for v in summary["active_counts"].values()) == 109
+    assert sum(v["comparisons"] for v in counts.values()) == 236
+    assert sum(v["comparisons"] for v in summary["active_counts"].values()) == 112
     report = dict(summary, platform=sys.platform, wheel_list_sha256=digest, original=originals,
                   registered=[dict(rows[k], active=k in current) for k in sorted(rows)])
     raw = validation.canonical(report)

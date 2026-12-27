@@ -1,6 +1,8 @@
 """Display behavior of reviewed bindings under docs/protocol/form-info.md."""
 
 
+_EXACT = {"statistics.fisher_exact", "statistics.mcnemar", "statistics.sign_test"}
+_CONTINGENCY = {"statistics.chi_square", "statistics.g_test"}
 _OBSERVATIONS = {"statistics." + name for name in (
     "ttest_one_sample", "ttest_paired", "ttest_independent", "anova", "welch_anova", "levene", "bartlett",
     "var_test", "kruskal", "friedman", "mann_whitney",
@@ -196,7 +198,7 @@ def description(binding):
                 "Reject info.representation, info.transform, info.method, info.normal_score, info.lower, info.upper, "
                 "info.ploidy and info.alphabet. The one-row summary writes only info.missing_code=null and drops "
                 "all input annotations and encodings.")
-    elif library == "operon-statistics" and version == "1.3.0" and operator in _NORMALITY:
+    elif library == "operon-statistics" and version in ("1.3.0", "1.4.0") and operator in _NORMALITY:
         name, minimum = operator.split(".")[1], _NORMALITY[operator]
         pair = (f"每列至少 {minimum} 条独立、完整且非常量的定量观测。样本轴用唯一文本标识。"
                 "拒绝缺失值、测量或标识的 info.encoders，以及冲突的 info.representation、info.transform、"
@@ -209,7 +211,7 @@ def description(binding):
                 "info.upper, info.alphabet or info.ploidy. Bind column names in order to output_key on the new "
                 f"sample axis. Write {name}_p with info.representation=pvalue. Drop original annotations, encodings "
                 "and units. Log statistics in column order. Stop on an invalid approximation or probability underflow.")
-    elif library == "operon-statistics" and version in ("1.2.0", "1.3.0") and operator in _OBSERVATIONS:
+    elif library == "operon-statistics" and version in ("1.2.0", "1.3.0", "1.4.0") and operator in _OBSERVATIONS:
         name = operator.split(".")[1]
         pair = ("每列一个检验，每组至少两条完整观测。使用样本轴上的文本标识与分组列，不按行号配对。"
                 "仅接受确认适用的定量数据。拒绝缺失值、测量和分组的 info.encoders 及冲突的 info.representation、"
@@ -222,8 +224,9 @@ def description(binding):
                 "info.alphabet and info.ploidy. Feature names bind to output_key on the new sample axis in column "
                 f"order. Write raw {name}_p with info.representation=pvalue. Drop old observations, annotations, encodings "
                 "and units. Log the statistic in feature order. " + _MINIMUM.get(name, ("", ""))[1])
-    elif library == "operon-statistics" and version in ("1.1.0", "1.2.0", "1.3.0") and operator in (
-            "statistics.fisher_exact", "statistics.mcnemar", "statistics.sign_test"):
+    elif library == "operon-statistics" and (
+            (version in ("1.1.0", "1.2.0", "1.3.0", "1.4.0") and operator in _EXACT)
+            or (version == "1.4.0" and operator in _CONTINGENCY)):
         name = operator.split(".")[1]
         shape = "positive, negative, ties" if name == "sign_test" else "n00, n01, n10, n11"
         pair = (f"每行一个检验，用唯一文本标识对应。要求 info.representation=counts，按列名 {shape} 匹配。"
@@ -237,7 +240,13 @@ def description(binding):
                 "and info.ploidy. Keeps sample order, labels, sample annotations and their info.encoders. "
                 f"Drops old features and other Form properties. Returns raw p-values as {name}_p with "
                 "info.representation=pvalue. Counts alone cannot establish the study design.")
-    elif library == "operon-statistics" and version in ("1.0.0", "1.1.0", "1.2.0", "1.3.0") and operator in (
+        if operator in _CONTINGENCY:
+            pair = (pair[0] + "行列边际和必须为正，检验编号不能编码。日志按行列出统计量和四格期望频数，"
+                    "列出任一格期望频数小于 5 的检验编号。自由度为 1，稀疏表的渐近 p 值可能不可靠。",
+                    pair[1] + " Require positive margins and unencoded test IDs. The log includes the statistic, "
+                    "four expected counts in row-major order and IDs with any expected cell below five. "
+                    "Use one degree of freedom. Asymptotic p-values may be unreliable for sparse tables.")
+    elif library == "operon-statistics" and version in ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0") and operator in (
             "statistics.bh_adjust", "statistics.by_adjust", "statistics.holm_adjust", "statistics.bonferroni"):
         name = operator.split(".")[1]
         pair = ("每行一个检验，单列 p 值须完整且在 [0, 1] 内。须明确确认原始值。若有 info.representation，"
@@ -363,7 +372,7 @@ def usage(binding):
         if name not in _OBSERVATIONS and name not in _NORMALITY:
             updates.add("encoders")
         removes.add("encoders")
-        if name in _OBSERVATIONS or name in _NORMALITY or name in ("statistics.fisher_exact", "statistics.mcnemar", "statistics.sign_test"):
+        if name in _OBSERVATIONS or name in _NORMALITY or name in _EXACT or name in _CONTINGENCY:
             writes.add("representation")
         else:
             writes.add("transform")
