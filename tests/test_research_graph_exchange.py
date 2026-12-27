@@ -80,6 +80,8 @@ def _failed_source(folder, pin, item):
     obs = json.loads((folder / "observation.json").read_bytes())
     assert obs["acceptance"] is False and obs["researcher_review"] is None
     assert obs["arm"] == "mcp" and obs["status"] == "rejected" and obs["execution_applicable"] is True
+    assert obs["condition"] in ("no_log", "structured_log", "original", "diagnostic")
+    assert folder.name == f"{obs['question']}-mcp-{obs['condition']}"
     assert obs["category"] == item["category"] and item["category"] in ("specified", "contrast")
     assert obs["error"]["code"] == "step_failed" and not {"run", "results", "details"}.intersection(obs)
     detail = obs["error"]["details"]
@@ -122,7 +124,7 @@ def test_failed_proposals_cannot_claim_results_or_switch_steps(tmp_path):
         shutil.copytree(index.parent / "revision-check" / entry["key"], folder)
         item = cases[entry["case"]]
         obs, _ = _failed_source(folder, entry["sha256"], item)
-        for fault in ("partial", "state", "step", "request", "repeat", "source"):
+        for fault in ("partial", "state", "step", "request", "repeat", "source", "condition", "question"):
             draft = deepcopy(obs)
             if fault == "partial":
                 draft["results"] = {"unexpected": "file"}
@@ -134,6 +136,10 @@ def test_failed_proposals_cannot_claim_results_or_switch_steps(tmp_path):
                 draft["mcp"][-1]["request_sha256"] = analysis._digest({})
             elif fault == "repeat":
                 draft["mcp"].append(draft["mcp"][-1])
+            elif fault == "condition":
+                draft["condition"] = "original" if obs["condition"] != "original" else "diagnostic"
+            elif fault == "question":
+                draft["question"] = "q00"
             else:
                 draft["bound_inputs_sha256"] = analysis._digest({})
             file = folder / "observation.json"
@@ -158,10 +164,12 @@ def test_failed_model_capsule_stops_at_the_same_step(tmp_path, record_property):
     try:
         for row in rows["items"]:
             key = row["key"]
-            assert re.fullmatch(r"q[0-9]{2}-mcp-(?:no_log|structured_log)", key) and key not in results
+            assert re.fullmatch(r"q[0-9]{2}-mcp-(?:no_log|structured_log|original|diagnostic)", key)
+            assert key not in results
             folder = index.parent / "revision-check" / key
             snapshot = {f.name: _hash(f) for f in folder.iterdir() if f.is_file()}
             obs, graph = _failed_source(folder, row["sha256"], cases[row["case"]])
+            assert row["question"] == obs["question"] and row["arm"] == obs["arm"]
             cap = obs["capsule"]
             earlier = obs["error"]["details"]
             source = ("--capsule-file", str(folder / exchange.NAME))
