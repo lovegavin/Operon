@@ -7,6 +7,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from operon.capsule import CapsuleError, plan_digest, validate_relative
+from operon.capsule.paths import check_collisions
 
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "protocols")
@@ -43,10 +44,26 @@ def test_symlink_is_rejected(tmp_path):
     assert info.value.code == "capsule_path_rejected"
 
 
+@pytest.mark.parametrize("entry", ["params/Stage-1", "params/Stage-1/params.json"])
+def test_case_only_collision_in_portable_names(entry):
+    with pytest.raises(CapsuleError, match="collides") as info:
+        check_collisions([entry.lower(), entry])
+    assert info.value.code == "capsule_path_rejected"
+
+
 def test_case_insensitive_collision_is_rejected(tmp_path):
     _tree(tmp_path)
-    (tmp_path / "params" / "Stage-1").mkdir()
-    (tmp_path / "params" / "Stage-1" / "params.json").write_text('{"b":2}', encoding="utf-8")
-    with pytest.raises(CapsuleError) as info:
+    first = tmp_path / "params" / "stage-1"
+    second = tmp_path / "params" / "Stage-1"
+    if second.exists():
+        assert second.samefile(first)
+        # NTFS aliases ASCII case variants. These names still collide under full Unicode case folding.
+        first = first.rename(first.with_name("Straße"))
+        second = first.with_name("STRASSE")
+    assert first.name.casefold() == second.name.casefold()
+    second.mkdir()
+    assert not second.samefile(first)
+    (second / "params.json").write_text('{"b":2}', encoding="utf-8")
+    with pytest.raises(CapsuleError, match="collides") as info:
         plan_digest(str(tmp_path))
     assert info.value.code == "capsule_path_rejected"
