@@ -25,11 +25,11 @@ def source(values=VALUES, ids=IDS):
     return stream.getvalue()
 
 
-def graph():
+def graph(version=stats.LIBRARY["version"]):
     reader = _node("read_table", "input.source", format="csv_header", columns="raw_p", info_columns="test_id,batch")
     nodes, writers, outputs = [reader], [], {}
     for name in sorted(METHODS):
-        binding = dict(library_id=stats.LIBRARY["name"], library_version=stats.LIBRARY["version"],
+        binding = dict(library_id=stats.LIBRARY["name"], library_version=version,
                        operator_id="statistics." + name)
         nodes.append(dict(id=name, operator=binding, inputs={"form": "read_table.form"}, params=dict(PARAMS)))
         writers.append(dict(_node("to_csv", name + ".form"), id="write_" + name))
@@ -39,14 +39,18 @@ def graph():
 
 
 def verify_output(record, values=VALUES, ids=IDS):
-    import pandas as pd
-
     assert record["status"] == "succeeded" and record["retain_forms"]
     out = {s["id"]: s["outputs"] for s in record["steps"]}
     raw = out["read_table"]["form"]
     assert raw["data"] == [[v] for v in values] and raw["info"]["test_id"] == ids
     assert set(record["result"]) == set(METHODS)
     assert len(out) == len(record["steps"]) == 9
+    return verify_adjustments(record, out, raw, values, ids, "raw_p", LIMIT)
+
+
+def verify_adjustments(record, out, raw, values, ids, source_column, tolerance):
+    import pandas as pd
+
     checks = {}
     for name in METHODS:
         ref, method, expected = reference(name, values)
@@ -55,10 +59,15 @@ def verify_output(record, values=VALUES, ids=IDS):
         column = name + "_p"
         observed = [v for v, in form["data"]]
         assert form["labels"] == dict(sample=raw["labels"]["sample"], feature={column: 0})
-        assert form["axis_info"] == raw["axis_info"] and form["info"] == dict(raw["info"], transform=name)
-        assert out[name]["summary"] == dict(tests=len(ids), adjustment=name, source_column="raw_p", adjusted_column=column)
-        maximum = max(abs(a - b) for a, b in zip(expected, observed, strict=True))
-        assert maximum <= LIMIT
+        retained = {k: v for k, v in raw["info"].items() if k != "representation"}
+        assert form["axis_info"] == raw["axis_info"] and form["info"] == dict(retained, transform=name)
+        assert out[name]["summary"] == dict(tests=len(ids), adjustment=name, source_column=source_column,
+                                            adjusted_column=column)
+        errors = [abs(a - b) for a, b in zip(expected, observed, strict=True)]
+        maximum = max(errors)
+        assert maximum <= tolerance
+        assert all(v == 0 for v, x in zip(observed, expected, strict=True) if x == 0)
+        relative = max((d / x for d, x in zip(errors, expected, strict=True) if x), default=0.0)
         assert record["result"][name] == out["write_" + name]["csv"]
         frame = pd.read_csv(StringIO(record["result"][name]), keep_default_na=False,
                             dtype={"test_id": str, "batch": str}, float_precision="round_trip")
@@ -66,7 +75,7 @@ def verify_output(record, values=VALUES, ids=IDS):
         assert frame["test_id"].tolist() == ids and frame["batch"].tolist() == raw["info"]["batch"]
         assert frame[column].tolist() == observed
         checks[name] = dict(reference=ref, method=method, test_ids=ids, expected=expected, observed=observed,
-                            tolerance=LIMIT, max_abs=maximum, writer_reread=pd.__version__)
+                            tolerance=tolerance, max_abs=maximum, max_relative=relative, writer_reread=pd.__version__)
     return checks
 
 
@@ -167,9 +176,13 @@ def test_invalid_input_stops_writers(installed, fault, record_property):
 def test_resume_before_last_branch_and_after_first_writer(installed, monkeypatch, record_property):
     ws = installed
     cap = _build(ws, graph(), source())
+    resume_branches(ws, cap, (5, 7), monkeypatch, record_property, "adjustment_resume")
+
+
+def resume_branches(ws, cap, stops, monkeypatch, record_property, key):
     full = ws.run(cap, retain_forms=True)
     pairs = []
-    for stop in (5, 7):
+    for stop in stops:
         with monkeypatch.context() as patch:
             _fail_at(patch, stop)
             with pytest.raises(analysis.AnalysisError) as exc:
@@ -185,4 +198,4 @@ def test_resume_before_last_branch_and_after_first_writer(installed, monkeypatch
         assert calls == [s["operator"]["operator_id"] for s in full["steps"][stop-1:]]
         assert ws.result(cap, failed, include_failed=True)["record"] == old
         pairs.append(dict(source=failed, resumed=resumed["run_id"], reused=stop - 1, executed=calls))
-    record_property("adjustment_resume", json.dumps(dict(original=full["run_id"], pairs=pairs)))
+    record_property(key, json.dumps(dict(original=full["run_id"], pairs=pairs)))

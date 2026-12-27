@@ -152,17 +152,24 @@ def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_
     assert len(released) == 24 and len(combined) == 29
     assert sum(len(v["comparisons"]) for v in released.values()) == 28
     assert sum(len(v["comparisons"]) for v in combined.values()) == 35
-    statistics = stats.build(tmp_path / "new")
+    statistics = stats.build(tmp_path / "new", version="1.0.0")
     previous = combined
     combined = _delivered([*base, add_on, statistics])
     assert {k: combined[k] for k in previous} == previous
     assert combined.keys() - previous.keys() == {
         ("operon-statistics", "1.0.0", "statistics." + name)
         for name in ("bonferroni", "holm_adjust", "bh_adjust", "by_adjust")}
-    extra = combined.keys() - released.keys()
     assert len(combined) == 33 and sum(len(v["comparisons"]) for v in combined.values()) == 45
+    statistics = stats.build(tmp_path / "new")
+    combined = _delivered([*base, add_on, statistics])
+    assert {k: combined[k] for k in previous} == previous
+    assert combined.keys() - previous.keys() == {
+        ("operon-statistics", "1.1.0", "statistics." + name)
+        for name in ("bonferroni", "holm_adjust", "bh_adjust", "by_adjust", "sign_test", "mcnemar", "fisher_exact")}
+    assert len(combined) == 36 and sum(len(v["comparisons"]) for v in combined.values()) == 52
+    extra = combined.keys() - released.keys()
     report = _census([*base, add_on, statistics])
-    assert report["current_roles"] == {"reader": 5, "computation": 24, "writer": 4}
+    assert report["current_roles"] == {"reader": 5, "computation": 27, "writer": 4}
     assert not any(x["evidence_in_current_wheels"] for x in report["original"])
     original = report.pop("original")
     registered = report.pop("registered")

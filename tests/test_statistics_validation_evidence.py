@@ -96,7 +96,7 @@ def _source(name, tmp_path):
 def test_matching_measurements(name, tmp_path, record_property):
     pytest.importorskip("statsmodels")
     pytest.importorskip("scipy")
-    assert set(stats.TITLES) == set(METHODS)
+    assert set(stats.ADJUSTMENTS) == set(METHODS)
     measured = measurement(name, _source(name, tmp_path))
     saved = json.loads((stats.SOURCES / (name + ".validation.json")).read_bytes())
     assert saved["source_sha256"] == measured["source_sha256"]

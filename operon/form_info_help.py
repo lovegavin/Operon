@@ -165,7 +165,22 @@ def description(binding):
                     "Omits other columns, annotations and properties. Input is unchanged.")
         else:
             return None
-    elif library == "operon-statistics" and version == "1.0.0" and operator in (
+    elif library == "operon-statistics" and version == "1.1.0" and operator in (
+            "statistics.fisher_exact", "statistics.mcnemar", "statistics.sign_test"):
+        name = operator.split(".")[1]
+        shape = "positive, negative, ties" if name == "sign_test" else "n00, n01, n10, n11"
+        pair = (f"每行一个检验，用唯一文本标识对应。要求 info.representation=counts，按列名 {shape} 匹配。"
+                "每行非负整数合计不超过 1000。拒绝空值、数值列编码以及冲突的 info.transform、info.method、"
+                "info.normal_score、info.lower、info.upper、info.alphabet 和 info.ploidy。"
+                "保留样本顺序、标签、样本轴注释及其 info.encoders，移除源特征和其余整表属性。"
+                f"输出原始 p 值列 {name}_p 并写入 info.representation=pvalue。计数本身不能证明研究设计。",
+                f"Use one unique text ID per test row. Require info.representation=counts and named columns {shape}. "
+                "Supply complete nonnegative integers with a row total at most 1000. Rejects encoded counts and "
+                "conflicting info.transform, info.method, info.normal_score, info.lower, info.upper, info.alphabet "
+                "and info.ploidy. Keeps sample order, labels, sample annotations and their info.encoders. "
+                f"Drops old features and other Form properties. Returns raw p-values as {name}_p with "
+                "info.representation=pvalue. Counts alone cannot establish the study design.")
+    elif library == "operon-statistics" and version in ("1.0.0", "1.1.0") and operator in (
             "statistics.bh_adjust", "statistics.by_adjust", "statistics.holm_adjust", "statistics.bonferroni"):
         name = operator.split(".")[1]
         pair = ("每行一个检验，单列 p 值须完整且在 [0, 1] 内。须明确确认原始值。若有 info.representation，"
@@ -283,9 +298,14 @@ def usage(binding):
                 writes.add("missing_code")
     elif library == "operon-statistics":
         depends.update(_CLEARED | {"missing_code", "encoders"})
-        writes.update(("transform", "missing_code"))
+        writes.add("missing_code")
         updates.add("encoders")
-        removes.update(("encoders", "representation"))
+        removes.add("encoders")
+        if name in ("statistics.fisher_exact", "statistics.mcnemar", "statistics.sign_test"):
+            writes.add("representation")
+        else:
+            writes.add("transform")
+            removes.add("representation")
     elif library == "operon-matrix" and name == "matrix.read_mtx":
         writes.update(("missing_code", "representation", "total"))
     elif library == "operon-matrix" and name == "matrix.to_mtx":

@@ -13,20 +13,30 @@ if __name__ == "__main__":
 from operon.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 
-LIBRARY = {"name": "operon-statistics", "version": "1.0.0"}
+LIBRARY = {"name": "operon-statistics", "version": "1.1.0"}
 SOURCES = ROOT / "library/statistics"
-TITLES = {"bh_adjust": "Benjamini-Hochberg adjusted p-values",
-          "bonferroni": "Bonferroni adjusted p-values",
-          "by_adjust": "Benjamini-Yekutieli adjusted p-values",
-          "holm_adjust": "Holm adjusted p-values"}
+ADJUSTMENTS = {"bh_adjust": "Benjamini-Hochberg adjusted p-values",
+               "bonferroni": "Bonferroni adjusted p-values",
+               "by_adjust": "Benjamini-Yekutieli adjusted p-values",
+               "holm_adjust": "Holm adjusted p-values"}
+EXACT = {"fisher_exact": "Fisher's exact test for independent samples",
+         "mcnemar": "Exact McNemar test for paired binary observations",
+         "sign_test": "Exact sign test for paired differences"}
+TITLES = {**ADJUSTMENTS, **EXACT}
+MEMBERS = {"1.0.0": tuple(ADJUSTMENTS), "1.1.0": tuple(TITLES)}
 
 
 def source(name):
     if name not in TITLES:
         raise ValueError("Unknown statistical method")
     # Each frozen entry contains the actual shared checks and only its own calculation.
-    common = (SOURCES / "_family.py").read_text(encoding="utf-8")
     method = (SOURCES / (name + ".py")).read_text(encoding="utf-8")
+    if name in EXACT:
+        parts = [(SOURCES / "_exact.py").read_text(encoding="utf-8")]
+        if name in ("mcnemar", "sign_test"):
+            parts.append((SOURCES / "_symmetric.py").read_text(encoding="utf-8"))
+        return "\n\n".join([*parts, method]).encode()
+    common = (SOURCES / "_family.py").read_text(encoding="utf-8")
     entry = f'def run(inputs, params):\n    return _family(inputs, params, "{name}", adjust)\n'
     return (common + "\n\n" + method + "\n\n" + entry).encode()
 
@@ -41,7 +51,10 @@ def declaration(name, scratch, dest):
                 environment=[], assets=[])
 
 
-def build(out):
+def build(out, *, version=LIBRARY["version"]):
+    if version not in MEMBERS:
+        raise ValueError("Unknown statistics library release")
+    library = dict(LIBRARY, version=version)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as tmp:
@@ -49,15 +62,17 @@ def build(out):
         dest = scratch / "library"
         dest.mkdir()
         operators = []
-        for name in sorted(TITLES):
+        for name in sorted(MEMBERS[version]):
             item = declaration(name, scratch, dest)
-            stage_files(SOURCES / (name + ".py"), dest, item, LIBRARY)
+            stage_files(SOURCES / (name + ".py"), dest, item, library)
             operators.append(item)
-        (dest / "library.json").write_bytes(canonical_json_bytes(dict(library=LIBRARY, operators=operators)))
+        (dest / "library.json").write_bytes(canonical_json_bytes(dict(library=library, operators=operators)))
         return Path(build_library_wheel(dest, out))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
-    print(json.dumps(inspect_wheel(build(parser.parse_args().out), index=None), sort_keys=True))
+    parser.add_argument("--version", choices=MEMBERS, default=LIBRARY["version"])
+    args = parser.parse_args()
+    print(json.dumps(inspect_wheel(build(args.out, version=args.version), index=None), sort_keys=True))

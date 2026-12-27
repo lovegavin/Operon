@@ -16,6 +16,20 @@ from .sources import SourceTree
 # Bind the reviewed evidence as well as the implementation. A recalculated
 # manifest alone cannot distinguish a rewritten comparison from an original.
 _REVIEWED = {
+    ("operon-statistics", "1.1.0", "statistics.bh_adjust"):
+        "6c30b3c8377929b90b89a473c57b01952703dd1c3584b5b0484f97632b5761e6",
+    ("operon-statistics", "1.1.0", "statistics.bonferroni"):
+        "82575eb1d12b72b9fc546ebfc89c5be1a73dad7c6a486f6d72e02bd0b3d44470",
+    ("operon-statistics", "1.1.0", "statistics.by_adjust"):
+        "80e92a6eb903d9d0eb094dc9c6193b79a6eb64ca51a9031a801689a3d624ccfb",
+    ("operon-statistics", "1.1.0", "statistics.fisher_exact"):
+        "43d0dacac9484728b01214a866c5959ed4057d274345be10b046249e657f34d6",
+    ("operon-statistics", "1.1.0", "statistics.holm_adjust"):
+        "565ff578cbc269a58ac300d1091720b1f47e883cea2ef8ffb88d4ccc2c740641",
+    ("operon-statistics", "1.1.0", "statistics.mcnemar"):
+        "bb27185bdc5580ca4cf1372f701a0bfbef662863c0d7dbce321f8718c0cb1975",
+    ("operon-statistics", "1.1.0", "statistics.sign_test"):
+        "704847364af502db1b2dfe275c7ffb77762275bdbf7166d67c6238d73751bbfc",
     ("operon-statistics", "1.0.0", "statistics.bh_adjust"):
         "f8562c202b8e066d9178c614b391557047d447e930e79867c2cd6ebf09cf890c",
     ("operon-statistics", "1.0.0", "statistics.bonferroni"):

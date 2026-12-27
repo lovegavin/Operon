@@ -19,6 +19,34 @@ from ..graphs.bindings import OperatorKey, _identity, normalize, validate_declar
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-statistics", "1.1.0", "statistics.bh_adjust"): (
+        "aa5369d885f22a056a8a6944737beccc6cf6621946eb99fdd0fdd9c933dcc49b",
+        "d7e89dfa5affb82f0ec30de76e55535420ea7229d6ae48528e0f25de06e98428",
+    ),
+    ("operon-statistics", "1.1.0", "statistics.bonferroni"): (
+        "a8d90599620617ebaec25ff9a725b895263bfef8b9c1facf5426035b82bf9f35",
+        "72e2420ea5ed54b5e2777e06e8a6338073f119b7daf4d7d34c4a119281dcfe5d",
+    ),
+    ("operon-statistics", "1.1.0", "statistics.by_adjust"): (
+        "5e79cb4d6b2a776e0277d09493976c50fd2ea812ca9c70497a2b185061926009",
+        "1de3ec0b9930d136e585e56ed7d2761cb83ecf0dc8a6696759a9208dc1a20001",
+    ),
+    ("operon-statistics", "1.1.0", "statistics.fisher_exact"): (
+        "3601fe4084679993d8c6c945a5481029ca99fe6837a6da0a818e958c3f71c565",
+        "349d555c614ed437674e8cf804e6ae93cd90245180fd4d7d90df722b146b349b",
+    ),
+    ("operon-statistics", "1.1.0", "statistics.holm_adjust"): (
+        "a544906788110292fa0df06a4e50bdd5c610d68f2b65c11d0155c3eb818afbc1",
+        "104ff26b3d2dce0b5d7ddf9daa676db235c7deaad6fe866932dbf9239fb63d29",
+    ),
+    ("operon-statistics", "1.1.0", "statistics.mcnemar"): (
+        "92ef61cc8b3ab75501d0b68860dc50699c9641e43fe1aff3871e1a27ea8049d6",
+        "d851ccdfbcda0c98d852b90c8d7778fa018868b7bf581f011d840fa53340ab5c",
+    ),
+    ("operon-statistics", "1.1.0", "statistics.sign_test"): (
+        "dcbec73885890a9c274b175aaaa407f6449e61bca08d3bad8097d98a6605ef0a",
+        "6925b6839d34a77b65eb8fe837c0f2e186a19430fc5831dc638354c5cf3f759c",
+    ),
     ("operon-statistics", "1.0.0", "statistics.bh_adjust"): (
         "54340f3456aa5c6d1af20cdecf3e6895b22ee91fe0dc2abaf3ee1668cd2584e9",
         "d7e89dfa5affb82f0ec30de76e55535420ea7229d6ae48528e0f25de06e98428",

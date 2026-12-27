@@ -118,8 +118,42 @@ _ADJUSTMENT_HELP = {
                     'en': 'Confirm that the single column holds all raw p-values in one family. '
                           'Include nonsignificant tests.'},
 }
+_EXACT_TESTS = {
+    'statistics.fisher_exact': ('对独立样本的 2×2 列联表做 Fisher 精确检验。列顺序由 n00、n01、n10、n11 的名称确定。',
+                                'Run Fisher’s exact test on independent samples. Use n00, n01, n10 and n11 for the 2×2 table.'),
+    'statistics.mcnemar': ('对同一批对象的配对二元结果做双侧 McNemar 精确检验，使用不一致的 n01 和 n10。',
+                           'Run the two-sided exact McNemar test on paired binary outcomes using discordant counts n01 and n10.'),
+    'statistics.sign_test': ('对配对差值的正负次数做精确符号检验。positive 为正，negative 为负，ties 为零且不参与检验。',
+                             'Run the exact sign test on positive and negative paired differences. Supply ties separately.'),
+}
+_TEST_SIDE = {
+    'choices': [{'value': 'two-sided', 'zh': '双侧', 'en': 'Two-sided'},
+                {'value': 'less', 'zh': '较小', 'en': 'Less'},
+                {'value': 'greater', 'zh': '较大', 'en': 'Greater'}],
+}
+_TEST_ID = _ADJUSTMENT_HELP['sample_key']
 _PARAMETER_HELP = {
-    **{('operon-statistics', '1.0.0', name): _ADJUSTMENT_HELP for name in _ADJUSTMENTS},
+    **{('operon-statistics', version, name): _ADJUSTMENT_HELP
+       for version in ('1.0.0', '1.1.0') for name in _ADJUSTMENTS},
+    ('operon-statistics', '1.1.0', 'statistics.fisher_exact'): {
+        'sample_key': _TEST_ID,
+        'design': {'zh': '仅在确认两组相互独立时填 independent。行列边际和均须为正。',
+                   'en': 'Enter independent for two independent groups. All row and column margins must be positive.'},
+        'alternative': {**_TEST_SIDE, 'zh': '以优势比 n00×n11 / (n01×n10) 相对于 1 的方向为准。双侧累加概率不高于观测表的各表。',
+                        'en': 'Compare the odds ratio n00×n11 / (n01×n10) with 1. Two-sided includes tables no more probable than observed.'},
+    },
+    ('operon-statistics', '1.1.0', 'statistics.mcnemar'): {
+        'sample_key': _TEST_ID,
+        'design': {'zh': '确认配对后填 paired_binary。列名为 n00、n01、n10、n11，前后两位表示两次观测。至少有一对不一致。',
+                   'en': 'Enter paired_binary for paired observations. Use n00, n01, n10 and n11, one digit per observation. At least one pair must disagree.'},
+    },
+    ('operon-statistics', '1.1.0', 'statistics.sign_test'): {
+        'sample_key': _TEST_ID,
+        'design': {'zh': '确认配对及差值方向后填 paired_signs。须有非零差值。',
+                   'en': 'Enter paired_signs after confirming pairing and the order of subtraction. At least one difference must be nonzero.'},
+        'alternative': {**_TEST_SIDE, 'zh': '比较非零差值中正号的概率与 0.5。',
+                        'en': 'Compare the probability of a positive sign among nonzero differences with 0.5.'},
+    },
     ('operon-matrix', '1.2.0', 'matrix.read_mtx'): {
         'representation': {
             'zh': '仅依据数据来源确认计量性质。留空表示未知。',
@@ -229,8 +263,10 @@ def reviewed(key):
         labels = None
         if key in _READER_DESCRIPTIONS:
             labels = _READER_DESCRIPTIONS[key]
-        elif library == 'operon-statistics' and version == '1.0.0':
+        elif library == 'operon-statistics' and version in ('1.0.0', '1.1.0'):
             labels = _ADJUSTMENTS.get(name)
+            if version == '1.1.0' and name in _EXACT_TESTS:
+                labels = _EXACT_TESTS[name]
         elif library == 'operon-matrix' and version in ('1.0.0', '1.1.0', '1.2.0'):
             labels = {
                 'matrix.select': ('按样本标识和特征名筛选并重排矩阵。', 'Select and reorder matrix rows and columns by ID.'),

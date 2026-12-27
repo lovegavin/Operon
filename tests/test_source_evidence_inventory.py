@@ -219,8 +219,8 @@ def test_source_evidence_denominators_and_file_pairs(tmp_path, record_property):
                    candidate_comparisons=sum(len(v["comparisons"]) for v in candidate),
                    original_entries_with_candidate_source_match=0, historic_entrypoints_promoted=0,
                    static_imports_only=True, lexical_modules=len(sources))
-    assert len(candidate) == 33 and summary["candidate_comparisons"] == 45
-    assert summary["candidate_roles"] == {"reader": 5, "computation": 24, "writer": 4}
+    assert len(candidate) == 36 and summary["candidate_comparisons"] == 52
+    assert summary["candidate_roles"] == {"reader": 5, "computation": 27, "writer": 4}
     report = dict(summary, source_index=rows, modules=sources, current=candidate,
                   bindings=[dict(identity=k, metadata_sha256=v[0], source_sha256=v[1], in_candidate=k in verified)
                             for k,v in registered.items()],

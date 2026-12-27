@@ -1,5 +1,6 @@
 """Run a complete statistical graph per docs/protocol/{graph,capsule-run}.md."""
 
+from functools import partial
 from hashlib import sha256
 import json
 import os
@@ -11,6 +12,7 @@ import pytest
 
 from operon import analysis
 from operon.capsules import exchange
+from operon.libraries.package import wheel_filename
 from scripts import build_official_library as seed, build_statistics_library as stats
 from test_analysis_exchange_flow import analysis_cli, replay_cli
 from test_codex_library_graph_live import _application, _change, _rejected
@@ -18,9 +20,27 @@ from test_codex_mcp_live import _codex, _payload, native_client
 from test_codex_portable_peer_live import Initiator, _browser, _login, _release_sums
 from test_codex_queue_live import _select
 from test_public_case_matrix import _hash, _store, _verify, _write
-from test_statistics_adjustment_graph import graph, source, verify_output
+from test_statistics_adjustment_graph import graph as adjustment_graph, source, verify_output
+import test_statistics_exact_graph as exact
 from test_studio_analysis_live import studio_chrome
 from test_supplied_library_live import _execute
+
+
+def _statistics_version():
+    folder = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"]).parent
+    version, = [v for v in stats.MEMBERS if (folder / wheel_filename(stats.LIBRARY["name"], v)).is_file()]
+    return version
+
+
+REFERENCES = {"fisher_exact": "scipy.stats.fisher_exact", "sign_test": "scipy.stats.binomtest",
+              "mcnemar": "statsmodels.stats.contingency_tables.mcnemar"}
+
+
+def _study(name):
+    if name == "adjustments":
+        return adjustment_graph(_statistics_version()), source(), verify_output
+    assert _statistics_version() == "1.1.0" and name in REFERENCES
+    return exact.graph(name), exact.source(name), partial(exact.verify_output, name=name)
 
 
 def _install(app, tmp_path):
@@ -30,7 +50,8 @@ def _install(app, tmp_path):
     assert pins[container.name] == app.proof["archive_sha256"]
     wheels = {}
     for lib in (seed, stats):
-        built = lib.build(tmp_path / "wheels")
+        options = {"version": _statistics_version()} if lib is stats else {}
+        built = lib.build(tmp_path / "wheels", **options)
         file = container.parent / built.name
         assert _hash(file) == _hash(built) == pins[file.name]
         installed = _change(app, "install", "--file", str(file))
@@ -39,26 +60,31 @@ def _install(app, tmp_path):
     return wheels
 
 
-def _in_studio(app, web, chrome, revision, tmp_path, out):
+def _in_studio(app, web, chrome, revision, tmp_path, out, g, text):
     folder = out / "frames"
     folder.mkdir()
     raw = tmp_path / "family.csv"
     with raw.open("xb") as stream:
-        stream.write(source().encode())
-    files = {k: "result.csv" for k in graph()["outputs"]}
+        stream.write(text.encode())
+    files = {k: "result.csv" for k in g["outputs"]}
+    references = ["statsmodels.stats.multitest.multipletests"]
+    if g["graph_id"] in REFERENCES:
+        references.append(REFERENCES[g["graph_id"]])
     with _browser(web, tmp_path / "studio", chrome) as browser:
         ui = browser("canvas-statistics", password=app.analyst, revision=revision, files={"source": str(raw)},
-                     directory=str(folder), results=files)
-    assert ui["outputs"] == graph()["outputs"] and len(ui["frames"]) == 6
+                     directory=str(folder), results=files, nodes=len(g["nodes"]) + 1, references=references)
+    assert ui["outputs"] == g["outputs"] and len(ui["frames"]) == 6
+    assert ui["nodes"] == len(g["nodes"]) + 1 and ui["references"] == references
     # The textarea normalizes line breaks. Verify the original bytes separately in the downloaded plan.
-    preview = source().replace("\r\n", "\n").encode()
+    preview = text.replace("\r\n", "\n").encode()
     selection = ui["frames"][0]["selection"]
     assert selection["bytes"] == len(preview) and selection["sha256"] == sha256(preview).hexdigest()
     assert selection["filename"] == raw.name and selection["sha256"] != _hash(raw)
     plan = tmp_path / "studio/Downloads" / (ui["capsule"] + ".opcapsule")
     frozen = json.loads(exchange.unpack(plan.read_bytes()))["files"]
     stored, = [v.encode() for k, v in frozen.items() if k.startswith("inputs/")]
-    assert stored == raw.read_bytes() == source().encode() and stored.count(b"\r\n") == 11
+    assert stored == raw.read_bytes() == text.encode()
+    assert stored.count(b"\r\n") == (11 if g["graph_id"] == "adjustments" else 7)
     ui.update(frozen_input_sha256=_hash(raw), frozen_bytes=len(stored), preview_bytes=len(preview))
     for frame in ui["frames"]:
         assert frame["revision"] == revision and _hash(folder / frame["file"]) == frame["sha256"]
@@ -76,18 +102,18 @@ def _in_studio(app, web, chrome, revision, tmp_path, out):
     return row
 
 
-def _run(app, web, admin, tmp_path, chrome, out):
+def _run(app, web, admin, tmp_path, chrome, out, g, text):
     scope = "analysis.discover,analysis.save,analysis.build,analysis.run,analysis.result"
     config, key = _select(app.call, admin, scope)
     try:
         with _codex(config, tmp_path / "client") as (_, call):
-            saved = _payload(call("save", graph=json.dumps(graph())))
-            assert saved["graph"] == graph() and saved["revision"] == analysis._digest(graph())
-            first = _in_studio(app, web, chrome, saved["revision"], tmp_path, out)
+            saved = _payload(call("save", graph=json.dumps(g)))
+            assert saved["graph"] == g and saved["revision"] == analysis._digest(g)
+            first = _in_studio(app, web, chrome, saved["revision"], tmp_path, out, g, text)
             cap = first["capsule_id"]
-            args = dict(revision=saved["revision"], inputs=json.dumps({"source": source()}))
+            args = dict(revision=saved["revision"], inputs=json.dumps({"source": text}))
             assert _payload(call("build", **args))["capsule_id"] == cap
-            for lib in (stats.LIBRARY, seed.LIBRARY):
+            for lib in (dict(stats.LIBRARY, version=_statistics_version()), seed.LIBRARY):
                 _change(app, "uninstall", lib["name"], lib["version"])
             assert not _payload(call("discover"))["operators"]
             _rejected(call("build", **args), "build_failed")
@@ -105,18 +131,31 @@ def _run(app, web, admin, tmp_path, chrome, out):
 @pytest.mark.skipif(not os.getenv("OPERON_STATISTICS_OUT"), reason="Requires the packaged statistical library")
 def test_packaged_adjustments_on_all_interfaces(tmp_path, record_property, studio_chrome):
     out = Path(os.environ["OPERON_STATISTICS_OUT"])
-    out.mkdir()
+    _exercise("adjustments", out, tmp_path, record_property, studio_chrome)
+
+
+@native_client
+@pytest.mark.parametrize("name", sorted(REFERENCES))
+@pytest.mark.skipif(not os.getenv("OPERON_EXACT_OUT"), reason="Requires the packaged exact tests")
+def test_packaged_exact_on_all_interfaces(name, tmp_path, record_property, studio_chrome):
+    _exercise(name, Path(os.environ["OPERON_EXACT_OUT"]) / name, tmp_path, record_property, studio_chrome)
+
+
+def _exercise(task, out, tmp_path, record_property, studio_chrome):
+    g, text, verify = _study(task)
+    assert g["graph_id"] == task
+    out.mkdir(parents=True)
     app = _application(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
     try:
         wheels = _install(app, tmp_path)
-        analysis_cli(app, "export-graph", "--graph-stdin", "--output-dir", str(out), stdin=analysis._encode(graph()))
+        analysis_cli(app, "export-graph", "--graph-stdin", "--output-dir", str(out), stdin=analysis._encode(g))
         with app.serve() as admin, httpx.Client(base_url=admin.base_url, trust_env=False, timeout=30) as alice:
             _login(admin, "owner", app.owner)
             _login(alice, "alice", app.analyst)
             build = admin.get("/api/status").raise_for_status().json()["product"]["build"]
             assert build == int(os.environ["OPERON_TEST_CANVAS_BUILD"])
-            records = _run(app, alice, admin, tmp_path, studio_chrome, out)
+            records = _run(app, alice, admin, tmp_path, studio_chrome, out, g, text)
     finally:
         app.call("logout")
     app.login("alice", app.analyst)
@@ -124,11 +163,11 @@ def test_packaged_adjustments_on_all_interfaces(tmp_path, record_property, studi
         cap = records["studio"]["capsule_id"]
         records["cli"] = analysis_cli(app, "run", "--capsule", cap, "--retain-forms")
         assert len({row["run_id"] for row in records.values()}) == 4
-        checks = verify_output(records["cli"])
+        checks = verify(records["cli"])
         results = {}
         for name, row in records.items():
             assert row == dict(records["cli"], run_id=row["run_id"])
-            results[name] = _store(app, out / name, "adjustments", graph(), {"source": source()}, row, source=out)
+            results[name] = _store(app, out / name, task, g, {"source": text}, row, source=out)
         downloads = tmp_path / "studio/Downloads"
         assert exchange.unpack((downloads / (cap + ".opcapsule")).read_bytes()) == exchange.unpack(
             (out / "studio" / exchange.NAME).read_bytes())
@@ -138,13 +177,27 @@ def test_packaged_adjustments_on_all_interfaces(tmp_path, record_property, studi
         app.call("logout")
     proof = dict(build=build, package=app.proof, wheels=wheels, acceptance=False, results=results, checks=checks)
     _write(out / "proof.json", proof)
-    record_property("installed_adjustments", json.dumps(proof, allow_nan=False))
+    record_property("installed_" + task, json.dumps(proof, allow_nan=False))
 
 
 @pytest.mark.skipif(not os.getenv("OPERON_STATISTICS_PEER"), reason="Requires the peer Studio export")
 def test_recompute_statistical_capsule_in_empty_installation(tmp_path, record_property):
     root = Path(os.environ["OPERON_STATISTICS_PEER"])
-    assert _hash(root / "proof.json") == os.environ["OPERON_STATISTICS_PEER_SHA256"]
+    out = Path(os.environ["OPERON_STATISTICS_REPLAY"])
+    _recompute("adjustments", root, os.environ["OPERON_STATISTICS_PEER_SHA256"], out, tmp_path, record_property)
+
+
+@pytest.mark.parametrize("name", sorted(REFERENCES))
+@pytest.mark.skipif(not os.getenv("OPERON_EXACT_PEER"), reason="Requires the peer Studio exact test exports")
+def test_recompute_exact_in_empty_installation(name, tmp_path, record_property):
+    root = Path(os.environ["OPERON_EXACT_PEER"]) / name
+    pins = json.loads(os.environ["OPERON_EXACT_PEER_SHA256"])
+    assert set(pins) == set(REFERENCES)
+    _recompute(name, root, pins[name], Path(os.environ["OPERON_EXACT_REPLAY"]) / name, tmp_path, record_property)
+
+
+def _recompute(task, root, digest, out, tmp_path, record_property):
+    assert _hash(root / "proof.json") == digest
     proof = json.loads((root / "proof.json").read_bytes())
     assert {proof["package"]["platform"], sys.platform} == {"linux", "win32"}
     assert proof["package"]["archive_sha256"] == os.environ["OPERON_STATISTICS_PEER_ARCHIVE_SHA256"]
@@ -153,11 +206,11 @@ def test_recompute_statistical_capsule_in_empty_installation(tmp_path, record_pr
     meta = proof["results"]["studio"]
     before = {f.name: _hash(f) for f in src.iterdir()}
     original = json.loads((src / "record.json").read_bytes())["record"]
-    raw = {"source": source()}
-    checked = _verify(original, src, "adjustments", graph(), raw, root / "adjustments.opgraph")
+    g, text, verify = _study(task)
+    raw = {"source": text}
+    checked = _verify(original, src, task, g, raw, root / (task + ".opgraph"))
     assert all(meta[k] == v for k, v in checked.items())
-    out = Path(os.environ["OPERON_STATISTICS_REPLAY"])
-    out.mkdir()
+    out.mkdir(parents=True)
     app = Initiator(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
     app.login("alice", app.analyst)
@@ -165,8 +218,11 @@ def test_recompute_statistical_capsule_in_empty_installation(tmp_path, record_pr
         assert not analysis_cli(app, "discover")["operators"]
         plan = exchange.unpack((src / exchange.NAME).read_bytes())
         row, replay = replay_cli(app, original, plan, (src / "record.json").read_bytes(), capsule_file=src / exchange.NAME)
-        checks = verify_output(row)
-        result = _store(app, out / "independent", "adjustments", graph(), raw, row, source=root)
+        checks = verify(row)
+        result = _store(app, out / "independent", task, g, raw, row, source=root)
+        for key in ("graph_sha256", "plan_sha256", "inputs_sha256", "revision", "ports", "results"):
+            assert result[key] == checked[key]
+        assert row["run_id"] != original["run_id"] and row == dict(original, run_id=row["run_id"])
         assert replay["record_sha256"] == result["record_sha256"]
         assert not analysis_cli(app, "discover")["operators"]
     finally:
@@ -174,4 +230,5 @@ def test_recompute_statistical_capsule_in_empty_installation(tmp_path, record_pr
     assert before == {f.name: _hash(f) for f in src.iterdir()}
     report = dict(acceptance=False, result=result, replay=replay, checks=checks, peer=proof["package"])
     _write(out / "proof.json", report)
-    record_property("adjustment_exchange", json.dumps(report, allow_nan=False))
+    record_property("adjustment_exchange" if task == "adjustments" else task + "_exchange",
+                    json.dumps(report, allow_nan=False))

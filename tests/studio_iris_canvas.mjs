@@ -195,6 +195,8 @@ export async function runCanvas(send, inputs) {
   await click("#login-form button");
   if (["canvas-matrix", "canvas-statistics"].includes(inputs.phase)) {
     const statistics = inputs.phase === "canvas-statistics";
+    const nodes = statistics ? (inputs.nodes ?? 10) : 8;
+    const references = statistics ? (inputs.references ?? ["statsmodels.stats.multitest.multipletests"]) : ["scipy.io.mmread"];
     await wait("empty canvas", () => document.querySelector("#canvas-open")?.checkVisibility() &&
       document.querySelector("#canvas-palette [data-operator]") && !document.querySelector(".workflow-node"));
     await click("#canvas-open");
@@ -203,7 +205,7 @@ export async function runCanvas(send, inputs) {
     await click(load);
     await wait("unbound inputs", (rev, count) => document.querySelector("#canvas-revision").textContent === rev &&
       !document.querySelector("#page-canvas").inert && document.querySelector("#canvas-build").disabled &&
-      document.querySelectorAll(".workflow-node").length === count, inputs.revision, statistics ? 10 : 8);
+      document.querySelectorAll(".workflow-node").length === count, inputs.revision, nodes);
     await click("#canvas-zoom-fit");
     for (const [key, file] of Object.entries(inputs.files)) {
       await click('.workflow-node[data-node="input.' + key + '"]');
@@ -217,11 +219,11 @@ export async function runCanvas(send, inputs) {
     }
     await wait("ready to build", () => document.querySelector("#canvas-build").matches(":enabled"));
     await click("#canvas-build");
-    await wait("scientific evidence in preview", reference => document.querySelector("#canvas-review-dialog")?.open &&
-      document.querySelector("#canvas-review-dialog").textContent.includes(reference) &&
+    const observed = await wait("scientific evidence in preview", refs => document.querySelector("#canvas-review-dialog")?.open &&
+      refs.every(ref => document.querySelector("#canvas-review-dialog").textContent.includes(ref)) &&
       document.querySelector("#canvas-target")?.value === "local" &&
-      document.querySelector("#canvas-confirm-submit")?.matches(":enabled"),
-      statistics ? "statsmodels.stats.multitest.multipletests" : "scipy.io.mmread");
+      document.querySelector("#canvas-confirm-submit")?.matches(":enabled") &&
+      {nodes: document.querySelectorAll(".workflow-node").length, references: refs}, references);
     if (await page(() => document.querySelector("#canvas-retain-forms").checked))
       throw Error("Audit must be off by default");
     await click("#canvas-retain-forms");
@@ -266,7 +268,7 @@ export async function runCanvas(send, inputs) {
     }
     if (statistics) await send("Browser.setDownloadBehavior", {behavior:"allow", downloadPath:downloads});
     await download(item);
-    return {...item, frames, viewport};
+    return {...item, ...(statistics ? observed : {}), frames, viewport};
   }
   if (inputs.phase === "canvas-receive") {
     await wait("independent workspace", () => !document.querySelector("#page-canvas").hidden &&
