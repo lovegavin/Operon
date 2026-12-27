@@ -41,10 +41,11 @@ def _study(name):
     if name == "adjustments":
         return adjustment_graph(_statistics_version()), source(), verify_output
     version = _statistics_version()
-    if name in inference.METHODS:
-        assert version == "1.2.0"
-        return inference.graph(name), inference.source(name), partial(inference.verify_output, name=name)
-    assert version in ("1.1.0", "1.2.0") and name in REFERENCES
+    if name in inference.METHODS or name in inference.normality.METHODS:
+        assert name in stats.MEMBERS[version]
+        return (inference.graph(name, version), inference.source(name),
+                partial(inference.verify_output, name=name, version=version))
+    assert version in ("1.1.0", "1.2.0", "1.3.0") and name in REFERENCES
     return exact.graph(name, version=version), exact.source(name), partial(exact.verify_output, name=name, version=version)
 
 
@@ -75,6 +76,8 @@ def _in_studio(app, web, chrome, revision, tmp_path, out, g, text):
     references = ["statsmodels.stats.multitest.multipletests"]
     if g["graph_id"] in REFERENCES:
         references.append(REFERENCES[g["graph_id"]])
+    elif g["graph_id"] in inference.normality.METHODS:
+        references.append("scipy.stats." + inference.normality.METHODS[g["graph_id"]][0])
     elif g["graph_id"] in inference.METHODS:
         references.append("scipy.stats." + inference.METHODS[g["graph_id"]][0])
     with _browser(web, tmp_path / "studio", chrome) as browser:
@@ -155,6 +158,13 @@ def test_packaged_inference_on_all_interfaces(name, tmp_path, record_property, s
     _exercise(name, Path(os.environ["OPERON_INFERENCE_OUT"]) / name, tmp_path, record_property, studio_chrome)
 
 
+@native_client
+@pytest.mark.parametrize("name", sorted(inference.normality.METHODS))
+@pytest.mark.skipif(not os.getenv("OPERON_NORMALITY_OUT"), reason="Requires the packaged normality tests")
+def test_packaged_normality_on_all_interfaces(name, tmp_path, record_property, studio_chrome):
+    _exercise(name, Path(os.environ["OPERON_NORMALITY_OUT"]) / name, tmp_path, record_property, studio_chrome)
+
+
 def _exercise(task, out, tmp_path, record_property, studio_chrome):
     g, text, verify = _study(task)
     assert g["graph_id"] == task
@@ -217,6 +227,15 @@ def test_recompute_inference_in_empty_installation(name, tmp_path, record_proper
     pins = json.loads(os.environ["OPERON_INFERENCE_PEER_SHA256"])
     assert set(pins) == set(inference.METHODS)
     _recompute(name, root, pins[name], Path(os.environ["OPERON_INFERENCE_REPLAY"]) / name, tmp_path, record_property)
+
+
+@pytest.mark.parametrize("name", sorted(inference.normality.METHODS))
+@pytest.mark.skipif(not os.getenv("OPERON_NORMALITY_PEER"), reason="Requires the peer Studio normality exports")
+def test_recompute_normality_in_empty_installation(name, tmp_path, record_property):
+    root = Path(os.environ["OPERON_NORMALITY_PEER"]) / name
+    pins = json.loads(os.environ["OPERON_NORMALITY_PEER_SHA256"])
+    assert set(pins) == set(inference.normality.METHODS)
+    _recompute(name, root, pins[name], Path(os.environ["OPERON_NORMALITY_REPLAY"]) / name, tmp_path, record_property)
 
 
 def _recompute(task, root, digest, out, tmp_path, record_property):

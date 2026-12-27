@@ -24,7 +24,8 @@ PARTITION = ("operon-partition", "1.0.0")
 ADJUSTMENTS = ("operon-statistics", "1.0.0")
 STATISTICS = ("operon-statistics", "1.1.0")
 OBSERVATIONS = ("operon-statistics", "1.2.0")
-STATISTICS_RELEASES = {ADJUSTMENTS: (4, 10), STATISTICS: (7, 17), OBSERVATIONS: (18, 42)}
+NORMALITY = ("operon-statistics", "1.3.0")
+STATISTICS_RELEASES = {ADJUSTMENTS: (4, 10), STATISTICS: (7, 17), OBSERVATIONS: (18, 42), NORMALITY: (22, 50)}
 MAPPING = "m49-regions.csv"
 TABLE_PACKAGE = "operon_table_library-1.3.0-py3-none-any.whl"
 
@@ -96,7 +97,10 @@ def _measure(key, parts, root, monkeypatch):
         import test_partition_evidence as partition
         return [partition.measurement(name, path / (name + ".py"))]
     if key[:2] in STATISTICS_RELEASES:
-        if name not in ("fisher_exact", "sign_test", "mcnemar", "bh_adjust", "by_adjust", "holm_adjust", "bonferroni"):
+        if name in ("agostino_test", "anscombe_test", "normaltest", "jarque_bera"):
+            assert key[:2] == NORMALITY
+            import test_statistics_normality_evidence as statistics
+        elif name not in ("fisher_exact", "sign_test", "mcnemar", "bh_adjust", "by_adjust", "holm_adjust", "bonferroni"):
             import test_statistics_observation_evidence as statistics
         elif name in ("fisher_exact", "sign_test", "mcnemar"):
             import test_statistics_exact_evidence as statistics

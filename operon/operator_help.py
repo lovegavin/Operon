@@ -150,6 +150,17 @@ _OBSERVATIONS = {
     'statistics.mann_whitney': ('Mann-Whitney U 检验，使用并列秩校正、正态近似和连续性校正。',
                                 'Mann-Whitney U test with tie correction, normal approximation and continuity correction.'),
 }
+_NORMALITY = {
+    'statistics.agostino_test': ("D’Agostino 偏度检验。偏度为零时 Z 为零。",
+                                 "D’Agostino skewness test. Zero skewness gives Z = 0."),
+    'statistics.anscombe_test': ('Anscombe-Glynn 峰度检验。超出单调变换范围时停止。',
+                                 'Anscombe-Glynn kurtosis test. Requires the monotone branch of the transform.'),
+    'statistics.normaltest': ('D’Agostino-Pearson 正态性综合检验。K² 合并偏度与峰度的 Z 值平方。偏度为零时该项为零。',
+                              'D’Agostino-Pearson normality test. K² sums squared skewness and kurtosis Z scores. '
+                              'Zero skewness contributes zero.'),
+    'statistics.jarque_bera': ('Jarque-Bera 大样本正态性检验。用偏度和超额峰度计算 JB 统计量。',
+                               'Large-sample Jarque-Bera normality test using skewness and excess kurtosis.'),
+}
 _TEST_SIDE = {
     'choices': [{'value': 'two-sided', 'zh': '双侧', 'en': 'Two-sided'},
                 {'value': 'less', 'zh': '较小', 'en': 'Less'},
@@ -311,6 +322,22 @@ for _name, (_design, _parameters) in _OBSERVATION_PARAMETERS.items():
 for _name in (*_ADJUSTMENTS, *_EXACT_TESTS):
     _PARAMETER_HELP['operon-statistics', '1.2.0', _name] = _PARAMETER_HELP['operon-statistics', '1.1.0', _name]
 
+for _name in (*_ADJUSTMENTS, *_EXACT_TESTS, *_OBSERVATIONS):
+    _PARAMETER_HELP['operon-statistics', '1.3.0', _name] = _PARAMETER_HELP['operon-statistics', '1.2.0', _name]
+for _name in _NORMALITY:
+    _PARAMETER_HELP['operon-statistics', '1.3.0', _name] = {
+        'design': {'zh': '确认一组独立定量观测后填 one_sample。',
+                   'en': 'Enter one_sample to confirm independent quantitative observations from one sample.'},
+        **{key: _OBSERVATION_HINTS[key] for key in ('sample_key', 'output_key')},
+    }
+    if _name in ('statistics.agostino_test', 'statistics.anscombe_test'):
+        _PARAMETER_HELP['operon-statistics', '1.3.0', _name]['alternative'] = {
+            **_TEST_SIDE,
+            'zh': '与正态分布的偏度或峰度比较。less 取左尾，greater 取右尾，two-sided 检验双侧。',
+            'en': 'Compare with normal skewness or kurtosis. Use less for the lower tail, greater for the upper '
+                  'tail or two-sided for either direction.',
+        }
+
 for _operator in ('matrix.select', 'matrix.score_difference'):
     _PARAMETER_HELP['operon-matrix', '1.1.0', _operator] = _PARAMETER_HELP['operon-matrix', '1.0.0', _operator]
 for _operator in ('matrix.select', 'matrix.score_difference', 'matrix.cpm'):
@@ -351,11 +378,13 @@ def reviewed(key):
             labels = _READER_DESCRIPTIONS[key]
         elif library == 'operon-partition' and version == '1.0.0':
             labels = _PARTITIONS.get(name)
-        elif library == 'operon-statistics' and version in ('1.0.0', '1.1.0', '1.2.0'):
+        elif library == 'operon-statistics' and version in ('1.0.0', '1.1.0', '1.2.0', '1.3.0'):
             labels = _ADJUSTMENTS.get(name)
-            if version in ('1.1.0', '1.2.0') and name in _EXACT_TESTS:
+            if version in ('1.1.0', '1.2.0', '1.3.0') and name in _EXACT_TESTS:
                 labels = _EXACT_TESTS[name]
-            if version == '1.2.0' and name in _OBSERVATIONS:
+            if version == '1.3.0' and name in _NORMALITY:
+                labels = _NORMALITY[name]
+            if version in ('1.2.0', '1.3.0') and name in _OBSERVATIONS:
                 labels = _OBSERVATIONS[name]
         elif library == 'operon-matrix' and version in ('1.0.0', '1.1.0', '1.2.0'):
             labels = {

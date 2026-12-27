@@ -168,11 +168,11 @@ def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_
         ("operon-statistics", "1.1.0", "statistics." + name)
         for name in ("bonferroni", "holm_adjust", "bh_adjust", "by_adjust", "sign_test", "mcnemar", "fisher_exact")}
     assert len(combined) == 36 and sum(len(v["comparisons"]) for v in combined.values()) == 52
-    statistics = stats.build(tmp_path / "new")
+    statistics = stats.build(tmp_path / "new", version="1.2.0")
     combined = _delivered([*base, add_on, statistics])
     assert {k: combined[k] for k in previous} == previous
     assert combined.keys() - previous.keys() == {
-        ("operon-statistics", "1.2.0", "statistics." + name) for name in stats.TITLES}
+        ("operon-statistics", "1.2.0", "statistics." + name) for name in stats.MEMBERS["1.2.0"]}
     assert len(combined) == 47 and sum(len(v["comparisons"]) for v in combined.values()) == 77
     partitions = partition.build(tmp_path / "new")
     previous = combined
@@ -181,9 +181,16 @@ def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_
     assert combined.keys() - previous.keys() == {
         ("operon-partition", "1.0.0", "partition." + name) for name in partition.TITLES}
     assert len(combined) == 55 and sum(len(v["comparisons"]) for v in combined.values()) == 101
+    previous = {k: v for k, v in combined.items() if k[0] != "operon-statistics"}
+    statistics = stats.build(tmp_path / "new")
+    combined = _delivered([*base, add_on, statistics, partitions])
+    assert {k: combined[k] for k in previous} == previous
+    assert combined.keys() - previous.keys() == {
+        ("operon-statistics", "1.3.0", "statistics." + name) for name in stats.TITLES}
+    assert len(combined) == 59 and sum(len(v["comparisons"]) for v in combined.values()) == 109
     extra = combined.keys() - released.keys()
     report = _census([*base, add_on, statistics, partitions])
-    assert report["current_roles"] == {"reader": 5, "computation": 46, "writer": 4}
+    assert report["current_roles"] == {"reader": 5, "computation": 50, "writer": 4}
     assert not any(x["evidence_in_current_wheels"] for x in report["original"])
     original = report.pop("original")
     registered = report.pop("registered")

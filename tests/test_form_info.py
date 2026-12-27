@@ -178,7 +178,7 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
         keys = [set(re.findall(r"(?<![A-Za-z_])info\.([a-z_]+)", text)) for text in help_info.values()]
         assert keys[0] == keys[1] and "missing_code" in keys[0] and keys[0] <= terms.keys()
         coverage[name] = dict(library=library, version=release, keys=sorted(keys[0]))
-    assert len(coverage) == len(listing["operators"]) == 55
+    assert len(coverage) == len(listing["operators"]) == 59
     assert set().union(*(row["keys"] for row in coverage.values())) == terms.keys()
     for word in ("total", "spot", "transform", "normal_score"):
         hits = analysis.discover(data=workspace.data, query="info." + word)
@@ -190,21 +190,21 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
 def test_official_uses_are_exactly_the_current_table(record_property):
     result = official_review()
     forward, reverse = result["by_operator"], result["by_keyword"]
-    assert len(forward) == 46 and all(any(entry.values()) for entry in forward.values())
+    assert len(forward) == 50 and all(any(entry.values()) for entry in forward.values())
     for name in partition.TITLES:
         changes = forward["operon-partition@1.0.0:partition." + name]
         assert changes["writes"] == ["missing_code"]
         assert changes["updates"] == [] and changes["removes"] == ["encoders"]
-    for name in stats.OBSERVATIONS:
-        changes = forward["operon-statistics@1.2.0:statistics." + name]
+    for name in stats.COLUMN_TESTS:
+        changes = forward["operon-statistics@1.3.0:statistics." + name]
         assert changes["writes"] == ["missing_code", "representation"]
         assert changes["updates"] == [] and changes["removes"] == ["encoders"]
     for name in stats.EXACT:
-        changes = forward["operon-statistics@1.2.0:statistics." + name]
+        changes = forward["operon-statistics@1.3.0:statistics." + name]
         assert changes["writes"] == ["missing_code", "representation"]
         assert changes["updates"] == changes["removes"] == ["encoders"]
     for name in stats.ADJUSTMENTS:
-        changes = forward["operon-statistics@1.2.0:statistics." + name]
+        changes = forward["operon-statistics@1.3.0:statistics." + name]
         assert changes["writes"] == ["missing_code", "transform"]
         assert changes["updates"] == ["encoders"] and changes["removes"] == ["encoders", "representation"]
     assert reverse.keys() == _form_info.catalog().keys()

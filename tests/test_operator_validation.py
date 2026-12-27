@@ -28,6 +28,7 @@ def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_
     install_library(workspace.data, build_matrix_library.build(tmp_path / "wheels"))
     install_library(workspace.data, build_statistics_library.build(tmp_path / "wheels", version="1.0.0"))
     install_library(workspace.data, build_statistics_library.build(tmp_path / "wheels", version="1.1.0"))
+    install_library(workspace.data, build_statistics_library.build(tmp_path / "wheels", version="1.2.0"))
     install_library(workspace.data, build_statistics_library.build(tmp_path / "wheels"))
     catalog, _, ambiguous = analysis._available(workspace.data, analysis._catalog())
     assert not ambiguous
@@ -56,7 +57,11 @@ def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_
     current += [row for row in rows if row["identity"][:2] == ("operon-statistics", "1.2.0")]
     assert len(current) == 47 and sum(row["cases"] for row in current) == 77
     current += [row for row in rows if row["identity"][:2] == ("operon-partition", "1.0.0")]
-    assert len(rows) == 71 and len(current) == 55 and sum(row["cases"] for row in current) == 101
+    assert len(current) == 55 and sum(row["cases"] for row in current) == 101
+    updated = [row for row in rows if row["identity"][:2] == ("operon-statistics", "1.3.0")]
+    assert len(rows) == 93 and len(updated) == 22 and len(rows)-len(updated) == 71
+    current = [row for row in current if row["identity"][0] != "operon-statistics"] + updated
+    assert len(current) == 59 and sum(row["cases"] for row in current) == 109
     record_property("scientific_evidence", json.dumps(current))
 
 

@@ -124,7 +124,7 @@ def reference(name, form, params):
     return refs, options, arms, [len(x) for x in groups], values
 
 
-def check_outputs(name, params, result, arms, sizes):
+def check_outputs(name, params, result, arms, sizes, *, statistic=None):
     assert set(result) == {"form", "summary"}
     out, summary = result["form"], result["summary"]
     check_writes(out, selected=[params["output_key"]])
@@ -134,7 +134,7 @@ def check_outputs(name, params, result, arms, sizes):
     assert out["info"] == dict(test_id=FEATURES, missing_code=None, representation="pvalue")
     assert out["axis_info"] == {"sample": ["test_id"]}
     assert summary == dict(test=name, parameters=params, groups=arms, sizes=sizes, features=FEATURES,
-                           statistic=METHODS[name][2], values=summary["values"], p_value_column=label)
+                           statistic=statistic or METHODS[name][2], values=summary["values"], p_value_column=label)
     assert len(out["data"]) == len(FEATURES)
     return [[v, p] for v, (p,) in zip(summary["values"], out["data"], strict=True)]
 

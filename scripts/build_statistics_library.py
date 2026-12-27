@@ -13,7 +13,7 @@ if __name__ == "__main__":
 from operon.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 
-LIBRARY = {"name": "operon-statistics", "version": "1.2.0"}
+LIBRARY = {"name": "operon-statistics", "version": "1.3.0"}
 SOURCES = ROOT / "library/statistics"
 ADJUSTMENTS = {"bh_adjust": "Benjamini-Hochberg adjusted p-values",
                "bonferroni": "Bonferroni adjusted p-values",
@@ -35,8 +35,16 @@ OBSERVATIONS = {
     "friedman": ("Friedman rank test for complete blocks with tie correction and chi-square approximation", ("_ranks", "_chi")),
     "mann_whitney": ("Mann-Whitney U test with tie correction, normal approximation and continuity correction", ("_ranks", "_chi")),
 }
-TITLES = {**ADJUSTMENTS, **EXACT, **{name: row[0] for name, row in OBSERVATIONS.items()}}
-MEMBERS = {"1.0.0": tuple(ADJUSTMENTS), "1.1.0": (*ADJUSTMENTS, *EXACT), "1.2.0": tuple(TITLES)}
+NORMALITY = {
+    "agostino_test": ("D'Agostino skewness test", ("_moments", "_skew_z", "_chi", "_normal_tail")),
+    "anscombe_test": ("Anscombe-Glynn kurtosis test", ("_moments", "_kurtosis_z", "_chi", "_normal_tail")),
+    "normaltest": ("D'Agostino-Pearson omnibus normality test", ("_moments", "_skew_z", "_kurtosis_z", "_chi")),
+    "jarque_bera": ("Jarque-Bera normality test", ("_moments", "_chi")),
+}
+COLUMN_TESTS = {**OBSERVATIONS, **NORMALITY}
+TITLES = {**ADJUSTMENTS, **EXACT, **{name: row[0] for name, row in COLUMN_TESTS.items()}}
+MEMBERS = {"1.0.0": tuple(ADJUSTMENTS), "1.1.0": (*ADJUSTMENTS, *EXACT),
+           "1.2.0": (*ADJUSTMENTS, *EXACT, *OBSERVATIONS), "1.3.0": tuple(TITLES)}
 
 
 def source(name):
@@ -44,9 +52,9 @@ def source(name):
         raise ValueError("Unknown statistical method")
     # Each frozen entry contains the actual shared checks and only its own calculation.
     method = (SOURCES / (name + ".py")).read_text(encoding="utf-8")
-    if name in OBSERVATIONS:
+    if name in COLUMN_TESTS:
         parts = [(SOURCES / (stem + ".py")).read_text(encoding="utf-8")
-                 for stem in ("_observations", "_tails", *OBSERVATIONS[name][1])]
+                 for stem in ("_observations", "_tails", *COLUMN_TESTS[name][1])]
         return "\n\n".join([*parts, method]).encode()
     if name in EXACT:
         parts = [(SOURCES / "_exact.py").read_text(encoding="utf-8")]
