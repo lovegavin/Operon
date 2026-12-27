@@ -1,0 +1,11 @@
+cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  LICENSE
+74cc5a61912f7af9449f10fdbd5425dd6ed3824034cd0bede23014eedbce1f6c  NOTICE
+c6ddcd90c728bc0c7a4996df9c3d4ff21242b8666c772f878db39fbe2f624fc1  m49-regions.csv
+e2f9bae1f174998f3ec85e1e972330449dfb951ad72df7d38ecc9b034af3c020  operon-1.0.0-portable-linux-x86_64.tar.gz
+a3284c3768bd2980ebbfd3ae26e748f00f8f3726044c471696881bdaeecf1055  operon-1.0.0-portable-windows-x86_64.zip
+cfa8b9b5e0fd1502029f37a483937463998d999c8ed0bcf43af74e4804b1371b  operon-1.0.0-setup-windows-x86_64.exe
+d5cd6065833c3dac7981f6241c631fa3300a61eb8c1e838634118b578440b7bd  operon_library-operon-matrix-1.2.0-py3-none-any.whl
+0b459457d9068519997a3f55ff67ef53b6a7781beef3957ea8c05e908c3e582a  operon_library-operon-seed-2.6.0-py3-none-any.whl
+fe0feda1305aed0ee5af455b9f2b50b26cac50ce2c595ab0f84a53145032cc6b  operon_library-operon-spatial-1.3.0-py3-none-any.whl
+a55c1d81b4c1e4d70c0d79c13feefa3556e577324650ea95dd74dad0af173cd1  operon_library-operon-statistics-1.1.0-py3-none-any.whl
+a57d53aa17b42314ccbfa26af45893875d59025b3d43874a99fbfd2e25340255  operon_table_library-1.3.0-py3-none-any.whl

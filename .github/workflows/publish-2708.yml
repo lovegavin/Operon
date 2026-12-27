@@ -1,0 +1,37 @@
+name: Publish verified Operon MVP 2026122708
+on:
+  push:
+    branches: [delivery/mvp-2026122708]
+    paths: ['.github/transfer-2708/**', '.github/workflows/publish-2708.yml']
+permissions:
+  contents: write
+concurrency:
+  group: publish-mvp-2026122708
+  cancel-in-progress: false
+jobs:
+  delivery:
+    if: github.repository == 'lovegavin/Operon' && github.event.created
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+      - name: Restore and check the twelve pinned files
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 95381f930031a5ae63263faec51921f873340fab
+          mkdir "$RUNNER_TEMP/baseline"
+          for suffix in portable-linux-x86_64.tar.gz portable-windows-x86_64.zip setup-windows-x86_64.exe
+          do
+            name="operon-1.0.0-$suffix"
+            curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' --silent --show-error \
+              "https://github.com/lovegavin/Operon/releases/download/mvp-v1.0.0-build.2026122705/$name" \
+              --output "$RUNNER_TEMP/baseline/$name"
+          done
+          /usr/bin/python3 -I .github/transfer-2708/restore.py "$RUNNER_TEMP/baseline" "$RUNNER_TEMP/verified"
+      - name: Check the draft before publishing the annotated tag and prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 -u .github/transfer-2708/publish.py
+
