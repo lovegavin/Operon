@@ -11,10 +11,23 @@ import pytest
 
 from operon import analysis
 from operon.capsules import exchange
+from runtime_assets import supply_portable
 from test_analysis_exchange_flow import analysis_cli, compare_cli
 from test_codex_portable_peer_live import Initiator
 from test_public_case_matrix import _hash, _raw, _verify, _write
 from test_research_prompt_controls import _cases, _inputs_for
+
+
+def _receiver(tmp_path, record_property):
+    app = Initiator(tmp_path, record_property)
+    assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
+    app.login("owner", app.owner)
+    try:
+        supply_portable(app, tmp_path)
+    finally:
+        app.call("logout")
+    app.login("alice", app.analyst)
+    return app
 
 
 def _source(folder, pin, item):
@@ -157,9 +170,7 @@ def test_failed_model_capsule_stops_at_the_same_step(tmp_path, record_property):
     cases = {x["id"]: x for x in _cases()}
     target = Path(os.environ["OPERON_RESEARCH_FAILURE_OUT"])
     target.mkdir()
-    app = Initiator(tmp_path, record_property)
-    assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
-    app.login("alice", app.analyst)
+    app = _receiver(tmp_path, record_property)
     results, seen = {}, set()
     try:
         for row in rows["items"]:
@@ -219,11 +230,9 @@ def test_independent_research_graph_exchange(tmp_path, record_property):
     cases = {x["id"]: x for x in _cases()}
     out = Path(os.environ["OPERON_RESEARCH_EXCHANGE_OUT"])
     out.mkdir()
-    app = Initiator(tmp_path, record_property)
-    assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
+    app = _receiver(tmp_path, record_property)
     results = {}
     seen = set()
-    app.login("alice", app.analyst)
     try:
         assert not analysis_cli(app, "discover")["operators"]
         for entry in spec["items"]:
