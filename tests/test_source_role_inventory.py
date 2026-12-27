@@ -23,11 +23,16 @@ UNRESOLVED = {
 }
 
 
-def _writer_calls(entry):
+def _source_class(entry):
     raw = (SEED / entry["source"]).read_bytes()
     assert sha256(raw).hexdigest() == entry["entry_file_sha256"]
     cls, = [n for n in ast.parse(raw).body
             if isinstance(n, ast.ClassDef) and n.name == entry["entry_point"].split(":")[1]]
+    return cls, ast.parse(raw)
+
+
+def _writer_calls(entry):
+    cls, _ = _source_class(entry)
     lines = {}
     for node in ast.walk(cls):
         if isinstance(node, ast.Call):
@@ -66,6 +71,97 @@ def _classify(entry):
     return "writer", "figure_written_by_step", calls
 
 
+def _trace(entry):
+    """Record the old source boundary only. See docs/protocol/{operator,graph,asset-library}.md."""
+    cls, tree = _source_class(entry)
+    name, shape = entry["id"], entry["shape"]
+    method = "read" if entry["index"] == "reader" else "run"
+    run, = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == method]
+    calls = {}
+    stores = []
+    for node in ast.walk(run):
+        if isinstance(node, ast.Call):
+            label = getattr(node.func, "id", getattr(node.func, "attr", ""))
+            if label:
+                calls.setdefault(label, []).append(node.lineno)
+        if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store) and isinstance(node.value, ast.Name):
+            if node.value.id == "ctx":
+                stores.append(node.lineno)
+    fields = set(entry["parameter_names"])
+    info = dict(method=method, lines=[run.lineno, run.end_lineno], ctx_stores=sorted(stores),
+                input_parameters={}, implementation_calls={})
+
+    def observed(outcome, *required, params=(), helper=None):
+        for call in required:
+            info["implementation_calls"][call] = sorted(calls[call])
+        scope = run
+        if helper:
+            scope, = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == helper]
+            assert helper in required
+        for key in params:
+            assert key in fields
+            refs = sorted(n.lineno for n in ast.walk(scope) if isinstance(n, ast.Constant) and n.value == key)
+            assert refs, (name, key)
+            info["input_parameters"][key] = refs
+        return dict(info, disposition=outcome)
+
+    if shape == "reader_to_file":
+        assert not entry["inputs"] and entry["outputs"] == ["file_artifact"]
+        return observed("file_reference_only", "FileArtifact" if name == "FileReader" else "read_file_source")
+    if shape == "files_to_file":
+        assert set(entry["inputs"]) == {"file_artifact"} and entry["outputs"] == ["file_artifact"]
+        if name in {"align_reads", "build_contacts"}:
+            assert any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "execute"
+                       and isinstance(n.args[0], ast.Constant) and n.args[0].value == name for n in ast.walk(run))
+            return observed("file_adapter", "execute")
+        assert stores
+        return observed("file_conversion", "FileArtifact", "write_bytes" if "write_bytes" in calls else "write")
+    if shape == "mixed_inputs":
+        assert sorted(entry["inputs"]) == ["file_artifact", "form"] and stores
+        if entry["outputs"] == ["form"]:
+            return observed("mixed_to_form", "Form")
+        assert entry["outputs"] == ["file_artifact"]
+        return observed("mixed_to_file", "FileArtifact", "write_bytes")
+    if shape == "forms_without_declared_output":
+        assert name == "describe" and not stores and not entry["outputs"]
+        export, = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "export"]
+        assert any(isinstance(n, ast.Return) and isinstance(n.value, ast.Attribute)
+                   and n.value.attr == "_export_data" for n in ast.walk(export))
+        info["export_line"] = export.lineno
+        return observed("summary_without_form")
+    assert shape == "no_declared_input" and entry["arity"] == 0 and not entry["inputs"] and stores
+    if entry["outputs"] == ["file_artifact"]:
+        if name == "alphafold2_batch_predict":
+            return observed("parameter_paths_to_file", "FileArtifact", "fasta_files",
+                            params=("fasta_paths", "fasta_dir"), helper="fasta_files")
+        assert name == "alphafold2_rank_models"
+        return observed("parameter_paths_to_file", "FileArtifact", params=("models_dir", "scores_json"))
+    assert entry["outputs"] == ["form"]
+    if name in {"resource_fetch", "resource_preflight"}:
+        return observed("asset_operation", "_download_one" if name == "resource_fetch" else "check_many",
+                        params=("resource", "root"))
+    if "output_path" in fields:
+        return observed("parameter_to_form_and_file", "Form", "write_text", params=("smiles", "output_path"))
+    if "structure_paths" in fields:
+        return observed("parameter_paths_to_form", "Form", params=("structure_paths", "structure_dir"))
+    if name.startswith("power_"):
+        return observed("parameter_design_to_form", "form",
+                        params=("p1", "p2") if name == "power_prop_test" else ("effect_size",))
+    choices = [keys for keys in (("smiles",), ("newick",), ("smiles_a", "smiles_b"),
+               ("reactants_a", "reactants_b"), ("prompt",)) if set(keys) <= fields]
+    keys, = choices
+    return observed("parameter_values_to_form", params=keys)
+
+
+def _boundary(entry, role, reason):
+    if role is None:
+        return _trace(entry)
+    # Even a plausible single role is not proof of a valid current declaration.
+    if reason in {"variable_form_count", "file_inputs_require_review"}:
+        return dict(disposition=reason)
+    return dict(disposition="single_role_review")
+
+
 def _inventory(rows):
     result, seen = [], set()
     for entry in rows:
@@ -78,11 +174,12 @@ def _inventory(rows):
                 "definition_sha256", "input_output_contract_sha256", "parameter_file", "parameter_file_sha256",
                 "static_files_sha256", "shape", "arity", "inputs", "outputs", "protocol_identity")
         result.append(dict({k: entry[k] for k in keys}, review_role=role, reason=reason, file_call_lines=calls,
-                           protocol_role=None, accepted_validation=None))
+                           protocol_role=None, accepted_validation=None, boundary=_boundary(entry, role, reason)))
     counts = Counter(x["review_role"] or "unresolved" for x in result)
+    outcomes = Counter(x["boundary"]["disposition"] for x in result)
     reasons = Counter(x["reason"] for x in result)
     return dict(acceptance=False, official_coverage=None, original_entries=len(result),
-                review_roles=counts, reasons=reasons, protocol_eligible=0, rows=result)
+                review_roles=counts, reasons=reasons, source_boundaries=outcomes, protocol_eligible=0, rows=result)
 
 
 def test_original_review_roles_cover_every_entry_without_conferring_identity(record_property):
@@ -90,6 +187,15 @@ def test_original_review_roles_cover_every_entry_without_conferring_identity(rec
     report = _inventory(rows)
     assert report["original_entries"] == sum(report["review_roles"].values()) == 1190
     assert report["review_roles"] == dict(reader=156, computation=940, writer=18, unresolved=76)
+    assert report["source_boundaries"] == dict(
+        single_role_review=1050, variable_form_count=7, file_inputs_require_review=57,
+        file_reference_only=12, file_conversion=9, file_adapter=2, mixed_to_form=7, mixed_to_file=1,
+        summary_without_form=1, asset_operation=2, parameter_paths_to_file=2, parameter_paths_to_form=1,
+        parameter_design_to_form=3, parameter_to_form_and_file=2, parameter_values_to_form=34)
+    assert all(row["protocol_role"] is None and row["accepted_validation"] is None for row in report["rows"])
+    assert {r["id"] for r in report["rows"] if r["boundary"]["disposition"] == "asset_operation"} == {
+        "resource_fetch", "resource_preflight"}
+    assert all(r["review_role"] or "lines" in r["boundary"] for r in report["rows"])
     assert {row["id"] for row in report["rows"] if row["reason"] == "figure_written_by_step"} == PLOTS
     assert report["reasons"] == dict(reader_form_output=99, no_form_from_reader=12, form_inputs_and_output=934,
                                      file_output=2, file_inputs_require_review=57, variable_form_count=7,
