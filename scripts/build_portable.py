@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import gzip
 import hashlib
 import json
 import os
@@ -159,6 +161,58 @@ def verify_runtime(command, directory: Path, target: str) -> None:
         raise ValueError(f"runtime target {runtime} differs from build target {target}")
 
 
+def _wheel_platforms(target: str) -> list[str]:
+    if target != "linux-x86_64.tar.gz":
+        return []
+    # Restrict native wheels to the oldest deployment host, even on a newer builder.
+    tags = [f"manylinux_2_{minor}_x86_64" for minor in range(17, 4, -1)]
+    tags.extend(["manylinux2014_x86_64", "manylinux2010_x86_64", "manylinux1_x86_64"])
+    return [arg for tag in tags for arg in ("--platform", tag)]
+
+
+def _prune_shims(scripts: Path, original: set[Path]) -> None:
+    # Pip includes its generated entry points in RECORD. Their shebangs
+    # contain the temporary interpreter path, even in Windows launchers.
+    removed = {p for p in scripts.glob("*") if p not in original and p.is_file()}
+    if not removed:
+        return
+    for path in removed:
+        path.unlink()
+    pattern = "Lib/site-packages" if scripts.name == "Scripts" else "lib/python*/site-packages"
+    for record in scripts.parent.glob(pattern + "/*.dist-info/RECORD"):
+        site = record.parent.parent
+        names = {Path(os.path.relpath(p, site)).as_posix() for p in removed}
+        with record.open(encoding="utf-8", newline="") as handle:
+            rows = list(csv.reader(handle, strict=True))
+        kept = [row for row in rows if row[0] not in names]
+        if len(kept) != len(rows):
+            with record.open("w", encoding="utf-8", newline="") as handle:
+                csv.writer(handle, lineterminator="\n").writerows(kept)
+
+
+def _portable_member(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
+    if Path(info.name).name == "__pycache__":
+        return None
+    info.uid = info.gid = info.mtime = 0
+    info.uname = info.gname = ""
+    return info
+
+
+def _archive(directory: Path, destination: Path, windows: bool) -> None:
+    if windows:
+        with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
+            for path in sorted(directory.rglob("*")):
+                if path.is_file() and "__pycache__" not in path.parts:
+                    info = zipfile.ZipInfo.from_file(path, path.relative_to(directory.parent), strict_timestamps=False)
+                    info.date_time = (1980, 1, 1, 0, 0, 0)
+                    bundle.writestr(info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=3)
+    else:
+        with destination.open("wb") as raw, gzip.GzipFile(filename="", mode="wb", compresslevel=3,
+                                                          fileobj=raw, mtime=0) as stream:
+            with tarfile.open(fileobj=stream, mode="w") as bundle:
+                bundle.add(directory, arcname="Operon", filter=_portable_member)
+
+
 def build(runtime: Path, sha256: str, wheel: Path, out: Path, wheelhouse: Path | None = None,
           *, include_table_data: bool = False, table_wheel: Path | None = None, build: int | None = None) -> dict:
     target = archive_target(sys.platform, platform.machine())
@@ -196,20 +250,20 @@ def build(runtime: Path, sha256: str, wheel: Path, out: Path, wheelhouse: Path |
         # pip-generated command shims otherwise embed the build machine's paths.
         downloads = Path(tmp).resolve() / "wheels"
         subprocess.run([*pip, "download", "--quiet", "--only-binary=:all:", "--dest", downloads,
-                        *options, wheel.resolve()], cwd=directory, check=True, timeout=600)
+                        *_wheel_platforms(target), *options, wheel.resolve()], cwd=directory, check=True, timeout=600)
         scripts = directory / ("python/Scripts" if windows else "python/bin")
         original = set(scripts.glob("*"))
         subprocess.run([*pip, "install", "--quiet", "--no-compile", "--no-warn-script-location",
                         "--no-index", "--find-links", downloads, f"operon-studio=={version}"],
                        cwd=directory, check=True, timeout=120)
-        for path in set(scripts.glob("*")) - original:
-            if path.is_file():
-                path.unlink()
+        _prune_shims(scripts, original)
         subprocess.run([*pip, "check"], cwd=directory, check=True, timeout=60)
         # Verify the installed package from outside the source checkout, before publishing it.
         probe = """
 import sys
 from pathlib import Path
+import bcrypt, nacl.bindings, numpy, paramiko
+from cryptography import x509
 from operon import analysis, serve
 from mcp.server import Server
 assert Path(analysis.__file__).resolve().is_relative_to(Path.cwd())
@@ -245,17 +299,7 @@ assert product()["build"] == int(sys.argv[1]), "Installed Studio build mismatch"
             )
             remote.chmod(0o755)
         temp_archive = Path(stage) / archive.name
-        if windows:
-            # Reproducible tar inputs can use the Unix epoch, before the ZIP timestamp range.
-            with zipfile.ZipFile(temp_archive, "w", zipfile.ZIP_DEFLATED, compresslevel=3,
-                                 strict_timestamps=False) as bundle:
-                for path in sorted(directory.rglob("*")):
-                    if path.is_file() and "__pycache__" not in path.parts:
-                        bundle.write(path, path.relative_to(directory.parent))
-        else:
-            with tarfile.open(temp_archive, "w:gz", compresslevel=3) as bundle:
-                bundle.add(directory, arcname="Operon",
-                           filter=lambda info: None if Path(info.name).name == "__pycache__" else info)
+        _archive(directory, temp_archive, windows)
         extra = {}
         if build is not None:
             extra.update(build=build, build_member=verify_build(temp_archive, build))

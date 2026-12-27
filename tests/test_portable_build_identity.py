@@ -1,5 +1,6 @@
 """Verify one explicit Studio build without assembling complete portable runtimes."""
 
+import csv
 import io
 import json
 import os
@@ -13,6 +14,67 @@ import zipfile
 import pytest
 
 from scripts import build_portable, build_portable_wheel
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_rebuilt_archive_preserves_real_files_and_has_no_temporary_launchers(tmp_path, windows):
+    archives = []
+    for i in (1, 2):
+        root = tmp_path / ("scratch" * i) / "Operon"
+        scripts = root / ("python/Scripts" if windows else "python/bin")
+        site = root / ("python/Lib" if windows else "python/lib/python3.12") / "site-packages"
+        scripts.mkdir(parents=True)
+        record = site / "example-1.dist-info/RECORD"
+        record.parent.mkdir(parents=True)
+        keep = scripts / ("pip.exe" if windows else "pip")
+        drop = scripts / ("agent.exe" if windows else "agent")
+        keep.write_bytes(b"original runtime")
+        keep.chmod(0o755)
+        drop.write_bytes(os.fsencode(root))
+        (site / "data,1").write_bytes(b"contents")
+        relative = lambda p: Path(os.path.relpath(p, site)).as_posix()
+        rows = [[relative(keep), "sha256=aaa", "16"], ["data,1", "sha256=bbb", "8"],
+                ["example-1.dist-info/RECORD", "", ""]]
+        with record.open("w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerows([*rows, [relative(drop), "sha256=" + str(i), "88"]])
+        untouched = site / "other-1.dist-info/RECORD"
+        untouched.parent.mkdir()
+        untouched.write_bytes(b"other-1.dist-info/RECORD,,\r\n")
+        build_portable._prune_shims(scripts, {keep})
+        assert keep.read_bytes() == b"original runtime" and not drop.exists()
+        with record.open(newline="", encoding="utf-8") as f:
+            assert list(csv.reader(f)) == rows
+        assert untouched.read_bytes() == b"other-1.dist-info/RECORD,,\r\n"
+        cache = site / "__pycache__"
+        cache.mkdir()
+        (cache / "volatile.pyc").write_text(str(i))
+        os.utime(keep, (i * 1000000000, i * 1000000000))
+        archive = root.parent / (str(i) + (".zip" if windows else ".tar.gz"))
+        build_portable._archive(root, archive, windows)
+        member = keep.relative_to(root.parent).as_posix()
+        if windows:
+            with zipfile.ZipFile(archive) as z:
+                assert z.read(member) == keep.read_bytes()
+                names = z.namelist()
+        else:
+            with tarfile.open(archive) as t:
+                assert t.extractfile(member).read() == keep.read_bytes()
+                if os.name != "nt":
+                    assert t.getmember(member).mode & 0o111
+                names = t.getnames()
+        assert all("__pycache__" not in name and not name.endswith("/" + drop.name) for name in names)
+        archives.append(archive.read_bytes())
+    assert archives[0] == archives[1]
+
+
+def test_linux_resolution_uses_target_libc_even_on_newer_builder():
+    options = build_portable._wheel_platforms("linux-x86_64.tar.gz")
+    tags = options[1::2]
+    assert options[::2] == ["--platform"] * len(tags)
+    assert {"manylinux2014_x86_64", "manylinux_2_17_x86_64", "manylinux_2_12_x86_64"} <= set(tags)
+    assert not set(tags) & {"linux_x86_64", "manylinux_2_27_x86_64", "manylinux_2_34_x86_64"}
+    for platform in ("windows-x86_64.zip", "macos-arm64.tar.gz", "macos-x86_64.tar.gz"):
+        assert build_portable._wheel_platforms(platform) == []
 
 
 def test_portable_runtime_uses_native_scratch_and_archive_uses_destination(tmp_path, monkeypatch):
@@ -34,6 +96,10 @@ def test_portable_runtime_uses_native_scratch_and_archive_uses_destination(tmp_p
         assert Path(cwd).is_relative_to(scratch.resolve())
         assert Path(command[0]).is_file()
         seen.append(str(command[0]))
+        if "download" in command:
+            target = build_portable.archive_target(sys.platform, build_portable.platform.machine())
+            expected = build_portable._wheel_platforms(target)
+            assert [command[i + 1] for i, arg in enumerate(command) if arg == "--platform"] == expected[1::2]
         return subprocess.CompletedProcess(command, 0)
 
     def replace(path, dest):
