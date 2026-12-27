@@ -505,7 +505,7 @@ try {
   } else if (inputs.phase === "canvas-peer-spatial") {
     const {runPeerSpatial} = await import("./studio_peer_canvas_spatial.mjs");
     console.log(JSON.stringify(await runPeerSpatial(send, socket, inputs)));
-  } else if (["canvas-iris", "canvas-reopen", "canvas-receive"].includes(inputs.phase)) {
+  } else if (["canvas-iris", "canvas-reopen", "canvas-receive", "canvas-matrix"].includes(inputs.phase)) {
     const {runCanvas} = await import("./studio_iris_canvas.mjs");
     console.log(JSON.stringify(await runCanvas(send, inputs)));
   } else {
