@@ -243,12 +243,31 @@ def _case_matrix(roots, destinations, reference_file):
                 originals=baselines, runs=rows)
 
 
+def _record_case_matrix(file, result, record_property):
+    runs, tasks = len(result["runs"]), len({row["task"] for row in result["runs"]})
+    assert runs == result["cross_os_recomputations"] and tasks == result["tasks"]
+    _write(file, result)
+    record_property("cross_os_case_audit", json.dumps(dict(sha256=_hash(file), runs=runs, tasks=tasks)))
+
+
+def test_audit_property_tracks_only_recomputed_rows(tmp_path):
+    report = dict(cross_os_recomputations=3, tasks=2, originals=[dict(task="a"), dict(task="b")],
+                  runs=[dict(task=name) for name in ("a", "b", "a")])
+    path = tmp_path / "audit.json"
+    properties = {}
+    _record_case_matrix(path, report, properties.__setitem__)
+    assert _read(path) == report
+    assert json.loads(properties["cross_os_case_audit"]) == dict(sha256=_hash(path), runs=3, tasks=2)
+    for wrong in (dict(cross_os_recomputations=5), dict(tasks=3)):
+        with pytest.raises(AssertionError):
+            _record_case_matrix(tmp_path / "invalid.json", dict(report, **wrong), properties.__setitem__)
+    assert not (tmp_path / "invalid.json").exists()
+
+
 @pytest.mark.skipif(not os.getenv("OPERON_CASE_AUDIT_OUT"), reason="Needs four independent case folders")
 def test_independent_case_matrix_is_disjoint(record_property):
     roots = {os_name: Path(os.environ["OPERON_CASE_" + os_name.upper()]) for os_name in ("windows", "linux")}
     destinations = {os_name: Path(os.environ["OPERON_CASE_REPLAY_" + os_name.upper()]) for os_name in roots}
     reference_file = Path(os.environ["OPERON_CASE_REFERENCE_OUT"]) / "reference.json"
     result = _case_matrix(roots, destinations, reference_file)
-    file = Path(os.environ["OPERON_CASE_AUDIT_OUT"])
-    _write(file, result)
-    record_property("cross_os_case_audit", json.dumps(dict(sha256=_hash(file), runs=len(rows), tasks=len(TASKS))))
+    _record_case_matrix(Path(os.environ["OPERON_CASE_AUDIT_OUT"]), result, record_property)
