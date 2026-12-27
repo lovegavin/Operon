@@ -225,8 +225,32 @@ def _source(value, where: str) -> tuple[str, str]:
     return owner, port
 
 
-def normalize(graph: dict, declarations: dict[OperatorKey, dict], *, history=False) -> dict:
+def _report(error, issues):
+    if issues is None:
+        raise error
+    if len(issues) == 16:
+        issues[0].details["truncated"] = True
+        raise issues[0]
+    issues.append(error)
+
+
+def normalize(graph: dict, declarations: dict[OperatorKey, dict], *, history=False, collect_errors=False) -> dict:
     """Return an independent graph ordered by dependency level, then by node ID."""
+    issues = [] if collect_errors and not history else None
+    try:
+        return _normalize(graph, declarations, history, issues)
+    except ValueError:
+        if not issues:
+            raise
+        # A later structural fault can stop traversal. Keep the first binding error in front.
+        first, *others = issues
+        if others:
+            # Subsequent messages could quote supplied values. Report only declared binding context.
+            first.details["additional_errors"] = [error.details for error in others]
+        raise first from None
+
+
+def _normalize(graph, declarations, history, issues):
     _fields(graph, "graph", {"graph_id", "inputs", "nodes", "outputs"}, {"name"})
     _identifier(graph["graph_id"], "graph_id")
     if "name" in graph and (not isinstance(graph["name"], str) or not graph["name"].strip()):
@@ -245,18 +269,22 @@ def normalize(graph: dict, declarations: dict[OperatorKey, dict], *, history=Fal
         raise ValueError("graph.nodes: expected a nonempty list")
     nodes = {}
     bound = {}
+    unavailable = set()
     checked = set()
     for index, item in enumerate(graph["nodes"]):
         _fields(item, f"nodes[{index}]", {"id", "operator", "params", "inputs"})
         node = item["id"]
         _identifier(node, f"nodes[{index}].id")
-        if node == "input" or node in nodes:
+        if node == "input" or node in nodes or node in unavailable:
             raise ValueError(f"duplicate or reserved node ID {node}")
         key = reference_key(item["operator"], f"{node}.operator")
         if key not in declarations:
-            raise BindingError(f"{node}: unavailable operator {key}. Check the exact library ID, version and "
-                               "operator ID in the installed catalog.", node=node, field="operator",
-                               operator=operator_ref(key))
+            error = BindingError(f"{node}: unavailable operator {key}. Check the exact library ID, version and "
+                                 "operator ID in the installed catalog.", node=node, field="operator",
+                                 operator=operator_ref(key))
+            _report(error, issues)
+            unavailable.add(node)
+            continue
         declaration = declarations[key]
         if key not in checked:
             (validate_structure if history else validate_declaration)(declaration)
@@ -270,27 +298,33 @@ def normalize(graph: dict, declarations: dict[OperatorKey, dict], *, history=Fal
             misplaced = sorted((params.keys() & declaration["inputs"].keys()) - declaration["parameters"].keys())
             hint = (f"Bind {misplaced} under {node}.inputs." if misplaced else
                     f"Declared parameters: {sorted(declaration['parameters'])}.")
-            raise _node_error(f"{error}. {hint}", node, "params", declaration,
-                              misplaced_inputs=misplaced) from error
+            _report(_node_error(f"{error}. {hint}", node, "params", declaration,
+                                misplaced_inputs=misplaced), issues)
         try:
             _fields(item["inputs"], f"{node}.inputs", set(declaration["inputs"]))
         except ValueError as error:
             hint = f"Required input ports: {sorted(declaration['inputs'])}."
-            raise _node_error(f"{error}. {hint}", node, "inputs", declaration) from error
+            _report(_node_error(f"{error}. {hint}", node, "inputs", declaration), issues)
         bound[node] = declaration
-        nodes[node] = {"id": node, "operator": dict(item["operator"]),
-                       "params": dict(item["params"]), "inputs": dict(item["inputs"])}
+        nodes[node] = item
 
     # Resolve connections only after binding all nodes: forward references are legal.
     sorter = TopologicalSorter()
     used = set()
     for node, item in nodes.items():
         dependencies = set()
+        if not isinstance(item["inputs"], dict):
+            continue  # Already rejected by _fields.
         for port, source in item["inputs"].items():
+            if port not in bound[node]["inputs"]:
+                continue  # An undeclared port has no type against which to check its source.
             try:
                 owner, output = _source(source, f"{node}.inputs.{port}")
             except ValueError as error:
-                raise _input_error(str(error), node, port, None, raw, bound) from error
+                _report(_input_error(str(error), node, port, None, raw, bound), issues)
+                continue
+            if owner in unavailable:
+                continue  # The producer's ports are unknown until the binding is resolved.
             if owner == "input" and output in raw:
                 used.add(output)
                 kind = raw[output]["type"]
@@ -299,15 +333,17 @@ def normalize(graph: dict, declarations: dict[OperatorKey, dict], *, history=Fal
                 kind = bound[owner]["outputs"][output]
                 if not history and kind != "form":
                     message = f"{node}.{port}: only Form outputs can feed another operator"
-                    raise _input_error(message, node, port, owner, raw, bound)
+                    _report(_input_error(message, node, port, owner, raw, bound), issues)
+                    continue
             else:
                 message = f"{node}.{port}: unknown source {source}"
-                raise _input_error(message, node, port, owner, raw, bound)
+                _report(_input_error(message, node, port, owner, raw, bound), issues)
+                continue
             if kind != bound[node]["inputs"][port]:
                 message = f"{node}.{port}: incompatible type from {source}"
-                raise _input_error(message, node, port, owner, raw, bound)
+                _report(_input_error(message, node, port, owner, raw, bound), issues)
         sorter.add(node, *dependencies)
-    if unused := raw.keys() - used:
+    if not issues and (unused := raw.keys() - used):
         raise ValueError(f"unused raw inputs: {sorted(unused)}")
 
     outputs = _mapping(graph["outputs"], "graph.outputs")
@@ -316,13 +352,18 @@ def normalize(graph: dict, declarations: dict[OperatorKey, dict], *, history=Fal
         try:
             owner, port = _source(source, f"graph.outputs.{label}")
         except ValueError as error:
-            raise _result_error(str(error), label, bound) from error
+            _report(_result_error(str(error), label, bound), issues)
+            continue
+        if owner in unavailable:
+            continue
         if owner not in bound or port not in bound[owner]["outputs"]:
-            raise _result_error(f"graph.outputs.{label}: unknown node output {source}", label, bound)
-        if not history and bound[owner]["outputs"][port] != "text":
+            _report(_result_error(f"graph.outputs.{label}: unknown node output {source}", label, bound), issues)
+        elif not history and bound[owner]["outputs"][port] != "text":
             message = f"graph.outputs.{label}: only writer files can be named as results"
-            raise _result_error(message, label, bound)
+            _report(_result_error(message, label, bound), issues)
 
+    if issues:
+        raise issues[0]
     try:
         sorter.prepare()
     except CycleError as error:
@@ -330,7 +371,10 @@ def normalize(graph: dict, declarations: dict[OperatorKey, dict], *, history=Fal
     ordered = []
     while sorter.is_active():
         ready = sorted(sorter.get_ready())
-        ordered.extend(nodes[node] for node in ready)
+        for node in ready:
+            item = nodes[node]
+            ordered.append({"id": node, "operator": dict(item["operator"]),
+                            "params": dict(item["params"]), "inputs": dict(item["inputs"])})
         sorter.done(*ready)
     return {**graph, "inputs": {key: dict(item) for key, item in raw.items()},
             "nodes": ordered, "outputs": dict(outputs)}

@@ -23,6 +23,116 @@ def _error(graph, catalog):
     return caught.value
 
 
+def _collected(graph, catalog):
+    primary = _error(graph, catalog)
+    before = deepcopy((graph, catalog))
+    with pytest.raises(BindingError) as caught:
+        normalize(graph, catalog, collect_errors=True)
+    assert before == (graph, catalog)
+    assert str(caught.value) == str(primary)
+    details = dict(caught.value.details)
+    more = details.pop("additional_errors", [])
+    truncated = details.pop("truncated", False)
+    assert details == primary.details
+    return more, truncated
+
+
+def test_collect_connections_after_declarations_including_forward_references(graph, catalog):
+    graph["nodes"][0]["inputs"] = {"left": "b.Rows", "right": "c.header"}
+    graph["nodes"][2]["params"]["csv"] = "private-value"
+    graph["nodes"][2]["inputs"]["csv"] = "input.data.Form"
+    graph["outputs"]["invalid"] = "c.rows"
+    more, truncated = _collected(graph, catalog)
+    assert not truncated
+    assert [(x.get("node"), x["field"]) for x in more] == [
+        ("a", "inputs.left"), ("a", "inputs.right"), ("b", "inputs.csv"), (None, "graph.outputs.invalid")]
+    assert [v["sources"] for v in more[:3]] == [["b.rows"], ["c.rows"], ["input.data"]]
+    assert more[-1]["writer_outputs"] == []
+    assert "private-value" not in json.dumps(more)
+    more[0]["inputs"].clear()
+    assert more[1]["inputs"] == catalog["prices", "2.0.0", "table.merge"]["inputs"]
+    with pytest.raises(BindingError) as caught:
+        normalize(graph, catalog, history=True, collect_errors=True)
+    assert "additional_errors" not in caught.value.details
+
+
+def test_unavailable_producers_do_not_generate_speculative_repairs(graph, catalog):
+    graph["nodes"][2]["operator"]["library_version"] = "2.7.0"
+    graph["nodes"][0]["inputs"]["right"] = "c.header"
+    graph["outputs"]["invalid"] = "b.rows"
+    more, truncated = _collected(graph, catalog)
+    assert not truncated
+    assert [(v["node"], v["field"]) for v in more] == [("a", "inputs.right")]
+    assert more[0]["sources"] == ["c.rows"]
+
+
+@pytest.mark.parametrize("count", [1, 16, 17, 42])
+def test_binding_report_is_bounded_and_marks_omissions(graph, catalog, count):
+    graph["outputs"] = {f"x{i}": "a.rows" for i in range(count)}
+    more, truncated = _collected(graph, catalog)
+    assert truncated == (count > 16)
+    assert more == [dict(field=f"graph.outputs.x{i}", writer_outputs=[]) for i in range(1, min(count, 16))]
+
+
+@pytest.mark.parametrize("inputs", [None, [], {"bad": "private-value"}, {"csv": "bad.path.private-value"}])
+def test_bad_structures_cannot_erase_or_leak_other_errors(graph, catalog, inputs):
+    graph["nodes"][1]["params"] = ["private-value"]
+    graph["nodes"][1]["inputs"] = inputs
+    graph["nodes"][2]["params"]["limit"] = False
+    more, truncated = _collected(graph, catalog)
+    assert not truncated and len(more) == 2
+    assert set(x["node"] for x in more) == {"c", "b"}
+    assert "private-value" not in json.dumps(more)
+    graph["nodes"].append({})
+    _collected(graph, catalog)
+
+
+def test_collected_validation_keeps_valid_revision_unused_checks_and_cycles(graph, catalog):
+    assert normalize(graph, catalog) == normalize(graph, catalog, collect_errors=True)
+    graph["inputs"]["unused"] = dict(type="text", file="unbound.csv")
+    with pytest.raises(ValueError, match="unused raw inputs"):
+        normalize(graph, catalog, collect_errors=True)
+    del graph["inputs"]["unused"]
+    graph["nodes"][0]["inputs"]["left"] = "a.rows"
+    with pytest.raises(ValueError, match="cycle"):
+        normalize(graph, catalog, collect_errors=True)
+
+
+def test_rejected_draft_returns_same_binding_locations_across_surfaces(analysts, record_property):
+    alice, _ = analysts
+    g = alice.cli("discover")["example"]["graph"]
+    nodes = {n["id"]: n for n in g["nodes"]}
+    nodes["summary"]["params"]["groups"] = "private-value"
+    nodes["chart"]["inputs"]["groups"] = "grouped.Form"
+    nodes["grouped"]["inputs"]["csv"] = "input.csv.Form"
+    g["outputs"]["wrong"] = "grouped.form"
+    history = alice.mcp("list")
+    errors = [call("save", graph=json.dumps(g), error="invalid_graph")
+              for call in (alice.cli, alice.http, alice.mcp)]
+    assert errors[0] == errors[2] and errors[1]["detail"] == errors[0]["details"]
+    assert errors[1]["message"] == errors[0]["message"] and "private-value" not in json.dumps(errors)
+    d = errors[0]["details"]
+    assert d["misplaced_inputs"] == ["groups"] and d["node"] == "summary"
+    raw, form, output = d["additional_errors"]
+    assert (raw["node"], raw["field"], raw["sources"]) == ("grouped", "inputs.csv", ["input.csv"])
+    assert (form["node"], form["field"], form["sources"]) == ("chart", "inputs.groups", ["grouped.form"])
+    assert output == dict(field="graph.outputs.wrong", writer_outputs=["chart.svg", "summary.report"])
+    del g["inputs"]["csv"]["file"]
+    for target, key, where, formats in [
+        (nodes["grouped"]["inputs"], "csv", "grouped.inputs.csv", ["input.<ID>", "node.port"]),
+        (g["outputs"], "wrong", "graph.outputs.wrong", ["writer.port"]),
+    ]:
+        target[key] = "private-value.extra.segment"
+        responses = [call(verb, document=json.dumps(g), error="invalid_graph") for call, verb in
+                     ((alice.cli, "import-graph"), (alice.http, "import-graph"), (alice.mcp, "import_graph"))]
+        assert responses[0] == responses[2] and responses[1]["detail"] == responses[0]["details"]
+        assert responses[0]["details"] == dict(field=where, source_formats=formats)
+        assert "private-value" not in json.dumps(responses)
+        nodes["grouped"]["inputs"]["csv"] = "input.csv"
+    assert history == alice.mcp("list")
+    record_property("combined_binding_errors", json.dumps(errors[0]))
+
+
 def test_declared_key_context_is_independent(graph, catalog):
     b = graph["nodes"][2]
     b["params"].update(csv="input.data", title="private measurement title")
@@ -188,6 +298,28 @@ def test_recorded_mcp_graphs_keep_their_validation_decisions(analysts, tmp_path,
             assert details["writer_outputs"] == sorted(
                 f"{n['id']}.{port}" for n in graph["nodes"]
                 for port, kind in catalog[analysis._identity(n["operator"])]["outputs"].items() if kind == "text")
+        nodes = {n["id"]: n for n in graph["nodes"]}
+        for detail in details.get("additional_errors", []):
+            if "node" in detail:
+                target = nodes[detail["node"]]
+                assert target["operator"] == detail["operator"]
+                binding = analysis._identity(target["operator"])
+                if detail["field"] == "operator":
+                    assert binding not in catalog
+                else:
+                    assert all(detail[k] == catalog[binding][k] for k in ("inputs", "parameters"))
+                    for source in detail.get("sources", []):
+                        owner, port = source.split(".")
+                        if owner == "input":
+                            assert port in graph["inputs"] and detail["expected"] == "text"
+                        else:
+                            spec = catalog[analysis._identity(nodes[owner]["operator"])]
+                            assert spec["outputs"][port] == detail["expected"] == "form"
+            else:
+                assert detail["field"].startswith("graph.outputs.")
+                for ref in detail["writer_outputs"]:
+                    owner, port = ref.split(".")
+                    assert catalog[analysis._identity(nodes[owner]["operator"])]["outputs"][port] == "text"
         assert alice.mcp("list") == before
         errors[key] = error
     assert errors and saved and len(errors) + len(saved) + len(skipped) == 20

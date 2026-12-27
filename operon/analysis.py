@@ -1327,7 +1327,7 @@ class Workspace(_RunStorage):
         catalog = _graph_catalog(obj, data=self.data, require_approved=require_approved)
         try:
             declarations = {k: meta for k, (meta, _) in catalog.items()}
-            obj = normalize(obj, declarations)
+            obj = normalize(obj, declarations, collect_errors=True)
             _check_graph_limits(obj)
             _check_table_columns(obj, catalog)
         except BindingError as exc:
@@ -1350,6 +1350,8 @@ class Workspace(_RunStorage):
         """Validate and open a draft without saving it or resolving local files."""
         try:
             graph = graph_exchange.import_document(document)
+        except BindingError as error:
+            raise AnalysisError('invalid_graph', str(error), error.details) from error
         except (ValueError, RecursionError) as error:
             raise AnalysisError('invalid_graph', str(error)) from error
         graph, _ = self._validate_graph(graph)

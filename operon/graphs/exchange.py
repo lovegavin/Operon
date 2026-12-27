@@ -8,7 +8,7 @@ from decimal import Decimal, InvalidOperation
 from graphlib import CycleError, TopologicalSorter
 from hashlib import sha256
 
-from .bindings import _fields, _filename, _identifier, _mapping, _source, reference_key
+from .bindings import BindingError, _fields, _filename, _identifier, _mapping, _source, reference_key
 
 
 MAX_GRAPH = 65536
@@ -55,6 +55,15 @@ def _unique_object(pairs):
     return result
 
 
+def _connection(source, field, *, result=False):
+    try:
+        return _source(source, field)
+    except ValueError as error:
+        expected = ["writer.port"] if result else ["input.<ID>", "node.port"]
+        raise BindingError(f"{field}: use {' or '.join(expected)}. Use exactly one period.",
+                           field=field, source_formats=expected) from error
+
+
 def _portable_structure(document: dict, *, allow_bound_inputs=False) -> None:
     """Validate graph references without resolving receiving-side libraries."""
     _fields(document, "graph", {"graph_id", "inputs", "nodes", "outputs"}, {"name"})
@@ -88,7 +97,7 @@ def _portable_structure(document: dict, *, allow_bound_inputs=False) -> None:
             _identifier(key, f"nodes[{index}].params")
         for key, source in _mapping(node["inputs"], f"nodes[{index}].inputs").items():
             _identifier(key, f"nodes[{index}].inputs")
-            owner, port = _source(source, f"nodes[{index}].inputs.{key}")
+            owner, port = _connection(source, f"{node['id']}.inputs.{key}")
             references.append((owner, port))
             if owner != "input":
                 dependencies[node["id"]].add(owner)
@@ -107,7 +116,7 @@ def _portable_structure(document: dict, *, allow_bound_inputs=False) -> None:
     outputs = _mapping(document["outputs"], "graph.outputs")
     for name, source in outputs.items():
         _identifier(name, "graph output name")
-        owner, _ = _source(source, f"graph.outputs.{name}")
+        owner, _ = _connection(source, f"graph.outputs.{name}", result=True)
         if owner not in nodes:
             raise ValueError(f"graph output references unknown node {owner}")
 

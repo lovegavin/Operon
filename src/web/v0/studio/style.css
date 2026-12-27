@@ -679,7 +679,7 @@ body.canvas-mode main { padding: 12px 18px 20px; }
 #page-canvas .field textarea { padding: 8px; min-height: 70px; }
 #page-canvas .field textarea[data-string] { min-height: 32px; padding: 6px 8px; }
 #page-canvas .field code { overflow-wrap: anywhere; }
-#canvas-result { margin-top: 10px; }
+#canvas-result { margin-top: 10px; white-space: pre-line; overflow-wrap: anywhere; }
 #canvas-revision {
   max-width: 12ch;
   overflow: hidden;

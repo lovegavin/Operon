@@ -5286,33 +5286,57 @@ function canvasSyncActions() {
     canvasState.checked ? L("已检查", "Checked") : pristine ? L("已保存", "Saved") : L("草稿", "Draft");
 }
 
-function canvasGraphError(error) {
-  if (error?.code !== "invalid_graph" || currentLanguage() !== "zh") return b80ErrorBrief(error);
-  const d = error.detail;
-  if (typeof d?.field !== "string") return b80ErrorBrief(error);
+function canvasBindingHint(d) {
+  if (typeof d?.field !== "string") return "";
+  if (Array.isArray(d.source_formats))
+    return L(`${d.field} 请使用 ${d.source_formats.join(" 或 ")}，中间只写一个点号。`,
+      `${d.field} must use ${d.source_formats.join(" or ")} with exactly one period.`);
   if (d.field.startsWith("graph.outputs.") && Array.isArray(d.writer_outputs)) {
-    const hint = d.writer_outputs.length ? `请改用写出器产生的文件 ${d.writer_outputs.join("、")}。` :
-      "请添加写出器，或将 graph.outputs 留空。";
-    return `${d.field} 只能命名最终文件。${hint}`;
+    return d.writer_outputs.length ?
+      L(`${d.field} 只能命名最终文件。请改用写出器产生的文件 ${d.writer_outputs.join("、")}。`,
+        `${d.field} must name a writer output. Available files include ${d.writer_outputs.join(", ")}.`) :
+      L(`${d.field} 只能命名最终文件。请添加写出器，或将 graph.outputs 留空。`,
+        `${d.field} must name a file. Add a writer or leave graph.outputs empty.`);
   }
-  if (!d.node || !validBinding(d.operator)) return b80ErrorBrief(error);
+  if (!d.node || !validBinding(d.operator)) return "";
   const where = `${d.node}.${d.field}`;
   if (d.field === "operator")
-    return `${where} 找不到 ${bindingLabel(d.operator)}。请核对已安装的算子库、库版本和算子 ID。`;
+    return L(`${where} 找不到 ${bindingLabel(d.operator)}。请核对已安装的算子库、库版本和算子 ID。`,
+      `${where} could not find ${bindingLabel(d.operator)}. Check the library, version and operator ID.`);
   if (d.field === "params") {
     if (Array.isArray(d.misplaced_inputs) && d.misplaced_inputs.length)
-      return `${where} 中的 ${d.misplaced_inputs.join("、")} 是输入端口，请在 ${d.node}.inputs 中连接。`;
+      return L(`${where} 中的 ${d.misplaced_inputs.join("、")} 是输入端口，请在 ${d.node}.inputs 中连接。`,
+        `${where} contains input ports. Bind ${d.misplaced_inputs.join(", ")} under ${d.node}.inputs.`);
     const keys = Object.keys(d.parameters || {}).sort();
-    return keys.length ? `${where} 参数有误，请检查名称、类型和必填项。可用参数有 ${keys.join("、")}。` :
-      `${where} 应为空对象，此算子没有参数。`;
+    return keys.length ?
+      L(`${where} 参数有误，请检查名称、类型和必填项。可用参数有 ${keys.join("、")}。`,
+        `Check parameter names, types and required fields in ${where}. Available parameters are ${keys.join(", ")}.`) :
+      L(`${where} 应为空对象，此算子没有参数。`, `${where} must be empty. This operator has no parameters.`);
   }
-  if (d.field === "inputs" && d.inputs)
-    return `${where} 需要连接 ${Object.keys(d.inputs).sort().join("、")}。`;
+  if (d.field === "inputs" && d.inputs) {
+    const ports = Object.keys(d.inputs).sort();
+    return L(`${where} 需要连接 ${ports.join("、")}。`, `Connect ${where} to all required ports (${ports.join(", ")}).`);
+  }
   if (d.field.startsWith("inputs.") && Array.isArray(d.sources)) {
-    const hint = d.expected === "text" ? "请按 input.<ID> 的格式连接原始文件。" : "请连接上游节点的 Form 输出，注意大小写。";
-    return `${where} 的来源无效。${hint}` + (d.sources.length ? `已声明的来源有 ${d.sources.join("、")}。` : "");
+    const hint = d.expected === "text" ?
+      L("请按 input.<ID> 的格式连接原始文件。", "Use input.<ID> for a raw file.") :
+      L("请连接上游节点的 Form 输出，注意大小写。", "Connect to a Form output using the exact port name, including case.");
+    const sources = d.sources.length ?
+      L(`已声明的来源有 ${d.sources.join("、")}。`, ` Declared sources include ${d.sources.join(", ")}.`) : "";
+    return L(`${where} 的来源无效。`, `Invalid source for ${where}. `) + hint + sources;
   }
-  return b80ErrorBrief(error);
+  return "";
+}
+
+function canvasGraphError(error) {
+  if (error?.code !== "invalid_graph") return b80ErrorBrief(error);
+  const d = error.detail;
+  const first = (currentLanguage() === "zh" && canvasBindingHint(d)) || b80ErrorBrief(error);
+  if (!Array.isArray(d?.additional_errors)) return first;
+  const hints = [first, ...d.additional_errors.map(canvasBindingHint).filter(Boolean)];
+  const lines = hints.map((hint, i) => `${i + 1}. ${hint}`);
+  if (d.truncated) lines.push(L("还有其他错误，请修正后再检查。", "More errors remain. Check again after editing."));
+  return lines.join("\n");
 }
 
 async function canvasOperation(work) {

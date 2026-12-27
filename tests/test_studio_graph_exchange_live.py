@@ -42,6 +42,15 @@ INVALID_BINDINGS = FILE_DRIVER + r"""
     [g => delete g.nodes[1].inputs.groups, 'n2.inputs', 'groups', '需要连接', 'Required input ports'],
     [g => g.nodes[1].operator.library_version = '0.0.1', 'n2', '0.0.1', '算子库', 'unavailable operator'],
     [g => g.outputs.bad = 'n1.form', 'graph.outputs.bad', 'n2.svg', '写出器', 'writer output'],
+    [g => g.nodes[0].inputs.csv = 'input.csv1.Form', 'n1.inputs.csv', 'input.<ID>', '点号', 'one period'],
+    [g => g.outputs.bad = 'node.n2.svg', 'graph.outputs.bad', 'writer.port', '点号', 'one period'],
+    [g => {
+      g.nodes.push({...JSON.parse(JSON.stringify(g.nodes[0])), id: 'n0'});
+      g.nodes[1].params.groups = 'private-value';
+      g.nodes[0].inputs.csv = 'n0.form';
+      g.nodes[1].inputs.groups = 'n1.Form';
+      g.outputs.bad = 'n1.form';
+    }, 'n2.params', 'graph.outputs.bad', '写出器', 'writer output'],
   ];
   for (const locale of ['zh', 'en']) {
     if (q('#lang').value !== locale) {
@@ -59,6 +68,14 @@ INVALID_BINDINGS = FILE_DRIVER + r"""
       check(!result.hidden && message.includes(where) && message.includes(target) &&
         message.includes(locale === 'zh' ? zh : en) && !message.includes('private-value'),
         locale + ' error for ' + where + ' : ' + message);
+      if (bad.nodes[1].params.groups && bad.outputs.bad) {
+        const lines = message.split('\n');
+        check(lines.length === 4 && lines.every((s, i) => s.startsWith((i + 1) + '. ')) &&
+          lines[1].includes('n1.inputs.csv') && lines[1].includes('input.csv1') &&
+          lines[2].includes('n2.inputs.groups') && lines[2].includes('n1.form') &&
+          lines[3].includes('n2.svg') && win.getComputedStyle(result).whiteSpace === 'pre-line',
+          'separate binding errors in ' + locale + ' : ' + message);
+      }
       messages.push(message);
       check(revision() === saved && raw().value === original && enabled(c('submit')) &&
         !confirmations && saves.length === 1 && builds.length === 1, 'preserved original draft and preview');
@@ -72,7 +89,7 @@ INVALID_BINDINGS = FILE_DRIVER + r"""
 def test_studio_explains_invalid_graph_bindings_in_both_languages(live_studio, tmp_path, record_property):
     observations, _, accounts, _ = live_studio
     seen = observations.get(timeout=45)
-    assert len(seen.get("messages", [])) == 12, seen
+    assert len(seen.get("messages", [])) == 18, seen
     alice = Workspace(tmp_path / "data", accounts.list(only="alice")[0])
     assert alice.show(seen["saved"])["graph"]["nodes"][1]["inputs"] == {"groups": "n1.form"}
     assert len(alice.list()["graphs"]) == len(alice.list()["capsules"]) == 1
