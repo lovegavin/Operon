@@ -9,6 +9,7 @@ from xml.etree import ElementTree
 
 import pytest
 
+from operon.operator_runtime_asset import FILENAME, SHA256
 from test_codex_portable_peer_live import TABLE_WHEEL, _release_sums
 from test_physical_delegation import _driver_files
 from test_physical_evidence import _physical_report
@@ -58,6 +59,8 @@ def _packages(delegation):
         sums = _release_sums(archive.parent)
         digest = _hash(archive)
         assert digest == sums[archive.name] == delegation["endpoints"][platform]["package"]["archive_sha256"]
+        assert _hash(archive.parent / FILENAME) == sums[FILENAME] == SHA256
+        assert delegation["endpoints"][platform]["package"]["runtime_sha256"] == SHA256
         packages[system] = digest
         for pattern in (TABLE_WHEEL, "operon_library-operon-seed-*.whl", "operon_library-operon-spatial-*.whl"):
             wheel, = archive.parent.glob(pattern)
@@ -71,6 +74,7 @@ def _witness(folder, seen, *, binding, archive, installed, ids, peer):
     pkg = seen["package"]
     assert pkg["platform"] == binding["machine"]["system"] and pkg["archive_sha256"] == archive
     assert pkg["host_python_on_path"] is False and pkg["mode"] == "portable" and pkg["local_operators"] == 0
+    assert pkg["runtime_sha256"] == SHA256
     assert seen["installed"] == installed and seen["peer_files"] == peer
     assert seen["runs"] == ids and seen["acceptance"] is False
     assert _read(folder / "parameters.json") == json.loads(json.dumps(_plan()))
@@ -172,6 +176,7 @@ def test_physical_replay_provenance(record_property):
     groups = _counts(root, cases, delegation)
     report = dict(acceptance=False, physical_hosts=delegation["physical_hosts"], distinct_physical_hosts_verified=True,
                   build=delegation["endpoints"]["linux"]["build"], archive_sha256=packages, installed=installed,
+                  runtime_sha256=SHA256,
                   datasets=cases["datasets"], tasks=cases["tasks"], baseline_runs=len(groups["baselines"]),
                   cross_os_recomputations=len(groups["independent"]), remote_delegations=len(groups["delegations"]),
                   outages=len(groups["outages"]), run_ids=groups, delegation_sha256=_hash(prior), checks=checks,
@@ -187,12 +192,12 @@ def test_physical_replay_provenance(record_property):
 
 
 @pytest.mark.parametrize("fault", ["machine", "runner", "nonce", "build", "files", "peer_files", "package",
-                                    "installed", "runs", "time", "replacement"])
+                                    "installed", "runs", "time", "replacement", "runtime"])
 def test_witness_rejects_substitutions(tmp_path, fault):
     _write(tmp_path / "parameters.json", _plan())
     binding = dict(machine={"system": "linux"}, runner="1"*64, nonce="a"*32, build=5)
     package = dict(archive_sha256="b"*64, platform="linux", mode="portable", local_operators=0,
-                   host_python_on_path=False)
+                   host_python_on_path=False, runtime_sha256=SHA256)
     peer = {"source": "c"*64}
     ids = ["run_" + "5"*32]
     seen = dict(**binding, acceptance=False, files=_manifest(tmp_path), peer_files=peer, runs=ids,
@@ -203,6 +208,8 @@ def test_witness_rejects_substitutions(tmp_path, fault):
         (tmp_path / "extra").write_bytes(b"unexpected file")
     elif fault == "time":
         seen["end"] = seen["start"]
+    elif fault == "runtime":
+        seen["package"] = dict(package, runtime_sha256="0"*64)
     elif fault == "package":
         seen["package"] = dict(package, archive_sha256="0"*64)
     else:

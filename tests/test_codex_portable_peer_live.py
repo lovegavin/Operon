@@ -15,12 +15,12 @@ import pytest
 
 from test_codex_asset_plan_live import _approved_task, _check_saved_references, _detail, _supplier_deployments
 from test_codex_mcp_live import _codex, _payload, native_client
+from test_iris_table_capsule import TABLE_RELEASE
 
 
 HOST = os.environ.get("OPERON_TEST_SSH_ALIAS")
 BUNDLE = os.environ.get("OPERON_TEST_SSH_BUNDLE")
 SHA = os.environ.get("OPERON_TEST_SSH_SHA256")
-TABLE_RELEASE = "1.3.0"
 TABLE_WHEEL = f"operon_table_library-{TABLE_RELEASE}-py3-none-any.whl"
 SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
        "-o", "ForwardAgent=no", "-o", "UpdateHostKeys=no", "-o", "ConnectTimeout=10",

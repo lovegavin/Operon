@@ -19,6 +19,7 @@ if __name__ == "__main__":
 
 from operon import analysis
 from operon.capsules import exchange
+from runtime_assets import supply_portable
 from test_analysis_exchange_flow import analysis_cli
 from test_codex_https_portable_transfer_live import _execute
 from test_codex_portable_peer_live import _login
@@ -66,6 +67,7 @@ def _connected(tmp, sync, build, serve_port):
     count = len(SCHEDULE)
     with ExitStack() as server, ExitStack() as stack:
         stack.callback(app.call, "logout")
+        supply_portable(app, tmp)
         grant = app.call("account", "grant-compute", "alice", ticket=_ticket(app, "account.grant-compute:alice"))
         assert grant["compute_granted"]
         limits = app.call("account", "set-compute-limits", "alice", "--max-plan-bytes", "4194304",
@@ -188,8 +190,10 @@ def _receive(app, identity, sync, folder, case, task, baseline):
     cut = case == OUTAGE[0]
     run = sync("offline" if cut else "delivered", None)
     assert re.fullmatch(r"run_[a-f0-9]{32}", run)
-    inbox, = (app.root / "data/incoming").iterdir()
-    job = inbox / "jobs" / run
+    incoming = app.root / "data/incoming"
+    job, = incoming.glob(f"*/jobs/{run}")
+    inbox = job.parent.parent
+    assert re.fullmatch(r"[a-f0-9]{64}", inbox.name)
     claim = job / "claim.json"
     request = job / "request.json"
     capsule = inbox / "capsules" / cap
@@ -197,6 +201,12 @@ def _receive(app, identity, sync, folder, case, task, baseline):
     target = dict(root_id=identity["root"], account="alice", binding=inbox.name)
     body = dict(request=dict(target=target, run_id=run, capsule_id=cap, retain_forms=True), retain_forms=True)
     assert _read(request) == dict(body, sha256=analysis._digest(body))
+    # On Windows a running lease temporarily owns a short path next to the inbox.
+    expected = {inbox}
+    if cut and os.name == "nt":
+        lease = inbox / "cache" / run / analysis._digest(body["request"])
+        expected.add(analysis._runtime_cache(lease))
+    assert set(incoming.iterdir()) == expected
     assert _read(claim) == {"action": "execute"}
     claimed = claim.stat().st_mtime_ns
     if cut:
@@ -215,6 +225,7 @@ def _receive(app, identity, sync, folder, case, task, baseline):
         assert sync("delivered", None) == run
     assert claim.stat().st_mtime_ns == claimed and record.read_bytes() == raw
     assert not (inbox / "cache" / run).exists()
+    assert set(incoming.iterdir()) == {inbox}
     out = folder / "received" / case
     out.mkdir()
     row = dict(case=case, task=task, run=run, root=identity["root"], binding=inbox.name,
@@ -314,7 +325,8 @@ def _exercise(folder):
         "OPERON_CASE_WINDOWS", "OPERON_PUBLIC_INPUTS", "OPERON_SPATIAL_INPUTS")}
     config.update(OPERON_TEST_CANVAS_BUILD=os.environ["OPERON_TEST_CANVAS_BUILD"],
                   OPERON_TEST_INITIATOR_ARCHIVE=_native_path(os.environ["OPERON_CROSS_WINDOWS_ARCHIVE"]),
-                  OPERON_TEST_INITIATOR_SHA256=os.environ["OPERON_CROSS_WINDOWS_SHA256"])
+                  OPERON_TEST_INITIATOR_SHA256=os.environ["OPERON_CROSS_WINDOWS_SHA256"],
+                  OPERON_TEST_SUMS_SHA256=os.environ["OPERON_CROSS_WINDOWS_SUMS_SHA256"])
     folder.mkdir()
     cmd = [os.environ["OPERON_TEST_WINDOWS_PYTHON"], "-I", "-B", "-X", "utf8", _native_path(script)]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as native:

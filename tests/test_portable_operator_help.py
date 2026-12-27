@@ -14,6 +14,7 @@ from operon import _form_info
 from operon.libraries.package import canonical_json_bytes, wheel_filename
 from scripts import build_matrix_library as matrix, build_official_library as seed, build_spatial_library as spatial
 from scripts import build_statistics_library as stats
+from scripts.build_operator_runtime import runtime_declaration
 from scripts import build_partition_library as partition
 from test_codex_library_graph_live import RELEASE, _application, _change
 from test_codex_mcp_live import _codex, _payload, native_client
@@ -90,6 +91,9 @@ def _review(app, web, operator, analysis, pins):
             assert row["form_counts"] == description["form_counts"] == {
                 k: list(meta[k].values()).count("form") for k in ("inputs", "outputs")}
             assert _digest(meta) == expected[name][0]
+            required = runtime_declaration()
+            assert meta["python_runtime"] == required["python_runtime"]
+            assert required["assets"][0] in meta["assets"] and required["environment"][0] in meta["environment"]
             keys = set()
             if "form" in (*meta["inputs"].values(), *meta["outputs"].values()):
                 help_text = row["form_info"]

@@ -13,6 +13,7 @@ import pytest
 from operon import analysis
 from operon.capsules import exchange
 from operon.graphs import exchange as graphs
+from runtime_assets import supply_portable
 from scripts import build_official_library as seed_library, build_spatial_library as spatial_library
 from test_analysis_exchange_flow import analysis_cli, check_reference, compare_cli
 from test_codex_library_graph_live import _application, _change
@@ -231,6 +232,11 @@ def test_portable_spatial_series(tmp_path, record_property):
             assert _change(app, "install", "--file", str(delivered))["digest"] == _hash(delivered)
         app.call("logout")
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
+    app.login("owner", app.owner)
+    try:
+        record_property("runtime_sha256", supply_portable(app, tmp_path))
+    finally:
+        app.call("logout")
     app.login("alice", app.analyst)
     try:
         proofs = []

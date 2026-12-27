@@ -14,6 +14,7 @@ if __name__ == "__main__":
     driver = Path(os.environ.get("OPERON_EXCHANGE_DRIVER", here.parent))
     sys.path[:0] = [str(here), str(driver / "tests"), str(driver / "deps"), str(driver)]
 
+from runtime_assets import supply_portable
 from test_codex_library_graph_live import _application, _change
 from test_codex_portable_peer_live import Initiator, TABLE_WHEEL, _release_sums
 from test_codex_sync_recovery_live import _tables
@@ -72,6 +73,11 @@ def _run(root, nonce, peer):
             app.call("logout")
             _tables(app, "install")
             evidence["installed"][TABLE_WHEEL] = sums[TABLE_WHEEL]
+        app.login("owner", app.owner)
+        try:
+            supply_portable(app, Path(scratch))
+        finally:
+            app.call("logout")
         app.login("alice", app.analyst)
         try:
             assert app.call("analysis", "list") == {"capsules": [], "graphs": []}

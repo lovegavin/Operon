@@ -63,7 +63,8 @@ def _driver_files():
     root = Path(__file__).resolve().parent
     return {name: _hash(root / name) for name in ("test_physical_delegation.py", "test_cross_system_delegation.py",
                                                   "test_portable_https_spatial.py", "test_public_loopback.py",
-                                                  "test_peer_outage_live.py", "test_public_case_matrix.py")}
+                                                  "test_peer_outage_live.py", "test_public_case_matrix.py",
+                                                  "runtime_assets.py")}
 
 
 def _run(folder, sync, ports, nonce):
@@ -93,6 +94,7 @@ def _linux():
                       OPERON_PUBLIC_INPUTS=str(work / "driver/public"),
                       OPERON_TEST_INITIATOR_ARCHIVE=str(work / ARCHIVE),
                       OPERON_TEST_INITIATOR_SHA256=config["linux_sha256"],
+                      OPERON_TEST_SUMS_SHA256=config["linux_sums_sha256"],
                       OPERON_TEST_CANVAS_BUILD=str(config["build"]))
     _run(dest, _pipe(sys.stdin.buffer, sys.stdout.buffer), config["ports"], config["nonce"])
 
@@ -118,7 +120,9 @@ def test_physical_pair(record_property):
     assert re.fullmatch(r"operon-check-[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", bundle)
     assert re.fullmatch(r"[a-z][a-z0-9_-]+", baseline)
     config = dict(nonce=secrets.token_hex(16), ports=_ports(), baseline=baseline,
-                  linux_sha256=os.environ["OPERON_TEST_SSH_SHA256"], build=int(os.environ["OPERON_TEST_CANVAS_BUILD"]))
+                  linux_sha256=os.environ["OPERON_TEST_SSH_SHA256"],
+                  linux_sums_sha256=os.environ["OPERON_TEST_SSH_SUMS_SHA256"],
+                  build=int(os.environ["OPERON_TEST_CANVAS_BUILD"]))
     _write(dest / "connection.json", config)
     cmd = list(SSH)
     for flag, system in (("-L", "linux"), ("-R", "win32")):

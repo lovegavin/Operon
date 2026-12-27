@@ -11,6 +11,7 @@ from xml.etree import ElementTree
 import pytest
 
 from operon.capsules import exchange
+from operon.operator_runtime_asset import SHA256
 from test_delegation_evidence import _matching_comparison
 from test_spatial_factorial import CONDITIONS, LIMITS, _case, _design, _hash, _inputs, _verify, _write
 from test_spatial_factorial_reference import _match
@@ -37,6 +38,9 @@ def _trials(root, system, phase, archive):
     assert {p.name for p in folder.iterdir()} == {"design.json", *expected}
     package, = _properties(log, "initiator")
     package = json.loads(package)
+    runtime, = _properties(log, "runtime_sha256")
+    assert runtime == SHA256 and "runtime_sha256" not in package
+    package["runtime_sha256"] = runtime
     assert package["mode"] == "portable" and package["archive_sha256"] == archive
     assert package["platform"] == ("win32" if system == "windows" else "linux")
     assert package["host_python_on_path"] is False and package["local_operators"] == 0

@@ -11,6 +11,7 @@ import pytest
 from operon import analysis
 from operon.capsules import exchange
 from operon.graphs import exchange as graphs
+from runtime_assets import supply_portable
 from test_analysis_exchange_flow import analysis_cli, check_reference, compare_cli
 from test_codex_library_graph_live import _application, _change
 from test_codex_portable_peer_live import Initiator
@@ -227,6 +228,11 @@ def test_public_packaged_workflows(tmp_path, record_property):
         app.call("logout")
         _tables(app, "install")
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
+    app.login("owner", app.owner)
+    try:
+        record_property("runtime_sha256", supply_portable(app, tmp_path))
+    finally:
+        app.call("logout")
     app.login("alice", app.analyst)
     try:
         results = []

@@ -17,7 +17,7 @@ from library_fixtures import legacy_wheel, table_companions
 from operon.receipts import ReceiptStore
 from test_codex_asset_plan_live import _detail
 from test_codex_mcp_live import _codex, _payload, native_client
-from test_codex_portable_peer_live import Initiator, _login
+from test_codex_portable_peer_live import TABLE_RELEASE, Initiator, _login
 from test_codex_queue_live import _select
 from test_selected_library_assets import _approved
 from test_supplied_library_live import _execute, approved_supply
@@ -25,7 +25,7 @@ from test_supplied_library_live import _execute, approved_supply
 
 ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = "tables"
-RELEASE = "1.3.0"
+RELEASE = TABLE_RELEASE
 OPERATOR_IDS = ("table.m49_region", "table.group", "chart.bar", "report.summary")
 
 

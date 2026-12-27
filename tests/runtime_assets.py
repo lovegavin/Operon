@@ -1,6 +1,7 @@
 """Real isolated runtime fixtures for docs/protocol/capsule-run.md."""
 
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 
@@ -29,6 +30,27 @@ def install(data):
     receipt = blob_store.add_asset(data, str(runtime_path()))
     assert receipt["blob_present"] and receipt["sha256"] == build_operator_runtime.SHA256
     return receipt
+
+
+def supply_portable(app, tmp_path):
+    """Add the separate release artifact via an authenticated owner's CLI."""
+    from test_codex_portable_peer_live import _release_sums
+
+    folder = Path(os.environ["OPERON_TEST_INITIATOR_ARCHIVE"]).resolve().parent
+    assert sha256((folder / "SHA256SUMS.txt").read_bytes()).hexdigest() == os.environ["OPERON_TEST_SUMS_SHA256"]
+    runtime = folder / build_operator_runtime.FILENAME
+    digest = build_operator_runtime.SHA256
+    assert _release_sums(folder)[runtime.name] == digest == sha256(runtime.read_bytes()).hexdigest()
+    assert not app.call("asset", "list")["receipt"]["detail"]["store"]
+    request = tmp_path / "operator-runtime.json"
+    with request.open("x", encoding="utf-8") as stream:
+        json.dump({"file": str(runtime)}, stream)
+    receipt = app.call("asset", "add", "--file", str(request))["receipt"]["detail"]
+    assert receipt["sha256"] == digest and receipt["size"] == build_operator_runtime.SIZE
+    stored, = app.call("asset", "list")["receipt"]["detail"]["store"]
+    assert stored["sha256"] == digest and stored["blob_present"]
+    app.proof["runtime_sha256"] = digest
+    return digest
 
 
 def declare(metadata, asset, version, payload):

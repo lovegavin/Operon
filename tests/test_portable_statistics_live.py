@@ -13,6 +13,7 @@ import pytest
 from operon import analysis
 from operon.capsules import exchange
 from operon.libraries.package import wheel_filename
+from runtime_assets import supply_portable
 from scripts import build_official_library as seed, build_statistics_library as stats
 from test_analysis_exchange_flow import analysis_cli, replay_cli
 from test_codex_library_graph_live import _application, _change, _rejected
@@ -186,6 +187,7 @@ def _exercise(task, out, tmp_path, record_property, studio_chrome):
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
     try:
         wheels = _install(app, tmp_path)
+        supply_portable(app, tmp_path)
         analysis_cli(app, "export-graph", "--graph-stdin", "--output-dir", str(out), stdin=analysis._encode(g))
         with app.serve() as admin, httpx.Client(base_url=admin.base_url, trust_env=False, timeout=30) as alice:
             _login(admin, "owner", app.owner)
@@ -276,6 +278,11 @@ def _recompute(task, root, digest, out, tmp_path, record_property):
     assert all(meta[k] == v for k, v in checked.items())
     out.mkdir(parents=True)
     app = Initiator(tmp_path, record_property)
+    app.login("owner", app.owner)
+    try:
+        supply_portable(app, tmp_path)
+    finally:
+        app.call("logout")
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
     app.login("alice", app.analyst)
     try:

@@ -57,6 +57,17 @@ def _cli(root, *args, stdin=""):
     return json.loads(process.stdout)
 
 
+def _supply_runtime(root, folder):
+    from operon.operator_runtime_asset import SHA256, SIZE
+    from runtime_assets import runtime_path
+
+    request = folder / (root.name + "-runtime.json")
+    with request.open("x", encoding="utf-8") as stream:
+        json.dump({"file": str(runtime_path())}, stream)
+    receipt = _cli(root, "asset", "add", "--file", request)["receipt"]["detail"]
+    assert receipt["sha256"] == SHA256 and receipt["size"] == SIZE
+
+
 def test_local_table_maintenance_and_frozen_replay(installed, wheels, tmp_path):
     root, data = installed
     app, library, _ = wheels
@@ -79,6 +90,7 @@ def test_local_table_maintenance_and_frozen_replay(installed, wheels, tmp_path):
     assert _snapshot(data) == snapshot and _snapshot(other) == before
     assert "already exists" in _tables(root, "install", wheel, success=False)
     assert len(_cli(root, "analysis", "discover")["operators"]) == 4
+    _supply_runtime(root, tmp_path)
     original = _cli(root, "analysis", "group", "--csv-stdin", "--group", "门店", "--value", "收入",
                     stdin="门店,收入\n甲,3\n甲,7\n")
     assert original["result"].keys() == {"chart", "report"}
@@ -122,6 +134,7 @@ def test_installed_graph_and_capsule_exchange(installed, archives, wheels, tmp_p
     for root, user in ((sender, "alice"), (peer, "bob")):
         install_server.create_admin(root, user, password)
         assert _cli(root, "login", "--user", user, "--password-stdin", stdin=password + "\n")["logged_in"]
+        _supply_runtime(root, tmp_path)
     _tables(sender, "install", wheels[1])
     original = _cli(sender, "analysis", "group", "--csv-stdin", "--group", "店号", "--value", "收入",
                     stdin="店号,收入\n001,3\n1,7\n9007199254740993,11\n")
@@ -182,11 +195,11 @@ def test_legacy_wheel_is_rejected_and_matching_release_preserves_frozen_group(in
                                                            "*.egg-info", "build", "dist", "__pycache__"))
     shutil.copytree(Path(__file__).parent / "fixtures/table_group_1_0_0", source / "table.group")
     project = source / "pyproject.toml"
-    project.write_bytes(project.read_bytes().replace(b'version = "1.3.0"', b'version = "1.0.0"'))
+    project.write_bytes(project.read_bytes().replace(b'version = "1.4.0"', b'version = "1.0.0"'))
     subprocess.run([sys.executable, "-B", "-m", "build", "--no-isolation", "--wheel"], cwd=source,
                    env={**os.environ, "PIP_NO_INDEX": "1"}, stdout=subprocess.DEVNULL, timeout=90, check=True)
     previous = source / "dist/operon_table_library-1.0.0-py3-none-any.whl"
-    assert previous.is_file() and current.name == "operon_table_library-1.3.0-py3-none-any.whl"
+    assert previous.is_file() and current.name == "operon_table_library-1.4.0-py3-none-any.whl"
     password = "Replay-Test-4198"
     install_server.create_admin(root, "alice", password)
     assert _cli(root, "login", "--user", "alice", "--password-stdin", stdin=password + "\n")["logged_in"]
@@ -199,6 +212,7 @@ def test_legacy_wheel_is_rejected_and_matching_release_preserves_frozen_group(in
     _tables(root, "install", previous, success=False)
     assert not (root / "releases/1/library/tables").exists()
     _tables(root, "install", current)
+    _supply_runtime(root, tmp_path)
     first = group("original")
     capsule = first["capsule_id"]
     directory, = (data / "analysis").glob(f"*/capsules/{capsule}")
@@ -211,7 +225,7 @@ def test_legacy_wheel_is_rejected_and_matching_release_preserves_frozen_group(in
     assert group("original") == first
     for run in (first, fresh):
         assert [s["operator"] for s in run["steps"]] == [
-            {"library_id": "tables", "library_version": "1.3.0", "operator_id": name}
+            {"library_id": "tables", "library_version": "1.4.0", "operator_id": name}
             for name in ("table.group", "chart.bar", "report.summary")]
         assert run["result"].keys() == {"chart", "report"}
         assert run["steps"][0]["outputs"] == {"groups": [dict(group="F", count=2, sum=1.0, mean=0.5)]}

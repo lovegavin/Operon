@@ -175,6 +175,9 @@ def test_cli_handoff_of_iris_plan_and_separate_reference(tmp_path, monkeypatch, 
     assert sha256(raw).hexdigest() == spec["sha256"]
     csv = ",".join((*FIELDS, "species")) + "\n" + raw.decode("ascii")
     _, observations = _reference(raw.decode("ascii"), spec)
+    from runtime_assets import install
+    for app in (source, destination):
+        install(app.root / "data")
     source.login("alice", source.analyst)
     try:
         graph = _graph()

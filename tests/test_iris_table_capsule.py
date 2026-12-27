@@ -15,7 +15,8 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests/fixtures/observations"
 FIELDS = ("sepal_length", "sepal_width", "petal_length", "petal_width")
-TABLE_RELEASE = "1.3.0"
+TABLE_RELEASE = "1.4.0"
+PREVIOUS_RELEASE = "1.3.0"
 MVP_RELEASE = "1.0.2"
 PORTS = {"groups": "table.group", "svg": "chart.bar", "report": "report.summary"}
 SVG = "{http://www.w3.org/2000/svg}"
@@ -30,7 +31,7 @@ def _digest(text):
 
 
 def _graph(release=TABLE_RELEASE):
-    if release not in (MVP_RELEASE, TABLE_RELEASE):
+    if release not in (MVP_RELEASE, PREVIOUS_RELEASE, TABLE_RELEASE):
         raise ValueError("Unknown Iris test library")
     nodes, outputs = [], {}
     for field in FIELDS:
@@ -38,9 +39,9 @@ def _graph(release=TABLE_RELEASE):
             key = field + "_" + port
             grouped = port == "groups"
             nodes.append(dict(id=key, operator=dict(library_id="tables", library_version=release, operator_id=name),
-                              inputs={"csv": "input.iris"} if grouped else {"groups": field + ("_groups.form" if release == TABLE_RELEASE else "_groups.groups")},
+                              inputs={"csv": "input.iris"} if grouped else {"groups": field + ("_groups.groups" if release == MVP_RELEASE else "_groups.form")},
                               params={"group": "species", "value": field} if grouped else {}))
-            if not grouped or release != TABLE_RELEASE:
+            if not grouped or release == MVP_RELEASE:
                 outputs[key] = key + "." + port
     return dict(graph_id="iris", inputs={"iris": {"file": "iris.csv", "type": "text"}},
                 nodes=nodes, outputs=outputs)
@@ -96,7 +97,7 @@ def _check_groups(actual, expected):
             assert abs(Decimal(value) - exact) <= Decimal(math.ulp(float(exact)))
 
 
-def _verify(directory, evidence, *, release=TABLE_RELEASE):
+def _verify(directory, evidence, *, release=TABLE_RELEASE, runtime=None):
     from operon import analysis, analysis_files
 
     spec = json.loads((DATA / "expected.json").read_bytes())["iris"]
@@ -122,6 +123,28 @@ def _verify(directory, evidence, *, release=TABLE_RELEASE):
     plan = ws.capsules / capsule / "plan.json"
     evidence.update(input=binding, graph=saved["graph"], capsule_id=capsule,
                     plan_sha256=sha256(plan.read_bytes()).hexdigest())
+    if release == TABLE_RELEASE:
+        from operon.assets import blob_store
+        from operon.operator_runtime_asset import FILENAME, SHA256, SIZE
+
+        assert runtime is not None and runtime.name == FILENAME
+        assert runtime.stat().st_size == SIZE and sha256(runtime.read_bytes()).hexdigest() == SHA256
+        missing, = ws.assets(capsule)["files"]
+        assert missing["selector"]["sha256"] == SHA256 and not missing["verified"]
+        try:
+            ws.run(capsule)
+        except analysis.AnalysisError as error:
+            assert error.code == "environment_failed" and error.details["failed_step"] is None
+            failed = ws.result(capsule, error.details["run_id"], include_failed=True)["record"]
+            assert failed["status"] == "failed" and failed["steps"] == [] and "result" not in failed
+            assert not any((ws.base / "cache").iterdir())
+            evidence["missing_runtime"] = dict(code=error.code, run=failed["run_id"], steps=0)
+        else:
+            raise AssertionError("Iris executed without the declared runtime")
+        receipt = blob_store.add_asset(ws.data, str(runtime))
+        assert receipt["sha256"] == SHA256 and receipt["blob_present"]
+        assert ws.assets(capsule)["files"][0]["verified"]
+        evidence["runtime_sha256"] = SHA256
     # The published MVP predates Form retention and per-port digests.
     mvp = release == MVP_RELEASE
     record = ws.run(capsule) if mvp else ws.run(capsule, retain_forms=True)
@@ -175,7 +198,8 @@ def test_iris_table_capsule(tmp_path, record_property):
     evidence = dict(scope="local_workspace", acceptance=False, biological_validation=False,
                     excluded={"table.m49_region": "Iris has no UN M49 region column"})
     try:
-        _verify(tmp_path, evidence)
+        from runtime_assets import runtime_path
+        _verify(tmp_path, evidence, runtime=runtime_path())
         evidence["passed"] = True
     except Exception as error:
         evidence.update(passed=False, failure=type(error).__name__)

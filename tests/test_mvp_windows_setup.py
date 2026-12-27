@@ -28,6 +28,7 @@ LEGACY_BUILD = 2026122614
 IRIS_RESULTS = {
     "1.0.2": "3fcc976d48928d99de6131e25307996ffe378f3e466908e34652aa7cc614090f",
     "1.3.0": "5c8e3c482b93e1f5a9759fa49de3d5e7c609eb2a0b4877698d7f94262c82704f",
+    "1.4.0": "5c8e3c482b93e1f5a9759fa49de3d5e7c609eb2a0b4877698d7f94262c82704f",
 }
 
 
@@ -152,8 +153,8 @@ def _mvp_wheel(release, build):
         version = "1.0.2"
         digest = "555a5e6ba5b668ece07983acc2b48775fa2e817a040a72413df60b5dfc1ba314"
     else:
-        from test_iris_table_capsule import TABLE_RELEASE
-        version = TABLE_RELEASE
+        from test_iris_table_capsule import PREVIOUS_RELEASE, TABLE_RELEASE
+        version = TABLE_RELEASE if build >= 2026122802 else PREVIOUS_RELEASE
         digest = os.environ["OPERON_TEST_MVP_TABLE_SHA256"]
     wheel = release / f"operon_table_library-{version}-py3-none-any.whl"
     assert _digest(wheel) == digest
@@ -178,13 +179,19 @@ from operon import analysis
 workspace = Path(sys.argv[2])
 assert Path(analysis.__file__).resolve().is_relative_to(workspace.parent / 'python')
 proof = {}
-runpy.run_path(sys.argv[1])['_verify'](workspace, proof, release=sys.argv[3])
+checks = runpy.run_path(sys.argv[1])
+runtime = None
+if sys.argv[3] == checks['TABLE_RELEASE']:
+    from operon.operator_runtime_asset import FILENAME
+    runtime = Path(sys.argv[4]) / FILENAME
+checks['_verify'](workspace, proof, release=sys.argv[3], runtime=runtime)
 print(json.dumps({'steps': len(proof['checks']), 'result_sha256': proof['export_sha256'],
                   'capsule_id': proof['capsule_id'], 'plan_sha256': proof['plan_sha256'],
-                  'observations': sum(proof['source']['counts']), 'cache_empty': proof['cache_empty']}))
+                  'observations': sum(proof['source']['counts']), 'cache_empty': proof['cache_empty'],
+                  'missing_runtime': proof.get('missing_runtime'), 'runtime_sha256': proof.get('runtime_sha256')}))
 """
         check = Path(__file__).with_name("test_iris_table_capsule.py").resolve()
-        result = subprocess.run([*python, "-c", probe, check, root / "workspace", release],
+        result = subprocess.run([*python, "-c", probe, check, root / "workspace", release, wheel.parent],
                                 check=True, timeout=180, **{**options, "stdout": subprocess.PIPE})
         evidence = json.loads(result.stdout)
         assert evidence["steps"] == 12 and evidence["observations"] == 150

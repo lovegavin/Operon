@@ -15,7 +15,7 @@ import pytest
 
 from operon import analysis
 from operon.libraries import install_library
-from test_analysis_surfaces import analysts
+from test_analysis_surfaces import analysts, provisioned
 from test_delivered_operator_inventory import _delivered, _wheels
 from test_public_case_matrix import TASKS, _graphs, _hash, _raw, _write
 from test_public_case_reference import _check_trial, _independent_inputs, _ref_groups, _ref_trees
@@ -203,7 +203,7 @@ def _execute(alice, item, graph, raw, folder, *, before=None, expected=None):
 
 
 @pytest.mark.skipif(not os.getenv("OPERON_PROMPT_CHECK_OUT"), reason="Needs public datasets and wheels")
-def test_scripted_mcp_and_reference_controls(analysts, tmp_path, record_property):
+def test_scripted_mcp_and_reference_controls(analysts, provisioned, tmp_path, record_property):
     import numpy
     import pandas
     import scipy
