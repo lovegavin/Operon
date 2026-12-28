@@ -289,6 +289,19 @@ def description(binding):
                 "info.upper, info.alphabet or info.ploidy. Bind column names in order to output_key on the new "
                 f"sample axis. Write {name}_p with info.representation=pvalue. Drop original annotations, encodings "
                 "and units. Log statistics in column order. Stop on an invalid approximation or probability underflow.")
+    elif library == "operon-binomial" and version == "1.0.0":
+        pair = ("要求 sample 和 feature 两轴，轴可互换，info.missing_code=null 且 info.representation=counts。"
+                "选择两列未编码原始计数和一个样本轴上的唯一文本标识列。拒绝缺失计数、编码标识和 info.transform 等冲突属性。"
+                "按原样本顺序输出成功次数、试验次数、比例和两端点。保留样本标签、注释和相关 info.encoders。"
+                "移除原特征、特征编码和其他全表属性。写入缺失标记和 info.representation=binomial.interval。"
+                "CSV 保留标识、数值和样本注释，省略矩阵属性与编码。",
+                "Require sample and feature axes in either order, info.missing_code=null and info.representation=counts. "
+                "Select two unencoded count columns and a unique text ID on the sample axis. Reject missing counts, "
+                "encoded IDs and conflicting properties such as info.transform. Return counts, proportion and "
+                "two endpoints in sample order. Keep sample labels, annotations and related info.encoders. "
+                "Drop original features, feature encoders and other matrix properties. Write the missing marker "
+                "and info.representation=binomial.interval. CSV keeps values and sample annotations, including IDs, "
+                "and omits encodings and matrix properties.")
     elif library == "operon-posthoc" and version == "1.0.0":
         pair = ("输入为 sample 和 feature 两轴的完整数值矩阵，轴可互换，要求 info.missing_code=null。"
                 "样本标识和分组须为样本轴上的未编码文本，组数为 2 至 100。整数绝对值须小于 2^53。"
@@ -570,11 +583,11 @@ def usage(binding):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
         removes.add("encoders")
-    elif library == "operon-probability":
+    elif library in ("operon-probability", "operon-binomial"):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.update(("missing_code", "representation"))
         updates.add("encoders")
-        if name == "probability.fisher_combined":
+        if name in ("probability.fisher_combined", "binomial.interval"):
             removes.add("encoders")
     elif library in ("operon-partial", "operon-posthoc"):
         depends.update(_CLEARED | {"missing_code", "encoders"})

@@ -16,6 +16,8 @@ from .sources import SourceTree
 # Bind the reviewed evidence as well as the implementation. A recalculated
 # manifest alone cannot distinguish a rewritten comparison from an original.
 _REVIEWED = {
+    ("operon-binomial", "1.0.0", "binomial.interval"):
+        "35a9ac20550908431d1e65c1e5f22dbb323eee5eab487fbbcbeda8358a9088a9",
     ("operon-posthoc", "1.0.0", "posthoc.conover"):
         "17974a054d6522da84ce722328db0f043dda9fb59f0954d280291ad050c48830",
     ("operon-posthoc", "1.0.0", "posthoc.dunn"):

@@ -812,6 +812,47 @@ for _method in ('conover', 'dunn'):
     _PARAMETER_HELP['operon-posthoc', '1.0.0', 'posthoc.' + _method] = _POSTHOC
 
 
+_PARAMETER_HELP['operon-binomial', '1.0.0', 'binomial.interval'] = {
+    'sample_key': {
+        'zh': '读表时将标识列设为注释，如 sid。这里填写该列名。每行用唯一的非空文本标识。',
+        'en': 'Read the ID column as an annotation, e.g. sid. Enter its name here. Use a unique text ID per row.',
+    },
+    'successes': {
+        'zh': '选择成功次数列，如 hits。填写不超过试验次数的非负整数。两列都不能有缺失值。',
+        'en': 'Name the success count column, e.g. hits. Use integers from zero to the trial count. '
+              'Both selected columns must be complete.',
+    },
+    'trials': {
+        'zh': '选择总试验次数列，如 attempts。每行可取 1 至 1,000,000。读表时把数据表示设为 counts。',
+        'en': 'Name a separate trial count column, e.g. attempts. Use 1 to 1,000,000 trials per row. '
+              'Set representation to counts in the reader.',
+    },
+    'confirm_binomial': {
+        'zh': '请确认每行包含固定次数的独立二元试验，且该行每次试验的成功概率相同。',
+        'en': 'Confirm a fixed number of independent binary trials with a common success probability within each row.',
+    },
+    'method': {
+        'zh': '每行计算双侧区间。Wilson 用得分法，Clopper–Pearson 用精确法，Agresti–Coull 用调整后的计数。'
+              'Jeffreys 给出等尾后验区间。Wald 在全成功或全失败时会退化为一个点。',
+        'en': 'Choose a two-sided interval. Wilson uses a score test, Clopper–Pearson is exact and '
+              'Agresti–Coull adjusts counts. Jeffreys gives an equal-tail posterior interval. '
+              'Wald collapses to a point at zero or all successes.',
+        'choices': [
+            {'value': 'wilson', 'zh': 'Wilson 得分区间', 'en': 'Wilson score'},
+            {'value': 'clopper_pearson', 'zh': 'Clopper–Pearson 精确区间', 'en': 'Clopper–Pearson exact'},
+            {'value': 'agresti_coull', 'zh': 'Agresti–Coull 调整区间', 'en': 'Agresti–Coull adjusted'},
+            {'value': 'jeffreys', 'zh': 'Jeffreys 后验区间', 'en': 'Jeffreys posterior'},
+            {'value': 'wald', 'zh': 'Wald 正态近似', 'en': 'Wald normal approximation'},
+        ],
+    },
+    'confidence': {
+        'zh': '输入大于 0 且小于 1 的水平，如 0.95 表示 95%。两尾均分剩余概率。过小而无法与 0 区分的水平会被拒绝。',
+        'en': 'Use a level between 0 and 1, e.g. 0.95 for 95%. Divide the remaining probability equally '
+              'between tails. Reject levels for which 1 minus the level rounds to 1.',
+    },
+}
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     # The runtime-only releases retain the reviewed usage and Form annotations.
@@ -833,6 +874,14 @@ def reviewed(key):
             labels = _TWO_SAMPLE.get(name)
         elif library == 'operon-diagnostics' and version == '1.0.0':
             labels = _DIAGNOSTICS.get(name)
+        elif library == 'operon-binomial' and version == '1.0.0':
+            labels = {
+                'binomial.interval': (
+                    '二项比例区间。按行输入成功次数和试验次数，输出比例 p_hat、下限 ci_low 和上限 ci_high。'
+                    '每行单独计算，不控制多行同时覆盖率。Jeffreys 保留原始后验端点。',
+                    'Binomial proportion intervals from success and trial counts. Read p_hat, ci_low and ci_high '
+                    'per row. No simultaneous coverage adjustment. Jeffreys keeps the original posterior endpoints.'),
+            }.get(name)
         elif library == 'operon-posthoc' and version == '1.0.0':
             labels = {
                 'posthoc.conover': (
