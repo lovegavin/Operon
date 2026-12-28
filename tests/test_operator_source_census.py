@@ -141,6 +141,7 @@ def test_all_legacy_entry_points_match_files_and_current_evidence_is_not_inherit
 def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_property):
     from scripts import build_classification_library as classification, build_partition_library as partition
     from scripts import build_influence_library as influence, build_twosample_library as twosample
+    from scripts import build_association_library as association
     from scripts import build_matrix_library as matrix, build_statistics_library as stats
 
     # Rebuild current sources only. The archived wheels are checked by test_release_evidence_inventory.
@@ -148,22 +149,23 @@ def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_
     for module in (matrix, stats, partition):
         base.append(module.build(tmp_path / "new"))
     base.extend((classification.build(tmp_path / "new"), influence.build(tmp_path / "new")))
+    base.append(twosample.build(tmp_path / "new"))
     released = _delivered(base)
-    assert len(released) == 76 and sum(len(v["comparisons"]) for v in released.values()) == 179
-    wheels = [*base, twosample.build(tmp_path / "new")]
+    assert len(released) == 80 and sum(len(v["comparisons"]) for v in released.values()) == 203
+    wheels = [*base, association.build(tmp_path / "new")]
     combined = _delivered(wheels)
     assert {key: combined[key] for key in released} == released
     extra = combined.keys() - released.keys()
-    assert extra == {("operon-twosample", "1.0.0", "twosample." + name) for name in twosample.METHODS}
-    assert len(combined) == 80 and sum(len(v["comparisons"]) for v in combined.values()) == 203
+    assert extra == {("operon-association", "1.0.0", "association." + name) for name in association.METHODS}
+    assert len(combined) == 85 and sum(len(v["comparisons"]) for v in combined.values()) == 243
     report = _census(wheels)
-    assert report["current_roles"] == {"reader": 5, "computation": 71, "writer": 4}
+    assert report["current_roles"] == {"reader": 5, "computation": 76, "writer": 4}
     assert report["registered_outside_current_delivery"] == 322
-    assert report["registered_identities"] == 402
+    assert report["registered_identities"] == 407
     assert not any(x["evidence_in_current_wheels"] for x in report["original"])
     original = report.pop("original")
     registered = report.pop("registered")
-    report.update(stage="development", mvp_identities=len(released), additional=[combined[k] for k in sorted(extra)],
+    report.update(stage="development", released_identities=len(released), additional=[combined[k] for k in sorted(extra)],
                   original_sha256=sha256(json.dumps(original, sort_keys=True).encode()).hexdigest(),
                   registered_sha256=sha256(json.dumps(registered, sort_keys=True).encode()).hexdigest())
     if path := os.getenv("OPERON_DEVELOPMENT_CENSUS"):

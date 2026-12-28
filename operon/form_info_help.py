@@ -272,6 +272,23 @@ def description(binding):
                 "info.upper, info.alphabet or info.ploidy. Bind column names in order to output_key on the new "
                 f"sample axis. Write {name}_p with info.representation=pvalue. Drop original annotations, encodings "
                 "and units. Log statistics in column order. Stop on an invalid approximation or probability underflow.")
+    elif library == "operon-association" and version == "1.0.0":
+        from .operator_help import _ASSOCIATION
+
+        if operator not in _ASSOCIATION:
+            return None
+        pair = ("整张表计算一个关联系数，不计算显著性。要求 info.representation=counts。"
+                "样本轴上由 row_key 指定的唯一文本标识代表行类别，特征按位置代表列类别。至少两行两列，"
+                "仅接受完整非负整数频数，边际合计均为正，表格总数小于 2^53。拒绝行标识或数值的 info.encoders "
+                "以及冲突的 info.transform、info.ploidy、info.alphabet、info.method、info.normal_score、info.lower、info.upper。"
+                "系数写入单格 Form，只保留 info.missing_code=null。原注释、计数属性、编码和单位均移除。"
+                "行列类别、边际合计和总数写入日志。",
+                "Compute one coefficient for the entire table without a significance test. Require info.representation=counts. "
+                "Use unique text IDs from the row_key sample annotation as rows and feature labels in positional order as columns. "
+                "Require at least two rows and columns, complete nonnegative integer counts, positive margins and total below 2^53. "
+                "Reject info.encoders on IDs or values and conflicting info.transform, info.ploidy, info.alphabet, info.method, "
+                "info.normal_score, info.lower and info.upper. The one-cell Form carries only info.missing_code=null. Drop all "
+                "source annotations, count properties, encodings and units. Log category labels, margins and total.")
     elif ((library == "operon-statistics" and version in ("1.2.0", "1.3.0", "1.4.0") and operator in _OBSERVATIONS)
           or (library == "operon-twosample" and version == "1.0.0" and operator in _TWO_SAMPLE)):
         name = operator.split(".")[1]
@@ -428,6 +445,10 @@ def usage(binding):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
         removes.add("encoders")
+    elif library == "operon-association":
+        depends.update(_CLEARED | {"missing_code", "encoders"})
+        writes.add("missing_code")
+        removes.update(("encoders", "representation"))
     elif library == "operon-twosample":
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.update(("missing_code", "representation"))

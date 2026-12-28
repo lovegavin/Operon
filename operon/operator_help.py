@@ -431,6 +431,33 @@ for _name in _CLASSIFICATION:
     _PARAMETER_HELP['operon-classification', '1.0.1', _name] = _fields
 
 
+_ASSOCIATION = {
+    'association.somers_d': ('计算 Somers’ D。按表中顺序比较等级，分母排除自变量并列的观测对。',
+                             'Compute Somers’ D using the supplied ordering. Exclude pairs tied on the predictor from the denominator.'),
+    'association.kendall_tau_b': ('按行列的现有等级顺序计算 Kendall τ-b，校正两轴的并列等级。',
+                                  'Compute Kendall’s tau-b in the given category order, correcting for ties on both axes.'),
+    'association.cramer_v': ('根据未校正的 Pearson 卡方统计量和较小的维度计算 Cramér V。',
+                             'Compute Cramér’s V from uncorrected Pearson chi-square and the smaller dimension.'),
+    'association.tschuprow_t': ('使用行、列自由度的几何平均数计算 Tschuprow T。',
+                                'Compute Tschuprow’s T with the geometric mean of the row and column degrees of freedom.'),
+    'association.pearson_contingency': ('计算 Pearson 列联系数。可达到的最大值与表格维度有关。',
+                                        'Compute Pearson’s contingency coefficient. Its maximum depends on table dimensions.'),
+}
+for _name in _ASSOCIATION:
+    _hints = {'row_key': {'zh': '填写样本轴上保存行类别的注释名。每个类别必须是唯一的非空文本。',
+                          'en': 'Name the sample annotation with one unique nonempty text category per row.'}}
+    if _name in ('association.somers_d', 'association.kendall_tau_b'):
+        _hints['order'] = {'zh': '确认行、列均已按等级排列后填写 as_supplied。不会按标签重排。',
+                           'en': 'Enter as_supplied after checking the rank order on both axes. Labels are never sorted.'}
+    if _name == 'association.somers_d':
+        _hints['dependent'] = {
+            'zh': '选择因变量所在轴。另一轴作为自变量。',
+            'en': 'Select the response axis. The other axis is the predictor.',
+            'choices': [{'value': 'row', 'zh': '行类别', 'en': 'Row category'},
+                        {'value': 'column', 'zh': '列类别', 'en': 'Column category'}]}
+    _PARAMETER_HELP['operon-association', '1.0.0', _name] = _hints
+
+
 _TWO_SAMPLE = {
     'twosample.ansari_bradley': ('用 Ansari-Bradley 对称秩检验比较两个独立组的尺度，记录第一组的 AB 统计量。',
                                  'Compare scales in two independent groups with symmetric ranks. Log AB for the first group.'),
@@ -509,6 +536,8 @@ def reviewed(key):
             labels = _PARTITIONS.get(name)
         elif library == 'operon-classification' and version == '1.0.1':
             labels = _CLASSIFICATION.get(name)
+        elif library == 'operon-association' and version == '1.0.0':
+            labels = _ASSOCIATION.get(name)
         elif library == 'operon-twosample' and version == '1.0.0':
             labels = _TWO_SAMPLE.get(name)
         elif library == 'operon-influence' and version == '1.0.0':

@@ -20,6 +20,26 @@ from ..graphs.bindings import (OperatorKey, _identity, inspect_form_graph, norma
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-association", "1.0.0", "association.cramer_v"): (
+        "728ac6a0bea46cc32893c9ac734b76bf070b801f1d1a1f66a0021914b7ec3611",
+        "9724e95bd755bceb9b6735715856214a184880a9f05168024472666c28d2a76d",
+    ),
+    ("operon-association", "1.0.0", "association.kendall_tau_b"): (
+        "06dec13a3d48a26e5991ad47638eeec0ac0ba9c206baa422f17317955c05e340",
+        "5678461ba497953e0a186d680aed0feafcd9a490e656eb9887376d13494fc5d9",
+    ),
+    ("operon-association", "1.0.0", "association.pearson_contingency"): (
+        "01e8c99f02d8bbb63337b410d8bbf6c0ea003a8b9e91ce31b37bd0ccb914afd1",
+        "0b3c20c5db8ebb87522122ae46ad3ce61a8e39c6cce151c42280e7134330bee5",
+    ),
+    ("operon-association", "1.0.0", "association.somers_d"): (
+        "20c73096714bc7270d414b401fddd5c6878aceca5943e5857de97662207af073",
+        "5a9b8fea7f6c55903c649bbdf5f97845dbceef1751582665432195b4d367700a",
+    ),
+    ("operon-association", "1.0.0", "association.tschuprow_t"): (
+        "6d42f0fe55ea633b57e77bd58f213f92a6bf3e04d94414f30cd4ccbdcd31af8a",
+        "8157032a90797a55ecc641f913923abace11939a8e8dadcc4f8502165b6236ed",
+    ),
     ("operon-twosample", "1.0.0", "twosample.ansari_bradley"): (
         "53ecaa65ce89bc9e7e63fa9f1f31b47480262149bb0444324107831050580a99",
         "a7f29d1ab843409296df583d1465dfaa68167373aa19d004e8f6dd4c8a8d1319",

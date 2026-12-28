@@ -19,6 +19,7 @@ from operon.libraries.package import wheel_filename
 from scripts import build_matrix_library as matrix, build_statistics_library as statistics
 from scripts import build_classification_library as classification, build_partition_library as partition
 from scripts import build_influence_library as influence
+from scripts import build_association_library as association
 from scripts import build_twosample_library as twosample
 from test_delivered_operator_inventory import _contents, _delivered, _wheels
 from test_packaged_scientific_replay import MAPPING, TABLES, _compare, _runtime_measure, _write
@@ -244,7 +245,7 @@ def test_all_exact_releases_and_original_entries(tmp_path, monkeypatch, record_p
     wheels = [*_wheels(tmp_path / "base"), matrix.build(tmp_path / "matrix"),
               statistics.build(tmp_path / "statistics"), partition.build(tmp_path / "partition"),
               classification.build(tmp_path / "classification"), influence.build(tmp_path / "influence"),
-              twosample.build(tmp_path / "twosample")]
+              twosample.build(tmp_path / "twosample"), association.build(tmp_path / "association")]
     pairs = {pair for pair, path in paths.items() if path.name in {w.name for w in wheels}}
     assert len(pairs) == len(wheels)
     rows = {}
@@ -258,7 +259,7 @@ def test_all_exact_releases_and_original_entries(tmp_path, monkeypatch, record_p
     for key, row in current.items():
         assert all(rows[key][name] == value for name, value in row.items())
     summary = _validate(rows, originals, current.keys())
-    assert len(paths) == 42 and len(rows) == 402 and len(current) == 80
+    assert len(paths) == 43 and len(rows) == 407 and len(current) == 85
     # Older components have no declared runtime. Inspect their frozen comparisons without rebuilding them.
     for library, versions in {
         "operon-statistics": {"1.0.0": (4, 10), "1.1.0": (7, 17), "1.2.0": (18, 42),
@@ -273,16 +274,16 @@ def test_all_exact_releases_and_original_entries(tmp_path, monkeypatch, record_p
             if library == "operon-statistics":
                 assert {k[2] for k in entries} == {"statistics." + n for n in statistics.MEMBERS[version]}
     assert summary["archived_missing_runtime"] == 322 and summary["archived_with_validation"] == 117
-    assert summary["archived_comparisons"] == 236 and summary["active_calls"] == 201
+    assert summary["archived_comparisons"] == 236 and summary["active_calls"] == 241
     assert summary["original_entries"] == 1190 and summary["source_files"] == 1189
-    assert summary["registered_source_digests"] == 121 and summary["registered_without_validation"] == 205
-    assert len(summary["same_local_name_only"]) == 62
+    assert summary["registered_source_digests"] == 126 and summary["registered_without_validation"] == 205
+    assert len(summary["same_local_name_only"]) == 64
     counts = summary["registered_counts"]
-    assert {k: v["listed"] for k, v in counts.items()} == dict(reader=26, computation=321, writer=23, unresolved=32)
-    assert {k: v["checked"] for k, v in counts.items()} == dict(reader=5, computation=71, writer=4, unresolved=0)
+    assert {k: v["listed"] for k, v in counts.items()} == dict(reader=26, computation=326, writer=23, unresolved=32)
+    assert {k: v["checked"] for k, v in counts.items()} == dict(reader=5, computation=76, writer=4, unresolved=0)
     assert all(v["checked"] == v["passed"] for v in counts.values())
-    assert sum(v["comparisons"] for v in counts.values()) == 203
-    assert sum(v["comparisons"] for v in summary["active_counts"].values()) == 203
+    assert sum(v["comparisons"] for v in counts.values()) == 243
+    assert sum(v["comparisons"] for v in summary["active_counts"].values()) == 243
     report = dict(summary, platform=sys.platform, wheel_list_sha256=digest, original=originals,
                   registered=[dict(rows[k], active=k in current) for k in sorted(rows)])
     raw = validation.canonical(report)
