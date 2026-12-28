@@ -33,6 +33,7 @@ import re
 import socket
 import sys
 import threading
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -159,7 +160,7 @@ def version_from_tag(tag):
     text = str(tag or '').strip()
     if '/' in text:
         text = text.rsplit('/', 1)[-1]
-    text = re.sub(r'^library-v', '', text, flags=re.I)
+    text = re.sub(r'^(?:library|studio)-v', '', text, flags=re.I)
     text = re.sub(r'^v', '', text, flags=re.I)
     return text
 
@@ -200,6 +201,8 @@ def asset_kind(name):
         return 'index'
     if lowered.endswith('.exe') and 'setup' in lowered:
         return 'setup'
+    if '-portable-' in lowered and lowered.endswith(('.zip', '.tar.gz')):
+        return 'portable'
     if lowered.endswith('.whl'):
         return 'wheel'
     if 'operon-routes-' in lowered:
@@ -626,23 +629,47 @@ class Client:
             if not releases:
                 raise NotFound(f'repository {self.repository} has no published release')
             return releases[0]
-        cached = self._read_cache()
-        if self.offline or (cached and not refresh):
-            age = time.time() - float((cached or {}).get('fetched_at') or 0)
-            if self.offline or age < self.ttl:
-                releases = self.releases(channel='stable', refresh=refresh)
-                if releases:
-                    return releases[0]
-        try:
-            _, _, payload = self._get_json(f'/repos/{self.repository}/releases/latest')
-        except Offline:
-            releases = self.releases(channel='stable', refresh=False)
-            if not releases:
-                raise
-            return releases[0]
-        if not isinstance(payload, dict):
-            raise GitHubError('GitHub returned an unexpected latest release payload')
-        return _release_from_json(payload)
+        # The publisher may promote a build below a historical major version.
+        # A sorted release list cannot identify the explicit GitHub selection.
+        path = self._cache_path()
+        if path is not None:
+            path = path.with_suffix('.latest.json')
+        if not self.offline:
+            try:
+                _, _, payload = self._get_json(f'/repos/{self.repository}/releases/latest')
+            except Offline:
+                pass
+            else:
+                if (not isinstance(payload, dict) or not payload.get('tag_name')
+                        or payload.get('draft') or payload.get('prerelease')):
+                    raise GitHubError('GitHub returned an unexpected latest release payload')
+                release = _release_from_json(payload)
+                self.last_fetch_stale = False
+                self.cache_age = 0.0
+                if path is not None:
+                    try:
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        with tempfile.TemporaryDirectory(dir=path.parent) as stage:
+                            pending = Path(stage) / 'latest.json'
+                            pending.write_text(json.dumps(dict(repository=self.repository, fetched_at=time.time(),
+                                                               release=payload)), encoding='utf-8')
+                            os.replace(pending, path)
+                    except OSError:
+                        pass
+                return release
+        if path is not None:
+            try:
+                saved = json.loads(path.read_text(encoding='utf-8'))
+                payload = saved['release']
+                if (saved['repository'] == self.repository and payload.get('tag_name')
+                        and not payload.get('draft') and not payload.get('prerelease')):
+                    release = _release_from_json(payload)
+                    self.cache_age = time.time() - float(saved['fetched_at'])
+                    self.last_fetch_stale = True
+                    return release
+            except (OSError, KeyError, TypeError, ValueError, AttributeError):
+                pass
+        raise Offline('no cached GitHub latest release for this repository')
 
     def release(self, tag):
         """Return one release by tag, falling back to the cache when offline.

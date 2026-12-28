@@ -431,3 +431,32 @@ def test_rejected_resume_range_restarts_from_zero(tmp_path):
 ])
 def test_asset_architecture_matches_release_filename(name, expected):
     assert gh.asset_platform(name) == expected
+
+
+def test_published_latest_survives_higher_legacy_version_and_offline_use(tmp_path):
+    tag = 'studio-v1.0.0-build.2026122804'
+    name = 'operon-1.0.0-portable-linux-x86_64.tar.gz'
+    asset = asset_payload(name, f'https://github.com/acme/operon/releases/download/{tag}/{name}')
+
+    def handler(request):
+        if request.full_url.endswith('/latest'):
+            return FakeResponse(200, json.dumps(release_payload(tag, assets=[asset])))
+        return FakeResponse(200, json.dumps([release_payload('v5.13.5'), release_payload(tag)]))
+
+    client, _ = make_client(handler, tmp_path)
+    assert client.releases()[0].tag == 'v5.13.5'
+    selected = client.latest_release()
+    assert selected.tag == tag and selected.version == '1.0.0-build.2026122804'
+    assert selected.asset('portable', platform='linux', arch='x64').name == name
+    offline, _ = make_client(lambda r: pytest.fail('network'), tmp_path, offline=True)
+    assert offline.latest_release() == selected
+    assert offline.last_fetch_stale
+    assert len(offline.releases()) == 2
+
+
+def test_release_list_alone_cannot_assert_latest(tmp_path):
+    client, _ = make_client(lambda r: FakeResponse(200, json.dumps([release_payload('v5.13.5')])), tmp_path)
+    client.releases()
+    offline, _ = make_client(lambda r: pytest.fail('network'), tmp_path, offline=True)
+    with pytest.raises(gh.Offline):
+        offline.latest_release()

@@ -1,57 +1,58 @@
-﻿import importlib.util
+"""Check the actual distribution against docs/protocol/operator-library.md."""
+
+from collections import Counter
+from hashlib import sha256
 import json
-import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-CONTRACT = ["产品", "版本", "产物", "sha256", "大小", "发行指针"]
+import pytest
+
+from runtime_assets import runtime_path
+from scripts.build_studio_libraries import build
+from scripts.build_operator_runtime import FILENAME, SHA256
+from scripts.build_windows_setup import TABLE_WHEEL
+from test_delivered_operator_inventory import _delivered
 
 
-def _load_renderer():
-    spec = importlib.util.spec_from_file_location(
-        "render_release_readme", ROOT / "scripts" / "render_release_readme.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def test_release_files_and_scientific_coverage(tmp_path, record_property):
+    out = tmp_path / "libraries"
+    manifest = build(runtime_path(), out)
+    sums = (out / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+    assert len(sums) == len(manifest) == 11
+    assert {p.name for p in out.iterdir()} == set(manifest) | {"SHA256SUMS.txt"}
+    for line, name in zip(sums, sorted(manifest), strict=True):
+        data = (out / name).read_bytes()
+        digest = sha256(data).hexdigest()
+        assert line == digest + "  " + name
+        assert manifest[name] == dict(sha256=digest, bytes=len(data))
+    assert manifest[FILENAME]["sha256"] == SHA256
+    assert TABLE_WHEEL in manifest and "m49-regions.csv" in manifest
+    rows = _delivered(sorted(out.glob("*.whl")))
+    assert len({key[:2] for key in rows}) == 9
+    assert Counter(r["role"] for r in rows.values()) == dict(reader=5, computation=71, writer=4)
+    assert sum(len(r["comparisons"]) for r in rows.values()) == 203
+    record_property("distribution", json.dumps(manifest))
 
 
-def test_manifest_schema():
-    manifest = json.loads((ROOT / "docs" / "release-manifest.json").read_text(encoding="utf-8"))
-    assert manifest["schema_version"] == 1
-    assert manifest["release"]["version"] == "6.0.0"
-    root = manifest["products"]["root"]
-    assert root["version"] == "6.0.0"
-    assert root["artifacts"]
-    assert manifest["products"]["slots"]
-    assert manifest["products"]["libraries"]
-    seen = set()
-    for item in [*manifest["products"]["slots"], *manifest["products"]["libraries"]]:
-        key = (item["name"], item["version"])
-        assert key not in seen
-        seen.add(key)
-    acceptance = manifest["acceptance"]
-    assert acceptance == {"operations": 66, "preparation_records": 4, "platform_gates": 3}
+def test_failed_build_does_not_publish_partial_output_or_replace_files(tmp_path):
+    runtime = tmp_path / "invalid.zip"
+    runtime.write_bytes(b"invalid")
+    out = tmp_path / "out"
+    with pytest.raises(ValueError, match="runtime"):
+        build(runtime, out)
+    assert not out.exists()
+    out.mkdir()
+    (out / "prior").write_bytes(b"keep")
+    with pytest.raises(FileExistsError):
+        build(runtime, out)
+    assert (out / "prior").read_bytes() == b"keep"
 
 
-def test_every_artifact_has_pointer_and_digest_slot():
-    manifest = json.loads((ROOT / "docs" / "release-manifest.json").read_text(encoding="utf-8"))
-    artifacts = list(manifest["products"]["root"]["artifacts"])
-    artifacts += manifest["products"]["slots"] + manifest["products"]["libraries"]
-    assert artifacts
-    for item in artifacts:
-        assert item["pointer"].startswith("releases/")
-        assert item["pointer"].endswith(item["file"])
-        assert "sha256" in item and "size" in item
-
-
-def test_readme_catalog_matches_manifest():
-    renderer = _load_renderer()
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
-    start = text.index("<!-- release-catalog:start -->")
-    end = text.index("<!-- release-catalog:end -->")
-    block = text[start:end]
-    header = [cell.strip() for cell in block.splitlines() if cell.startswith("| ")]
-    header_cells = [cell.strip("| ").strip() for cell in header[0].split("|")[1:-1]]
-    assert header_cells == CONTRACT
-    assert "66 次操作" in block and "发行指针" in block
-    assert renderer.main(["--check"]) == 0
+def test_repository_download_links_follow_publisher_selection():
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    latest = "https://github.com/lovegavin/Operon/releases/latest"
+    assert readme.count("(" + latest + ")") >= 2
+    for name in ("Operon-zh-CN.html", "Operon-en.html", "Operon-Quickstart.zip"):
+        assert f"({latest}/download/{name})" in readme
+    for name in (FILENAME, TABLE_WHEEL, "docs/protocol/README.md"):
+        assert name in readme

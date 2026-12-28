@@ -106,11 +106,11 @@ def build(portable, digest, build_id, output, makensis):
         compile_launcher(native)
         shutil.copyfile(native / LAUNCHER, staging / "Operon" / LAUNCHER)
         shutil.copyfile(ICON, staging / "operon.ico")
-        shutil.copyfile(SOURCE / "MvpSetup.nsi", staging / "MvpSetup.nsi")
+        shutil.copyfile(SOURCE / "StudioSetup.nsi", staging / "StudioSetup.nsi")
         (staging / "payload.nsh").write_text("\n".join(instructions(names + [LAUNCHER])) + "\n",
                                              encoding="utf-8-sig")
         flag = "/" if os.name == "nt" else "-"
-        subprocess.run([makensis, flag + "V2", flag + "WX", flag + "DBUILD=" + str(build_id), "MvpSetup.nsi"],
+        subprocess.run([makensis, flag + "V2", flag + "WX", flag + "DBUILD=" + str(build_id), "StudioSetup.nsi"],
                        cwd=staging, check=True, timeout=300)
         with (staging / "operon-1.0.0-setup-windows-x86_64.exe").open("rb") as src, output.open("xb") as dest:
             shutil.copyfileobj(src, dest)

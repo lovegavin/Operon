@@ -18,11 +18,11 @@ import pytest
 
 
 pytestmark = pytest.mark.skipif(
-    sys.platform != "win32" or not os.getenv("OPERON_TEST_MVP_SETUP") or not os.getenv("OPERON_TEST_MVP_ZIP"),
-    reason="Requires Windows, OPERON_TEST_MVP_SETUP and OPERON_TEST_MVP_ZIP",
+    sys.platform != "win32" or not os.getenv("OPERON_TEST_STUDIO_SETUP") or not os.getenv("OPERON_TEST_STUDIO_ZIP"),
+    reason="Requires Windows, OPERON_TEST_STUDIO_SETUP and OPERON_TEST_STUDIO_ZIP",
 )
 LAUNCHER = "Operon Studio.exe"
-EXTRAS = {LAUNCHER, ".operon-mvp-install", "Uninstall.exe"}
+EXTRAS = {LAUNCHER, ".operon-studio-install", "Uninstall.exe"}
 PACKAGES = "python/Lib/site-packages"
 LEGACY_BUILD = 2026122614
 IRIS_RESULTS = {
@@ -33,11 +33,11 @@ IRIS_RESULTS = {
 
 
 def _registration():
-    """Observe only the MVP entries, including redirected shell folders."""
+    """Observe only the STUDIO entries, including redirected shell folders."""
     import winreg
 
     entries = {}
-    key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Operon-Studio-MVP"
+    key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Operon-Studio"
     for view in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_READ | view) as handle:
@@ -47,7 +47,7 @@ def _registration():
     for folder in (0x10, 0x02, 0x0B):  # Desktop, Programs, Start Menu
         path = ctypes.create_unicode_buffer(260)
         assert ctypes.windll.shell32.SHGetFolderPathW(None, folder | 0x4000, None, 0, path) == 0
-        link = Path(path.value) / "Operon Studio MVP.lnk"
+        link = Path(path.value) / "Operon Studio.lnk"
         try:
             info = link.lstat()
             entries[folder] = (info.st_ino, info.st_size, info.st_mtime_ns)
@@ -148,14 +148,14 @@ def _studio(root, product, options, invoke):
         assert sock.connect_ex(("127.0.0.1", port)) == errno.WSAECONNREFUSED
 
 
-def _mvp_wheel(release, build):
+def _studio_wheel(release, build):
     if build == LEGACY_BUILD:
         version = "1.0.2"
         digest = "555a5e6ba5b668ece07983acc2b48775fa2e817a040a72413df60b5dfc1ba314"
     else:
         from test_iris_table_capsule import PREVIOUS_RELEASE, TABLE_RELEASE
         version = TABLE_RELEASE if build >= 2026122802 else PREVIOUS_RELEASE
-        digest = os.environ["OPERON_TEST_MVP_TABLE_SHA256"]
+        digest = os.environ["OPERON_TEST_STUDIO_TABLE_SHA256"]
     wheel = release / f"operon_table_library-{version}-py3-none-any.whl"
     assert _digest(wheel) == digest
     return wheel, version
@@ -201,13 +201,13 @@ print(json.dumps({'steps': len(proof['checks']), 'result_sha256': proof['export_
         subprocess.run([*tables, "remove"], check=True, timeout=60, **options)
 
 
-def test_mvp_setup(tmp_path, record_property):
+def test_studio_setup(tmp_path, record_property):
     tmp_path = tmp_path.resolve()
-    setup = Path(os.environ["OPERON_TEST_MVP_SETUP"]).resolve(strict=True)
-    archive = Path(os.environ["OPERON_TEST_MVP_ZIP"]).resolve(strict=True)
+    setup = Path(os.environ["OPERON_TEST_STUDIO_SETUP"]).resolve(strict=True)
+    archive = Path(os.environ["OPERON_TEST_STUDIO_ZIP"]).resolve(strict=True)
     assert setup.suffix.lower() == ".exe" and archive.suffix.lower() == ".zip"
-    build = int(os.getenv("OPERON_TEST_MVP_BUILD", LEGACY_BUILD))
-    wheel, release = _mvp_wheel(archive.parent, build)
+    build = int(os.getenv("OPERON_TEST_STUDIO_BUILD", LEGACY_BUILD))
+    wheel, release = _studio_wheel(archive.parent, build)
     env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR", "COMSPEC", "PATHEXT")}
     env["PATH"] = str(Path(env["SystemRoot"]) / "System32")
     for key in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP"):
@@ -251,7 +251,7 @@ def test_mvp_setup(tmp_path, record_property):
     preserved = {name: _digest(path) for name, path in _files(root).items() if name not in packaged}
     uninstaller = root / "Uninstall.exe"
     assert uninstaller.resolve(strict=True) == uninstaller
-    marker = root / ".operon-mvp-install"
+    marker = root / ".operon-studio-install"
     original = marker.read_bytes()
     marker.write_bytes(b"unknown")
     assert invoke(uninstaller, f"_?={root}") != 0
@@ -261,7 +261,7 @@ def test_mvp_setup(tmp_path, record_property):
     remaining = _files(root)
     remaining.pop("Uninstall.exe", None)
     assert {name: _digest(path) for name, path in remaining.items()} == preserved
-    record_property("windows_mvp_setup", json.dumps({
+    record_property("windows_studio_setup", json.dumps({
         "product": product, "setup_sha256": _digest(setup), "zip_sha256": _digest(archive),
         "portable_files": len(payload), "preserved_files": len(preserved), "iris": iris,
     }))

@@ -2,13 +2,13 @@ Unicode true
 RequestExecutionLevel user
 SetCompressor /SOLID zlib
 ManifestDPIAware true
-Name "Operon Studio MVP"
+Name "Operon Studio"
 OutFile "operon-1.0.0-setup-windows-x86_64.exe"
-InstallDir "$LOCALAPPDATA\Programs\Operon Studio MVP"
+InstallDir "$LOCALAPPDATA\Programs\Operon Studio"
 BrandingText "Operon Studio 1.0.0 · ${BUILD}"
 VIProductVersion "1.0.0.0"
-VIAddVersionKey "ProductName" "Operon Studio MVP"
-VIAddVersionKey "FileDescription" "Operon Studio MVP · Windows x64"
+VIAddVersionKey "ProductName" "Operon Studio"
+VIAddVersionKey "FileDescription" "Operon Studio · Windows x64"
 VIAddVersionKey "FileVersion" "1.0.0.${BUILD}"
 VIAddVersionKey "LegalCopyright" "Operon contributors"
 
@@ -17,9 +17,9 @@ VIAddVersionKey "LegalCopyright" "Operon contributors"
 !include "FileFunc.nsh"
 !include "payload.nsh"
 
-!define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Operon-Studio-MVP"
-!define LINK "Operon Studio MVP.lnk"
-!define MARKER ".operon-mvp-install"
+!define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Operon-Studio"
+!define LINK "Operon Studio.lnk"
+!define MARKER ".operon-studio-install"
 !define EXE "Operon Studio.exe"
 !define MUI_ICON "operon.ico"
 !define MUI_UNICON "operon.ico"
@@ -36,14 +36,14 @@ VIAddVersionKey "LegalCopyright" "Operon contributors"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-LangString Welcome ${LANG_SIMPCHINESE} "将在当前用户下安装 Operon Studio 公开预览版。$\r$\n$\r$\n请选择空目录。首次启动时可创建本机管理员账户，请妥善保存初始密码和恢复密钥。算子库需另行下载。"
-LangString Welcome ${LANG_ENGLISH} "Install the Operon Studio preview for this user.$\r$\n$\r$\nChoose an empty folder. On first launch, create the local administrator and save the initial password and recovery secret. Download operator libraries separately."
+LangString Welcome ${LANG_SIMPCHINESE} "将在当前用户下安装 Operon Studio。$\r$\n$\r$\n请选择空目录。首次启动时可创建本机管理员账户，请妥善保存初始密码和恢复密钥。请另行下载算子库与算子所需的 Python 运行时。"
+LangString Welcome ${LANG_ENGLISH} "Install the Operon Studio for this user.$\r$\n$\r$\nChoose an empty folder. On first launch, create the local administrator and save the initial password and recovery secret. Download the operator libraries and their Python runtime separately."
 LangString RemovePrompt ${LANG_SIMPCHINESE} "请先退出 Operon。卸载将保留 workspace 工作区和自行添加的文件。"
 LangString RemovePrompt ${LANG_ENGLISH} "Close Operon first. Your workspace and added files will be retained."
 LangString BadPath ${LANG_SIMPCHINESE} "请选择路径较短的本地空目录。不能使用目录链接或覆盖已有文件。"
 LangString BadPath ${LANG_ENGLISH} "Choose an empty local folder with a short path. Linked folders and existing files are not supported."
-LangString Conflict ${LANG_SIMPCHINESE} "当前用户已有 Operon Studio MVP 安装或快捷方式。请先检查并卸载旧版。"
-LangString Conflict ${LANG_ENGLISH} "Operon Studio MVP is already registered or a shortcut exists. Check and uninstall the previous copy first."
+LangString Conflict ${LANG_SIMPCHINESE} "当前用户已有 Operon Studio 安装或快捷方式。请先检查并卸载旧版。"
+LangString Conflict ${LANG_ENGLISH} "Operon Studio is already registered or a shortcut exists. Check and uninstall the previous copy first."
 LangString InstallError ${LANG_SIMPCHINESE} "未能完成安装。请检查磁盘空间和目录权限。"
 LangString InstallError ${LANG_ENGLISH} "Setup could not finish. Check disk space and directory permissions."
 LangString RemoveError ${LANG_SIMPCHINESE} "无法安全卸载。请关闭 Operon，检查安装目录、链接和文件权限后重试。"
@@ -139,14 +139,14 @@ Section "Operon Studio"
   IfErrors failed
   FileOpen $0 "$INSTDIR\${MARKER}" w
   IfErrors failed
-  FileWriteUTF16LE $0 "Operon MVP ${BUILD}|$INSTDIR|$NoReg"
+  FileWriteUTF16LE $0 "Operon Studio ${BUILD}|$INSTDIR|$NoReg"
   FileClose $0
   IfErrors failed
   ${If} $NoReg != 1
     SetOutPath "$INSTDIR"
     CreateShortcut "$SMPROGRAMS\${LINK}" "$INSTDIR\${EXE}"
     CreateShortcut "$DESKTOP\${LINK}" "$INSTDIR\${EXE}"
-    WriteRegStr HKCU "${REGKEY}" "DisplayName" "Operon Studio MVP"
+    WriteRegStr HKCU "${REGKEY}" "DisplayName" "Operon Studio"
     WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "1.0.0 (${BUILD})"
     WriteRegStr HKCU "${REGKEY}" "DisplayIcon" "$INSTDIR\${EXE}"
     WriteRegStr HKCU "${REGKEY}" "InstallLocation" "$INSTDIR"
@@ -196,9 +196,9 @@ Section "Uninstall"
   FileReadUTF16LE $0 $1
   FileClose $0
   IfErrors failed
-  ${If} $1 == "Operon MVP ${BUILD}|$INSTDIR|1"
+  ${If} $1 == "Operon Studio ${BUILD}|$INSTDIR|1"
     StrCpy $NoReg 1
-  ${ElseIf} $1 != "Operon MVP ${BUILD}|$INSTDIR|"
+  ${ElseIf} $1 != "Operon Studio ${BUILD}|$INSTDIR|"
     Goto failed
   ${EndIf}
   !insertmacro CheckFolders

@@ -16,6 +16,11 @@ namespace Operon
         static readonly string Python = Path.Combine(Install, "python", "python.exe");
         static readonly string Workspace = Path.Combine(Install, "workspace");
 
+        static string Local(string zh, string en)
+        {
+            return CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? zh : en;
+        }
+
         [STAThread]
         static int Main(string[] args)
         {
@@ -27,42 +32,42 @@ namespace Operon
                 CultureInfo.InvariantCulture, out port) || port == 0))
                 return 2;
 
-            string failure = "无法启动内置 Python。请检查 Operon 安装是否完整。";
+            string failure = Local("无法启动内置 Python。请检查 Operon 安装是否完整。", "Could not start the application runtime. Check your installation.");
             try
             {
                 if (!File.Exists(Python)) throw new FileNotFoundException();
-                failure = "无法安全管理 Operon 子进程。请在 Windows 桌面直接启动应用。";
+                failure = Local("无法安全管理 Operon 子进程。请在 Windows 桌面直接启动应用。", "Start Operon directly from the Windows desktop to manage its processes safely.");
                 BindLifetime();
                 if (check)
                     return Run("--version").StartsWith("Operon ", StringComparison.Ordinal) ? 0 : 1;
-                failure = "工作区或数据目录是链接。请使用安装目录下的本地工作区。";
+                failure = Local("工作区或数据目录是链接。请使用安装目录下的本地工作区。", "Use a local workspace in the installation folder. Linked directories are unsupported.");
                 CheckDirectory(Workspace);
                 CheckDirectory(Path.Combine(Workspace, "data"));
                 if (!interactive) return Serve(false, port);
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                failure = "无法确认工作区的账户状态。请检查工作区权限和原有数据。\r\n\r\n" + Workspace;
+                failure = Local("无法确认工作区的账户状态。请检查工作区权限和原有数据。\r\n\r\n", "Could not check the workspace account. Check folder permissions and existing data.\r\n\r\n") + Workspace;
                 if (!Claimed())
                 {
                     var answer = MessageBox.Show(
-                        "是否在本机创建管理员账户 admin？\r\n\r\n工作区位置\r\n" + Workspace +
-                        "\r\n\r\n初始密码和恢复密钥只显示一次，请准备好安全的保存位置。",
-                        Title + " · 首次启动", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                        Local("是否在本机创建管理员账户 admin？\r\n\r\n工作区位置\r\n", "Create a local administrator account named admin?\r\n\r\nWorkspace\r\n") + Workspace +
+                        Local("\r\n\r\n初始密码和恢复密钥只显示一次，请准备好安全的保存位置。", "\r\n\r\nThe initial password and recovery secret appear only once. Save them securely."),
+                        Title + Local(" · 首次启动", " · First launch"), MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                         MessageBoxDefaultButton.Button2);
                     if (answer != DialogResult.Yes) return 0;
                     // Another launch may have claimed the workspace while the prompt was open.
                     if (!Claimed())
                     {
-                        failure = "无法创建初始管理员。请检查工作区权限或是否已有其他窗口完成初始化。";
+                        failure = Local("无法创建初始管理员。请检查工作区权限或是否已有其他窗口完成初始化。", "Could not create the administrator. Check permissions or an earlier setup.");
                         Run("account bootstrap-token");
                         string created = Run("account bootstrap --user admin");
-                        failure = "管理员已创建，但无法显示登录凭据。请检查工作区，切勿重复初始化。";
+                        failure = Local("管理员已创建，但无法显示登录凭据。请检查工作区，切勿重复初始化。", "Account created. Credentials could not be shown. Check the workspace before retrying.");
                         ShowCredentials(Field(created, "One-time password: "), Field(created, "Recovery secret: "));
                     }
                 }
 
-                failure = "无法启动 Operon 服务。请检查安装和工作区权限。";
+                failure = Local("无法启动 Operon 服务。请检查安装和工作区权限。", "Could not start Operon. Check installation and workspace permissions.");
                 return Serve(true, 8765);
             }
             catch (Exception)
@@ -146,7 +151,7 @@ namespace Operon
             using (var font = new Font("Microsoft YaHei UI", 10))
             using (var mono = new Font("Consolas", 11))
             {
-                form.Text = Title + " · 管理员账户";
+                form.Text = Title + Local(" · 管理员账户", " · Administrator account");
                 form.Font = font;
                 form.AutoScaleDimensions = new SizeF(96, 96);
                 form.AutoScaleMode = AutoScaleMode.Dpi;
@@ -155,18 +160,18 @@ namespace Operon
                 form.ControlBox = false;
                 form.ClientSize = new Size(552, 290);
                 form.Controls.Add(new Label {
-                    Text = "管理员 admin 已创建。请妥善保存以下两项凭据，关闭后不再显示。",
+                    Text = Local("管理员 admin 已创建。请妥善保存以下两项凭据，关闭后不再显示。", "Account admin created. Save both credentials before closing."),
                     AutoSize = true, Left = 20, Top = 20 });
-                AddSecret(form, mono, 58, "初始密码", password);
-                AddSecret(form, mono, 126, "恢复密钥", recovery);
+                AddSecret(form, mono, 58, Local("初始密码", "Initial password"), password);
+                AddSecret(form, mono, 126, Local("恢复密钥", "Recovery secret"), recovery);
                 form.Controls.Add(new Label {
-                    Text = "请分开保存。若使用复制功能，粘贴后请清空剪贴板。",
+                    Text = Local("请分开保存。若使用复制功能，粘贴后请清空剪贴板。", "Store them separately. Clear the clipboard after pasting."),
                     AutoSize = true, Left = 20, Top = 192 });
 
                 var saved = new CheckBox {
-                    Text = "我已安全保存初始密码和恢复密钥", AutoSize = true, Left = 20, Top = 232 };
+                    Text = Local("我已安全保存初始密码和恢复密钥", "I have saved both credentials"), AutoSize = true, Left = 20, Top = 232 };
                 var proceed = new Button {
-                    Text = "打开工作区", Left = 406, Top = 224, Width = 124, Height = 38,
+                    Text = Local("打开工作区", "Open workspace"), Left = 406, Top = 224, Width = 124, Height = 38,
                     DialogResult = DialogResult.OK, Enabled = false };
                 saved.CheckedChanged += delegate { proceed.Enabled = saved.Checked; };
                 form.FormClosing += delegate(object sender, FormClosingEventArgs e) {
@@ -184,7 +189,7 @@ namespace Operon
             form.Controls.Add(new TextBox {
                 ReadOnly = true, ShortcutsEnabled = false, Text = value, Font = mono,
                 Left = 20, Top = y + 24, Width = 420, AccessibleName = label });
-            var copy = new Button { Text = "复制", Left = 450, Top = y + 21, Width = 80, Height = 32 };
+            var copy = new Button { Text = Local("复制", "Copy"), Left = 450, Top = y + 21, Width = 80, Height = 32 };
             copy.Click += delegate {
                 try
                 {
@@ -193,11 +198,11 @@ namespace Operon
                     // Opt out of Windows clipboard history and device sync.
                     data.SetData("ExcludeClipboardContentFromMonitorProcessing", false, new MemoryStream(new byte[4]));
                     Clipboard.SetDataObject(data, true);
-                    copy.Text = "已复制";
+                    copy.Text = Local("已复制", "Copied");
                 }
                 catch (ExternalException)
                 {
-                    MessageBox.Show(form, "剪贴板当前不可用，请重试或手动记录。", Title);
+                    MessageBox.Show(form, Local("剪贴板当前不可用，请重试或手动记录。", "Clipboard unavailable. Retry or write down the value."), Title);
                 }
             };
             form.Controls.Add(copy);
@@ -207,13 +212,13 @@ namespace Operon
         {
             if (interactive)
             {
-                if (!AllocConsole()) throw new InvalidDataException("无法打开 Operon 服务窗口。");
-                Console.Title = Title + " · 按 Ctrl+C 停止服务";
+                if (!AllocConsole()) throw new InvalidDataException(Local("无法打开 Operon 服务窗口。", "Could not open a console window."));
+                Console.Title = Title + Local(" · 按 Ctrl+C 停止服务", " · Press Ctrl+C to stop");
                 Console.CancelKeyPress += delegate(object sender, ConsoleCancelEventArgs e) {
                     // Python receives the same console event and shuts the gateway down.
                     e.Cancel = true;
                 };
-                Console.WriteLine("正在启动 Operon Studio，请保留此窗口。按 Ctrl+C 可停止服务。");
+                Console.WriteLine(Local("正在启动 Operon Studio，请保留此窗口。按 Ctrl+C 可停止服务。", "Starting Operon Studio. Keep this window open. Press Ctrl+C to stop."));
             }
             string arguments = interactive ? "host serve --open" :
                 "host serve --host 127.0.0.1 --port " + port.ToString(CultureInfo.InvariantCulture);
@@ -226,7 +231,7 @@ namespace Operon
                 }
                 host.WaitForExit();
                 if (interactive && host.ExitCode != 0 && host.ExitCode != 130)
-                    MessageBox.Show("服务意外停止。请确认端口 8765 未被占用，并检查工作区权限。",
+                    MessageBox.Show(Local("服务意外停止。请确认端口 8765 未被占用，并检查工作区权限。", "Service stopped. Check port 8765 and workspace permissions."),
                         Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return host.ExitCode;
             }
@@ -267,7 +272,7 @@ namespace Operon
                 if (job == IntPtr.Zero ||
                     !SetInformationJobObject(job, ExtendedLimits, ref limits, (uint)Marshal.SizeOf(limits)) ||
                     !AssignProcessToJobObject(job, self.Handle))
-                    throw new InvalidDataException("无法安全管理 Operon 子进程。请在 Windows 桌面直接启动应用。");
+                    throw new InvalidDataException(Local("无法安全管理 Operon 子进程。请在 Windows 桌面直接启动应用。", "Start Operon directly from the Windows desktop to manage its processes safely."));
         }
     }
 }
