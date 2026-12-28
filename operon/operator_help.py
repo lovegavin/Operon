@@ -521,6 +521,31 @@ for _name in _INFLUENCE:
     }
 
 
+_DIAGNOSTICS = {
+    'diagnostics.breusch_godfrey': (
+        '用 Breusch–Godfrey 检验残差序列相关性。请先按时间排列样本。剔除缺失行后按保留顺序计算滞后，序列开头补零。',
+        'Test residual serial correlation with Breusch–Godfrey. Supply time-ordered rows. Lags use consecutive retained observations after exclusions, with zero padding at the start.'),
+    'diagnostics.breusch_pagan': (
+        '用 Koenker 版 Breusch–Pagan 检验异方差。将残差平方对全部预测变量回归，输出 LM、F 统计量及各自的 p 值。',
+        'Test for heteroskedasticity with the Koenker variant of Breusch–Pagan. Regress squared residuals on all predictors and report LM and F statistics with p-values.'),
+    'diagnostics.reset_test': (
+        '用 Ramsey RESET 检验回归函数形式。加入拟合值的高次项，以 F 检验评估新增项的联合贡献。',
+        'Check functional form with Ramsey RESET. Use an F test for the joint contribution of higher powers of fitted values.'),
+    'diagnostics.white_test': (
+        '用 White 检验异方差。辅助回归包含预测变量、平方项和两两交互项。重复项会导致秩亏，请先排查二元或冗余列。',
+        'Test for heteroskedasticity with White’s test. The auxiliary regression includes predictors, squares and pairwise products. Check for binary or redundant predictors that cause rank deficiency.'),
+}
+for _name in _DIAGNOSTICS:
+    _hints = dict(_PARAMETER_HELP['operon-influence', '1.0.0', 'influence.press'])
+    if _name == 'diagnostics.breusch_godfrey':
+        _hints['lags'] = {'zh': '滞后阶数。输入正整数，须小于剔除缺失行后的残差自由度。',
+                          'en': 'Number of lags. Enter a positive integer below the residual degrees of freedom after exclusions.'}
+    if _name == 'diagnostics.reset_test':
+        _hints['power'] = {'zh': '最高次数。填 2 加入平方项，填 3 同时加入平方和立方项。',
+                           'en': 'Highest power. Enter 2 for the square or 3 for both the square and cube.'}
+    _PARAMETER_HELP['operon-diagnostics', '1.0.0', _name] = _hints
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     # The runtime-only releases retain the reviewed usage and Form annotations.
@@ -540,6 +565,8 @@ def reviewed(key):
             labels = _ASSOCIATION.get(name)
         elif library == 'operon-twosample' and version == '1.0.0':
             labels = _TWO_SAMPLE.get(name)
+        elif library == 'operon-diagnostics' and version == '1.0.0':
+            labels = _DIAGNOSTICS.get(name)
         elif library == 'operon-influence' and version == '1.0.0':
             labels = _INFLUENCE.get(name)
         elif library == 'operon-statistics' and key in _PARAMETER_HELP:

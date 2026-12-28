@@ -32,7 +32,7 @@ def source(name):
     if name not in TITLES:
         raise ValueError("Unknown OLS diagnostic")
     return "\n\n".join((SOURCES / (part + ".py")).read_text(encoding="utf-8")
-                       for part in ("_inputs", "_fit", name)).encode()
+                       for part in ("_inputs", "_table", "_run", "_qr", "_fit", name)).encode()
 
 
 def declaration(name, scratch, dest):

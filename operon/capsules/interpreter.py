@@ -20,6 +20,22 @@ from ..graphs.bindings import (OperatorKey, _identity, inspect_form_graph, norma
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-diagnostics", "1.0.0", "diagnostics.breusch_godfrey"): (
+        "5c292424e7d8823947040de9cb59c26fa8df22ec90f684e1ad621ea83508bfd8",
+        "91abad03ea7c2f3624bfdd76db7b62d61ac75f469e28fa3ffeae0ac33e75161b",
+    ),
+    ("operon-diagnostics", "1.0.0", "diagnostics.breusch_pagan"): (
+        "cea5fa2391b13b29b17b77ba68d1444a7b2d2cc8b1bc8b1d1a2b2b46fa47ccae",
+        "b5ebec759a1bf2bd7d7652c0d380144613c4c93e9231a01249f9210fe93676e6",
+    ),
+    ("operon-diagnostics", "1.0.0", "diagnostics.reset_test"): (
+        "c502d4f6a6f2dc004e9ff0ef04d8e0c9153120d5dcd99b8d549be47201f37c6f",
+        "d1759bbda9798224786ae2e6fdb28f7dd4245db73018e4b77a9a834bc1b3769d",
+    ),
+    ("operon-diagnostics", "1.0.0", "diagnostics.white_test"): (
+        "20867ee8a023e2e4836ceb095cfa5db473728e71fa716de622e0507aa1d31d5e",
+        "2a1eb0e0c79313f03b6abcbf4516b36968a76d4cba63275137abf6524d66fb2d",
+    ),
     ("operon-association", "1.0.0", "association.cramer_v"): (
         "728ac6a0bea46cc32893c9ac734b76bf070b801f1d1a1f66a0021914b7ec3611",
         "9724e95bd755bceb9b6735715856214a184880a9f05168024472666c28d2a76d",

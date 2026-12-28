@@ -205,6 +205,23 @@ def description(binding):
                     "Omits other columns, annotations and properties. Input is unchanged.")
         else:
             return None
+    elif library == "operon-diagnostics" and version == "1.0.0":
+        from .operator_help import _DIAGNOSTICS
+
+        if operator not in _DIAGNOSTICS:
+            return None
+        pair = ("使用含截距的普通最小二乘回归。sample 与 feature 轴可互换。先剔除含空值的行，日志列出保留和剔除的样本标识。"
+                "完整样本数须比含截距的系数数目至少多二。各模型须满秩，残差方差和剩余自由度须足够。"
+                "拒绝用 info.encoders 编码的数值列和样本标识，以及带有 info.representation、info.transform、"
+                "info.method、info.normal_score、info.lower、info.upper、info.ploidy 或 info.alphabet 的输入。"
+                "输出单行统计量，写入 info.missing_code=null，移除全部编码和轴注释。",
+                "Fit ordinary least squares with an intercept on sample and feature axes in either order. "
+                "Exclude incomplete rows first and log retained and excluded IDs. Require at least two more complete "
+                "rows than coefficients including the intercept, full rank, sufficient residual variance and degrees "
+                "of freedom in each model. Reject IDs or measurements with info.encoders and inputs with "
+                "info.representation, info.transform, info.method, info.normal_score, info.lower, info.upper, "
+                "info.ploidy or info.alphabet. Return one summary row with info.missing_code=null, dropping all "
+                "encodings and axis annotations.")
     elif library == "operon-influence" and version == "1.0.0":
         from .operator_help import _INFLUENCE
 
@@ -441,7 +458,7 @@ def usage(binding):
             writes.update(field.split("=")[0].removeprefix("info.") for field in _updates(version, local))
             if writes:
                 writes.add("missing_code")
-    elif library in ("operon-partition", "operon-classification", "operon-influence"):
+    elif library in ("operon-partition", "operon-classification", "operon-influence", "operon-diagnostics"):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
         removes.add("encoders")
