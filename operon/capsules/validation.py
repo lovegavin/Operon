@@ -16,6 +16,14 @@ from .sources import SourceTree
 # Bind the reviewed evidence as well as the implementation. A recalculated
 # manifest alone cannot distinguish a rewritten comparison from an original.
 _REVIEWED = {
+    ("operon-twosample", "1.0.0", "twosample.ansari_bradley"):
+        "e6caa2c4a71d8740bf267964e0b46fb03e736b2ef87bcfc188581e5f280847e1",
+    ("operon-twosample", "1.0.0", "twosample.mood_median_test"):
+        "cbfa6d5aed97a0d12d39f01e8b78315742c948cbfb485fd4be85388c599a736a",
+    ("operon-twosample", "1.0.0", "twosample.mood_scale"):
+        "b1f6fc9bdc3bfe0ca41c2a8375321e3a466a2df7f7cec0c28d244724ac3843c0",
+    ("operon-twosample", "1.0.0", "twosample.yuen_test"):
+        "a681c61fb943d96e6c0e41787cc49e33cedc06cebe610d599b5827deb135e160",
     ("operon-influence", "1.0.0", "influence.cooks_distance"):
         "c2b98c1285114384eec7d353f29af84386efad9b54ae0921c9c84ea33e001663",
     ("operon-influence", "1.0.0", "influence.covratio"):

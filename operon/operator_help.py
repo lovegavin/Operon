@@ -431,6 +431,42 @@ for _name in _CLASSIFICATION:
     _PARAMETER_HELP['operon-classification', '1.0.1', _name] = _fields
 
 
+_TWO_SAMPLE = {
+    'twosample.ansari_bradley': ('用 Ansari-Bradley 对称秩检验比较两个独立组的尺度，记录第一组的 AB 统计量。',
+                                 'Compare scales in two independent groups with symmetric ranks. Log AB for the first group.'),
+    'twosample.mood_scale': ('用 Mood 检验比较两个独立组的尺度。并列值共用所占秩位的平均平方秩距。',
+                             'Compare scales with Mood’s test. Ties share the average squared rank distance.'),
+    'twosample.mood_median_test': ('按合并中位数分割两组观测，使用卡方近似检验。请核对各格期望频数。',
+                                   'Split both groups at their pooled median. Check expected counts for the chi-square approximation.'),
+    'twosample.yuen_test': ('用 Yuen 检验比较两个独立组的截尾均值。按保留边界缩尾估计方差，允许方差不等。',
+                            'Compare trimmed means with Yuen’s test using separate Winsorized variances at retained boundaries.'),
+}
+for _name in _TWO_SAMPLE:
+    _hints = {
+        **{key: _OBSERVATION_HINTS[key] for key in ('sample_key', 'output_key', 'group_key')},
+        'first': {'zh': '填写两组中第一组的名称，决定比较方向和日志顺序。',
+                  'en': 'Name the first of two groups to set the comparison direction and log order.'},
+        'design': {'zh': '确认两组相互独立后填 independent。', 'en': 'Enter independent to confirm two independent groups.'},
+    }
+    if _name == 'twosample.mood_median_test':
+        _hints.update(
+            ties={'zh': '等于合并中位数的观测归入下组、上组，或忽略。', 'en': 'Assign ties at the pooled median or leave them out.',
+                  'choices': [{'value': 'below', 'zh': '归入下组', 'en': 'Below'},
+                              {'value': 'above', 'zh': '归入上组', 'en': 'Above'},
+                              {'value': 'ignore', 'zh': '忽略', 'en': 'Ignore'}]},
+            correction={'zh': '勾选后使用 Yates 连续性校正。', 'en': 'Apply Yates’ continuity correction.'})
+    elif _name == 'twosample.yuen_test':
+        _hints.update(
+            trim={'zh': '每端截去的比例，须大于等于 0 且小于 0.5。人数按组分别向下取整。',
+                  'en': 'Proportion removed from each tail, from 0 up to but excluding 0.5. Round counts down per group.'},
+            alternative={**_TEST_SIDE, 'zh': '比较第一组与第二组的截尾均值。', 'en': 'Compare the first trimmed mean to the second.'})
+    else:
+        _hints['alternative'] = {
+            **_TEST_SIDE, 'zh': '比较第一组与第二组的尺度。请确认两组位置和分布形状可比。',
+            'en': 'Compare the first scale to the second. Check that locations and distribution shapes are comparable.'}
+    _PARAMETER_HELP['operon-twosample', '1.0.0', _name] = _hints
+
+
 _INFLUENCE = {
     'influence.cooks_distance': ('计算逐样本 Cook 距离，衡量删去该样本对全部拟合值的影响。',
                                  "Compute Cook's distance to measure how deleting each sample changes the fitted values."),
@@ -473,6 +509,8 @@ def reviewed(key):
             labels = _PARTITIONS.get(name)
         elif library == 'operon-classification' and version == '1.0.1':
             labels = _CLASSIFICATION.get(name)
+        elif library == 'operon-twosample' and version == '1.0.0':
+            labels = _TWO_SAMPLE.get(name)
         elif library == 'operon-influence' and version == '1.0.0':
             labels = _INFLUENCE.get(name)
         elif library == 'operon-statistics' and key in _PARAMETER_HELP:

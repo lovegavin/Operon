@@ -14,6 +14,7 @@ from operon.graphs.bindings import _identity
 from operon.libraries import install_library, uninstall_library
 from scripts import build_matrix_library, build_spatial_library, build_statistics_library
 from scripts import build_classification_library, build_influence_library, build_partition_library
+from scripts import build_twosample_library
 from runtime_assets import install
 from scripts.build_official_library import LIBRARY
 from test_frozen import repack
@@ -23,14 +24,14 @@ from test_official_form_formats import official, workspace
 
 def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_path, record_property):
     for module in (build_partition_library, build_spatial_library, build_matrix_library,
-                   build_statistics_library, build_classification_library, build_influence_library):
+                   build_statistics_library, build_classification_library, build_influence_library, build_twosample_library):
         install_library(workspace.data, module.build(tmp_path / "wheels"))
     catalog, _, ambiguous = analysis._available(workspace.data, analysis._catalog())
     assert not ambiguous
     approved = {k for k in interpreter._APPROVED if k[:2] in validation.RELEASES}
     assert approved == validation._REVIEWED.keys()
     assert len(approved - catalog.keys()) == 117
-    assert catalog.keys() <= approved and len(catalog) == 76
+    assert catalog.keys() <= approved and len(catalog) == 80
     rows = []
     for key, pair in sorted(catalog.items()):
         files = catalog.companions[key]
@@ -46,13 +47,14 @@ def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_
     expected = {("operon-seed", "2.7.0"): (14, 14), ("tables", "1.4.0"): (4, 6),
                 ("operon-spatial", "1.4.0"): (6, 8), ("operon-matrix", "1.3.0"): (5, 7),
                 ("operon-statistics", "1.5.0"): (24, 53), ("operon-partition", "1.1.0"): (8, 24),
-                ("operon-classification", "1.0.1"): (7, 35), ("operon-influence", "1.0.0"): (8, 32)}
+                ("operon-classification", "1.0.1"): (7, 35), ("operon-influence", "1.0.0"): (8, 32),
+                ("operon-twosample", "1.0.0"): (4, 24)}
     assert {key[:2] for key in catalog} == expected.keys()
     for pair, counts in expected.items():
         cases = [row["cases"] for row in rows if row["identity"][:2] == pair]
         assert (len(cases), sum(cases)) == counts
     current = rows
-    assert len(current) == 76 and sum(row["cases"] for row in current) == 179
+    assert len(current) == 80 and sum(row["cases"] for row in current) == 203
     record_property("scientific_evidence", json.dumps(current))
 
 

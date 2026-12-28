@@ -20,6 +20,22 @@ from ..graphs.bindings import (OperatorKey, _identity, inspect_form_graph, norma
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-twosample", "1.0.0", "twosample.ansari_bradley"): (
+        "53ecaa65ce89bc9e7e63fa9f1f31b47480262149bb0444324107831050580a99",
+        "a7f29d1ab843409296df583d1465dfaa68167373aa19d004e8f6dd4c8a8d1319",
+    ),
+    ("operon-twosample", "1.0.0", "twosample.mood_median_test"): (
+        "fc66ca90eb86277b5fe25351a152b2dbba78508deb562bebf3ced143e1e2658e",
+        "a635587d769892b936259979e36aad239b82f34412e87896a40c25663201df83",
+    ),
+    ("operon-twosample", "1.0.0", "twosample.mood_scale"): (
+        "28c928674cd5f2d16ba796d4172bf1da69b3a5f7bf8ca7c1124be36c0a00c15a",
+        "3162cffc5f853dc02154ad5a6c1c37ca2e66eb6dc90921ad55b6630a582f2476",
+    ),
+    ("operon-twosample", "1.0.0", "twosample.yuen_test"): (
+        "6c538897516159f38a910aac2dbfef60b83aa212a92c6950f4370770e50dfd0a",
+        "666407a9366e403649832dde65b0d3a68119c37256c5d7d85329453f7e729a21",
+    ),
     ("operon-influence", "1.0.0", "influence.cooks_distance"): (
         "513dac2dfa5b74071171fee26ef3b91164bd16ad0997bbe8a0c3d17cadcaa97c",
         "984b19c3dc9525bd9f6bf247e687257a1680d295a3399d72717b16d963fd21aa",

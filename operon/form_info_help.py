@@ -7,6 +7,7 @@ _OBSERVATIONS = {"statistics." + name for name in (
     "ttest_one_sample", "ttest_paired", "ttest_independent", "anova", "welch_anova", "levene", "bartlett",
     "var_test", "kruskal", "friedman", "mann_whitney",
 )}
+_TWO_SAMPLE = {"twosample." + name for name in ("ansari_bradley", "mood_scale", "mood_median_test", "yuen_test")}
 _NORMALITY = {
     "statistics.agostino_test": 8,
     "statistics.anscombe_test": 21,
@@ -14,6 +15,10 @@ _NORMALITY = {
     "statistics.jarque_bera": 2001,
 }
 _MINIMUM = {
+    "ansari_bradley": ("至少一组须超过 55 条，使用正态近似。", "Normal approximation only. One group must exceed 55 observations."),
+    "mood_scale": ("按并列区间平均平方秩距，使用正态近似。", "Use tie-averaged squared rank distances and a normal approximation."),
+    "mood_median_test": ("中位数分割后行列边际均须为正。", "Require positive margins after splitting at the pooled median."),
+    "yuen_test": ("每组截尾后至少保留两条。", "Keep at least two observations per group after trimming."),
     "kruskal": ("每组至少 5 条。", "At least five observations per group."),
     "mann_whitney": ("每组至少 9 条。", "At least nine observations per group."),
     "friedman": ("须有 7 到 100 组，至少 11 个完整区组。", "Use 7 to 100 groups and at least 11 complete blocks."),
@@ -267,7 +272,8 @@ def description(binding):
                 "info.upper, info.alphabet or info.ploidy. Bind column names in order to output_key on the new "
                 f"sample axis. Write {name}_p with info.representation=pvalue. Drop original annotations, encodings "
                 "and units. Log statistics in column order. Stop on an invalid approximation or probability underflow.")
-    elif library == "operon-statistics" and version in ("1.2.0", "1.3.0", "1.4.0") and operator in _OBSERVATIONS:
+    elif ((library == "operon-statistics" and version in ("1.2.0", "1.3.0", "1.4.0") and operator in _OBSERVATIONS)
+          or (library == "operon-twosample" and version == "1.0.0" and operator in _TWO_SAMPLE)):
         name = operator.split(".")[1]
         pair = ("每列一个检验，每组至少两条完整观测。使用样本轴上的文本标识与分组列，不按行号配对。"
                 "仅接受确认适用的定量数据。拒绝缺失值、测量和分组的 info.encoders 及冲突的 info.representation、"
@@ -421,6 +427,10 @@ def usage(binding):
     elif library in ("operon-partition", "operon-classification", "operon-influence"):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
+        removes.add("encoders")
+    elif library == "operon-twosample":
+        depends.update(_CLEARED | {"missing_code", "encoders"})
+        writes.update(("missing_code", "representation"))
         removes.add("encoders")
     elif library == "operon-statistics":
         depends.update(_CLEARED | {"missing_code", "encoders"})

@@ -23,6 +23,7 @@ MATRIX = ("operon-matrix", "1.3.0")
 PARTITION = ("operon-partition", "1.1.0")
 CLASSIFICATION = ("operon-classification", "1.0.1")
 INFLUENCE = ("operon-influence", "1.0.0")
+TWO_SAMPLE = ("operon-twosample", "1.0.0")
 ADJUSTMENTS = ("operon-statistics", "1.0.0")
 STATISTICS = ("operon-statistics", "1.1.0")
 OBSERVATIONS = ("operon-statistics", "1.2.0")
@@ -56,6 +57,8 @@ def _packages(folder, digest, tmp_path):
         libs.add(CLASSIFICATION)
     if wheel_filename(*INFLUENCE) in available:
         libs.add(INFLUENCE)
+    if wheel_filename(*TWO_SAMPLE) in available:
+        libs.add(TWO_SAMPLE)
     stats = {pair for pair in STATISTICS_RELEASES if wheel_filename(*pair) in available}
     assert len(stats) <= 1, "Expected one statistics release in the delivery"
     libs.update(stats)
@@ -155,7 +158,11 @@ def _runtime_measure(key, parts, root, data, monkeypatch):
             return {"run": isolated, "OUTPUTS": metadata["outputs"]}
 
         patch.setattr(runpy, "run_path", load_entry)
-        if key[:2] == INFLUENCE:
+        if key[:2] == TWO_SAMPLE:
+            import test_twosample_evidence as twosample
+
+            measured = [twosample.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
+        elif key[:2] == INFLUENCE:
             import test_influence_evidence as influence
 
             measured = [influence.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
@@ -236,6 +243,9 @@ def test_packaged_scientific_replay(tmp_path, monkeypatch, record_property):
     if INFLUENCE in modules:
         extra += 8
         cases += 32
+    if TWO_SAMPLE in modules:
+        extra += 4
+        cases += 24
     assert (len(rows), count) == (24 + 5 * (MATRIX in modules) + extra, 28 + 7 * (MATRIX in modules) + cases)
     summary = dict(acceptance=False, platform=sys.platform, sums_sha256=digest, runtime_sha256=SHA256,
                    mapping_sha256=sha256(mapping.read_bytes()).hexdigest(), operators=len(rows), cases=count,
