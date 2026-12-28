@@ -194,7 +194,7 @@ def main(argv=None) -> int:
     try:
         if args.scenario == "downloads":
             browser.goto(f"{args.base}/downloads")
-            browser.wait_for("document.body.innerText.includes('trial downloads')")
+            browser.wait_for("!!document.querySelector('nav a[href$=\"/releases/latest\"]')")
             browser.screenshot("01-downloads")
             browser.goto(f"{args.base}/")
             browser.screenshot("02-studio-home")

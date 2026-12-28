@@ -115,13 +115,13 @@ def main(argv=None) -> int:
     if steps_file.is_file():
         note("demo-console-steps", steps=steps_file.read_text(encoding="utf-8").splitlines())
 
-    # 3. Capture the trial download page in the real browser.
+    # 3. Capture the download page in the real browser.
     browser = Browser(evidence / "captures")
     try:
         browser.goto(args.downloads + "/downloads")
-        browser.wait_for("document.body.innerText.includes('trial downloads')")
+        browser.wait_for("!!document.querySelector('nav a[href$=\"/releases/latest\"]')")
         browser.screenshot("01-downloads-repo")
-        listing = json.loads(browser.evaluate("JSON.stringify(Array.from(document.querySelectorAll('table a')).map(a => a.textContent))"))
+        listing = json.loads(browser.evaluate("JSON.stringify(Array.from(document.querySelectorAll('li a[download]')).map(a => a.textContent))"))
         note("downloads-page", files=listing)
 
         # 4. Clean-installed Windows Studio UI: bootstrap + sign in + pages.

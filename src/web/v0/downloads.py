@@ -9,12 +9,17 @@ import stat
 from typing import Any
 
 from operon import operator_runtime_asset
+from operon.github_release import DEFAULT_REPOSITORY
 from operon.table_data import REGION_DIGEST, REGION_FILE, REGION_SIZE, read_reference
 from operon.table_wheel import release_bytes
 
 _DOWNLOAD_NAME = re.compile(
     r"operon-(?P<version>[0-9]+\.[0-9]+\.[0-9]+)-(?:(?P<portable>portable)-|(?P<build>[0-9]+)-)?"
     r"(?P<package>(?P<platform>windows|linux)(?:-[a-z0-9_]+)*\.(?:zip|tgz|exe|tar\.gz))",
+    re.ASCII | re.IGNORECASE,
+)
+_DOWNLOAD_SETUP = re.compile(
+    r"operon-(?P<version>[0-9]+\.[0-9]+\.[0-9]+)-setup-(?P<package>(?P<platform>windows)-x86_64\.exe)",
     re.ASCII | re.IGNORECASE,
 )
 _DOWNLOAD_WHEEL = re.compile(
@@ -39,7 +44,8 @@ def table_library(path: Path) -> bytes | None:
 def package(path: Path):
     if len(path.name) > 128:
         return None
-    match = _DOWNLOAD_NAME.fullmatch(path.name) or _DOWNLOAD_WHEEL.fullmatch(path.name)
+    match = (_DOWNLOAD_NAME.fullmatch(path.name) or _DOWNLOAD_SETUP.fullmatch(path.name)
+             or _DOWNLOAD_WHEEL.fullmatch(path.name))
     if not match:
         return None
     try:
@@ -53,6 +59,8 @@ def package(path: Path):
     version = tuple(int(n) for n in fields["version"].split("."))
     platform = fields.get("platform", "any").lower()
     family = fields.get("wheel") or fields["package"].lower()
+    if family in {"windows-x64-setup.exe", "windows-x86_64-setup.exe", "windows-x86_64.exe"}:
+        family = "windows-x64-setup.exe"
     return version, int(fields.get("build") or 0), platform, family, bool(fields.get("portable"))
 
 
@@ -70,14 +78,18 @@ def index(directory: Path) -> list[dict[str, Any]]:
         packages.append((path, meta))
     latest_version = {}
     latest_build = {}
-    for _, (version, build, _platform, family, portable) in packages:
+    # The published Windows installer has a stable filename. A legacy build
+    # number must not shadow that file when both have the same product version.
+    for path, (version, build, _platform, family, portable) in packages:
         # Each CPU, installer format and independent wheel can ship at its own pace.
         latest_version[family] = max(latest_version.get(family, ()), version)
         key = family, version, portable
-        latest_build[key] = max(latest_build.get(key, 0), build)
+        priority = (bool(_DOWNLOAD_SETUP.fullmatch(path.name)), build)
+        latest_build[key] = max(latest_build.get(key, ()), priority)
     rows = []
     for path, (version, build, platform, family, portable) in packages:
-        if version != latest_version[family] or build != latest_build[family, version, portable]:
+        priority = (bool(_DOWNLOAD_SETUP.fullmatch(path.name)), build)
+        if version != latest_version[family] or priority != latest_build[family, version, portable]:
             continue
         if path in checked:
             digest, size = checked[path]
@@ -159,6 +171,10 @@ main{max-width:880px;margin:clamp(18px,5vw,60px) auto;padding:0 20px}
 header{display:flex;justify-content:space-between;align-items:center;color:#166b64;font-weight:700}
 h1,h2,p{margin:0}h1{margin:.5rem 0;font-size:clamp(24px,4vw,34px)}h2,strong{font-size:16px}
 p,.hash{color:#50667a}
+nav{display:flex;gap:8px 18px;flex-wrap:wrap;align-items:center;margin:14px 0 28px}
+nav a:first-child{color:#fff;background:#086460;border-radius:7px;padding:8px 16px;text-decoration:none;font-weight:600}
+nav a:first-child:hover{background:#004b49;text-decoration:underline}
+nav a:focus-visible{outline:3px solid currentColor;outline-offset:3px}nav a:first-child:focus-visible{outline-color:#168d85}
 ul{list-style:none;padding:0;margin:24px 0;background:white;border:1px solid #d2dfe7;border-radius:12px}
 li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 20px;padding:20px}
 li+li{border-top:1px solid #dce5eb}strong{font-variant-numeric:tabular-nums;font-weight:500}
@@ -176,26 +192,40 @@ aside{background:#172c30;border-color:#4ccf8f}}
 
 def page(rows, version, *, zh):
     if zh:
-        language, title = "zh-CN", "试用下载"
+        language, title = "zh-CN", "下载 Operon Studio"
+        release, example = "获取最新正式版", "入门示例"
+        local = "此服务器提供的文件"
+        host = "服务器版本"
         switch = '<a lang="en" href="?lang=en">English</a>'
-        hint = "按操作系统和处理器选择应用。表格算子库需独立安装。下载后请核对 SHA-256。"
-        empty = "当前没有可下载的文件。"
+        hint = "按系统和处理器选择安装包。算子库和算子运行时需单独部署。下载后请核对 SHA-256。"
+        empty = "此服务器当前没有提供下载文件。"
         guidance = ("仅 <code>table.m49_region</code> 需要 M49 大区对照表。"
                     "请让管理员在运行分析的主机上核对摘要，单独部署这份文件。")
     else:
-        language, title = "en", "Trial downloads"
+        language, title = "en", "Download Operon Studio"
+        release, example = "Get the latest release", "Quickstart example"
+        local = "Files on this server"
+        host = "Server version"
         switch = '<a lang="zh-CN" href="?lang=zh">中文</a>'
-        hint = ("Choose the app for your operating system and CPU. Install the table library separately. "
+        hint = ("Choose the app for your operating system and CPU. Deploy operator libraries and the operator runtime separately. "
                 "Check each SHA-256 after download.")
-        empty = "No files available."
+        empty = "This server has no files available for download."
         guidance = ("Only <code>table.m49_region</code> requires the M49 lookup. "
                     "Ask an administrator to verify and deploy it on the host running the analysis.")
+    latest = f"https://github.com/{DEFAULT_REPOSITORY}/releases/latest"
     files = "".join(_file(row, zh) for row in rows) or f"<li>{empty}</li>"
     note = f"<aside>{guidance}</aside>" if any(row["name"] == REGION_FILE for row in rows) else ""
     return f"""<!doctype html>
 <html lang="{language}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Operon · {title}</title><style>{_STYLE}</style></head>
-<body><main><header>Operon {escape(version)}{switch}</header>
-<h1>{title}</h1><p>{hint}</p>
+<title>{title}</title><style>{_STYLE}</style></head>
+<body><main><header>{host} {escape(version)}{switch}</header>
+<h1>{title}</h1>
+<nav aria-label="{title}">
+<a href="{latest}" rel="noreferrer">{release}</a>
+<a href="{latest}/download/Operon-zh-CN.html" rel="noreferrer" lang="zh-CN" hreflang="zh-CN">中文教程</a>
+<a href="{latest}/download/Operon-en.html" rel="noreferrer" lang="en" hreflang="en">English guide</a>
+<a href="{latest}/download/Operon-Quickstart.zip" rel="noreferrer">{example}</a>
+</nav>
+<h2>{local}</h2><p>{hint}</p>
 <ul>{files}</ul>{note}</main></body></html>"""

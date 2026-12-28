@@ -61,7 +61,7 @@ def test_index_separates_the_declared_reference_from_the_two_packages(release, m
     assert client.get('/downloads', headers={'Accept-Language': 'zh-Hans,zh;q=0.9'}).text == page
     english = client.get('/downloads?lang=en', headers={'Accept-Language': 'zh-CN'}).text
     assert 'lang="en"' in english and 'href="?lang=zh"' in english
-    assert 'table.m49_region' in english and 'M49 region lookup' in english and 'Trial downloads' in english
+    assert 'table.m49_region' in english and 'M49 region lookup' in english and 'Download Operon Studio' in english
     assert '大区对照表' not in english and f'href="/downloads/{NAME}"' in english
     assert client.get('/downloads', headers={'Accept-Language': 'en-US,zh;q=0.8'}).text == english
     reply = client.get('/downloads/' + NAME).raise_for_status()
@@ -69,6 +69,63 @@ def test_index_separates_the_declared_reference_from_the_two_packages(release, m
     assert reply.headers['content-type'] == 'application/octet-stream'
     assert 'attachment' in reply.headers['content-disposition'] and NAME in reply.headers['content-disposition']
     assert set(p.name for p in folder.iterdir()) == {*packages, NAME}
+
+
+def test_release_links_and_switch_work_even_without_local_files(release):
+    from html.parser import HTMLParser
+
+    class Links(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.hrefs = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "a":
+                self.hrefs.append(dict(attrs)["href"])
+
+    client, _ = release
+    assert not listing(client)
+    latest = "https://github.com/lovegavin/Operon/releases/latest"
+    url = "/downloads"
+    for locale, preferred, switch, title in (
+        ("en", "en-US", "zh", "Download Operon Studio"),
+        ("zh-CN", "en-US", "en", "下载 Operon Studio"),
+        ("en", "zh-CN", "zh", "Download Operon Studio"),
+    ):
+        html = client.get(url, headers={"Accept-Language": preferred}).raise_for_status().text
+        assert f'<html lang="{locale}">' in html and f"<h1>{title}</h1>" in html
+        assert all(name not in html for name in ("试用", "Trial", "MVP"))
+        links = Links()
+        links.feed(html)
+        assert links.hrefs == ["?lang=" + switch, latest, latest + "/download/Operon-zh-CN.html",
+                               latest + "/download/Operon-en.html", latest + "/download/Operon-Quickstart.zip"]
+        url = "/downloads" + links.hrefs[0]
+        explicit = "en-US" if locale == "en" else "zh-CN"
+        direct = client.get("/downloads?lang=" + explicit, headers={"Accept-Language": preferred})
+        assert direct.raise_for_status().text == html
+
+
+def test_current_windows_installer_is_listed_alongside_portable_downloads(release):
+    client, folder = release
+    name = "operon-1.0.0-setup-windows-x86_64.exe"
+    portable = "operon-1.0.0-portable-windows-x86_64.zip"
+    old = ["operon-0.9.0-123-windows-x64-setup.exe", "operon-1.0.0-123-windows-x64-setup.exe"]
+    data = b"fixture only"
+    for filename in (name, portable, *old):
+        (folder / filename).write_bytes(data)
+    unsupported = ("operon-1.0.0-setup-linux-x86_64.exe", "operon-1.0.0-setup-windows-x86_64.zip",
+                   "operon-1.0.0-setup-windows-x86_64.exe.txt")
+    for filename in unsupported:
+        (folder / filename).write_bytes(data)
+        assert client.get("/downloads/" + filename).status_code == 404
+    rows = {item["name"]: item for item in listing(client)}
+    assert rows.keys() == {name, portable}
+    assert rows[name]["platform"] == "windows" and rows[name]["sha256"] == hashlib.sha256(data).hexdigest()
+    for lang, title in [("zh", "Windows 安装程序"), ("en", "Windows installer")]:
+        html = client.get("/downloads?lang=" + lang).raise_for_status().text
+        assert title in html and f'href="/downloads/{name}"' in html
+        assert not any(previous in html for previous in old)
+    assert client.get("/downloads/" + name).raise_for_status().content == data
 
 
 def test_runtime_download_rechecks_exact_bytes_and_rejects_links(release, tmp_path):
@@ -192,6 +249,10 @@ _PICK = """
   document.body.append(releasePage);
   await mounted;
   const view = releasePage.contentDocument;
+  const actions = Array.from(view.querySelectorAll('nav a'), a => a.getAttribute('href'));
+  const latest = 'https://github.com/lovegavin/Operon/releases/latest';
+  check(actions.length === 4 && actions[0] === latest && actions.slice(1).every(
+    href => href.startsWith(latest + '/download/')), 'official release links');
   const widths = [];
   for (const width of [1280, 390, 320]) {
     releasePage.width = String(width);

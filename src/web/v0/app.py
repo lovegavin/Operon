@@ -1573,7 +1573,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         mcp_service.write_service(root_path, key_id)
         return _mcp_service_document(request)
 
-    # -- trial release downloads --------------------------------------
+    # -- release downloads --------------------------------------
     release_root = Path(releases_dir).expanduser().resolve() if releases_dir else None
 
     def _releases_dir() -> Path | None:
@@ -1592,7 +1592,10 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
     async def downloads_page(request: Request, lang: str = "") -> HTMLResponse:
         rows = (await downloads())["files"]
         preferred = request.headers.get("accept-language", "").lower().strip()
-        zh = lang == "zh" or (lang != "en" and preferred.partition(",")[0].split(";")[0].split("-")[0] == "zh")
+        selected = lang.strip().lower().partition("-")[0]
+        if selected not in ("zh", "en"):
+            selected = preferred.partition(",")[0].partition(";")[0].partition("-")[0]
+        zh = selected == "zh"
         page = release_downloads.page(rows, status_views.PRODUCT_VERSION, zh=zh)
         return HTMLResponse(page, headers={"Vary": "Accept-Language", "Cache-Control": "no-store"})
 

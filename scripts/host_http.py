@@ -31,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", default=None, help="root directory (default: OPERON_ROOT or CWD)")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=0)
-    parser.add_argument("--releases", default=None, help="directory served by /downloads (trial packages)")
+    parser.add_argument("--releases", default=None, help="directory served by /downloads (Studio packages)")
     args = parser.parse_args(argv)
     from src.web.v0 import create_app
 
