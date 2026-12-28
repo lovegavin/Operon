@@ -14,7 +14,7 @@ from test_diagnostics_evidence import fixture, verify
 from test_diagnostics_graph import graph_and_inputs
 from test_influence_graph import check_csv
 from test_studio_analysis_live import live_studio, studio_chrome
-from test_studio_canvas_validation_live import DRIVER
+from studio_csv import csv_canvas
 from test_studio_operator_catalog_live import official_library, tables
 
 
@@ -25,60 +25,8 @@ def diagnostics_root(official_library, tmp_path):
 
 
 def canvas(name, field):
-    script = DRIVER + r"""
-  const select = key => q('#canvas-sources [data-source="' + key + '"]').click();
-  edit(raw(), OBSERVATIONS);
-  select('reader');
-  op('operon-seed.read_table').click();
-  edit(port('text'), 'input.csv1', 'change');
-  edit(param('format'), 'csv_header');
-  edit(param('info_columns'), 'sid');
-  select('compute');
-  edit(c('search'), 'operon-diagnostics');
-  const methods = [...c('palette').querySelectorAll('button[data-operator]')];
-  check(methods.length === 4 && methods.every(enabled), 'four diagnostics available');
-  const catalog = methods.map(item => [item.dataset.library,item.dataset.version,item.dataset.operator]);
-  op(METHOD).click();
-  edit(port('form'), 'n1.form', 'change');
-  const params = SETTINGS;
-  for (const [key,value] of Object.entries(params)) edit(param(key), String(value));
-  const hints = {};
-  for (const lang of ['zh', 'en']) {
-    if (q('#lang').value !== lang) {
-      await workspacePage('profile');
-      edit(q('#lang'), lang, 'change');
-      await workspacePage('canvas');
-      await wait('translated parameter hint', () => enabled(param(FIELD)));
-    }
-    for (const [key,value] of Object.entries(params)) check(param(key).value === String(value), 'preserve ' + key);
-    hints[lang] = {runtime:control('[data-runtime]').innerText, argument:param(FIELD).closest('label').innerText};
-  }
-  await wait('reload palette', () => enabled(op(METHOD)));
-  edit(c('search'), '');
-  await wait('writer category', () => enabled(q('#canvas-sources [data-source="writer"]')));
-  select('writer');
-  op('operon-seed.to_csv').click();
-  edit(port('form'), 'n2.form', 'change');
-  edit(output('csv'), 'statistics');
-  const saved = await saveGraph();
-  await perform('build');
-  const capsule = c('result').textContent.trim();
-  await wait('review capsule', () => enabled(c('confirm-submit')));
-  c('retain-forms').click();
-  c('confirm-submit').click();
-  const card = () => q('#canvas-output-cards [data-output="statistics"]');
-  await wait('finished', () => enabled(card()));
-  card().click();
-  const link = () => q('#canvas-downloads a[download="result.csv"]');
-  await wait('CSV result', () => enabled(link()));
-  const csv = await (await win.fetch(link().href)).text();
-  check(saves.length === 1 && builds.length === 1, 'one graph and capsule');
-  await observe({saved,capsule,run:c('receipt').dataset.run,hints,csv,catalog});
-"""
-    table = graph_and_inputs("missing_x")[1]["table"].replace("\r\n", "\n")
-    params = fixture(name, "missing_x")[1]
-    return (script.replace("METHOD", json.dumps("diagnostics." + name)).replace("FIELD", json.dumps(field))
-            .replace("SETTINGS", json.dumps(params)).replace("OBSERVATIONS", json.dumps(table)))
+    return csv_canvas("operon-diagnostics", 4, "diagnostics." + name, fixture(name, "missing_x")[1], field,
+                      graph_and_inputs("missing_x")[1]["table"])
 
 
 @pytest.mark.parametrize("live_studio,name,zh,en", [

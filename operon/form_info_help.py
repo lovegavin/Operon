@@ -289,6 +289,22 @@ def description(binding):
                 "info.upper, info.alphabet or info.ploidy. Bind column names in order to output_key on the new "
                 f"sample axis. Write {name}_p with info.representation=pvalue. Drop original annotations, encodings "
                 "and units. Log statistics in column order. Stop on an invalid approximation or probability underflow.")
+    elif library == "operon-agreement" and version == "1.0.0":
+        from .operator_help import _AGREEMENT
+
+        if operator not in _AGREEMENT:
+            return None
+        pair = ("读取表格时将行标识列加入 info_columns，选择原始计数 info.representation=counts。"
+                "sample、feature 轴可互换。至少两行两列，要求完整的非负整数，总数小于 2^53。"
+                "拒绝行标识或数值的 info.encoders 及冲突的 info.transform、info.ploidy、info.alphabet、"
+                "info.method、info.normal_score、info.lower、info.upper。日志保留输入行序、计算行序、列名和边际合计。"
+                "输出单行统计量，仅保留 info.missing_code=null，移除计数属性、编码和轴注释。",
+                "In the table reader, include the row ID column in info_columns and set info.representation=counts. "
+                "Use sample and feature axes in either order. Require at least two rows and columns of complete "
+                "nonnegative integers with total below 2^53. Reject info.encoders on IDs or values and conflicting "
+                "info.transform, info.ploidy, info.alphabet, info.method, info.normal_score, info.lower or info.upper. "
+                "Log original and aligned row order, columns and margins. Return one summary row with only "
+                "info.missing_code=null, dropping count properties, encodings and axis annotations.")
     elif library == "operon-association" and version == "1.0.0":
         from .operator_help import _ASSOCIATION
 
@@ -462,7 +478,7 @@ def usage(binding):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
         removes.add("encoders")
-    elif library == "operon-association":
+    elif library in ("operon-association", "operon-agreement"):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
         removes.update(("encoders", "representation"))

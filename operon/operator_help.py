@@ -546,6 +546,51 @@ for _name in _DIAGNOSTICS:
     _PARAMETER_HELP['operon-diagnostics', '1.0.0', _name] = _hints
 
 
+_AGREEMENT = {
+    'agreement.cohens_kappa': (
+        '计算两名评分者的 Cohen κ。输入配对计数方阵，行类别按名称对齐列类别。加权时以列顺序为等级顺序。输出 κ、总数和类别数。',
+        'Compute Cohen’s kappa for two raters. Match row categories to columns by name in a square table of paired counts. '
+        'Column order defines the rank order for weighting. Return kappa, total count and category count.'),
+    'agreement.fleiss_kappa': (
+        '按对象比较多名评分者的一致性。每列是一个类别，每格是该对象获此评级的次数。各行总数必须相等且至少为 2。所有列都计入类别数。',
+        'Measure agreement among raters. Enter one subject per row and vote counts per category in columns. '
+        'Every row must have the same total of at least two ratings. All columns count as categories.'),
+    'agreement.cochran_q': (
+        '用 Cochran Q 检验同一批对象在至少三种条件下的阳性比例是否相同。每行一个对象，各列填 0 或 1。须有对象在不同条件下取值不同。输出 Q、自由度和近似 p 值。',
+        'Use Cochran’s Q to compare positive rates under at least three conditions. Each row holds paired 0/1 counts '
+        'for one subject. At least one row must vary. Report Q, degrees of freedom and the asymptotic p-value.'),
+    'agreement.stuart_maxwell_test': (
+        '用 Stuart–Maxwell 检验配对分类的边际分布是否相同。输入 2 到 64 个类别的计数方阵，按名称对齐两轴。拒绝奇异协方差。输出卡方统计量、自由度和近似 p 值。',
+        'Test marginal homogeneity with Stuart–Maxwell. Match axes by category name in a square table of paired counts '
+        'with 2 to 64 categories. Reject singular covariance. Report chi-square, degrees of freedom and the asymptotic p-value.'),
+    'agreement.bhapkar_test': (
+        '用 Bhapkar 检验配对分类的边际分布是否相同。输入 2 到 64 个类别的计数方阵，按名称对齐两轴。拒绝校正后协方差奇异的表。输出卡方统计量、自由度和近似 p 值。',
+        'Test marginal homogeneity with Bhapkar. Match axes by category name in a square table of paired counts '
+        'with 2 to 64 categories. Reject singular corrected covariance. Report chi-square, degrees of freedom and the asymptotic p-value.'),
+}
+for _name in _AGREEMENT:
+    _hints = {'row_key': {
+        'zh': '填写保存行标识的 sample 轴注释名，例如 sid。每行须有唯一非空文本标识。方阵检验要求这些标识与列名集合相同。',
+        'en': 'Name the sample annotation containing unique text row IDs, for example sid. '
+              'For paired category tables these IDs must match the set of column names.'}}
+    if _name == 'agreement.cohens_kappa':
+        _hints['weights'] = {
+            'zh': '选择分歧权重。无序类别选不加权。线性和二次权重按列位置之差计算，请先确认等级顺序。',
+            'en': 'Choose disagreement weights. Use no weighting for nominal categories. '
+                  'Check column order before choosing linear or quadratic distances.',
+            'choices': [{'value': 'none', 'zh': '不加权', 'en': 'Unweighted'},
+                        {'value': 'linear', 'zh': '线性', 'en': 'Linear'},
+                        {'value': 'quadratic', 'zh': '二次', 'en': 'Quadratic'}]}
+    if _name == 'agreement.fleiss_kappa':
+        _hints['method'] = {
+            'zh': '选择机会一致率的计算方法。Fleiss 使用总体类别频率，Randolph 假设各类别等概率。',
+            'en': 'Choose how to estimate chance agreement. Fleiss uses pooled category frequencies. '
+                  'Randolph assumes equally likely categories.',
+            'choices': [{'value': 'fleiss', 'zh': 'Fleiss（总体频率）', 'en': 'Fleiss (pooled)'},
+                        {'value': 'randolph', 'zh': 'Randolph（等概率）', 'en': 'Randolph (uniform)'}]}
+    _PARAMETER_HELP['operon-agreement', '1.0.0', _name] = _hints
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     # The runtime-only releases retain the reviewed usage and Form annotations.
@@ -567,6 +612,8 @@ def reviewed(key):
             labels = _TWO_SAMPLE.get(name)
         elif library == 'operon-diagnostics' and version == '1.0.0':
             labels = _DIAGNOSTICS.get(name)
+        elif library == 'operon-agreement' and version == '1.0.0':
+            labels = _AGREEMENT.get(name)
         elif library == 'operon-influence' and version == '1.0.0':
             labels = _INFLUENCE.get(name)
         elif library == 'operon-statistics' and key in _PARAMETER_HELP:

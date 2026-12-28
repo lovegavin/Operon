@@ -21,6 +21,26 @@ from ..graphs.bindings import (OperatorKey, _identity, inspect_form_graph, norma
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-agreement", "1.0.0", "agreement.bhapkar_test"): (
+        "ab7033ef4b2f4178079aa864ff7f20a4da01185a3c57e474711e1aa099f9d07a",
+        "cd58481c60ef9ff9957112b24bdf9aa2239a4c3100d12d2a8d34d4397a277973",
+    ),
+    ("operon-agreement", "1.0.0", "agreement.cochran_q"): (
+        "ef5877afe341313bf90c84b6c9d2b86e974f29dfef699255b63d85c8062aa895",
+        "fb7279441e78df64201ea7faefeea7db490fc217ffae7bd713b046b2c58579a5",
+    ),
+    ("operon-agreement", "1.0.0", "agreement.cohens_kappa"): (
+        "0336e04f26f1514aa3d0053eebd6eb3330c872e2b3430a6943daaba1e880837a",
+        "60d2616ed0a42f6c734b15d29563d6003132204677affad8b938a1e22399b340",
+    ),
+    ("operon-agreement", "1.0.0", "agreement.fleiss_kappa"): (
+        "e839e9a0d775cfeb23371f09a17b8970388ca9172c9dadd91e2f427b56675f20",
+        "ebd845e3779082acfb9448cb3f279a786937a25f4557521b2fded19088dc64a8",
+    ),
+    ("operon-agreement", "1.0.0", "agreement.stuart_maxwell_test"): (
+        "44ccd90c05a539eb20d825484fe94da6c988f7285c552fbed165b6d0d3f10237",
+        "3cca80679ecf5c9b88009e9114f83288e4eedd2684ac624d0939660f3ea9d19d",
+    ),
     ("operon-diagnostics", "1.0.0", "diagnostics.breusch_godfrey"): (
         "5c292424e7d8823947040de9cb59c26fa8df22ec90f684e1ad621ea83508bfd8",
         "91abad03ea7c2f3624bfdd76db7b62d61ac75f469e28fa3ffeae0ac33e75161b",
