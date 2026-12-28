@@ -53,7 +53,16 @@ def check_run(graph, case, record, fixture, verify, *, counts=False):
         text = record["result"][name]
         assert values["write_" + name] == {"csv": text}
         assert sha256(text.encode()).hexdigest() == record["file_sha256"][name]
-        check_csv(text, values[name]["form"])
+        output = values[name]["form"]
+        if any(None in row for row in output["data"]):
+            fields = output["labels"]["feature"]
+            assert output["axis_info"] == {"sample": ["sid"]}
+            header, *rows = csv.reader(StringIO(text, newline=""), strict=True)
+            assert header == [*sorted(fields, key=fields.get), "sid"]
+            assert [row[-1] for row in rows] == output["info"]["sid"]
+            assert [[float(v) if v else None for v in row[:-1]] for row in rows] == output["data"]
+        else:
+            check_csv(text, output)
     return deviations
 
 

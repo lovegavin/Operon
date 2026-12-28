@@ -211,6 +211,7 @@ def invalid_inputs(name, run):
         reject(key, "min_valid", lambda f, i, d, p: p.update(min_valid=value))
     return rejected
 
+
 @pytest.fixture
 def isolated(tmp_path):
     stage, data = tmp_path / "stage", tmp_path / "data"
@@ -250,8 +251,11 @@ def test_similarity_scales_and_missing(isolated, record_property):
     _, source, run = isolated
     checks = []
     for seed in range(1720, 1744):
-        case = ("pearson", "large") if seed % 3 == 0 else ("cosine", "subnormal") if seed % 3 == 1 else ("spearman", "missing")
-        inputs, params = fixture(NAME, case[0] + "_" + case[1], seed=1722)
-        checks.append(verify(NAME, case[0] + "_" + case[1], inputs, params, run(inputs, params)))
+        case = METRICS[seed % len(METRICS)] + ("_reverse" if seed < 1732 else "_transpose")
+        inputs, params = fixture(NAME, case, seed=seed)
+        values = np.asarray(inputs["form"]["data"], dtype=float)
+        assert np.isfinite(values[~np.isnan(values)]).all()
+        checks.append(verify(NAME, f"{case} seed {seed}", inputs, params, run(inputs, params)))
+    assert len({validation.canonical(c["input"]["form"]["data"]) for c in checks}) == len(checks) == 24
     record_property("similarity_additional", validation.canonical(dict(
         source_sha256=sha256(source).hexdigest(), cases=checks, acceptance=False)).decode())

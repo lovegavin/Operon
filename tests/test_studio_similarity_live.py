@@ -14,7 +14,7 @@ from studio_csv import csv_canvas
 from test_similarity_evidence import NAME, fixture, verify
 from test_similarity_graph import graph_and_inputs
 from test_influence_graph import check_csv
-from test_studio_analysis_live import live_studio
+from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_operator_catalog_live import official_library, tables
 
 
@@ -29,8 +29,8 @@ def canvas(case):
                       graph_and_inputs(case)[1]["plane"])
 
 
-@pytest.mark.parametrize("live_studio,case", [(canvas(c), c) for c in ("pearson_unscaled", "spearman_labels")],
-                         indirect=["live_studio"], ids=["pearson_unscaled", "spearman_labels"])
+@pytest.mark.parametrize("live_studio,case", [(canvas(c), c) for c in ("pearson_tiny", "spearman_labels", "cosine_tiny")],
+                         indirect=["live_studio"], ids=["pearson_tiny", "spearman_labels", "cosine_tiny"])
 def test_similarity_csv(similarity_root, live_studio, case, tmp_path, record_property):
     seen = live_studio[0].get(timeout=65)
     assert "csv" in seen, seen
@@ -57,8 +57,8 @@ def test_similarity_csv(similarity_root, live_studio, case, tmp_path, record_pro
     check = verify(NAME, case, reader["outputs"], params, method["outputs"])
     assert method["outputs"]["summary"]["valid_pairs"] == 36
     assert method["outputs"]["form"]["info"]["sid"] == ["001", "1", "甲", "a,4", "S", "u", "v", "z", "end"]
-    assert writer["outputs"]["csv"] == record["result"]["sample_matrix"] == seen["csv"]
+    assert writer["outputs"]["csv"] == record["result"]["statistics"] == seen["csv"]
     check_csv(seen["csv"], method["outputs"]["form"])
-    assert sha256(seen["csv"].encode()).hexdigest() == record["file_sha256"]["sample_matrix"]
+    assert sha256(seen["csv"].encode()).hexdigest() == record["file_sha256"]["statistics"]
     record_property("similarity_studio", validation.canonical(dict(
         acceptance=False, wheel=similarity_root, observed=seen, record=record, measurement=check)).decode())
