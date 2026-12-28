@@ -25,6 +25,7 @@ PARTITION = ("operon-partition", "1.1.0")
 CLASSIFICATION = ("operon-classification", "1.0.1")
 INFLUENCE = ("operon-influence", "1.0.0")
 TWO_SAMPLE = ("operon-twosample", "1.0.0")
+SIMILARITY = ("operon-similarity", "1.0.0")
 GRAYSCALE = ("operon-grayscale", "1.0.0")
 CALIBRATION = ("operon-calibration", "1.0.0")
 AGREEMENT = ("operon-agreement", "1.0.0")
@@ -67,6 +68,8 @@ def _packages(folder, digest, tmp_path):
         libs.add(TWO_SAMPLE)
     if wheel_filename(*ASSOCIATION) in available:
         libs.add(ASSOCIATION)
+    if wheel_filename(*SIMILARITY) in available:
+        libs.add(SIMILARITY)
     if wheel_filename(*GRAYSCALE) in available:
         libs.add(GRAYSCALE)
     if wheel_filename(*CALIBRATION) in available:
@@ -174,7 +177,11 @@ def _runtime_measure(key, parts, root, data, monkeypatch):
             return {"run": isolated, "OUTPUTS": metadata["outputs"]}
 
         patch.setattr(runpy, "run_path", load_entry)
-        if key[:2] == GRAYSCALE:
+        if key[:2] == SIMILARITY:
+            import test_similarity_evidence as similarity
+
+            measured = [similarity.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
+        elif key[:2] == GRAYSCALE:
             import test_grayscale_evidence as grayscale
 
             measured = [grayscale.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
@@ -218,6 +225,8 @@ def _count_positions(metadata, saved):
     # An integer-valued measurement need not be a count (e.g. a score or a probability).
     pair = metadata["library_id"], metadata.get("library_version")
     name, source = metadata["operator_id"], saved["input"]
+    if pair == SIMILARITY and name == "similarity.sample_matrix":
+        return {(2, i) for i in range(len(source["summary_fields"]))}
     if pair == GRAYSCALE and name == "grayscale.otsu_mask":
         return {(1, source["summary_fields"].index(k)) for k in ("pixels", "foreground_pixels")}
     if pair == PARTITION and name == "partition.pair_confusion_matrix":
@@ -360,6 +369,9 @@ def test_packaged_scientific_replay(tmp_path, monkeypatch, record_property):
     if INFLUENCE in modules:
         extra += 8
         cases += 32
+    if SIMILARITY in modules:
+        extra += 1
+        cases += 30
     if GRAYSCALE in modules:
         extra += 1
         cases += 12

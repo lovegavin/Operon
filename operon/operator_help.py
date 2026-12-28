@@ -647,6 +647,28 @@ _PARAMETER_HELP['operon-grayscale', '1.0.0', 'grayscale.otsu_mask'] = {
 }
 
 
+_PARAMETER_HELP['operon-similarity', '1.0.0', 'similarity.sample_matrix'] = {
+    'metric': {
+        'zh': '选择相似度。Pearson 衡量线性相关，Spearman 按并列平均秩计算，余弦比较向量方向。',
+        'en': 'Select a similarity measure. Pearson measures linear association, Spearman uses average ranks '
+              'for ties, and cosine compares vector directions.',
+        'choices': [{'value': 'pearson', 'zh': 'Pearson 相关', 'en': 'Pearson correlation'},
+                    {'value': 'spearman', 'zh': 'Spearman 秩相关', 'en': 'Spearman rank correlation'},
+                    {'value': 'cosine', 'zh': '余弦相似度', 'en': 'Cosine similarity'}],
+    },
+    'id_column': {
+        'zh': '可选。填入样本注释列名，如 sid。该列须为不重复的非空文本，用作结果行列标识。留空时使用样本轴标签。',
+        'en': 'Optional sample annotation such as sid. Its distinct nonempty text values label both output axes. '
+              'Leave blank to use the sample axis labels.',
+    },
+    'min_valid': {
+        'zh': '每对样本至少需要多少个共同非缺失特征。默认 3，最小 2，最大为特征总数。',
+        'en': 'Minimum number of features observed in both samples. Defaults to 3. '
+              'Choose a value from 2 through the feature count.',
+    },
+}
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     # The runtime-only releases retain the reviewed usage and Form annotations.
@@ -668,6 +690,13 @@ def reviewed(key):
             labels = _TWO_SAMPLE.get(name)
         elif library == 'operon-diagnostics' and version == '1.0.0':
             labels = _DIAGNOSTICS.get(name)
+        elif key == ('operon-similarity', '1.0.0', 'similarity.sample_matrix'):
+            labels = ('逐对计算样本相似度并返回对称矩阵。仅使用两行共同有值的特征。'
+                      '有效特征不足、相关系数遇到常量行、余弦遇到零向量时返回缺失值，对角线同样适用。'
+                      '日志按无序样本对计数，排除对角线。',
+                      'Return a symmetric sample similarity matrix using features observed in both rows. '
+                      'Insufficient overlap, a constant row for correlation or a zero vector for cosine gives '
+                      'a missing value, including on the diagonal. Log unordered pair counts excluding the diagonal.')
         elif key == ('operon-grayscale', '1.0.0', 'grayscale.otsu_mask'):
             labels = ('用 Otsu 法将单张灰度矩阵分为前景 1 和背景 0。按实际灰度级计算，若多个阈值并列则取最小值。'
                       '日志记录阈值、像素总数、前景数及占比。',

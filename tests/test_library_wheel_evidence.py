@@ -129,7 +129,7 @@ def test_historical_wheel_is_readable_but_new_build_requires_evidence(tmp_path):
     ("tables", "1.4.0"), ("operon-seed", "2.7.0"), ("operon-spatial", "1.4.0"),
     ("operon-statistics", "1.5.0"), ("operon-matrix", "1.3.0"), ("operon-partition", "1.1.0"),
     ("operon-classification", "1.0.1"), ("operon-influence", "1.0.0"), ("operon-twosample", "1.0.0"),
-    ("operon-calibration", "1.0.0"), ("operon-grayscale", "1.0.0"),
+    ("operon-calibration", "1.0.0"), ("operon-grayscale", "1.0.0"), ("operon-similarity", "1.0.0"),
     ("operon-agreement", "1.0.0"), ("operon-association", "1.0.0"), ("operon-diagnostics", "1.0.0"),
 ])
 def test_new_official_release_cannot_strip_all_companions(tmp_path, library, release):

@@ -15,7 +15,7 @@ if __name__ == "__main__":
 from scripts import (
     build_agreement_library, build_association_library, build_calibration_library, build_classification_library,
     build_diagnostics_library, build_grayscale_library, build_influence_library, build_matrix_library,
-    build_official_library, build_operator_runtime, build_partition_library, build_spatial_library,
+    build_official_library, build_operator_runtime, build_partition_library, build_similarity_library, build_spatial_library,
     build_statistics_library, build_twosample_library,
 )
 from scripts.build_portable import digest, publish_table_files
@@ -25,7 +25,7 @@ BUILDERS = (
     build_official_library, build_spatial_library, build_matrix_library, build_partition_library,
     build_statistics_library, build_classification_library, build_influence_library, build_twosample_library,
     build_association_library, build_diagnostics_library, build_agreement_library, build_calibration_library,
-    build_grayscale_library,
+    build_grayscale_library, build_similarity_library,
 )
 
 

@@ -289,6 +289,20 @@ def description(binding):
                 "info.upper, info.alphabet or info.ploidy. Bind column names in order to output_key on the new "
                 f"sample axis. Write {name}_p with info.representation=pvalue. Drop original annotations, encodings "
                 "and units. Log statistics in column order. Stop on an invalid approximation or probability underflow.")
+    elif (library, version, operator) == ("operon-similarity", "1.0.0", "similarity.sample_matrix"):
+        pair = ("输入至少两个样本的数值矩阵，sample 和 feature 可互换，要求 info.missing_code=null。"
+                "整数绝对值小于 2^53。拒绝数值编码，保留样本注释及其 info.encoders。"
+                "用样本标签或指定的未编码标识列命名两轴，标识不能与样本注释列名冲突。"
+                "移除原特征轴、特征注释及原值属性，包括 info.transform 和相关参数。"
+                "写入 info.representation=similarity.pearson、similarity.spearman 或 similarity.cosine。"
+                "CSV 保留列名和样本注释，省略编码、表示属性和独立的行标签。",
+                "Provide at least two samples on sample and feature axes in either order with info.missing_code=null. "
+                "Integer magnitudes must be below 2^53. Reject encoded measurements. Keep sample annotations and "
+                "their info.encoders. Use sample labels or an unencoded ID column on both axes. "
+                "IDs cannot collide with sample annotation names. Drop the old feature axis, feature annotations "
+                "and value properties including info.transform and its parameters. Set info.representation to "
+                "similarity.pearson, similarity.spearman or similarity.cosine. CSV keeps column names and sample "
+                "annotations but omits encoders, the representation and separate row labels.")
     elif (library, version, operator) == ("operon-grayscale", "1.0.0", "grayscale.otsu_mask"):
         pair = ("仅输入完整的有限灰度矩阵，整数绝对值须小于 2^53。将行标识等非像素列放入 info_columns。"
                 "sample 和 feature 两轴可互换。保留标签、轴注释及仅针对注释的 info.encoders。"
@@ -508,6 +522,11 @@ def usage(binding):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
         removes.add("encoders")
+    elif library == "operon-similarity":
+        depends.update(_CLEARED | {"missing_code", "encoders"})
+        writes.update(("missing_code", "representation"))
+        updates.add("encoders")
+        removes.update((_CLEARED - {"representation"}) | {"encoders"})
     elif library == "operon-grayscale":
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.update(("missing_code", "transform"))

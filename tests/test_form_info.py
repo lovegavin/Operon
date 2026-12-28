@@ -18,6 +18,7 @@ from scripts import build_influence_library as influence
 from scripts import build_agreement_library as agreement
 from scripts import build_calibration_library as calibration
 from scripts import build_grayscale_library as grayscale
+from scripts import build_similarity_library as similarity
 from scripts import build_association_library as association
 from scripts import build_diagnostics_library as diagnostics
 from scripts import build_twosample_library as twosample
@@ -170,6 +171,7 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
     install_library(workspace.data, agreement.build(tmp_path / "dist"))
     install_library(workspace.data, calibration.build(tmp_path / "dist"))
     install_library(workspace.data, grayscale.build(tmp_path / "dist"))
+    install_library(workspace.data, similarity.build(tmp_path / "dist"))
     install_library(workspace.data, diagnostics.build(tmp_path / "dist"))
     install_library(workspace.data, twosample.build(tmp_path / "dist"))
     install_library(workspace.data, partition.build(tmp_path / "dist"))
@@ -194,7 +196,7 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
         keys = [set(re.findall(r"(?<![A-Za-z_])info\.([a-z_]+)", text)) for text in help_info.values()]
         assert keys[0] == keys[1] and "missing_code" in keys[0] and keys[0] <= terms.keys()
         coverage[name] = dict(library=library, version=release, keys=sorted(keys[0]))
-    assert len(coverage) == len(listing["operators"]) == 98
+    assert len(coverage) == len(listing["operators"]) == 99
     assert set().union(*(row["keys"] for row in coverage.values())) == terms.keys()
     for word in ("total", "spot", "transform", "normal_score"):
         hits = analysis.discover(data=workspace.data, query="info." + word)
@@ -206,11 +208,14 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
 def test_official_uses_are_exactly_the_current_table(record_property):
     result = official_review()
     forward, reverse = result["by_operator"], result["by_keyword"]
-    assert len(forward) == 89 and all(any(entry.values()) for entry in forward.values())
+    assert len(forward) == 90 and all(any(entry.values()) for entry in forward.values())
     for name in diagnostics.METHODS:
         changes = forward["operon-diagnostics@1.0.0:diagnostics." + name]
         assert changes["writes"] == ["missing_code"]
         assert changes["updates"] == [] and changes["removes"] == ["encoders"]
+    matrix_info = forward["operon-similarity@1.0.0:similarity.sample_matrix"]
+    assert matrix_info["writes"] == ["missing_code", "representation"]
+    assert "encoders" in matrix_info["updates"] and "transform" in matrix_info["removes"]
     mask = forward["operon-grayscale@1.0.0:grayscale.otsu_mask"]
     assert mask["writes"] == ["missing_code", "transform"]
     assert "encoders" in mask["depends"] and mask["updates"] == mask["removes"] == []
