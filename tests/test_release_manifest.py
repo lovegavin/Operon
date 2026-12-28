@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from operon.capsules import validation
 from runtime_assets import runtime_path
 from scripts.build_studio_libraries import build
 from scripts.build_operator_runtime import FILENAME, SHA256
@@ -18,7 +19,7 @@ def test_release_files_and_scientific_coverage(tmp_path, record_property):
     out = tmp_path / "libraries"
     manifest = build(runtime_path(), out)
     sums = (out / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
-    assert len(sums) == len(manifest) == 11
+    assert len(sums) == len(manifest) == 12
     assert {p.name for p in out.iterdir()} == set(manifest) | {"SHA256SUMS.txt"}
     for line, name in zip(sums, sorted(manifest), strict=True):
         data = (out / name).read_bytes()
@@ -28,9 +29,12 @@ def test_release_files_and_scientific_coverage(tmp_path, record_property):
     assert manifest[FILENAME]["sha256"] == SHA256
     assert TABLE_WHEEL in manifest and "m49-regions.csv" in manifest
     rows = _delivered(sorted(out.glob("*.whl")))
-    assert len({key[:2] for key in rows}) == 9
-    assert Counter(r["role"] for r in rows.values()) == dict(reader=5, computation=71, writer=4)
-    assert sum(len(r["comparisons"]) for r in rows.values()) == 203
+    versions = {key[:2] for key in rows}
+    assert rows.keys() == {key for key in validation._REVIEWED if key[:2] in versions}
+    assert ("operon-association", "1.0.0") in versions
+    assert len(versions) == 10
+    assert Counter(r["role"] for r in rows.values()) == dict(reader=5, computation=76, writer=4)
+    assert sum(len(r["comparisons"]) for r in rows.values()) == 243
     record_property("distribution", json.dumps(manifest))
 
 
