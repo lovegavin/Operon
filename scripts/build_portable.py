@@ -194,7 +194,9 @@ def _prune_shims(scripts: Path, original: set[Path]) -> None:
 def _portable_member(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
     if Path(info.name).name == "__pycache__":
         return None
-    info.uid = info.gid = info.mtime = 0
+    info.uid = info.gid = 0
+    # Match the ZIP epoch. GNU tar 1.26 warns on every member dated 1970.
+    info.mtime = 315532800  # 1980-01-01 UTC
     info.uname = info.gname = ""
     return info
 

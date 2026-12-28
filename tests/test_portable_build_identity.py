@@ -55,12 +55,14 @@ def test_rebuilt_archive_preserves_real_files_and_has_no_temporary_launchers(tmp
         if windows:
             with zipfile.ZipFile(archive) as z:
                 assert z.read(member) == keep.read_bytes()
+                assert {item.date_time for item in z.infolist()} == {(1980, 1, 1, 0, 0, 0)}
                 names = z.namelist()
         else:
             with tarfile.open(archive) as t:
                 assert t.extractfile(member).read() == keep.read_bytes()
                 if os.name != "nt":
                     assert t.getmember(member).mode & 0o111
+                assert {item.mtime for item in t} == {315532800}
                 names = t.getnames()
         assert all("__pycache__" not in name and not name.endswith("/" + drop.name) for name in names)
         archives.append(archive.read_bytes())
