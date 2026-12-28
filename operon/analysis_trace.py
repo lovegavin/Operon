@@ -4,6 +4,7 @@ from collections import Counter
 from fractions import Fraction
 from math import comb
 import math
+from sys import float_info
 
 from .analysis import _encode, _revision_changes
 from .graphs.bindings import _identity
@@ -26,6 +27,9 @@ def _partition(before, after):
 
 
 def _difference(number):
+    # Keep whole differences exact even when the nearest double is a different integer.
+    if number.denominator == 1 and number >= 2**53:
+        return number.numerator if number <= float_info.max else str(number)
     # A valid pair of finite JSON numbers can have a difference beyond binary64.
     try:
         value = float(number)

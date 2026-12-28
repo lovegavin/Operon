@@ -3,6 +3,7 @@
 from copy import deepcopy
 from itertools import product
 import json
+import sys
 
 import pytest
 
@@ -196,3 +197,56 @@ def test_partition_counts_against_independent_ari():
         assert actual["adjusted_rand_index"] == pytest.approx(ari(a, b), abs=1e-14)
         assert actual["changed_pairs"] == sum(
             (a[i] == a[j]) != (b[i] == b[j]) for i in range(len(a)) for j in range(i + 1, len(a)))
+
+
+@pytest.mark.parametrize("left,right", [
+    (0, 2**53 - 1), (0, 2**53), (1, 2**53 + 2), (-2**53, 1),
+    (2**53, 2**53 + 1), (1.0, 10**60 + 2), (10**250 + 2, 1.0),
+    (0, 2**1000 + 1), (2**1000 + 1, 0), (-10**308, 10**308),
+    (1, int(sys.float_info.max)), (-1, int(sys.float_info.max)),
+], ids=["safe", "boundary", "above", "opposite-signs", "neighbors", "large-right", "large-left",
+        "wide-right", "wide-left", "overflow", "below-limit", "one-over-limit"])
+def test_exact_whole_differences_survive_json(left, right, record_property):
+    audit = _audit(_assignment("a", [left]), _assignment("a", [right]))
+    actual = json.loads(json.dumps(audit, allow_nan=False))
+    expected = abs(int(right) - int(left))
+    record_property("whole_difference", _json(dict(before=left, after=right, expected=expected, audit=actual)))
+    assert actual["different_values"] == 1
+    encoded = str(expected) if expected > sys.float_info.max else expected
+    assert actual["max_abs"] == encoded
+    if 2**53 <= expected <= sys.float_info.max:
+        assert type(actual["max_abs"]) is int
+    if not left:
+        assert actual["max_relative_nonzero_base"] is None
+    elif abs(left) == 1:
+        assert actual["max_relative_nonzero_base"] == encoded
+    else:
+        assert actual["max_relative_nonzero_base"] == expected / abs(int(left))
+
+
+@pytest.mark.usefixtures("provisioned")
+def test_trace_large_whole_differences_across_interfaces(analysts, record_property):
+    alice, _ = analysts
+    graph = metric("实收")
+    graph["nodes"] = graph["nodes"][:1]
+    graph["outputs"] = {}
+    numbers = (1, 2**53 + 2, 10**60 + 2)
+    runs = [_run(alice, graph, {"csv": f"部门,实收\nA,{value}\n"}) for value in numbers]
+    original = alice.http("list")
+    reports = []
+    for a, b in ((0, 1), (0, 2), (2, 1), (1, 0)):
+        args = _ids(runs[a], runs[b])
+        reports_by_interface = [read("trace", **args) for read in (alice.cli, alice.http, alice.mcp)]
+        report, http, mcp = reports_by_interface
+        assert _json(report) == _json(http) == _json(mcp)
+        assert report["first_steps"] == ["grouped"] and report["raw_input_changes"] == ["csv"]
+        assert report["result_match"] and not report["changed_results"]
+        audit = _form_delta(report)
+        expected = abs(numbers[b] - numbers[a])
+        assert audit["different_values"] == 2 and audit["max_abs"] == expected
+        relative = expected if numbers[a] == 1 else expected / numbers[a]
+        assert audit["max_relative_nonzero_base"] == relative
+        reports.append(dict(args=args, expected=expected, relative=relative, report=report))
+    assert alice.http("list") == original
+    record_property("trace_integer_interfaces", _json(dict(inputs=numbers, records=runs,
+                                                          interfaces=["CLI", "HTTP", "MCP"], reports=reports)))

@@ -106,15 +106,17 @@ function pretty(value) {
   return JSON.stringify(value, null, 2);
 }
 
+// Preserve the root's number tokens in step comparisons and JSON previews.
+function resultNumber(value, source) {
+  if (typeof value !== "number" || (Math.abs(value) <= Number.MAX_SAFE_INTEGER && !Object.is(value, -0)))
+    return value;
+  if (!source || typeof JSON.rawJSON !== "function")
+    throw new RangeError(L("请更新浏览器以准确显示结果数值。", "Update your browser to display result numbers exactly."));
+  return JSON.rawJSON(source);
+}
+
 function parseAnalysisResult(text) {
-  // Preserve the root's number tokens in step comparisons and JSON previews.
-  return JSON.parse(text, (key, value, context) => {
-    if (typeof value !== "number" || (Math.abs(value) <= Number.MAX_SAFE_INTEGER && !Object.is(value, -0)))
-      return value;
-    if (!context?.source || typeof JSON.rawJSON !== "function")
-      throw new RangeError(L("请更新浏览器以准确显示结果数值。", "Update your browser to display result numbers exactly."));
-    return JSON.rawJSON(context.source);
-  });
+  return JSON.parse(text, (key, value, context) => resultNumber(value, context?.source));
 }
 
 // Leave the original group name intact when copying it from a result.
@@ -5135,6 +5137,14 @@ function parseCanvasReply(text, graphOnly = false) {
       if (change.kind !== "parameter") continue;
       for (const [key, token] of sources.get(change) || []) change[key] = canvasNumber(token);
     }
+    for (const step of reply.result.steps || []) {
+      for (const {audit} of step.ports || []) {
+        if (audit?.state !== "aligned" || audit.partition) continue;
+        for (const key of ["max_abs", "max_relative_nonzero_base"]) {
+          if (typeof audit[key] === "number") audit[key] = resultNumber(audit[key], sources.get(audit)?.get(key));
+        }
+      }
+    }
   }
   return reply;
 }
@@ -6891,9 +6901,12 @@ const canvasRuns = (() => {
       if (detail.features_reordered) flags.push(L("特征已重排","Features reordered"));
       if (detail.binding_changes) flags.push(L("轴绑定已变更","Axis bindings changed"));
       if (detail.metadata_changes.length) flags.push(L("元信息变化","Changed metadata") + " " + list(detail.metadata_changes));
+      const relative = detail.max_relative_nonzero_base == null ?
+        L("无可比较的非零基准值","No comparable nonzero baseline values") :
+        L("最大相对差（非零基准）","Max relative difference (nonzero baseline)") + " " + esc(resultScalar(detail.max_relative_nonzero_base));
       return flags.join(" · ") + " · " + (part ?
         `ARI ${esc(part.adjusted_rand_index)} · ${L("编号变化","Changed labels")} ${esc(part.changed_labels)} · ${L("归属关系变化的点位对","Changed co-memberships")} ${esc(part.changed_pairs)} / ${esc(part.total_pairs)}` :
-        `${L("数值变化","Changed values")} ${esc(detail.different_values)} · ${L("缺失状态变化","Missingness changes")} ${esc(detail.missingness_changes)} · ${L("最大绝对差","Max absolute difference")} ${esc(detail.max_abs)}`);
+        `${L("数值变化","Changed values")} ${esc(detail.different_values)} · ${L("缺失状态变化","Missingness changes")} ${esc(detail.missingness_changes)} · ${L("最大绝对差","Max absolute difference")} ${esc(resultScalar(detail.max_abs))} · ${relative}`);
     };
     const row = s => `<details data-trace-step="${esc(s.id)}" ${s.ports.length ? "open" : ""}>
       <summary><code>${esc(s.id)}</code> · ${s.ports.length ? list(s.ports.map(p => p.port)) : L("输出一致","Outputs match")}</summary>
