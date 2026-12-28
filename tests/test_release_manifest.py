@@ -19,7 +19,7 @@ def test_release_files_and_scientific_coverage(tmp_path, record_property):
     out = tmp_path / "libraries"
     manifest = build(runtime_path(), out)
     sums = (out / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
-    assert len(sums) == len(manifest) == 19
+    assert len(sums) == len(manifest) == 20
     assert {p.name for p in out.iterdir()} == set(manifest) | {"SHA256SUMS.txt"}
     for line, name in zip(sums, sorted(manifest), strict=True):
         data = (out / name).read_bytes()
@@ -39,9 +39,10 @@ def test_release_files_and_scientific_coverage(tmp_path, record_property):
     assert ("operon-similarity", "1.0.0") in versions
     assert ("operon-partial", "1.0.0") in versions
     assert ("operon-probability", "1.0.0") in versions
-    assert len(versions) == 17
-    assert Counter(r["role"] for r in rows.values()) == dict(reader=5, computation=94, writer=4)
-    assert sum(len(r["comparisons"]) for r in rows.values()) == 459
+    assert ("operon-posthoc", "1.0.0") in versions
+    assert len(versions) == 18
+    assert Counter(r["role"] for r in rows.values()) == dict(reader=5, computation=96, writer=4)
+    assert sum(len(r["comparisons"]) for r in rows.values()) == 531
     record_property("distribution", json.dumps(manifest))
 
 

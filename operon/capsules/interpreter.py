@@ -21,6 +21,14 @@ from ..graphs.bindings import (OperatorKey, _identity, inspect_form_graph, norma
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-posthoc", "1.0.0", "posthoc.conover"): (
+        "d3aaacec3f121aab4d06a5b7bb698c65ed553b8c2316f5139d9ec813300d9275",
+        "b76404903a96b4d16fc97e023e665080a048829f459556d7c00f9336dfc4bcc0",
+    ),
+    ("operon-posthoc", "1.0.0", "posthoc.dunn"): (
+        "eca288db6c13901ae4c6bb860e1e9ed01ea1228bba78ec29454e8f8d89ff50a5",
+        "a48a55f72b6fb92fb9af7f900e2ffb6fb54c8f3b4b8041aeb0aa17e3e4a4425c",
+    ),
     ("operon-probability", "1.0.0", "probability.correction"): (
         "cda36a2fcb86e316149bce3c398472548a55e24136989214cb44ff9dac3a59a7",
         "4a746f9c2e8b43c5f391517b59f7dc01bb3b6628985b417401fca1e467184759",

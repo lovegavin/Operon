@@ -765,6 +765,53 @@ _PARAMETER_HELP['operon-probability', '1.0.0', 'probability.fisher_combined'] = 
 }
 
 
+_POSTHOC = {
+    'sample_key': {
+        'zh': '在读表时将样本和分组两列设为注释，如 sid,arm。在此填写唯一文本样本标识列名 sid。',
+        'en': 'Read both ID and group as annotations, e.g. sid,arm. Enter the unique text ID column here, e.g. sid.',
+    },
+    'group_key': {
+        'zh': '填写同一张表中的文本分组列名，如 arm。每组至少两个独立样本。',
+        'en': 'Name the text group column in the same table, e.g. arm. Each group needs at least two observations.',
+    },
+    'group_order': {
+        'zh': '依次列出全部组名，如 A,B,C。将按 A 对 B、A 对 C、B 对 C 比较，方向为前组减后组。含逗号的组名用双引号括起。',
+        'en': 'List all groups in order. A,B,C compares A to B, A to C, then B to C. '
+              'Use first minus second. Double-quote names containing commas.',
+    },
+    'confirm_independent': {
+        'zh': '仅在确认各观测相互独立时勾选。配对样本或重复测量不适用。',
+        'en': 'Confirm independent observations. Exclude paired samples and repeated measurements.',
+    },
+    'alternative': {
+        'zh': '按事先指定的方向检验平均秩差。单侧检验随组序改变方向。',
+        'en': 'Choose a prespecified direction for the difference in mean ranks. One-sided tests depend on order.',
+        'choices': [
+            {'value': 'two-sided', 'zh': '双侧', 'en': 'Two-sided'},
+            {'value': 'less', 'zh': '前组更小', 'en': 'First lower'},
+            {'value': 'greater', 'zh': '前组更大', 'en': 'First higher'},
+        ],
+    },
+    'adjustment': {
+        'zh': '每个特征的全部组对为一个检验族。Holm 或 Bonferroni 控制族错误率。选不校正时 adjusted_p 与 p 相同。',
+        'en': 'Adjust all pairs within each feature. Holm and Bonferroni target family-wise error. '
+              'With no adjustment, adjusted_p equals p.',
+        'choices': [
+            {'value': 'holm', 'zh': 'Holm', 'en': 'Holm'},
+            {'value': 'bonferroni', 'zh': 'Bonferroni', 'en': 'Bonferroni'},
+            {'value': 'none', 'zh': '不校正', 'en': 'No adjustment'},
+        ],
+    },
+    'output_labels': {
+        'zh': '给输出中的特征名、前组、后组三列命名，如 variable,first,second。请用三个不同且未保留的名称。',
+        'en': 'Name the feature, first group and second group columns, e.g. variable,first,second. '
+              'Use three distinct non-reserved names.',
+    },
+}
+for _method in ('conover', 'dunn'):
+    _PARAMETER_HELP['operon-posthoc', '1.0.0', 'posthoc.' + _method] = _POSTHOC
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     # The runtime-only releases retain the reviewed usage and Form annotations.
@@ -786,6 +833,21 @@ def reviewed(key):
             labels = _TWO_SAMPLE.get(name)
         elif library == 'operon-diagnostics' and version == '1.0.0':
             labels = _DIAGNOSTICS.get(name)
+        elif library == 'operon-posthoc' and version == '1.0.0':
+            labels = {
+                'posthoc.conover': (
+                    'Conover 组间秩比较。按特征合并排名，并列取平均秩。用组内秩变异计算有符号 t 值，'
+                    '自由度为样本数减组数。组内无变异时停止。请先检查总体检验结果和事后比较的适用性。',
+                    'Conover comparisons on pooled midranks per feature. Use within-group variation for signed t '
+                    'with sample count minus group count degrees of freedom. Reject zero residual variance. '
+                    'Check the omnibus test and the suitability of post hoc comparisons first.'),
+                'posthoc.dunn': (
+                    'Dunn 组间秩比较。按特征合并排名，并列取平均秩。用校正并列后的总体秩样本方差计算有符号 z 值，'
+                    '按正态近似计算概率。全列相同时停止。小样本或大量并列时近似可能不可靠。',
+                    'Dunn comparisons on pooled midranks per feature. Use the tie-corrected rank variance for '
+                    'signed z and a normal approximation. Reject constant columns. Small samples or many ties '
+                    'can make this approximation unreliable.'),
+            }.get(name)
         elif library == 'operon-probability' and version == '1.0.0':
             labels = {
                 'probability.correction': (

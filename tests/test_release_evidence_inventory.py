@@ -25,6 +25,7 @@ from scripts import build_grayscale_library as grayscale
 from scripts import build_similarity_library as similarity
 from scripts import build_partial_library as partial
 from scripts import build_probability_library as probability
+from scripts import build_posthoc_library as posthoc
 from scripts import build_association_library as association
 from scripts import build_diagnostics_library as diagnostics
 from scripts import build_twosample_library as twosample
@@ -256,7 +257,7 @@ def test_all_exact_releases_and_original_entries(tmp_path, monkeypatch, record_p
               diagnostics.build(tmp_path / "diagnostics"), agreement.build(tmp_path / "agreement"),
               calibration.build(tmp_path / "calibration"), grayscale.build(tmp_path / "grayscale"),
               similarity.build(tmp_path / "similarity"), partial.build(tmp_path / "partial"),
-              probability.build(tmp_path / "probability")]
+              probability.build(tmp_path / "probability"), posthoc.build(tmp_path / "posthoc")]
     pairs = {pair for pair, path in paths.items() if path.name in {w.name for w in wheels}}
     assert len(pairs) == len(wheels)
     rows = {}
@@ -270,7 +271,7 @@ def test_all_exact_releases_and_original_entries(tmp_path, monkeypatch, record_p
     for key, row in current.items():
         assert all(rows[key][name] == value for name, value in row.items())
     summary = _validate(rows, originals, current.keys())
-    assert len(paths) == 50 and len(rows) == 425 and len(current) == 103
+    assert len(paths) == 51 and len(rows) == 427 and len(current) == 105
     # Older components have no declared runtime. Inspect their frozen comparisons without rebuilding them.
     for library, versions in {
         "operon-statistics": {"1.0.0": (4, 10), "1.1.0": (7, 17), "1.2.0": (18, 42),
@@ -285,16 +286,16 @@ def test_all_exact_releases_and_original_entries(tmp_path, monkeypatch, record_p
             if library == "operon-statistics":
                 assert {k[2] for k in entries} == {"statistics." + n for n in statistics.MEMBERS[version]}
     assert summary["archived_missing_runtime"] == 322 and summary["archived_with_validation"] == 117
-    assert summary["archived_comparisons"] == 236 and summary["active_calls"] == 457
+    assert summary["archived_comparisons"] == 236 and summary["active_calls"] == 529
     assert summary["original_entries"] == 1190 and summary["source_files"] == 1189
-    assert summary["registered_source_digests"] == 144 and summary["registered_without_validation"] == 205
+    assert summary["registered_source_digests"] == 146 and summary["registered_without_validation"] == 205
     assert len(summary["same_local_name_only"]) == 79
     counts = summary["registered_counts"]
-    assert {k: v["listed"] for k, v in counts.items()} == dict(reader=26, computation=344, writer=23, unresolved=32)
-    assert {k: v["checked"] for k, v in counts.items()} == dict(reader=5, computation=94, writer=4, unresolved=0)
+    assert {k: v["listed"] for k, v in counts.items()} == dict(reader=26, computation=346, writer=23, unresolved=32)
+    assert {k: v["checked"] for k, v in counts.items()} == dict(reader=5, computation=96, writer=4, unresolved=0)
     assert all(v["checked"] == v["passed"] for v in counts.values())
-    assert sum(v["comparisons"] for v in counts.values()) == 459
-    assert sum(v["comparisons"] for v in summary["active_counts"].values()) == 459
+    assert sum(v["comparisons"] for v in counts.values()) == 531
+    assert sum(v["comparisons"] for v in summary["active_counts"].values()) == 531
     report = dict(summary, platform=sys.platform, wheel_list_sha256=digest, original=originals,
                   registered=[dict(rows[k], active=k in current) for k in sorted(rows)])
     raw = validation.canonical(report)

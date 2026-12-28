@@ -16,6 +16,10 @@ from .sources import SourceTree
 # Bind the reviewed evidence as well as the implementation. A recalculated
 # manifest alone cannot distinguish a rewritten comparison from an original.
 _REVIEWED = {
+    ("operon-posthoc", "1.0.0", "posthoc.conover"):
+        "17974a054d6522da84ce722328db0f043dda9fb59f0954d280291ad050c48830",
+    ("operon-posthoc", "1.0.0", "posthoc.dunn"):
+        "815bf99bc5c479e5e3156cf2d90bacc333bf8deb984e59293270639d779dedb2",
     ("operon-probability", "1.0.0", "probability.correction"):
         "f279be668ebc1fabf3968b94058d94a7e4a2ec5c05177aae3c2ab3ee2cfcf0df",
     ("operon-probability", "1.0.0", "probability.fisher_combined"):

@@ -289,6 +289,21 @@ def description(binding):
                 "info.upper, info.alphabet or info.ploidy. Bind column names in order to output_key on the new "
                 f"sample axis. Write {name}_p with info.representation=pvalue. Drop original annotations, encodings "
                 "and units. Log statistics in column order. Stop on an invalid approximation or probability underflow.")
+    elif library == "operon-posthoc" and version == "1.0.0":
+        pair = ("输入为 sample 和 feature 两轴的完整数值矩阵，轴可互换，要求 info.missing_code=null。"
+                "样本标识和分组须为样本轴上的未编码文本，组数为 2 至 100。整数绝对值须小于 2^53。"
+                "拒绝测量值编码以及 info.representation、info.transform 等冲突属性。"
+                "按特征、组对顺序输出两组样本数、平均秩、前组减后组的秩差、统计量、原始和校正概率。"
+                "用指定的三列样本注释标识特征和组对。移除原轴注释、info.encoders 和其余全表属性。"
+                f"写入 info.representation={operator} 和缺失标记。CSV 保留三列标识，省略矩阵属性。",
+                "Use complete sample and feature axes in either order with info.missing_code=null. "
+                "Use unencoded text IDs and groups on the sample axis, 2 to 100 groups and integer magnitudes "
+                "below 2^53. Reject encoded measurements and conflicting info.representation or info.transform. "
+                "For each feature then pair, report sizes, mean ranks, first minus second, statistic, raw and "
+                "adjusted p-values. Three selected sample annotations identify each feature and pair. Remove "
+                "input annotations, info.encoders and remaining matrix properties. "
+                f"Write info.representation={operator} and the missing marker. CSV keeps all three labels "
+                "and omits matrix properties.")
     elif library == "operon-probability" and version == "1.0.0":
         combine = operator == "probability.fisher_combined"
         pair = ("输入为 sample 和 feature 两轴的数值矩阵，轴可互换。要求 info.missing_code=null。"
@@ -561,7 +576,7 @@ def usage(binding):
         updates.add("encoders")
         if name == "probability.fisher_combined":
             removes.add("encoders")
-    elif library == "operon-partial":
+    elif library in ("operon-partial", "operon-posthoc"):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.update(("missing_code", "representation"))
         removes.add("encoders")
