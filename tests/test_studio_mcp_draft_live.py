@@ -114,6 +114,8 @@ def _handoff(request):
   }));
   await observe({lease:'computed', run:receipt.dataset.run, outputs:JSON.parse(canvas('outputs').textContent), steps, trace});
   await revisions();
+  // The fetch observer sees the response before Studio renders the refreshed rows.
+  await wait('MCP revision visible', () => rows().length === 3 && load(first) && load(edited));
   const newer = rows().map(r => r.dataset.canvasGraphLoad).filter(id => id !== first && id !== edited);
   check(newer.length === 1, 'one new revision after MCP reconnect');
   await open(newer[0], 'grouped', 'petal_width');
