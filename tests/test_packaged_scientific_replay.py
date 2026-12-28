@@ -1,6 +1,7 @@
 """Replay independent comparisons from pinned wheel bytes per docs/protocol/operator.md."""
 
 from collections import Counter
+from fractions import Fraction
 from hashlib import sha256
 import json
 import os
@@ -205,6 +206,84 @@ def _runtime_measure(key, parts, root, data, monkeypatch):
                               executable_sha256=sha256(binary.read_bytes()).hexdigest(), calls=calls)
 
 
+def _count_positions(metadata, saved):
+    # These are positions in the reviewed comparisons, including flattened log values.
+    # An integer-valued measurement need not be a count (e.g. a score or a probability).
+    pair = metadata["library_id"], metadata.get("library_version")
+    name, source = metadata["operator_id"], saved["input"]
+    if pair == PARTITION and name == "partition.pair_confusion_matrix":
+        return {(i,) for i in range(4)}
+    if pair == SEED and name == "operon-seed.describe":
+        return {(0, 4), (0, 5)}
+    if pair == INFLUENCE and name == "influence.press":
+        return {(0, 2), (0, 3)}
+    if pair in (CALIBRATION, AGREEMENT, DIAGNOSTICS):
+        columns = source["output_labels"]["feature"]
+        discrete = {"n", "events", "n_bins", "n_categories", "n_raters", "n_conditions", "n_subjects",
+                    "df", "df_num", "df_denom"}
+        return {(i, columns[k]) for i in range(len(saved["expected"])) for k in columns.keys() & discrete}
+    if pair == CLASSIFICATION:
+        layout = source["layout"]
+        nulls = {tuple(pos) for pos in layout["null_positions"]}
+        names = [field for i in range(layout["rows"]) for j, field in enumerate(layout["features"])
+                 if (i, j) not in nulls]
+        discrete = {"n", "n_neg", "n_pos", "n_samples", "n_treat", "missing_excluded", "true_positive",
+                    "false_positive", "tn", "tp", "fn", "fp"}
+        assert [len(names), len(layout["numeric_summary"])] == list(map(len, saved["expected"]))
+        return {(i, j) for i, fields in enumerate((names, layout["numeric_summary"]))
+                for j, field in enumerate(fields) if field in discrete}
+    return set()
+
+
+def _relative_value(value):
+    if value is None:
+        return None
+    try:
+        result = float(value)
+    except OverflowError:
+        return str(value)
+    return str(value) if value and not result else result
+
+
+def _value_errors(metadata, saved, live):
+    """Supplement the independent replay without changing frozen cases under docs/protocol/operator.md."""
+    remaining = _count_positions(metadata, saved)
+    cells = []
+    maximum = None
+
+    def walk(path, ref, actual, old_ref, old_actual):
+        nonlocal maximum
+        if isinstance(ref, (dict, list)):
+            keys = sorted(ref) if isinstance(ref, dict) else range(len(ref))
+            for k in keys:
+                walk(path + (k,), ref[k], actual[k], old_ref[k], old_actual[k])
+            return
+        if type(ref) not in (float, int):
+            # Exact cases may also contain names, flags or nulls.
+            assert live["metric"] == "exact"
+            return
+        discrete = path in remaining
+        if discrete:
+            assert ref >= 0 and int(ref) == ref and ref == actual == old_ref == old_actual, (
+                metadata["operator_id"], path, "count or degrees of freedom changed")
+            remaining.remove(path)
+        absolute = validation._difference(ref, actual)
+        ratio = None
+        if ref:
+            ratio = abs((Fraction(actual) - Fraction(ref)) / Fraction(ref))
+            if maximum is None or ratio > maximum:
+                maximum = ratio
+        cells.append(dict(path=list(path), absolute=absolute, relative=_relative_value(ratio), count_or_df=discrete))
+
+    walk((), live["expected"], live["observed"], saved["expected"], saved["observed"])
+    assert not remaining, (metadata["operator_id"], remaining)
+    absolute = max((item["absolute"] for item in cells), default=None)
+    if live["metric"] == "max_abs":
+        assert absolute == live["deviation"]
+    return dict(values=cells, max_abs=absolute, max_relative_nonzero_reference=_relative_value(maximum),
+                zero_references=sum(item["relative"] is None for item in cells))
+
+
 def _compare(metadata, saved, actual):
     fixed = ("input", "parameters", "scope", "limitations", "metric", "tolerance")
     for field in fixed:
@@ -223,7 +302,8 @@ def _compare(metadata, saved, actual):
             limit = 1e-9 if field == "expected" and saved["metric"] == "max_abs" else 0
         assert error <= limit, (metadata["operator_id"], field, error, limit)
         drift[field] = error
-    return dict(measurement=live, recorded_reference=saved["reference"], difference_from_record=drift)
+    return dict(measurement=live, recorded_reference=saved["reference"], difference_from_record=drift,
+                numerical_errors=_value_errors(metadata, saved, live))
 
 
 @pytest.mark.skipif(not os.getenv("OPERON_SCIENTIFIC_OUT"), reason="Requires a pinned delivery to replay")
