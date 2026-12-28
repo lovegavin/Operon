@@ -16,6 +16,8 @@ from .sources import SourceTree
 # Bind the reviewed evidence as well as the implementation. A recalculated
 # manifest alone cannot distinguish a rewritten comparison from an original.
 _REVIEWED = {
+    ("operon-grayscale", "1.0.0", "grayscale.otsu_mask"):
+        "1f17334e0ece2ca530739fd39fd81b2167ddefd004f21a791cf61a478ce85cb4",
     ("operon-calibration", "1.0.0", "calibration.calibration_curve"):
         "4db456923c1d48fe6e8fb0f1bdddb2caff0fb6a9930012a264db448ce3ac3c51",
     ("operon-calibration", "1.0.0", "calibration.calibration_slope"):

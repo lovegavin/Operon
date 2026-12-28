@@ -19,6 +19,7 @@ from scripts import build_classification_library as classification, build_partit
 from scripts import build_influence_library as influence
 from scripts import build_agreement_library as agreement
 from scripts import build_calibration_library as calibration
+from scripts import build_grayscale_library as grayscale
 from scripts import build_association_library as association
 from scripts import build_diagnostics_library as diagnostics
 from scripts import build_twosample_library as twosample
@@ -44,7 +45,8 @@ def _install(app):
     versions = [(dict(stats.LIBRARY, version=v), len(methods)) for v, methods in stats.MEMBERS.items()]
     for library, number in [(matrix.LIBRARY, 5), (partition.LIBRARY, 8), (classification.LIBRARY, 7),
                             (influence.LIBRARY, 8), (twosample.LIBRARY, 4), (association.LIBRARY, 5),
-                            (diagnostics.LIBRARY, 4), (agreement.LIBRARY, 5), (calibration.LIBRARY, 3), *versions]:
+                            (diagnostics.LIBRARY, 4), (agreement.LIBRARY, 5), (calibration.LIBRARY, 3),
+                            (grayscale.LIBRARY, 1), *versions]:
         wheel = wheel_filename(library["name"], library["version"])
         if wheel in sums or (folder / wheel).exists():
             assert library["name"] not in counts

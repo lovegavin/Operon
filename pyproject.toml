@@ -17,7 +17,7 @@ analysis = ["pandas>=2.0", "scipy>=1.11", "statsmodels>=0.14", "matplotlib>=3.8"
 # The combined Studio gateway imports the MCP SDK even before a key is selected.
 agent = []
 cluster = ["psycopg[binary]==3.3.9", "psycopg-pool==3.3.3"]
-dev = ["pytest>=8", "build>=1.2", "setuptools>=77.0.0"]
+dev = ["pytest>=8", "build>=1.2", "setuptools>=77.0.0", "scikit-image==0.25.2"]
 
 [project.scripts]
 operon = "operon.entry:main"

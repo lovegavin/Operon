@@ -289,6 +289,19 @@ def description(binding):
                 "info.upper, info.alphabet or info.ploidy. Bind column names in order to output_key on the new "
                 f"sample axis. Write {name}_p with info.representation=pvalue. Drop original annotations, encodings "
                 "and units. Log statistics in column order. Stop on an invalid approximation or probability underflow.")
+    elif (library, version, operator) == ("operon-grayscale", "1.0.0", "grayscale.otsu_mask"):
+        pair = ("仅输入完整的有限灰度矩阵，整数绝对值须小于 2^53。将行标识等非像素列放入 info_columns。"
+                "sample 和 feature 两轴可互换。保留标签、轴注释及仅针对注释的 info.encoders。"
+                "拒绝灰度编码及冲突的 info.representation、info.transform、info.ploidy、info.alphabet、"
+                "info.method、info.normal_score、info.lower 和 info.upper。写入 info.missing_code=null 及 "
+                "info.transform=grayscale.otsu_mask，舍弃其余整表属性。CSV 导出不携带变换标记和特征注释。",
+                "Supply a complete finite grayscale matrix with integer magnitudes below 2^53. "
+                "Put row IDs and other nonpixel fields in info_columns. Use sample and feature axes in either order. "
+                "Keep labels, axis annotations and annotation-only info.encoders. Reject encoded intensities and "
+                "conflicting info.representation, info.transform, info.ploidy, info.alphabet, info.method, "
+                "info.normal_score, info.lower and info.upper. Write info.missing_code=null and "
+                "info.transform=grayscale.otsu_mask. Drop other Form-wide properties. "
+                "CSV export omits the transformation and feature annotations.")
     elif library == "operon-calibration" and version == "1.0.0":
         from .operator_help import _CALIBRATION
 
@@ -495,6 +508,9 @@ def usage(binding):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
         removes.add("encoders")
+    elif library == "operon-grayscale":
+        depends.update(_CLEARED | {"missing_code", "encoders"})
+        writes.update(("missing_code", "transform"))
     elif library in ("operon-association", "operon-agreement"):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")

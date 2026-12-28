@@ -25,6 +25,7 @@ PARTITION = ("operon-partition", "1.1.0")
 CLASSIFICATION = ("operon-classification", "1.0.1")
 INFLUENCE = ("operon-influence", "1.0.0")
 TWO_SAMPLE = ("operon-twosample", "1.0.0")
+GRAYSCALE = ("operon-grayscale", "1.0.0")
 CALIBRATION = ("operon-calibration", "1.0.0")
 AGREEMENT = ("operon-agreement", "1.0.0")
 ASSOCIATION = ("operon-association", "1.0.0")
@@ -66,6 +67,8 @@ def _packages(folder, digest, tmp_path):
         libs.add(TWO_SAMPLE)
     if wheel_filename(*ASSOCIATION) in available:
         libs.add(ASSOCIATION)
+    if wheel_filename(*GRAYSCALE) in available:
+        libs.add(GRAYSCALE)
     if wheel_filename(*CALIBRATION) in available:
         libs.add(CALIBRATION)
     if wheel_filename(*AGREEMENT) in available:
@@ -171,7 +174,11 @@ def _runtime_measure(key, parts, root, data, monkeypatch):
             return {"run": isolated, "OUTPUTS": metadata["outputs"]}
 
         patch.setattr(runpy, "run_path", load_entry)
-        if key[:2] == CALIBRATION:
+        if key[:2] == GRAYSCALE:
+            import test_grayscale_evidence as grayscale
+
+            measured = [grayscale.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
+        elif key[:2] == CALIBRATION:
             import test_calibration_evidence as calibration
 
             measured = [calibration.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
@@ -211,6 +218,8 @@ def _count_positions(metadata, saved):
     # An integer-valued measurement need not be a count (e.g. a score or a probability).
     pair = metadata["library_id"], metadata.get("library_version")
     name, source = metadata["operator_id"], saved["input"]
+    if pair == GRAYSCALE and name == "grayscale.otsu_mask":
+        return {(1, source["summary_fields"].index(k)) for k in ("pixels", "foreground_pixels")}
     if pair == PARTITION and name == "partition.pair_confusion_matrix":
         return {(i,) for i in range(4)}
     if pair == SEED and name == "operon-seed.describe":
@@ -351,6 +360,9 @@ def test_packaged_scientific_replay(tmp_path, monkeypatch, record_property):
     if INFLUENCE in modules:
         extra += 8
         cases += 32
+    if GRAYSCALE in modules:
+        extra += 1
+        cases += 12
     if CALIBRATION in modules:
         extra += 3
         cases += 24

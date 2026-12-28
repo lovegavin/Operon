@@ -636,6 +636,17 @@ for _name in _CALIBRATION:
     _PARAMETER_HELP['operon-calibration', '1.0.0', _name] = _hints
 
 
+_PARAMETER_HELP['operon-grayscale', '1.0.0', 'grayscale.otsu_mask'] = {
+    'foreground': {
+        'zh': '选择前景。亮区取大于阈值的像素，暗区取小于或等于阈值的像素。灰度相同时全部归入背景。',
+        'en': 'Select the foreground. Bright selects pixels above the threshold. Dark selects those at or below it. '
+              'A constant image is all background.',
+        'choices': [{'value': 'bright', 'zh': '亮区', 'en': 'Bright'},
+                    {'value': 'dark', 'zh': '暗区', 'en': 'Dark'}],
+    }
+}
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     # The runtime-only releases retain the reviewed usage and Form annotations.
@@ -657,6 +668,12 @@ def reviewed(key):
             labels = _TWO_SAMPLE.get(name)
         elif library == 'operon-diagnostics' and version == '1.0.0':
             labels = _DIAGNOSTICS.get(name)
+        elif key == ('operon-grayscale', '1.0.0', 'grayscale.otsu_mask'):
+            labels = ('用 Otsu 法将单张灰度矩阵分为前景 1 和背景 0。按实际灰度级计算，若多个阈值并列则取最小值。'
+                      '日志记录阈值、像素总数、前景数及占比。',
+                      'Return a binary Otsu mask for one grayscale plane, with 1 for foreground and 0 for background. '
+                      'Use occupied intensity levels, choosing the lowest threshold on ties. '
+                      'Log the threshold, pixel count, foreground count and fraction.')
         elif library == 'operon-calibration' and version == '1.0.0':
             labels = _CALIBRATION.get(name)
         elif library == 'operon-agreement' and version == '1.0.0':

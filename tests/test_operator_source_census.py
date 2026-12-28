@@ -143,6 +143,7 @@ def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_
     from scripts import build_influence_library as influence, build_twosample_library as twosample
     from scripts import build_agreement_library as agreement
     from scripts import build_calibration_library as calibration
+    from scripts import build_grayscale_library as grayscale
     from scripts import build_association_library as association, build_diagnostics_library as diagnostics
     from scripts import build_matrix_library as matrix, build_statistics_library as stats
 
@@ -156,19 +157,20 @@ def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_
     released = _delivered(base)
     assert len(released) == 85 and sum(len(v["comparisons"]) for v in released.values()) == 243
     wheels = [*base, diagnostics.build(tmp_path / "new"), agreement.build(tmp_path / "new"),
-              calibration.build(tmp_path / "new")]
+              calibration.build(tmp_path / "new"), grayscale.build(tmp_path / "new")]
     combined = _delivered(wheels)
     assert {key: combined[key] for key in released} == released
     extra = combined.keys() - released.keys()
     expected = {("operon-diagnostics", "1.0.0", "diagnostics." + name) for name in diagnostics.METHODS}
     expected.update(("operon-agreement", "1.0.0", "agreement." + name) for name in agreement.METHODS)
     expected.update(("operon-calibration", "1.0.0", "calibration." + name) for name in calibration.METHODS)
+    expected.update(("operon-grayscale", "1.0.0", "grayscale." + name) for name in grayscale.METHODS)
     assert extra == expected
-    assert len(combined) == 97 and sum(len(v["comparisons"]) for v in combined.values()) == 339
+    assert len(combined) == 98 and sum(len(v["comparisons"]) for v in combined.values()) == 351
     report = _census(wheels)
-    assert report["current_roles"] == {"reader": 5, "computation": 88, "writer": 4}
+    assert report["current_roles"] == {"reader": 5, "computation": 89, "writer": 4}
     assert report["registered_outside_current_delivery"] == 322
-    assert report["registered_identities"] == 419
+    assert report["registered_identities"] == 420
     assert not any(x["evidence_in_current_wheels"] for x in report["original"])
     original = report.pop("original")
     registered = report.pop("registered")

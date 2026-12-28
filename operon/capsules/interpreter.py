@@ -21,6 +21,10 @@ from ..graphs.bindings import (OperatorKey, _identity, inspect_form_graph, norma
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-grayscale", "1.0.0", "grayscale.otsu_mask"): (
+        "63bb037a58180674d904f7d5b6b7178f1408a93eb1d25fe646a779355232059c",
+        "f28450753bd38bc9a7ce8aafa3583386ff310011e90f3fffe99693542082743f",
+    ),
     ("operon-calibration", "1.0.0", "calibration.calibration_curve"): (
         "4eeb79736905d68e69cf2a50a8921b105b538a96a1405f25e8734f5bdf0ed9c6",
         "7494ed8a2bc1b591ed4139daa8a9c6436b596206650270c8ffdb0a9949ad4246",

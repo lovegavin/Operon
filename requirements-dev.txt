@@ -3,3 +3,5 @@
 pytest>=8
 build>=1.2
 setuptools>=69
+# Reference software for synthetic grayscale validation only.
+scikit-image==0.25.2
