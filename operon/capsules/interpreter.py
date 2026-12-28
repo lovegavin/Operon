@@ -11,6 +11,7 @@ import tempfile
 from functools import partial
 from pathlib import Path
 
+from . import timing
 from .. import nodes
 from ..assets import blob_store
 from ..graphs.bindings import (OperatorKey, _identity, inspect_form_graph, normalize, validate_declaration,
@@ -2074,7 +2075,7 @@ def _cleanup(cache: tempfile.TemporaryDirectory) -> None:
 
 def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_parent: Path,
             *, data: Path | None = None, cancelled=None, reuse=(), checkpoint=None, on_placement=None,
-            runtime_cache: Path | None = None, retain_forms: bool = False) -> dict:
+            runtime_cache: Path | None = None, retain_forms: bool = False, sample=None) -> dict:
     """Execute an already verified plan. The caller owns admission and persistence."""
     if type(retain_forms) is not bool:
         raise ValueError("retain_forms must be a boolean")
@@ -2092,23 +2093,24 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
         values = {f"input.{key}": value for key, value in inputs.items()}
 
         code = "environment_failed"
-        cache_parent.mkdir(parents=True, exist_ok=True)
-        if runtime_cache is not None:
-            # Only an exclusively created directory can be reclaimed by this lease.
-            runtime_cache.mkdir(mode=0o700)
-            try:
-                (cache_parent / ".runtime").touch(exist_ok=False)
-            except OSError:
-                runtime_cache.rmdir()
-                raise
-            cache_parent = runtime_cache
-        cache = tempfile.TemporaryDirectory(dir=cache_parent, prefix="run-")
-        environments = {
-            key: _prepare(Path(cache.name).absolute() / str(index), metadata, data)
-            for index, (key, (metadata, _)) in enumerate(operators.items())
-        }
-        for key, (metadata, source) in operators.items():
-            _verify_environment(environments[key], metadata, source, _TIMEOUT_SECONDS)
+        with timing.phase(sample, "assets_ns"):
+            cache_parent.mkdir(parents=True, exist_ok=True)
+            if runtime_cache is not None:
+                # Only an exclusively created directory can be reclaimed by this lease.
+                runtime_cache.mkdir(mode=0o700)
+                try:
+                    (cache_parent / ".runtime").touch(exist_ok=False)
+                except OSError:
+                    runtime_cache.rmdir()
+                    raise
+                cache_parent = runtime_cache
+            cache = tempfile.TemporaryDirectory(dir=cache_parent, prefix="run-")
+            environments = {
+                key: _prepare(Path(cache.name).absolute() / str(index), metadata, data)
+                for index, (key, (metadata, _)) in enumerate(operators.items())
+            }
+            for key, (metadata, source) in operators.items():
+                _verify_environment(environments[key], metadata, source, _TIMEOUT_SECONDS)
         run_step = _run
         if data is not None and len(reuse) < len(keys):
             code = "compute_node_unavailable"
@@ -2146,7 +2148,10 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
             code = "step_failed"
             step = _step(node, key)
             steps.append(step)
-            outputs = run_step(environments[key], operators[key], _connected(node["inputs"], values), node["params"])
+            connected = _connected(node["inputs"], values)
+            with timing.phase(sample, "compute_ns", node["id"]):
+                outputs = run_step(environments[key], operators[key], connected, node["params"])
+            del connected
             _complete(step, outputs, operators[key][0], values)
             del outputs
             if not retain_forms:
@@ -2180,7 +2185,8 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
     finally:
         if cache is not None:
             try:
-                _cleanup(cache)
+                with timing.phase(sample, "cleanup_ns"):
+                    _cleanup(cache)
             except OSError as exc:
                 # Keep the original failure and its step prefix verifiable even if cleanup also fails.
                 if error is None:

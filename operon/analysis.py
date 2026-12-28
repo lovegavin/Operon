@@ -28,7 +28,7 @@ from .authorization import is_admin
 from . import _form_info, operator_help
 from .operator_help import (_CSV_WRITERS, _DESCRIPTIONS, _MATRIX_RELEASES, _READER_DESCRIPTIONS,
                             _FORM_TABLE_RELEASES, _REGION, _TABLE_READERS, _TABLE_RELEASES, _TABLE_VERSION)
-from .capsules import documentation, exchange, frozen, interpreter, validation
+from .capsules import documentation, exchange, frozen, interpreter, timing, validation
 from .graphs import exchange as graph_exchange
 from .graphs.bindings import (BindingError, _identifier, _identity, form_counts, inspect_form_graph,
                               normalize, operator_ref, writer_outputs)
@@ -1260,8 +1260,11 @@ class _RunStorage:
 
         if os.name == 'nt' and binding:
             options['runtime_cache'] = _runtime_cache(cache)
-        result = interpreter.execute(graph, raw, operators, cache, reuse=reuse, on_placement=placement.update,
-                                     checkpoint=checkpoint if binding else None, **_retention(retain_forms), **options)
+        with timing.execution(capsule, run) as sample:
+            if sample is not None:
+                options['sample'] = sample
+            result = interpreter.execute(graph, raw, operators, cache, reuse=reuse, on_placement=placement.update,
+                                         checkpoint=checkpoint if binding else None, **_retention(retain_forms), **options)
         checkpoint_count = None
         if binding and result.get('error', {}).get('code') == 'checkpoint_failed':
             # Trust only the durable prefix. The last attempted replacement

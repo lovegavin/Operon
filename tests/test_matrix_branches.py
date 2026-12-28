@@ -13,6 +13,7 @@ import pytest
 from operon import analysis
 from operon.capsules import exchange, frozen
 from operon.libraries import install_library, uninstall_library
+from runtime_assets import install as install_runtime
 from scripts import build_matrix_library as matrix
 from scripts.check_form_info import check_output
 from test_analysis_checkpoints import _fail_at
@@ -49,6 +50,7 @@ def _graph(key="id", annotations="id", samples=IDS[::-1], features=("c", "a", "b
 @pytest.fixture
 def paired(workspace, tmp_path):
     install_library(workspace.data, matrix.build(tmp_path / "matrix"))
+    install_runtime(workspace.data)
     return workspace
 
 
@@ -380,6 +382,7 @@ def _replay_peer(tmp_path, source, results, proof, out, *, filenames=None):
     cap = proof["capsule"]
     assert workspace.inspect_capsule(raw)["capsule_id"] == cap and not workspace.list()["capsules"]
     assert workspace.import_capsule(raw, cap)["revision"] == proof["revision"]
+    install_runtime(workspace.data)
     replay = workspace.run(cap, retain_forms=True)
     assert not replay.get("reused_steps") and "resume_from" not in replay
     assert replay["run_id"] != proof["run"] and replay["file_sha256"] == proof["results"]
