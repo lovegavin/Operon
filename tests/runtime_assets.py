@@ -25,6 +25,15 @@ def runtime_path():
     return path
 
 
+def stage_runtime(workspace):
+    """Stage verified bytes in a test administrator's workspace before plan deployment."""
+    workspace.mkdir(parents=True, exist_ok=True)
+    target = workspace / build_operator_runtime.FILENAME
+    with target.open("xb") as stream:
+        stream.write(runtime_path().read_bytes())
+    return target
+
+
 def install(data):
     """Explicitly provision the declared independent asset on one test root."""
     receipt = blob_store.add_asset(data, str(runtime_path()))

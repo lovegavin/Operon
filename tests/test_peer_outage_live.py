@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from operon import analysis
 from operon.capsules import exchange
 from test_analysis_exchange_flow import analysis_cli
 from test_codex_https_portable_transfer_live import _execute
@@ -90,8 +91,16 @@ def test_interrupted_peer_link_retains_progress_until_collection(tmp_path, recor
         receipt, polls, start = _submit(web, selected, target, ref, "peer-link", limits, plan, disconnect=True)
         run = receipt["run_id"]
         a, = (source.root / "data/analysis").iterdir()
-        b, = (peer.root / "data/incoming").iterdir()
-        job = b / "jobs" / run
+        incoming = peer.root / "data/incoming"
+        job, = incoming.glob(f"*/jobs/{run}")
+        b = job.parent.parent
+        expected = {b}
+        if os.name == "nt":
+            request_data = json.loads((job / "request.json").read_bytes())["request"]
+            assert request_data["run_id"] == run and request_data["target"]["binding"] == b.name
+            lease = b / "cache" / run / analysis._digest(request_data)
+            expected.add(analysis._runtime_cache(lease))
+        assert set(incoming.iterdir()) == expected
         claim = job / "claim.json"
         claimed = claim.stat().st_mtime_ns
         request = a / "outgoing" / (run + ".json")
@@ -125,6 +134,8 @@ def test_interrupted_peer_link_retains_progress_until_collection(tmp_path, recor
         duration = round(1000 * (monotonic() - cut))
         _collect(web, target, run, cap, selected, steps, start, polls)
         assert len(polls) == split + 1 and polls[-1]["collected"] and not snapshot.exists()
+        assert not (b / "cache" / run).exists()
+        assert set(incoming.iterdir()) == {b}
         digest = _hash(a / record)
         again = _execute(web, "analysis.collect", **target, run=run)
         assert again == {k: v for k, v in polls[-1].items() if k != "elapsed_ms"}

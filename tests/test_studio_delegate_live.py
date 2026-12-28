@@ -16,6 +16,8 @@ from operon.root_maintenance import tls_rotate
 from operon.root_remote import RemoteAdapter
 from operon.root_state import root_fingerprint
 from src.web.v0 import create_app
+from runtime_assets import install as install_runtime
+from test_iris_table_capsule import TABLE_RELEASE
 from test_studio_analysis_live import _serve_studio, live_studio, studio_chrome
 
 
@@ -58,8 +60,14 @@ def receiver(tmp_path, monkeypatch):
             yield peer
 
 
-def _delegate(request):
+def provision_receiver(request):
     peer = request.getfixturevalue("receiver")
+    install_runtime(peer.accounts.data_root)
+    return peer
+
+
+def _delegate(request):
+    peer = provision_receiver(request)
     retry = request.getfixturevalue("retry")
     automatic = request.getfixturevalue("automatic")
     return (f"const executor = {json.dumps(peer.root_id)}, retry = {json.dumps(retry)}, "
@@ -300,7 +308,7 @@ def test_studio_review_delegate_collect_and_revoke(live_studio, receiver, tmp_pa
             receipt = json.loads(path.read_bytes())
             assert receipt['state'] == 'started'
             assert receipt['progress'] == dict(completed=count, total=3, reused=reused, operator=(
-                dict(library_id='tables', library_version='1.3.0', operator_id=operator) if operator else None),
+                dict(library_id='tables', library_version=TABLE_RELEASE, operator_id=operator) if operator else None),
                 current=count + 1 if operator else None)
             caption = seen['caption']
             assert f'Completed {count}/3 · Reused {reused}' in caption and 'Connection lost' not in caption

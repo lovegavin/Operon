@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from operon.accounts import Accounts
 from test_asset_resolver_plan_v0 import _historical, _place_history
+from runtime_assets import install
 from src.web.v0 import create_app
 
 
@@ -142,6 +143,7 @@ def test_http_history_checks_the_owner_before_returning_status_or_journal(tmp_pa
 
 def test_current_analysis_result_belongs_to_submitting_agent(tmp_path):
     _accounts(tmp_path)
+    install(tmp_path / "data")
     client = TestClient(create_app(tmp_path))
     alice = _headers(client, "alice", "alice-pass-1")
     bob = _headers(client, "bob", "bob-pass-1")

@@ -13,6 +13,7 @@ from operon.accounts import Accounts, AccountsError
 from operon.analysis import AnalysisError, Workspace
 from operon.analysis_delegation import Inbox, Outbox
 from operon.capsules import interpreter
+from runtime_assets import install
 
 
 _LIMITS = dict(max_plan_bytes=4194304, max_runs=10, max_running=2, step_budget=30)
@@ -46,6 +47,7 @@ def pair(tmp_path):
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
     accounts.create("owner", "owner")
     accounts.create("admin", "admin")
+    install(accounts.data_root)
     return out, _grant(accounts, "worker")
 
 

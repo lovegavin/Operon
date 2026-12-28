@@ -10,11 +10,12 @@ import pytest
 
 from operon.capsules.exchange import unpack
 from test_analysis_exchange_flow import analysis_cli, compare_cli, replay_cli
-from test_codex_portable_peer_live import Initiator, _browser
+from test_codex_portable_peer_live import _browser
 from test_iris_table_capsule import _check_groups, _json
 from test_studio_analysis_live import studio_chrome
 from test_studio_portable_canvas_live import (
     OUTPUTS, _check_bindings, _check_cards, _check_comparison, _check_files, _check_frames, _check_selection,
+    iris_installation,
 )
 
 
@@ -36,8 +37,8 @@ def test_replay_peer_iris_plans_without_library(tmp_path, record_property):
     assert proof["package"]["mode"] == "portable"
     assert proof["package"]["archive_sha256"] == os.environ["OPERON_TEST_IRIS_PEER_SHA256"]
     assert proof["package"]["platform"] == ("linux" if os.name == "nt" else "win32")
-    app = Initiator(tmp_path, record_property)
-    assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
+    app = iris_installation(tmp_path, record_property)
+    assert app.proof["runtime_sha256"] == proof["package"]["runtime_sha256"]
     first, repeat = proof["runs"]
     changed = proof["changed_input"]["record"]
     assert first["revision"] == repeat["revision"] == changed["revision"] == proof["revision"]
@@ -96,8 +97,8 @@ def test_open_peer_downloads_in_studio(studio_chrome, tmp_path, record_property,
     assert proof["package"]["mode"] == "portable"
     assert proof["package"]["archive_sha256"] == os.environ["OPERON_TEST_IRIS_PEER_SHA256"]
     assert proof["package"]["platform"] == ("linux" if os.name == "nt" else "win32")
-    app = Initiator(tmp_path, record_property)
-    assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
+    app = iris_installation(tmp_path, record_property)
+    assert app.proof["runtime_sha256"] == proof["package"]["runtime_sha256"]
     _receive_iris(app, peer, proof, studio_chrome, tmp_path, record_property, changed=changed)
 
 

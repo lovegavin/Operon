@@ -16,6 +16,7 @@ from operon.accounts import Accounts, AccountsError
 from operon.analysis_delegation import Inbox, Outbox
 from operon.root_state import root_fingerprint
 from src.web.v0 import create_app
+from runtime_assets import install
 
 
 SET = "account.set-compute-limits"
@@ -282,6 +283,7 @@ def test_unpublished_claims_stay_untouched_and_damaged_limits_do_not_hide_accoun
     owner.http(SET, name="worker", **LIMITS, ticket=owner.ticket(purpose()))
     owner.http(SET, name="admin", **LIMITS, ticket=owner.ticket(purpose(name="admin")))
     accounts = owner.accounts
+    install(accounts.data_root)
     session = accounts.issue_remote_session("worker")["session_token"]
     peer = Inbox(accounts, root_fingerprint(owner.root), session)
     local = analysis.Workspace(owner.root / "source", {"username": "analyst", "created_at": "test"})

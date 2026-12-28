@@ -18,7 +18,7 @@ from operon.accounts import Accounts
 from operon.capsules import exchange
 from test_analysis_json_stdin import _pipe
 from test_analysis_stdio_live import live_root
-from test_analysis_surfaces import analysts
+from test_analysis_surfaces import analysts, provisioned
 
 
 PLAN = '{"example":"保持原字节\\r\\n"}'.encode()
@@ -109,6 +109,7 @@ def _reformatted(canonical):
 
 @pytest.mark.parametrize("method", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
 @pytest.mark.parametrize("zip64", [False, True])
+@pytest.mark.usefixtures("provisioned")
 def test_reexport_imported_bytes_after_run(analysts, tmp_path, method, zip64, record_property):
     alice, bob = analysts
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
@@ -351,6 +352,7 @@ def test_base64_must_be_unambiguous(payload):
         exchange.decode(payload)
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_only_verified_archives_and_separate_runs_can_be_delivered(analysts, tmp_path, record_property):
     alice, bob = analysts
     record = alice.cli("group", csv=CSV, group="id", value="x")
@@ -419,6 +421,7 @@ def test_only_verified_archives_and_separate_runs_can_be_delivered(analysts, tmp
                     files=saved["files"], plan=sha256(plan).hexdigest(), comparison=report)))
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_reject_mismatched_delivery_before_writing(analysts, tmp_path):
     alice, _ = analysts
     original = alice.cli("group", csv=CSV, group="id", value="x")
@@ -451,6 +454,7 @@ def test_stream_limits_depend_on_representation():
         assert stream.tell() == limit + 1
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_binary_stdin_uses_same_verifier(live_root, tmp_path):
     _, base, _, api = live_root
     first = api("group", csv=CSV, group="id", value="x")

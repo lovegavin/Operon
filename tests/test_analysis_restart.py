@@ -8,6 +8,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from runtime_assets import install as install_runtime
+
 
 SOURCE = Path(__file__).resolve().parents[1]
 
@@ -55,6 +57,7 @@ def test_new_owner_offline_replay_and_integrity(tmp_path):
     library.rename(install / "removed-tables")
     assert cli(*login, stdin=password + "\n")["logged_in"]
     assert cli("analysis", "discover")["operators"] == []
+    install_runtime(root / "data")
     cli(*build, error="build_failed")
     run = ("analysis", "run", "--capsule", capsule)
     with ThreadPoolExecutor(max_workers=3) as pool:

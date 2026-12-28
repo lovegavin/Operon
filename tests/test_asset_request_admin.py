@@ -14,6 +14,7 @@ from operon.assets import AssetError, inspection, saved
 from operon.libraries import LibraryError, deploy_assets
 from operon.root_remote import RemoteAdapter
 from src.web.v0 import create_app
+from runtime_assets import stage_runtime
 from test_analysis_surfaces import Analyst
 from test_compute_asset_requests import _build, _job, pending
 from test_compute_receive import receiver
@@ -124,7 +125,7 @@ def test_repeat_save_edit_revalidation_and_account_generation(delivered):
             del altered["asset_request_id"]
         assert _post(admin, "asset-plans/save", plan=altered).status_code >= 400
     edited = deepcopy(original)
-    edited["entries"][0]["sources"][0]["path"] = "changed.csv"
+    edited["entries"][1]["sources"][0]["path"] = "changed.csv"
     response = _post(admin, "asset-plans/save", plan=edited)
     assert response.status_code == 200, response.text
     checked = response.json()["plan"]
@@ -139,7 +140,7 @@ def test_repeat_save_edit_revalidation_and_account_generation(delivered):
     current, = peer.accounts.list(only="curator")
     other_admin, = peer.accounts.list(only="second")
     source = data / "workspaces" / "curator" / "changed.csv"
-    source.parent.mkdir(parents=True, exist_ok=True)
+    stage_runtime(source.parent)
     source.write_bytes((Path(__file__).parents[1] / "assets/tables/m49-regions.csv").read_bytes())
     ref = inspection.reference(checked)
     for actor, approval in ((other_admin, ref), (current, None), (current, inspection.reference(original))):
@@ -163,8 +164,8 @@ def test_damaged_pointer_blocks_deployment_and_is_not_a_complete_empty_list(deli
     doc = admin.cli("save-asset-request", **args)["plan"]
     current, = peer.accounts.list(only="curator")
     path, _ = inspection.saved_match(data, doc["plan_id"])
-    source = data / "workspaces" / "curator" / doc["entries"][0]["sources"][0]["path"]
-    source.parent.mkdir(parents=True, exist_ok=True)
+    source = data / "workspaces" / "curator" / doc["entries"][1]["sources"][0]["path"]
+    stage_runtime(source.parent)
     source.write_bytes((Path(__file__).parents[1] / "assets/tables/m49-regions.csv").read_bytes())
     approval = inspection.reference(doc)
     assert deploy_assets(data, account=current, plan=str(path), expected_plan=approval, dry_run=True)["dry_run"]
@@ -221,8 +222,8 @@ def test_detached_data_uses_the_active_installation_without_writing_an_identity(
     assert expected == RemoteAdapter(root, data).local_root_id() == doc["created_by"]["root_id"]
     assert expected == root_state.runtime_fingerprint(root, data)
     assert root_state.runtime_fingerprint(root, root / "data") is None
-    path = data / "workspaces" / "curator" / doc["entries"][0]["sources"][0]["path"]
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = data / "workspaces" / "curator" / doc["entries"][1]["sources"][0]["path"]
+    stage_runtime(path.parent)
     path.write_bytes((Path(__file__).parents[1] / "assets/tables/m49-regions.csv").read_bytes())
     kwargs = dict(account=admin, plan=result["plan_path"], expected_plan=inspection.reference(doc),
                   accounts=accounts, install_root=root)
@@ -354,8 +355,8 @@ def test_admin_can_read_and_deploy_a_request_with_separate_data(tmp_path, monkey
         assert _listed(admin)[0]["plan_id"] == copy["plan_id"]
         staged = _post(admin, "plans", document=copy)
         assert staged.status_code == 201, staged.text
-        path = data / "workspaces" / "curator" / copy["entries"][0]["sources"][0]["path"]
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path = data / "workspaces" / "curator" / copy["entries"][1]["sources"][0]["path"]
+        stage_runtime(path.parent)
         path.write_bytes((Path(__file__).parents[1] / "assets/tables/m49-regions.csv").read_bytes())
         account, = accounts.list(only="curator")
         kwargs = dict(account=account, accounts=accounts, plan=staged.json()["path"],

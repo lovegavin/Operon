@@ -13,7 +13,8 @@ from operon.analysis_delegation import Outbox, compute_usage
 from operon.capsules import interpreter
 from test_analysis_delegation import build
 from test_studio_analysis_live import live_studio, studio_chrome
-from test_studio_delegate_live import receiver
+from test_iris_table_capsule import TABLE_RELEASE
+from test_studio_delegate_live import provision_receiver, receiver
 
 
 def _pending(request):
@@ -22,7 +23,7 @@ def _pending(request):
 
 def _prepare_remote(request):
     root = request.getfixturevalue('tmp_path')
-    peer = request.getfixturevalue('receiver')
+    peer = provision_receiver(request)
     adapter = root_remote.RemoteAdapter(root, root / 'data', actor='alice')
     adapter.login('lab', 'Worker-Test-12345', username='worker')
     access = adapter.check('lab', expected_root_id=peer.root_id, expected_account='worker')
@@ -223,7 +224,7 @@ def test_canvas_only_retries_missing_remote_run_after_confirmation(
         assert cached['trace'] == running
         progress = json.loads((outgoing / (run + '.progress')).read_bytes())['progress']
         assert progress == dict(completed=1, total=3, current=2, reused=0, operator=dict(
-            library_id='tables', library_version='1.3.0', operator_id='chart.bar'))
+            library_id='tables', library_version=TABLE_RELEASE, operator_id='chart.bar'))
         reconnected = step('live')['trace']
         assert len(reconnected) == len(running) + 1 and reconnected[-1]['command'] == 'analysis.collect'
         interrupt_poll.set()

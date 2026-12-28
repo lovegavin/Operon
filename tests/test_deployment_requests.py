@@ -14,6 +14,8 @@ from operon.accounts import DEPLOY_ASSETS
 from operon.assets import plan, saved
 from operon.receipts import ReceiptStore, sha256_of
 from src.web.v0 import commands, create_app
+from runtime_assets import stage_runtime
+from scripts.build_operator_runtime import SHA256, SIZE
 from test_stage_table_file import DIGEST, RAW
 from test_web_tasks import _wait
 from test_workspace_materials import site
@@ -27,10 +29,12 @@ def material(site, who="alice"):
     actor, auth = register(who)
     data = accounts.data_root
     access = saved.PlanAccess(accounts, actor, saved.local_identity(data.parent, data))
-    doc = analysis.Workspace(data, actor).asset_plan(access.creator(), names=["table.m49_region"], version="1.3.0")
+    doc = analysis.Workspace(data, actor).asset_plan(access.creator(), names=["table.m49_region"], version="1.4.0")
     response = client.post("/api/plans", headers=auth, json={"document": doc})
     path = Path(response.raise_for_status().json()["path"])
-    entry, = doc["entries"]
+    runtime, entry = doc["entries"]
+    assert runtime["sha256"] == SHA256 and entry["sha256"] == DIGEST
+    assert stage_runtime(path.parent.parent).name == runtime["sources"][0]["path"]
     source = path.parent.parent / entry["sources"][0]["path"]
     source.parent.mkdir(exist_ok=True, parents=True)
     source.write_bytes(RAW)
@@ -86,8 +90,8 @@ def test_only_one_dispatch_after_approval_and_lost_response(site, tmp_path, reco
     final = _wait(client, auth, task_id, timeout=20)
     assert final["state"] == "succeeded" and final["result"]["network_downloads"] == 0
     assert final["correlation"] == REQUEST and final["plan_ref"] == request["plan_ref"]
-    assert final["result"]["installed"][0]["sha256"] == DIGEST
-    assert source.samefile(data / "assets/blobs" / doc["entries"][0]["sha256"])
+    assert {item["sha256"] for item in final["result"]["installed"]} == {SHA256, DIGEST}
+    assert source.samefile(data / "assets/blobs" / DIGEST)
     assert not final["result"]["skipped"]
     receipt_id = final["receipt_id"]
     store = ReceiptStore(data)
@@ -96,8 +100,10 @@ def test_only_one_dispatch_after_approval_and_lost_response(site, tmp_path, reco
     assert original["plan_id"] == doc["plan_id"] and original["plan_sha256"] == request["plan_ref"]["content_sha256"]
     assert original["request_id"] == REQUEST and original["task_id"] == task_id
     assert original["sha256"] == sha256_of({k: v for k, v in original.items() if k != "sha256"})
-    assert original["artifacts"] == [{"id": "m49_regions", "mode": "hardlink", "sha256": DIGEST,
-                                     "size": len(RAW), "outcome": "installed"}]
+    assert original["artifacts"] == [
+        {"id": "cpython_3_12_16_x86_64", "mode": "hardlink", "sha256": SHA256, "size": SIZE, "outcome": "installed"},
+        {"id": "m49_regions", "mode": "hardlink", "sha256": DIGEST, "size": len(RAW), "outcome": "installed"},
+    ]
     assert signed["ticket"] not in str(final) + str(original)
     assert auth["Authorization"][7:] not in str(final) + str(original)
     assert str(source) not in str(original) and request["args"]["plan"] not in str(original)
@@ -122,7 +128,8 @@ def test_only_one_dispatch_after_approval_and_lost_response(site, tmp_path, reco
         assert again["task_id"] != task_id and again["state"] == "succeeded"
         assert again["receipt_id"] != receipt_id
         reuse = store.get(again["receipt_id"])
-        assert reuse["artifacts"] == [{**original["artifacts"][0], "outcome": "skipped", "mode": "existing"}]
+        assert reuse["artifacts"] == [{**item, "outcome": "skipped", "mode": "existing"}
+                                      for item in original["artifacts"]]
     record_property("deployment_recovery", json.dumps({
         "submissions": len(results), "tasks": len(ids), "newer": 502,
         "task": task_id, "receipt": receipt_id, "repeat": again["task_id"],
@@ -169,7 +176,7 @@ def test_changed_material_after_queue_is_not_deployed(site, monkeypatch, record_
     try:
         assert start.wait(10)
         changed = deepcopy(doc)
-        changed["entries"][0]["sources"][0]["path"] = "changed.csv"
+        changed["entries"][1]["sources"][0]["path"] = "changed.csv"
         changed = plan.finalize_plan_edit(changed, doc)
         assert changed["plan_id"] == doc["plan_id"] and changed["content_sha256"] != request["plan_ref"]["content_sha256"]
         path = Path(request["args"]["plan"])
@@ -179,7 +186,7 @@ def test_changed_material_after_queue_is_not_deployed(site, monkeypatch, record_
         release.set()
     final = _wait(client, auth, task["task_id"])
     assert final["state"] == "failed" and final["error"]["code"] == "asset_plan_changed"
-    assert not (accounts.data_root / "assets/blobs" / doc["entries"][0]["sha256"]).exists()
+    assert not any((accounts.data_root / "assets/blobs" / entry["sha256"]).exists() for entry in doc["entries"])
     assert lookup(client, auth) == [final]
     receipt = ReceiptStore(accounts.data_root).get(final["receipt_id"])
     assert receipt["state"] == "failed" and receipt["plan_sha256"] == request["plan_ref"]["content_sha256"]
@@ -249,7 +256,7 @@ def test_one_approval_matches_only_the_unchanged_request(site, change):
     task = submit(client, auth, other)
     failed = _wait(client, auth, task["task_id"])
     assert failed["state"] == "failed" and failed["error"]["code"] == "ticket_binding_mismatch"
-    assert not (accounts.data_root / "assets/blobs" / doc["entries"][0]["sha256"]).exists()
+    assert not any((accounts.data_root / "assets/blobs" / entry["sha256"]).exists() for entry in doc["entries"])
     assert not any(row["used_at"] for row in accounts.list_elevated("alice"))
     if change in {"unbound", "different-request"}:
         accepted = submit(client, auth, signed)
@@ -313,6 +320,6 @@ def test_different_processes_share_the_deployment_claim(site, tmp_path, record_p
     task, = command_tasks.list_tasks(data)
     receipt, = [item for item in ReceiptStore(data).list() if item["command"] == DEPLOY_ASSETS]
     assert rows[0] == [task["task_id"], "succeeded", receipt["receipt_id"]]
-    assert source.samefile(data / "assets/blobs" / doc["entries"][0]["sha256"])
+    assert source.samefile(data / "assets/blobs" / DIGEST)
     assert lookup(client, auth) == [task]
     record_property("deployment_processes", json.dumps(rows))

@@ -11,9 +11,11 @@ from mcp.client.streamable_http import streamable_http_client
 import pytest
 
 from test_analysis_http_mcp import connect, gateway
+from test_analysis_surfaces import provisioned
 
 
 @pytest.mark.parametrize("gateway", [("@analysis", False)], indirect=True)
+@pytest.mark.usefixtures("provisioned")
 def test_group_selection_and_readback(gateway, record_property):
     config, _, _, _ = gateway
     raw = "地区,门店,销量,退货量,库存\n东,甲,2,1,99\n东,乙,6,1,98\n西,丙,7,0,92\n"

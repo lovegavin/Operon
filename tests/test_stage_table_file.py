@@ -12,6 +12,8 @@ import pytest
 
 from operon import analysis, analysis_files, mcp_server
 from operon.accounts import Accounts
+from runtime_assets import stage_runtime
+from scripts.build_operator_runtime import SHA256
 from test_analysis_surfaces import Analyst, analysts
 from test_workspace_materials import site
 
@@ -28,7 +30,8 @@ def test_staging_keeps_analyst_inputs_assets_and_approval_separate(analysts, tmp
     data = tmp_path / "data"
     accounts = Accounts(data, tmp_path / "secrets")
     supplier = Analyst(tmp_path, accounts, alice.client, "Supplier", "admin")
-    file, = alice.http("assets")["files"]
+    runtime, file = alice.http("assets")["files"]
+    assert runtime["selector"]["sha256"] == SHA256 and not runtime["verified"]
     assert file["selector"]["sha256"] == DIGEST and not file["verified"]
     alice.cli("stage-file", error="forbidden", **FIELDS)
     alice.mcp("stage_file", error="permission_denied", **FIELDS)
@@ -46,19 +49,21 @@ def test_staging_keeps_analyst_inputs_assets_and_approval_separate(analysts, tmp
     assert supplier.cli("stage-file", **FIELDS) == {**RECEIPT, "created": False}
     assert path.stat().st_mtime_ns == before
     assert supplier.http("files") == {"directories": [], "files": []}
-    assert alice.cli("assets")["files"] == [file]
+    assert alice.cli("assets")["files"] == [runtime, file]
     assert not (data / "assets/blobs").exists()
     assert supplier.cli("list") == {"graphs": [], "capsules": []}
-    example = supplier.cli("discover", library_id="tables", library_version="1.3.0", operator_id="table.m49_region")["example"]
+    example = supplier.cli("discover", library_id="tables", library_version="1.4.0", operator_id="table.m49_region")["example"]
     revision = supplier.cli("save", graph=json.dumps(example["graph"]))["revision"]
     capsule = supplier.cli("build", revision=revision, inputs=json.dumps(example["inputs"]))["capsule_id"]
     monkeypatch.setattr(analysis, "TABLES", tmp_path / "uninstalled")
     assert not supplier.cli("assets")["files"]
     assert supplier.http("stage-file", **FIELDS) == {**RECEIPT, "created": False}
-    links = supplier.http("link", sources=json.dumps({DIGEST: PATH}), capsule=capsule)
-    assert links["files"][0]["sha256"] == DIGEST
+    staged = stage_runtime(folder)
+    links = supplier.http("link", sources=json.dumps({DIGEST: PATH, SHA256: staged.name}), capsule=capsule)
+    assert {entry["sha256"] for entry in links["files"]} == {DIGEST, SHA256}
+    assert staged.samefile(data / "assets/blobs" / SHA256)
     assert path.samefile(data / "assets/blobs" / DIGEST)
-    assert supplier.cli("assets", capsule=capsule)["files"][0]["verified"]
+    assert all(item["verified"] for item in supplier.cli("assets", capsule=capsule)["files"])
     assert supplier.http("stage-file", **FIELDS) == {**RECEIPT, "created": False}
     assert path.stat().st_mtime_ns == before
     result = supplier.mcp("run", capsule=capsule)

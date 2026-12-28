@@ -11,6 +11,7 @@ import pytest
 
 from operon import analysis
 from operon.accounts import Accounts
+from runtime_assets import install
 from operon.analysis_delegation import Inbox, Outbox, _stored
 from operon.analysis_queue import LocalQueue
 from operon.capsules import frozen, interpreter
@@ -36,6 +37,7 @@ def endpoints(tmp_path, receiver):
 
 
 def _archive(out, plan):
+    install(out.workspace.data)
     current = plan['capsule_id']
     analysis._publish(out.workspace.capsules / current / 'plan.json', plan)
     row = out.workspace.run(current, retain_forms=True)

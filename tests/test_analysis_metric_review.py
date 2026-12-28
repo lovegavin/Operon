@@ -6,7 +6,9 @@ import io
 import json
 from xml.etree import ElementTree
 
-from test_analysis_surfaces import analysts
+import pytest
+
+from test_analysis_surfaces import analysts, provisioned
 
 
 CSV = "部门,实收,预算\nA,3,4\nA,5,\nB,4,3\nB,,5\n"
@@ -26,9 +28,9 @@ def _graph(column):
         "graph_id": "department_means",
         "inputs": {"csv": {"type": "text", "file": "departments.csv"}},
         "nodes": [
-            {"id": "grouped", "operator": {"library_id": "tables", "library_version": "1.3.0", "operator_id": "table.group"},
+            {"id": "grouped", "operator": {"library_id": "tables", "library_version": "1.4.0", "operator_id": "table.group"},
              "inputs": {"csv": "input.csv"}, "params": {"group": "部门", "value": column}},
-            {"id": "chart", "operator": {"library_id": "tables", "library_version": "1.3.0", "operator_id": "chart.bar"},
+            {"id": "chart", "operator": {"library_id": "tables", "library_version": "1.4.0", "operator_id": "chart.bar"},
              "inputs": {"groups": "grouped.form"}, "params": {}},
         ],
         "outputs": {"figure": "chart.svg"},
@@ -44,6 +46,7 @@ def _expected(column):
     return groups
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_archived_steps_distinguish_metrics_with_identical_final_charts(analysts, record_property):
     alice, _ = analysts
     saved = alice.http("save", graph=_json(_graph("实收")))
@@ -110,6 +113,7 @@ def test_archived_steps_distinguish_metrics_with_identical_final_charts(analysts
         review="in-process MCP result, show and export", model_judgement=False, acceptance=False)))
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_column_history_finds_the_frozen_metric_even_when_only_the_figure_is_final(analysts, record_property):
     alice, bob = analysts
     named = {}

@@ -11,7 +11,8 @@ from operon.analysis_delegation import compute_usage
 from operon.capsules import interpreter
 from operon.root_state import root_fingerprint
 from test_studio_analysis_live import live_studio, studio_chrome
-from test_studio_delegate_live import receiver
+from test_iris_table_capsule import TABLE_RELEASE
+from test_studio_delegate_live import provision_receiver, receiver
 
 
 DATA = Path(__file__).with_name('fixtures') / 'observations'
@@ -25,7 +26,7 @@ def _iris_csv():
 
 
 def _canvas(request):
-    peer = request.getfixturevalue('receiver')
+    peer = provision_receiver(request)
     return f'/* canvas */\nconst executor={json.dumps(peer.root_id)}, csv={json.dumps(_iris_csv())};\n' + DRIVER
 
 
@@ -194,7 +195,7 @@ def test_canvas_verifies_then_delegates_and_collects_iris(
         path = local.parents[1] / 'outgoing' / (run + '.progress')
         progress = json.loads(path.read_bytes())['progress']
         assert progress == dict(completed=1, total=2, current=2, reused=0, operator=dict(
-            library_id='tables', library_version='1.3.0', operator_id='report.summary'))
+            library_id='tables', library_version=TABLE_RELEASE, operator_id='report.summary'))
         assert receiver.calls.count('submit') == 1 and 'status' in receiver.calls and 'fetch' not in receiver.calls
         assert not list((local / 'runs').glob('*.json'))
     finally:

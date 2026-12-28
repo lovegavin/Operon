@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from operon.accounts import Accounts
+from runtime_assets import install
 from operon.analysis import AnalysisError, Workspace
 from operon.analysis_delegation import Inbox, Outbox
 from operon.root_remote import RemoteAdapter
@@ -78,6 +79,7 @@ def test_explicit_opt_in_and_live_allocation_required(receiver):
 
 
 def test_queued_receipt_then_collect_after_exhaustion_and_revoke(receiver, record_property):
+    install(receiver[1].data_root)
     root, accounts, out, request, plan = receiver
     target, run = request["target"], request["run_id"]
     pin = target["root_id"]
@@ -120,6 +122,7 @@ def test_queued_receipt_then_collect_after_exhaustion_and_revoke(receiver, recor
 
 
 def test_dispatch_warns_on_publication_failure_and_recovers_record(receiver, monkeypatch, caplog):
+    install(receiver[1].data_root)
     from operon import analysis_delegation
 
     root, accounts, out, request, plan = receiver
@@ -184,6 +187,7 @@ def test_receive_only_tls_bounded_explicit_methods_and_valid_target(receiver):
 
 
 def test_oversized_and_unavailable_records_never_return_partial_data(receiver, monkeypatch):
+    install(receiver[1].data_root)
     from src.web.v0 import app
 
     root, accounts, _, request, plan = receiver
@@ -226,6 +230,7 @@ def test_access_error_after_password_login_revokes_only_the_new_session(receiver
 
 
 def test_new_https_submission_cannot_overbook_a_reserved_worker(receiver):
+    install(receiver[1].data_root)
     root, accounts, out, request, plan = receiver
     target = request["target"]
     limits = dict(LIMITS, max_runs=2, step_budget=6)

@@ -12,9 +12,11 @@ from zipfile import ZipFile
 import pytest
 
 from operon.capsules.exchange import unpack
+from runtime_assets import install, supply_portable
+from scripts.build_operator_runtime import runtime_declaration
 from test_codex_portable_peer_live import Initiator, _browser
 from test_codex_sync_recovery_live import _tables
-from test_iris_table_capsule import DATA, FIELDS, _bars, _check_groups, _expected, _json, _reference
+from test_iris_table_capsule import DATA, FIELDS, TABLE_RELEASE, _bars, _check_groups, _expected, _json, _reference
 from test_studio_analysis_live import studio_chrome
 
 
@@ -24,7 +26,7 @@ def _sha(data):
 
 OUTPUTS = {"plot": "n2.svg", "report": "n3.report"}
 IRIS_BINDINGS = {
-    node: dict(library_id="tables", library_version="1.3.0", operator_id=op)
+    node: dict(library_id="tables", library_version=TABLE_RELEASE, operator_id=op)
     for node, op in (("n1", "table.group"), ("n2", "chart.bar"), ("n3", "report.summary"))
 }
 
@@ -101,7 +103,7 @@ def _check_comparison(ui, record):
     steps = record["steps"]
     assert len(steps) == 3 and record["result"].keys() == OUTPUTS.keys()
     _check_bindings(steps)
-    labels = [step["id"] + "·" + step["operator"]["operator_id"] + "·tables@1.3.0" for step in steps]
+    labels = [step["id"] + "·" + step["operator"]["operator_id"] + "·tables@" + TABLE_RELEASE for step in steps]
     labels.extend(name + "←" + source for name, source in OUTPUTS.items())
     assert ["".join(row.split()) for row in ui["match"]] == [label + "一致" for label in labels]
     digests = [s["outputs_sha256"] for s in steps]
@@ -117,15 +119,26 @@ def test_source_canvas_iris_and_restart(studio_chrome, tmp_path, record_property
     monkeypatch.setenv("OPERON_TEST_CANVAS_BUILD", str(product()["build"]))
     app = Initiator(tmp_path, record_property)
     assert app.proof["mode"] == "source"
+    app.proof["runtime_sha256"] = install(app.root / "data")["sha256"]
     _exercise_iris(app, studio_chrome, tmp_path, record_property)
 
 
 @pytest.mark.skipif(not os.getenv("OPERON_TEST_INITIATOR_ARCHIVE"), reason="Provide a portable archive and digest")
 def test_portable_canvas_iris_and_restart(studio_chrome, tmp_path, record_property):
-    app = Initiator(tmp_path, record_property)
-    assert app.proof["mode"] == "portable"
+    app = iris_installation(tmp_path, record_property)
     _tables(app, "install")
     _exercise_iris(app, studio_chrome, tmp_path, record_property)
+
+
+def iris_installation(tmp_path, record_property):
+    app = Initiator(tmp_path, record_property)
+    assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
+    app.login("owner", app.owner)
+    try:
+        record_property("runtime_sha256", supply_portable(app, tmp_path))
+    finally:
+        app.call("logout")
+    return app
 
 
 def _exercise_iris(app, studio_chrome, tmp_path, record_property):
@@ -162,7 +175,8 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
             record_property(phase + "_static", json.dumps(dict(build=build, wheel_sha256=digest,
                 files={name: _sha(data) for name, data in static.items()})))
             with _browser(web, tmp_path / phase, studio_chrome) as studio:
-                return studio(phase, password=app.analyst, file=str(source), directory=str(shots), **args)
+                return studio(phase, password=app.analyst, file=str(source), directory=str(shots),
+                              tableVersion=TABLE_RELEASE, **args)
 
     first = exercise("canvas-iris")
     original, replay = first["first"], first["replay"]
@@ -176,6 +190,13 @@ def _exercise_iris(app, studio_chrome, tmp_path, record_property):
     graph = json.loads(plan["files"]["graph.json"])
     assert graph["outputs"] == OUTPUTS
     _check_bindings(graph["nodes"])
+    declarations = [json.loads(v) for k, v in plan["files"].items() if k.endswith("/operator.json")]
+    required = runtime_declaration()
+    assert len(declarations) == len(IRIS_BINDINGS)
+    assert required["assets"][0]["selector"]["sha256"] == app.proof["runtime_sha256"]
+    for meta in declarations:
+        assert meta["python_runtime"] == required["python_runtime"]
+        assert required["assets"][0] in meta["assets"] and required["environment"][0] in meta["environment"]
     assert [v for k, v in plan["files"].items() if k.startswith("inputs/")] == [source.read_text("ascii")]
     results = []
     records = plan_path.parent / "runs"

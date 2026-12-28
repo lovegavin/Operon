@@ -95,7 +95,9 @@ def test_restarting_one_gateway_cannot_take_over_live_or_repeat_dead_worker(site
     auth, request, doc, source = material(site)
     signed = approve(site, request, auth)
     data = accounts.data_root
-    target = data / "assets/blobs" / doc["entries"][0]["sha256"]
+    runtime, mapping = doc["entries"]
+    target = data / "assets/blobs" / mapping["sha256"]
+    runtime_target = data / "assets/blobs" / runtime["sha256"]
     path = Path(request["args"]["plan"])
     if point == "failed":
         source.write_bytes(b"changed")
@@ -148,7 +150,7 @@ def test_restarting_one_gateway_cannot_take_over_live_or_repeat_dead_worker(site
         assert lookup(again, auth) == [found]
         assert again.get("/api/tasks/" + task_id, headers=auth).json()["task"] == found
     assert {p: p.read_bytes() for p in store.root.rglob("*.json")} == before
-    assert target.exists() == linked and (not linked or target.samefile(source))
+    assert target.exists() == runtime_target.exists() == linked and (not linked or target.samefile(source))
     assert path.read_bytes() == approved
     record_property("deployment_loss_" + point, json.dumps({
         "point": point, "active": active, "task": task_id, "linked": linked,

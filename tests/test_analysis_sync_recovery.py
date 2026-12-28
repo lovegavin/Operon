@@ -15,6 +15,7 @@ from operon import analysis
 from operon.accounts import Accounts
 from operon.analysis_queue import LocalQueue, work_once
 from operon.root_state import read_root_id
+from runtime_assets import install
 from test_analysis_queue import build, failure, snapshot, stored
 
 
@@ -86,6 +87,7 @@ def local(tmp_path):
     accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
     accounts.create('owner', 'owner')
     user = accounts.create('alice', password='Temporary-Test-701')['account']
+    install(accounts.data_root)
     queue = LocalQueue(accounts, user)
     login = subprocess.run([sys.executable, '-B', '-m', 'operon.entry', '--root', str(tmp_path),
                             '--json', 'login', '--user', 'alice', '--password-stdin'],

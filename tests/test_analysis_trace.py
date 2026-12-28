@@ -11,7 +11,7 @@ from operon.accounts import Accounts
 from operon.analysis_trace import _audit, _partition
 from test_analysis_metric_review import CSV, _graph as metric
 from test_analysis_named_outputs import _json, _node
-from test_analysis_surfaces import analysts
+from test_analysis_surfaces import analysts, provisioned
 
 
 def _run(client, g, raw, *, audit=True):
@@ -44,6 +44,7 @@ def _form_delta(report):
     return next(p for p in _step(report, "grouped")["ports"] if p["port"] == "form")["audit"]
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_verified_branch_trace_across_surfaces_and_scopes(analysts, tmp_path, record_property):
     alice, bob = analysts
     g = _branches()
@@ -118,6 +119,7 @@ def test_verified_branch_trace_across_surfaces_and_scopes(analysts, tmp_path, re
     alice.http("trace", **_ids(base, adjusted), error="integrity_error")
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_trace_detects_new_deleted_and_rewired_steps(analysts):
     alice, _ = analysts
     graph = _branches()

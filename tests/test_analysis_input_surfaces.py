@@ -11,7 +11,7 @@ from operon.accounts import Accounts
 from operon.capsules import frozen
 from test_analysis_json_stdin import _dual_graph, _json, _pipe
 from test_analysis_stdio_live import live_root
-from test_analysis_surfaces import analysts
+from test_analysis_surfaces import analysts, provisioned
 
 
 MARK = "keep-row-in-this-workspace-6809"
@@ -58,6 +58,7 @@ def test_new_input_checks_do_not_rewrite_preexisting_capsules(tmp_path):
     assert ws.export_capsule(capsule)["files"]["plan.json"]["content"] == content
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_cli_stdin_http_upload_and_inspected_two_input_build(live_root):
     accounts, base, cli, api = live_root
     raw = SALES.encode()

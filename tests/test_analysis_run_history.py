@@ -14,7 +14,7 @@ from test_analysis_checkpoints import _fail_at, _parent, _replace_record
 from test_analysis_delegation import pair
 from test_analysis_http_mcp import connect, gateway
 from test_analysis_queue import build, failure, local, snapshot, stored
-from test_analysis_surfaces import analysts
+from test_analysis_surfaces import analysts, provisioned
 from test_frozen import repack
 
 
@@ -29,6 +29,7 @@ def _rows(*rows):
     return sorted(rows, key=lambda row: row['run_id'])
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_history_across_surfaces_selects_explicit_source_only(analysts, monkeypatch, record_property):
     alice, bob = analysts
     first = alice.cli('group', csv='dept,sales\nprivate,3\nwest,2\n', group='dept', value='sales')
@@ -182,6 +183,7 @@ def test_remote_checkpoint_requires_intact_original_receipt(pair, monkeypatch, r
 
 
 @pytest.mark.parametrize('gateway', [('analysis.list,analysis.result', False)], indirect=True)
+@pytest.mark.usefixtures("provisioned")
 def test_live_history_needs_result_permission_and_reads_no_other_account(gateway, tmp_path, monkeypatch):
     config, owner, _, _ = gateway
     accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')

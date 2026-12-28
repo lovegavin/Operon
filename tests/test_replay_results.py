@@ -16,9 +16,12 @@ from operon.accounts import Accounts
 from operon.capsules import exchange, frozen, interpreter
 from test_analysis_named_outputs import _json, _verify
 from test_analysis_queue import snapshot
-from test_analysis_surfaces import analysts
+from test_analysis_surfaces import analysts, provisioned
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_queue_live import QUEUE_DRIVER, _alice, _hold_queue, _wait_for
+
+
+pytestmark = pytest.mark.usefixtures('provisioned')
 
 
 RESULT_DRIVER = QUEUE_DRIVER + r"""

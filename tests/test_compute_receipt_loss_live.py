@@ -16,6 +16,7 @@ import httpx
 import pytest
 
 from operon.accounts import Accounts
+from runtime_assets import install
 from operon.capsules import interpreter
 from operon.root_maintenance import tls_rotate
 from operon.root_remote import RemoteAdapter
@@ -123,6 +124,7 @@ def _source(base, env, tls):
 def test_recover_first_delegation_receipt_after_source_restart(
         tmp_path, service, phase, error, monkeypatch, record_property):
     peer, pin, wire = service
+    install(peer.data_root)
     origin = RemoteAdapter(tmp_path, tmp_path / "data").get("lab")["verified_address"]
     peer.set_compute_grant("worker", pin, granted=True, actor="chief")
     _limits(peer, pin, runs=1, steps=3)

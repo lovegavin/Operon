@@ -16,6 +16,8 @@ import pytest
 
 from operon import analysis
 from operon.assets import local_files
+from runtime_assets import stage_runtime
+from scripts.build_operator_runtime import SHA256
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -93,13 +95,19 @@ def test_frozen_reference():
                 assert sum(Fraction(r[field]) for r in rows if r[spec["group"]] == name) == total
 
 
-def _install_regions(workspace, capsule):
-    asset = ROOT / "assets/tables/m49-regions.csv"
-    copy = workspace.data / "workspaces/alice" / asset.name
-    copy.parent.mkdir(parents=True, exist_ok=True)
-    copy.write_bytes(asset.read_bytes())
-    requirements = local_files.requirements(workspace._verified(capsule)[2])
-    files = {_sha(copy.read_bytes()): copy.name}
+def _install_assets(workspace, capsule, *, regions):
+    folder = workspace.data / "workspaces/alice"
+    runtime = stage_runtime(folder)
+    files = {SHA256: runtime.name}
+    if regions:
+        asset = ROOT / "assets/tables/m49-regions.csv"
+        copy = folder / asset.name
+        copy.write_bytes(asset.read_bytes())
+        files[_sha(copy.read_bytes())] = copy.name
+    operators = workspace._verified(capsule)[2]
+    for meta, _ in operators.values():
+        assert meta["python_runtime"] == {"asset": "cpython_3_12_16_x86_64", "version": "3.12.16"}
+    requirements = local_files.requirements(operators)
     plan = local_files.link_plan(workspace.data, "alice", requirements, files, capsule_id=capsule)
     local_files.link(workspace.data, "alice", requirements, plan)
 
@@ -114,8 +122,7 @@ def execute(tmp_path_factory):
         revision = workspace.save(json.dumps(graph))["revision"]
         text = _input(source)
         capsule = workspace.build(revision, json.dumps({"csv": text}))["capsule_id"]
-        if source == "forest":
-            _install_regions(workspace, capsule)
+        _install_assets(workspace, capsule, regions=source == "forest")
         plan = workspace.capsules / capsule / "plan.json"
         before = _sha(plan.read_bytes())
         inspection = workspace.inspect_capsule(plan.read_text(encoding="utf-8"))
@@ -212,7 +219,7 @@ def test_step(execute, source, field, node, request):
         expected=[[k, n, str(t), str(m)] for k, n, t, m in expected])).decode()))
     step, = [s for s in record["steps"] if s["id"] == node]
     assert step["status"] == "succeeded"
-    assert step["operator"] == {"library_id": "tables", "library_version": "1.3.0", "operator_id": OPERATORS[node]}
+    assert step["operator"] == {"library_id": "tables", "library_version": "1.4.0", "operator_id": OPERATORS[node]}
     folder = ROOT / "library/tables" / OPERATORS[node]
     assert step["source_sha256"] == _sha((folder / "operator.py").read_bytes())
     assert step["metadata_sha256"] == _sha(_encode(json.loads((folder / "operator.json").read_bytes())))

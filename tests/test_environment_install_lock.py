@@ -55,6 +55,7 @@ def test_slot_is_backed_by_a_file_lock(tmp_path):
 
 def test_cancelled_waiter_releases_the_slot(tmp_path, monkeypatch):
     control = environment_install._Control()
+    original_lock_handle = environment_install._lock_handle
 
     def busy(handle):  # noqa: ANN001 - test double
         raise OSError('locked')
@@ -63,6 +64,7 @@ def test_cancelled_waiter_releases_the_slot(tmp_path, monkeypatch):
     threading.Timer(0.4, control.stop).start()
     with pytest.raises(environment_install.Cancelled):
         environment_install._acquire_slot(control, tmp_path)
+    monkeypatch.setattr(environment_install, '_lock_handle', original_lock_handle)
     # The slot must be free again: a fresh acquire returns promptly.
     environment_install._acquire_slot(environment_install._Control(), tmp_path)
     environment_install._release_slot()

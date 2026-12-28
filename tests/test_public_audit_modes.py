@@ -11,6 +11,7 @@ import pytest
 
 from operon import analysis
 from operon.capsules import exchange
+from runtime_assets import supply_portable
 from test_analysis_exchange_flow import analysis_cli
 from test_codex_library_graph_live import _change
 from test_codex_portable_peer_live import Initiator
@@ -73,6 +74,8 @@ def _check_pair(app, folder, original, reference, graph, operators, frozen):
                          file_sha256=record["file_sha256"], result_sha256=record["result_sha256"]))
     first, second = rows
     assert first["run"] != second["run"] and first["result_sha256"] == second["result_sha256"]
+    by_mode = {row["mode"]: row for row in rows}
+    assert by_mode["audit"]["record_bytes"] > by_mode["normal"]["record_bytes"]
     assert first["retained_forms"] == second["omitted_forms"] and first["omitted_forms"] == second["retained_forms"]
     assert _hash(folder / first["mode"] / "record.json") == first["record_sha256"]
     return rows
@@ -85,6 +88,11 @@ def test_normal_and_audit_costs_and_writer_free_graph(tmp_path, record_property)
     source = Path(os.environ["OPERON_CASE_" + ("WINDOWS" if sys.platform == "win32" else "LINUX")])
     app = Initiator(tmp_path, record_property)
     assert app.proof["mode"] == "portable" and app.proof["local_operators"] == 0
+    app.login("owner", app.owner)
+    try:
+        record_property("runtime_sha256", supply_portable(app, tmp_path))
+    finally:
+        app.call("logout")
     app.login("alice", app.analyst)
     results = {}
     try:
@@ -137,7 +145,13 @@ def test_normal_and_audit_costs_and_writer_free_graph(tmp_path, record_property)
         assert len(ids) == len(set(ids)) == 13 and {n for c in history for n in c["runs"]} == set(ids)
     finally:
         app.call("logout")
+    differences = {}
+    for task, pair in results.items():
+        modes = {row["mode"]: row for row in pair}
+        differences[task] = {field: modes["audit"][field] - modes["normal"][field]
+                             for field in ("record_bytes", "run_cli_ns", "verify_result_cli_ns", "compare_cli_ns")}
     report = dict(cases=results, package=app.proof, acceptance=False, units="ns",
+                  audit_minus_normal=differences, source_sha256=_hash(Path(__file__)),
                   timing="single observation including local CLI startup, transport and output parsing",
                   record_size="published JSON envelope bytes", cross_os_recomputations=0, remote_delegations=0)
     _write(out / "audit.json", report)

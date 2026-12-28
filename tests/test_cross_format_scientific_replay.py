@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from operon import analysis
+from runtime_assets import install
 from operon.libraries import install_library, uninstall_library
 from scripts.build_official_library import LIBRARY, build, inspect_wheel
 
@@ -149,6 +150,7 @@ def test_cross_format_scientific_replay(tmp_path, record_property):
     frame["id"] = ["001", "1", *[f"{i:03d}" for i in range(3, 151)]]
     reference, summaries = _reference(frame, stats)
     ws = analysis.Workspace(tmp_path / "data", {"username": "alice", "created_at": "test"})
+    install(ws.data)
     wheel = build(tmp_path / "wheels")
     pins = inspect_wheel(wheel)
     assert install_library(ws.data, wheel)["digest"] == pins["sha256"]

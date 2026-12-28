@@ -11,6 +11,8 @@ from operon.accounts import Accounts
 from operon.assets import AssetError, plan, saved
 from operon.assets.install import install_plan
 from operon.libraries import LibraryError, deploy_assets
+from runtime_assets import stage_runtime
+from scripts.build_operator_runtime import SHA256, SIZE
 
 NAME = "table.m49_region"
 SOURCE = Path(__file__).parents[1] / "assets/tables/m49-regions.csv"
@@ -24,18 +26,18 @@ def selection(tmp_path):
     user = accounts.create("alice", "agent")["account"]
     access = saved.PlanAccess(accounts, user, saved.local_identity(tmp_path, data))
     workspace = analysis.Workspace(data, user)
-    doc = workspace.asset_plan(access.creator(), version="1.3.0", names=[NAME])
+    doc = workspace.asset_plan(access.creator(), version="1.4.0", names=[NAME])
     return data, owner, workspace, access, doc
 
 
 def test_extracted_capsule_survives_library_removal_and_rejects_damage(selection, monkeypatch):
     data, _, workspace, access, _ = selection
-    graph = analysis.discover(library_id="tables", library_version="1.3.0", operator_id=NAME)["example"]["graph"]
+    graph = analysis.discover(library_id="tables", library_version="1.4.0", operator_id=NAME)["example"]["graph"]
     revision = workspace.save(json.dumps(graph))["revision"]
     capsule = workspace.build(revision, json.dumps({"csv": "a,b\nA,1\n"}))["capsule_id"]
     monkeypatch.setattr(analysis, "TABLES", data / "absent")
     with pytest.raises(analysis.AnalysisError, match="unavailable"):
-        workspace.asset_plan(access.creator(), version="1.3.0", names=[NAME])
+        workspace.asset_plan(access.creator(), version="1.4.0", names=[NAME])
     document = workspace.asset_plan(access.creator(), capsule=capsule)
     assert document["capsule_id"] == capsule and len(document["operators"]) == 3
     assert "a,b" not in str(document) and "def run" not in str(document)
@@ -58,7 +60,7 @@ def test_path_edit_only_and_same_selection_reloads_saved_source(selection):
     changed = deepcopy(imported)
     changed["entries"][0]["sources"][0]["path"] = "新目录/地区.csv"
     current = saved.save_plan(data, changed, access)
-    path = plan.publish_plan(data, workspace.asset_plan(access.creator(), version="1.3.0", names=[NAME]),
+    path = plan.publish_plan(data, workspace.asset_plan(access.creator(), version="1.4.0", names=[NAME]),
                              origin={"kind": "library", "name": "tables"}, publisher="alice")
     assert plan.load_plan(path) == current
     assert plan._plan_files(data) == [path]
@@ -73,10 +75,10 @@ def test_path_edit_only_and_same_selection_reloads_saved_source(selection):
         lambda p: p["entries"][0]["sources"][0].update(path="../data"),
         lambda p: p["entries"][0]["sources"][0].update(path=12),
         lambda p: p["entries"][0]["sources"].append({"kind": "local", "path": "other.csv"}),
-        lambda p: p["operators"].update({"tables@1.3.0:" + NAME: []}),
+        lambda p: p["operators"].update({"tables@1.4.0:" + NAME: []}),
         lambda p: p["entries"].clear(),
         lambda p: p["entries"].append(p["entries"][0]),
-        lambda p: p["source"]["implementations"]["tables@1.3.0:" + NAME].update(library_version="2.0.0"),
+        lambda p: p["source"]["implementations"]["tables@1.4.0:" + NAME].update(library_version="2.0.0"),
         lambda p: p["source"]["files"][0]["selector"].update(sha256="b" * 64),
         lambda p: p["source"].pop("files"),
         lambda p: p.update(source=None),
@@ -98,16 +100,17 @@ def test_deploy_requires_verified_administrator_source_and_budget(selection):
     data, owner, workspace, access, doc = selection
     path = plan.publish_plan(data, doc)
     source = data / "workspaces/owner" / SOURCE.name
-    source.parent.mkdir(parents=True)
+    stage_runtime(source.parent)
     source.write_bytes(SOURCE.read_bytes())
     size = source.stat().st_size
+    total = size + SIZE
     store = data / "assets"
-    assert plan.prepare_store_plan(doc, store)["needs_assets"] == ["m49_regions"]
+    assert set(plan.prepare_store_plan(doc, store)["needs_assets"]) == {"cpython_3_12_16_x86_64", "m49_regions"}
     with pytest.raises(AssetError, match="authenticated root"):
         install_plan(doc, store)
     for extra in ({"account": None}, {"account": {**owner, "status": "disabled"}},
                   {"account": {**owner, "locked": True}}, {"account": {**owner, "role": "agent"}},
-                  {"max_bytes": size - 1}, {"budget_bytes": size - 1}, {"budget_bytes": True},
+                  {"max_bytes": SIZE - 1}, {"budget_bytes": total - 1}, {"budget_bytes": True},
                   {"store": str(store)}, {"force": True}, {"mode": "copy"}):
         with pytest.raises(LibraryError):
             deploy_assets(data, plan=str(path), **{"account": owner, **extra})
@@ -117,26 +120,27 @@ def test_deploy_requires_verified_administrator_source_and_budget(selection):
     assert corrupt.value.code == "asset_mismatch"
     source.write_bytes(SOURCE.read_bytes())
     dry = deploy_assets(data, plan=str(path), account=owner, dry_run=True)
-    assert not dry["installed"] and dry["entries"][0]["size"] == size
+    assert not dry["installed"]
+    assert {row["id"]: row["size"] for row in dry["entries"]} == {"cpython_3_12_16_x86_64": SIZE, "m49_regions": size}
     assert not (store / "store.json").exists() and not (store / "blobs").exists()
-    result = deploy_assets(data, plan=str(path), account=owner, max_bytes=size, budget_bytes=size)
-    assert result["bytes_installed"] == size and result["network_downloads"] == 0
+    result = deploy_assets(data, plan=str(path), account=owner, max_bytes=SIZE, budget_bytes=total)
+    assert result["bytes_installed"] == total and result["network_downloads"] == 0
     assert plan.prepare_store_plan(doc, store)["status"] == "plan_ready"
     from types import SimpleNamespace
     args = SimpleNamespace(plan_id=doc["plan_id"], store=data)
     assert plan._prepare_assets(args)["status"] == "plan_ready"
     again = deploy_assets(data, plan=str(path), account=owner, budget_bytes=0)
-    assert not again["installed"] and again["bytes_skipped"] == size
+    assert not again["installed"] and again["bytes_skipped"] == total
     source.write_bytes(b"!" * size)
     assert plan.prepare_store_plan(doc, store)["status"] != "plan_ready"
     with pytest.raises(LibraryError) as damaged:
         deploy_assets(data, plan=str(path), account=owner)
     assert damaged.value.code == "asset_store_corrupt"
-    empty = workspace.asset_plan(access.creator(), version="1.3.0", names=["table.group"])
-    assert empty["entries"] == [] and empty["operators"] == {"tables@1.3.0:table.group": []}
-    with pytest.raises(LibraryError) as nothing:
-        deploy_assets(data, plan=str(plan.publish_plan(data, empty)), account=owner)
-    assert nothing.value.code == "asset_plan_empty"
+    only = workspace.asset_plan(access.creator(), version="1.4.0", names=["table.group"])
+    assert only["entries"] == [doc["entries"][0]]
+    assert only["operators"] == {"tables@1.4.0:table.group": ["cpython_3_12_16_x86_64@any@" + SHA256]}
+    reused = deploy_assets(data, plan=str(plan.publish_plan(data, only)), account=owner, budget_bytes=0)
+    assert not reused["installed"] and reused["bytes_skipped"] == SIZE
 
 
 def test_mcp_deployment_cannot_issue_its_own_approval_or_reuse_one(selection):
@@ -147,7 +151,7 @@ def test_mcp_deployment_cannot_issue_its_own_approval_or_reuse_one(selection):
     command = "library-installer.deploy-assets"
     args = {"plan": str(plan.publish_plan(data, doc))}
     source = data / "workspaces/owner" / SOURCE.name
-    source.parent.mkdir(parents=True)
+    stage_runtime(source.parent)
     source.write_bytes(SOURCE.read_bytes())
     assert mcp_server.dispatch_tool(root, key, command, args)["error"]["code"] == "ticket_required"
     issue = mcp_server.dispatch_tool(root, key, "elevated.issue", {"purpose": command})
@@ -159,7 +163,7 @@ def test_mcp_deployment_cannot_issue_its_own_approval_or_reuse_one(selection):
     approved = {**args, "ticket": ticket}
     result = mcp_server.dispatch_tool(root, key, command, approved)
     assert ticket not in str(result)
-    assert result["installed"][0]["sha256"] == doc["entries"][0]["sha256"]
+    assert {item["sha256"] for item in result["installed"]} == {item["sha256"] for item in doc["entries"]}
     replay = mcp_server.dispatch_tool(root, key, command, approved)
     assert ticket not in str(replay) and mcp_server.payload_is_error(replay, command_id=command)
 
@@ -167,13 +171,15 @@ def test_mcp_deployment_cannot_issue_its_own_approval_or_reuse_one(selection):
 @pytest.mark.parametrize("dry", [True, False])
 def test_equal_bytes_in_unregistered_file_are_not_a_verified_hardlink(selection, dry):
     data, owner, _, _, doc = selection
-    entry, = doc["entries"]
+    runtime, entry = doc["entries"]
+    assert runtime["sha256"] == SHA256 and entry["id"] == "m49_regions"
     path = plan.publish_plan(data, doc)
     source = data / "workspaces/owner" / SOURCE.name
     target = data / "assets/blobs" / entry["sha256"]
     for file in (source, target):
         file.parent.mkdir(parents=True)
         file.write_bytes(SOURCE.read_bytes())
+    stage_runtime(source.parent)
     assert not target.samefile(source)
     with pytest.raises(LibraryError) as rejected:
         deploy_assets(data, plan=str(path), account=owner, dry_run=dry)
@@ -184,7 +190,7 @@ def test_equal_bytes_in_unregistered_file_are_not_a_verified_hardlink(selection,
     target.unlink()
     target.hardlink_to(source)
     result = deploy_assets(data, plan=str(path), account=owner)
-    assert target.samefile(source) and result["installed"][0]["sha256"] == entry["sha256"]
+    assert target.samefile(source) and {r["sha256"] for r in result["installed"]} == {SHA256, entry["sha256"]}
     assert plan.prepare_store_plan(doc, data / "assets")["status"] == "plan_ready"
 
 
@@ -196,7 +202,7 @@ def test_concurrent_approved_installers_count_a_new_blob_once(selection, monkeyp
     data, owner, _, _, doc = selection
     path = plan.publish_plan(data, doc)
     source = data / "workspaces/owner" / SOURCE.name
-    source.parent.mkdir(parents=True)
+    stage_runtime(source.parent)
     source.write_bytes(SOURCE.read_bytes())
     gate = Barrier(4)
     link = blob_store.link_assets
@@ -208,9 +214,12 @@ def test_concurrent_approved_installers_count_a_new_blob_once(selection, monkeyp
     monkeypatch.setattr(blob_store, "link_assets", together)
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(lambda _: deploy_assets(data, plan=str(path), account=owner), range(4)))
-    assert sum(r["bytes_installed"] for r in results) == source.stat().st_size
-    assert sum(r["bytes_skipped"] for r in results) == 3 * source.stat().st_size
-    assert sorted(len(r["installed"]) for r in results) == [0, 0, 0, 1]
-    assert all(len(r["installed"]) + len(r["skipped"]) == 1 for r in results)
-    assert source.samefile(data / "assets/blobs" / doc["entries"][0]["sha256"])
-    assert len(blob_store.list_assets(data)) == 1
+    total = source.stat().st_size + SIZE
+    assert sum(r["bytes_installed"] for r in results) == total
+    assert sum(r["bytes_skipped"] for r in results) == 3 * total
+    assert sorted(len(r["installed"]) for r in results) == [0, 0, 0, 2]
+    assert all({row["sha256"] for row in r["installed"] + r["skipped"]} ==
+               {entry["sha256"] for entry in doc["entries"]} for r in results)
+    for entry in doc["entries"]:
+        assert (source.parent / entry["sources"][0]["path"]).samefile(data / "assets/blobs" / entry["sha256"])
+    assert len(blob_store.list_assets(data)) == 2

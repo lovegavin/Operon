@@ -8,9 +8,11 @@ import pytest
 
 from operon import analysis
 from test_analysis_http_mcp import connect, gateway
+from test_analysis_surfaces import provisioned
 
 
 @pytest.mark.parametrize("gateway", [("analysis.result", True)], indirect=True)
+@pytest.mark.usefixtures("provisioned")
 def test_result_inspection_cli_https_and_read_only_mcp(gateway, tmp_path, record_property):
     config, web, cli, _ = gateway
     verify = ssl.create_default_context(cafile=str(tmp_path / "data/tls/ca.pem"))

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from operon import analysis, mcp_server, root_inventory
 from operon.accounts import Accounts
+from runtime_assets import install, supply_portable
 from test_analysis_http_mcp import gateway
 from test_analysis_queue import snapshot
 from test_analysis_sync_recovery import directory_link
@@ -52,6 +53,7 @@ def test_local_handoff_uses_only_own_analysis_index_and_no_legacy_or_remote_sear
             (ws.graphs / (saved['revision'] + '.json')).rename(tmp_path / 'offline')
             assert ws.list() == {'graphs': [], 'capsules': [], 'unavailable_count': 1}
     elif state in ('frozen', 'no_graph'):
+        install(ws.data)
         first = ws.group('甲,乙\nprivate-entry-128,11', '甲', '乙')
         if state == 'no_graph':
             ws.graphs.rename(tmp_path / 'offline')
@@ -118,6 +120,7 @@ def test_target_discovery_uses_only_the_history_scopes_granted_to_codex(tmp_path
     root, accounts, ids = _seed(tmp_path)
     account = accounts._peer_account('analyst80')
     ws = analysis.Workspace(accounts.data_root, account)
+    install(ws.data)
     ws.group('区域,收入\n甲,1', '区域', '收入')
     key = accounts.issue_mcp_key('analyst80', scope=scope)['key']
 
@@ -138,6 +141,7 @@ def test_target_discovery_uses_only_the_history_scopes_granted_to_codex(tmp_path
 
 def test_recreated_user_does_not_inherit_the_hint_and_signed_out_targets_do_not_probe(tmp_path, reader, monkeypatch):
     accounts, ws = reader
+    install(ws.data)
     ws.group('区域,收入\n甲,1', '区域', '收入')
     assert _cli(tmp_path)['analysis_history'] == 'present'
     accounts.delete('alice')
@@ -155,6 +159,7 @@ def test_recreated_user_does_not_inherit_the_hint_and_signed_out_targets_do_not_
 @pytest.mark.parametrize('gateway', [('root.targets,analysis.list', False)], indirect=True)
 def test_codex_uses_the_hinted_tool_without_opening_a_run(gateway, tmp_path, record_property):
     config, admin, cli, key_id = gateway
+    install(tmp_path / 'data')
     cli('logout')
     cli('login', '--user', 'alice', '--password-stdin', stdin='Alice-Test-12345\n')
     row = cli('analysis', 'group', '--group', '地区', '--value', '金额', '--csv', '地区,金额\n甲,2')
@@ -190,6 +195,14 @@ def test_reopen_from_overview_after_removal_with_one_damaged_run(tmp_path, recor
     app = Initiator(tmp_path, record_property)
     cli = app.call
     portable = app.proof['mode'] == 'portable'
+    if portable:
+        app.login('owner', app.owner)
+        try:
+            supply_portable(app, tmp_path)
+        finally:
+            cli('logout')
+    else:
+        install(app.root / 'data')
     app.login('alice', app.analyst)
     try:
         initial = _local(cli('root', 'targets'))

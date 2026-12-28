@@ -28,7 +28,7 @@ def test_check_revalidates_exact_revision_without_inputs_or_publication(workspac
     monkeypatch.setattr(frozen, "freeze", forbidden)
     checked = workspace.check(revision)
     assert checked == {"revision": revision, "valid": True, "inputs_checked": False,
-                       "node_count": 3, "asset_count": 1,
+                       "node_count": 3, "asset_count": 2,
                        "operators": sorted([n["operator"] for n in first["graph"]["nodes"]],
                                            key=lambda op: op["operator_id"])}
     monkeypatch.setattr(analysis, "TABLES", workspace.data / "uninstalled")
@@ -60,7 +60,8 @@ def test_preview_uses_only_verified_frozen_files(workspace, monkeypatch):
     details = workspace.preview(capsule, expanded=True)
     assert details["revision"] == revision and details["graph"] == saved["graph"]
     assert details["asset_plan"] == json.loads(plan["files"][frozen.ASSET_PLAN])
-    assert details["asset_plan"]["entries"][0]["id"] == "m49_regions"
+    assert {row["id"] for row in details["asset_plan"]["entries"]} == {
+        "m49_regions", "cpython_3_12_16_x86_64"}
     files = {row["path"]: row for row in details["files"]}
     assert set(files) == set(plan["manifest"])
     for name, content in plan["files"].items():
@@ -102,7 +103,8 @@ def test_preview_uses_only_verified_frozen_files(workspace, monkeypatch):
 def test_check_rejects_missing_module_and_preview_lists_real_sources(workspace, monkeypatch):
     graph = analysis._group_graph("team", "amount")
     revision = workspace.save(json.dumps(graph))["revision"]
-    key = ("tables", "1.3.0", "table.group")
+    key = tuple(graph["nodes"][0]["operator"][field]
+                for field in ("library_id", "library_version", "operator_id"))
     catalog = analysis._catalog()
     source = SourceTree("count.py", {"count.py": "import helper\ndef run(inputs, params): return {}\n"})
     catalog[key] = catalog[key][0], source

@@ -10,6 +10,8 @@ from operon.assets import AssetError, blob_store, fetch, inspection, plan, saved
 from operon.assets.sources import supply_files
 from operon.capsules import frozen
 from operon.libraries import deploy_assets
+from runtime_assets import install, stage_runtime
+from scripts.build_operator_runtime import SHA256, SIZE
 from test_asset_file_selection import SOURCE
 from test_asset_install_cli import _http_entry, _plan, local_mirror
 from test_compute_asset_requests import _build
@@ -41,12 +43,15 @@ def test_local_store_owns_links_for_both_frozen_layouts(actors, tmp_path, monkey
     path = ws.capsules / prior / "plan.json"
     before = path.read_bytes()
     assert before == serialized.encode()
-    item, = body["entries"]
-    requirement, = body["source"]["files"]
+    runtime, item = body["entries"]
+    runtime_file, requirement = body["source"]["files"]
+    assert runtime["sha256"] == runtime_file["selector"]["sha256"] == SHA256
+    assert item["id"] == requirement["id"] == "m49_regions"
     sha = item["sha256"]
     source = ws.data / "workspaces/admin/历史素材/自选.csv"
     source.parent.mkdir(parents=True)
     source.write_bytes(SOURCE.read_bytes())
+    staged = stage_runtime(source.parents[1])
     assert source.name != requirement["mount"]
 
     # This test library uses another internal filename for the same digest.
@@ -59,13 +64,14 @@ def test_local_store_owns_links_for_both_frozen_layouts(actors, tmp_path, monkey
         doc = resolved["plan"]
         assert not resolved["local_edits"]
         assert ("placement" in doc["entries"][0]) == (cap == prior)
-        assert doc["source"]["files"] == [requirement]
+        assert doc["source"]["files"] == [runtime_file, requirement]
         assert resolved["frozen_asset_plan"]["sha256"] == digest(resolved["frozen_asset_plan"]["content"])
         saved_path = Path(resolved["plan_path"])
         material = saved_path.read_bytes()
         forbidden = deepcopy(doc)
         if cap == prior:
-            del forbidden["entries"][0]["placement"]
+            for entry in forbidden["entries"]:
+                del entry["placement"]
         else:
             forbidden = _historical(doc)
         with pytest.raises(AssetError):
@@ -74,7 +80,7 @@ def test_local_store_owns_links_for_both_frozen_layouts(actors, tmp_path, monkey
             saved.import_plan(ws.data, plan.finalize_plan(forbidden), access)
         assert saved_path.read_bytes() == material
         edited = deepcopy(doc)
-        edited["entries"][0]["sources"][0]["path"] = "历史素材/自选.csv"
+        edited["entries"][1]["sources"][0]["path"] = "历史素材/自选.csv"
         edited = saved.save_plan(ws.data, edited, access)
         edited_bytes = saved_path.read_bytes()
         assert edited["plan_id"] == doc["plan_id"] and edited["content_sha256"] != doc["plan_id"]
@@ -84,8 +90,9 @@ def test_local_store_owns_links_for_both_frozen_layouts(actors, tmp_path, monkey
         assert all("placement" not in row for row in supply["entries"])
         assert target.samefile(source) and not previous.exists()
         assert supply["network_downloads"] == 0
-        assert supply["bytes_installed" if cap == prior else "bytes_skipped"] == source.stat().st_size
-        assert inspection.verify(ws.data, **approval, authorize=lambda: access)["verified_count"] == 1
+        assert blob_store._blob_path(ws.data, SHA256).samefile(staged)
+        assert supply["bytes_installed" if cap == prior else "bytes_skipped"] == source.stat().st_size + SIZE
+        assert inspection.verify(ws.data, **approval, authorize=lambda: access)["verified_count"] == 2
         assert saved_path.read_bytes() == edited_bytes
         record = ws.run(cap)
         assert record["status"] == "succeeded" and len(record["steps"]) == 3
@@ -94,7 +101,7 @@ def test_local_store_owns_links_for_both_frozen_layouts(actors, tmp_path, monkey
     assert receipts[0]["result_sha256"] == receipts[1]["result_sha256"]
     assert path.read_bytes() == before and ws.export_capsule(prior)["files"]["plan.json"]["content"] == serialized
     assert ws.export_capsule(current)["files"]["plan.json"]["content"] == original
-    assert len(blob_store.list_assets(ws.data)) == 1 and not list((ws.base / "cache").iterdir())
+    assert len(blob_store.list_assets(ws.data)) == 2 and not list((ws.base / "cache").iterdir())
     record_property("storage_independence", json.dumps(dict(acceptance=False, receipts=receipts,
                     reused_verified_asset=sha, original_bytes_retained=True, library_chose_path=True)))
 
@@ -133,7 +140,9 @@ def test_original_download_does_not_apply_historical_locations(actors, tmp_path,
     files["/download.csv"] = SOURCE.read_bytes()
     current = json.loads(ws.export_capsule(_build(ws))["files"]["plan.json"]["content"])["files"]
     body = _historical(json.loads(current[FILE]))
-    body["entries"][0]["sources"] = [{"kind": "https", "url": base + "/download.csv"}]
+    assert body["entries"][1]["id"] == "m49_regions"
+    body["entries"][1]["sources"] = [{"kind": "https", "url": base + "/download.csv"}]
+    install(ws.data)
     old = repack({**current, FILE: canonical(body)})
     capsule = old["capsule_id"]
     ws.import_capsule(canonical(old), capsule)

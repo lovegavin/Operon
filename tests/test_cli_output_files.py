@@ -12,7 +12,7 @@ import pytest
 from operon import analysis, command_catalog, entry, mcp_server, root_cli
 from operon.bytecode import io_path
 from test_analysis_queue import snapshot
-from test_analysis_surfaces import analysts
+from test_analysis_surfaces import analysts, provisioned
 from test_analysis_sync_recovery import directory_link
 
 
@@ -27,6 +27,7 @@ def _make(alice):
     return _args(alice.cli('group', csv=CSV, group='地区', value='净额'))
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_writer_export_selects_one_verified_final_port(analysts, tmp_path, record_property):
     from operon.libraries import install_library, uninstall_library
     from scripts.build_official_library import LIBRARY, build
@@ -93,6 +94,7 @@ def verify_saved(summary, folder, bundle):
 
 
 @pytest.mark.parametrize('kind', ['new', 'existing', 'relative', 'long'])
+@pytest.mark.usefixtures("provisioned")
 def test_save_verified_utf8_files_and_named_outputs_without_changing_history(analysts, tmp_path, monkeypatch, kind):
     alice, bob = analysts
     ids = _make(alice)
@@ -144,6 +146,7 @@ def test_cli_help_explains_where_to_save_and_only_console_parser_accepts_paths(t
 
 
 @pytest.mark.parametrize('family', ['analysis', 'workspace'])
+@pytest.mark.usefixtures("provisioned")
 def test_web_and_mcp_never_accept_a_local_destination(analysts, tmp_path, family):
     alice, _ = analysts
     ids = _make(alice)
@@ -167,6 +170,7 @@ def test_web_and_mcp_never_accept_a_local_destination(analysts, tmp_path, family
 
 
 @pytest.mark.parametrize('kind', ['conflict', 'symlink', 'parent', 'hardlink', 'directory', 'file'])
+@pytest.mark.usefixtures("provisioned")
 def test_do_not_replace_existing_outputs_or_traverse_links(analysts, tmp_path, kind):
     alice, _ = analysts
     ids = _make(alice)
@@ -201,6 +205,7 @@ def test_do_not_replace_existing_outputs_or_traverse_links(analysts, tmp_path, k
 
 
 @pytest.mark.parametrize('target', ['', ' ', 'data/analysis/export', 'secrets/results'])
+@pytest.mark.usefixtures("provisioned")
 def test_no_export_into_root_storage_or_unspecified_location(analysts, tmp_path, monkeypatch, target):
     alice, _ = analysts
     ids = _make(alice)
@@ -212,6 +217,7 @@ def test_no_export_into_root_storage_or_unspecified_location(analysts, tmp_path,
         assert not (tmp_path / target).exists()
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_failed_or_changed_records_do_not_create_output_paths(analysts, tmp_path):
     alice, _ = analysts
     ids = _make(alice)
@@ -226,6 +232,7 @@ def test_failed_or_changed_records_do_not_create_output_paths(analysts, tmp_path
 
 
 @pytest.mark.parametrize('case', ['name', 'missing', 'extra', 'size', 'hash', 'media', 'named'])
+@pytest.mark.usefixtures("provisioned")
 def test_recheck_artifact_names_types_and_bytes_before_writing(analysts, tmp_path, case, monkeypatch):
     alice, _ = analysts
     ids = _make(alice)
@@ -250,6 +257,7 @@ def test_recheck_artifact_names_types_and_bytes_before_writing(analysts, tmp_pat
 
 
 @pytest.mark.parametrize('case', ['flush', 'late-winner', 'replace-first', 'edit-first'])
+@pytest.mark.usefixtures("provisioned")
 def test_mid_save_error_rolls_back_only_this_invocations_own_files(analysts, tmp_path, monkeypatch, case):
     from operon import analysis_export
 
@@ -297,6 +305,7 @@ def test_mid_save_error_rolls_back_only_this_invocations_own_files(analysts, tmp
     assert {p.name: p.read_bytes() for p in directory.iterdir()} == expected_files
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_concurrent_different_exports_never_mix_sets(analysts, tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
@@ -326,6 +335,7 @@ def test_concurrent_different_exports_never_mix_sets(analysts, tmp_path):
 
 
 @pytest.mark.parametrize('name', ['chart.svg', 'report.txt'])
+@pytest.mark.usefixtures("provisioned")
 def test_partial_matching_set_is_never_mixed_with_other_files(analysts, tmp_path, name):
     alice, _ = analysts
     ids = _make(alice)
@@ -338,6 +348,7 @@ def test_partial_matching_set_is_never_mixed_with_other_files(analysts, tmp_path
     assert snapshot(dest) == before
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_output_parent_is_pinned_during_save(analysts, tmp_path, monkeypatch):
     from operon import analysis_export
 
@@ -372,6 +383,7 @@ def test_output_parent_is_pinned_during_save(analysts, tmp_path, monkeypatch):
     assert attempted and not list(foreign.iterdir())
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_concurrent_cli_processes_save_one_whole_export(analysts, tmp_path):
     import subprocess
     import sys
@@ -510,6 +522,7 @@ def _crash_export(tmp_path, ids, directory, stage):
 
 
 @pytest.mark.parametrize('stage', ['chart.svg', 'report.txt', 'outputs.json'])
+@pytest.mark.usefixtures("provisioned")
 def test_interrupted_export_resumes_only_its_own_verified_bytes(analysts, tmp_path, stage, record_property):
     import subprocess
     import sys
@@ -543,6 +556,7 @@ def test_interrupted_export_resumes_only_its_own_verified_bytes(analysts, tmp_pa
 
 @pytest.mark.parametrize('stage', ['flushed', pytest.param('linked', marks=pytest.mark.skipif(
     os.name != 'posix', reason='Windows rename has no two-link interval'))])
+@pytest.mark.usefixtures("provisioned")
 def test_retry_after_a_flushed_staging_file_or_interrupted_link(analysts, tmp_path, stage):
     from test_root_targets_visibility import _login
 
@@ -562,6 +576,7 @@ def test_retry_after_a_flushed_staging_file_or_interrupted_link(analysts, tmp_pa
 
 
 @pytest.mark.parametrize('case', ['different-run', 'moved', 'tampered', 'changed', 'link', 'missing', 'foreign-link'])
+@pytest.mark.usefixtures("provisioned")
 def test_wrong_run_directory_or_modified_staging_never_adopted(analysts, tmp_path, case):
     import shutil
     from test_root_targets_visibility import _login
@@ -595,6 +610,7 @@ def test_wrong_run_directory_or_modified_staging_never_adopted(analysts, tmp_pat
 
 
 @pytest.mark.parametrize('case', ['truncated', 'different-run', 'copied'])
+@pytest.mark.usefixtures("provisioned")
 def test_first_stage_never_resumes_incomplete_bytes_or_another_delivery(analysts, tmp_path, case):
     import shutil
     from test_root_targets_visibility import _login
@@ -619,6 +635,7 @@ def test_first_stage_never_resumes_incomplete_bytes_or_another_delivery(analysts
 
 
 @pytest.mark.parametrize('stage', ['flushed', 'chart.svg'])
+@pytest.mark.usefixtures("provisioned")
 def test_resume_remains_retryable_if_publication_fails_again(analysts, tmp_path, monkeypatch, stage):
     from test_root_targets_visibility import _login
 
@@ -649,6 +666,7 @@ def test_resume_remains_retryable_if_publication_fails_again(analysts, tmp_path,
 
 
 @pytest.mark.parametrize('stage', ['flushed', 'chart.svg'])
+@pytest.mark.usefixtures("provisioned")
 def test_other_client_cannot_take_the_live_writers_staging_files(analysts, tmp_path, stage):
     import sys
     from test_root_targets_visibility import _login
@@ -668,6 +686,7 @@ def test_other_client_cannot_take_the_live_writers_staging_files(analysts, tmp_p
     assert set(p.name for p in folder.iterdir()) == {'chart.svg', 'report.txt'}
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_recheck_prior_staging_bytes_before_publication(analysts, tmp_path, monkeypatch):
     from operon import analysis_export
     from test_root_targets_visibility import _login
@@ -691,6 +710,7 @@ def test_recheck_prior_staging_bytes_before_publication(analysts, tmp_path, monk
     assert first.read_bytes() == changed and not (folder / 'chart.svg').exists()
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_only_one_client_completes_recovery_after_another_interruption(analysts, tmp_path):
     import sys
     from test_root_targets_visibility import _login
@@ -712,6 +732,7 @@ def test_only_one_client_completes_recovery_after_another_interruption(analysts,
 
 
 @pytest.mark.skipif(os.name != 'posix', reason='Windows publishes by rename')
+@pytest.mark.usefixtures("provisioned")
 def test_error_while_detaching_second_name_does_not_strand_a_partial_set(analysts, tmp_path, monkeypatch):
     alice, _ = analysts
     ids = _make(alice)

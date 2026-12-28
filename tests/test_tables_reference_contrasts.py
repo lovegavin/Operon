@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 from operon import analysis
-from test_table_observations import DATA, OPERATORS, REFERENCE, ROOT, SOURCES, SVG, _check_form, _install_regions, _sha
+from test_table_observations import DATA, OPERATORS, REFERENCE, ROOT, SOURCES, SVG, _check_form, _install_assets, _sha
 
 
 LIMITS = {"pandas_sum": 1e-12, "pandas_mean": 1e-12, "exact_ulp": 1,
@@ -145,13 +145,12 @@ def test_table_reference_contrasts(tmp_path, monkeypatch, request, source, group
     revision = workspace.save(json.dumps(graph))["revision"]
     text = "\ufeff" + df.to_csv(index=False, lineterminator="\r\n")
     capsule = workspace.build(revision, json.dumps({"csv": text}))["capsule_id"]
-    if source == "forest":
-        _install_regions(workspace, capsule)
+    _install_assets(workspace, capsule, regions=source == "forest")
     record = workspace.run(capsule, retain_forms=True)
     assert record["status"] == "succeeded"
     assert [step["id"] for step in record["steps"]] == [node["id"] for node in graph["nodes"]]
     for step in record["steps"]:
-        assert step["operator"] == {"library_id": "tables", "library_version": "1.3.0",
+        assert step["operator"] == {"library_id": "tables", "library_version": "1.4.0",
                                     "operator_id": OPERATORS[step["id"]]}
     result = record["result"]
     assert result.keys() == {"chart", "report"}

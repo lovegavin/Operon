@@ -292,7 +292,8 @@ export async function runCanvas(send, inputs) {
     const comparison = await compare(received, inputs.reference, "29-select-reference", "30-verified");
     return {frames, viewport, received, ...comparison};
   }
-  await wait("default workspace", () => document.querySelector('#canvas-palette [data-library="tables"][data-version="1.3.0"][data-operator="table.group"]')?.checkVisibility());
+  const table = name => '[data-library="tables"][data-version="' + inputs.tableVersion + '"][data-operator="' + name + '"]';
+  await wait("default workspace", s => document.querySelector(s)?.checkVisibility(), "#canvas-palette " + table("table.group"));
   if (inputs.phase === "canvas-reopen") {
     await click("#canvas-open");
     const load = '[data-canvas-graph-load="' + inputs.revision + '"]';
@@ -352,14 +353,14 @@ export async function runCanvas(send, inputs) {
   await edit("[data-input-name]", "iris.csv");
   await chooseFile();
   await shot("02-input", inputs.file);
-  await click('[data-library="tables"][data-version="1.3.0"][data-operator="table.group"]');
+  await click(table("table.group"));
   await edit('[data-connection="csv"]', "input.csv1");
   await edit('[data-param="group"]', "species");
   await edit('[data-param="value"]', "petal_length");
   if (await page(() => !!document.querySelector('[data-final="groups"]')))
     throw Error("A log port cannot be named as a result file");
   for (const [operator, port, name] of [["chart.bar", "svg", "plot"], ["report.summary", "report", "report"]]) {
-    await click('[data-library="tables"][data-version="1.3.0"][data-operator="' + operator + '"]');
+    await click(table(operator));
     await edit('[data-connection="groups"]', "n1.form");
     await edit('[data-final="' + port + '"]', name);
   }
@@ -368,12 +369,12 @@ export async function runCanvas(send, inputs) {
   if (await page(() => document.querySelector(".canvas-edit-menu").open))
     await click(".canvas-edit-menu > summary");
   await click('.workflow-node[data-node="n1"]');
-  await page(() => {
+  await page(version => {
     const subtitle = document.querySelector('.workflow-node[data-node="n1"] .node-copy p');
     if (!subtitle?.checkVisibility() || subtitle.title !== subtitle.innerText ||
-        subtitle.scrollWidth > subtitle.clientWidth || !subtitle.title.includes("tables@1.3.0"))
+        subtitle.scrollWidth > subtitle.clientWidth || !subtitle.title.includes("tables@" + version))
       throw Error("Missing or clipped operator subtitle");
-  });
+  }, inputs.tableVersion);
   await shot("03-graph");
   await click("#canvas-save");
   const revision = await wait("saved revision", () => !document.querySelector("#page-canvas").inert &&

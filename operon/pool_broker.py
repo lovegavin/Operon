@@ -6,9 +6,8 @@ resident broker owns ``pool/broker/index.json`` and ``pool/broker/leases.json``
 and every tree talks to it over a local socket.  A tree never writes those
 files directly, so concurrent imports converge instead of racing.
 
-Transport: one JSON request per line, one JSON response per line, over
-``pool/broker.sock`` (AF_UNIX).  Assets are content-addressed, so ``admit`` is
-idempotent: the second caller gets ``admitted: false`` and no duplicate work.
+Transport uses a local socket or an authenticated loopback connection.
+Repeated admission of the same asset reports reuse.
 
 Run as ``python -m operon.pool_broker --root <fixed-root>``.  A second broker
 for the same root exits immediately with ``already_running``.
@@ -16,13 +15,16 @@ for the same root exits immediately with ``already_running``.
 from __future__ import annotations
 
 import argparse
-import errno
-import fcntl
+from contextlib import ExitStack
+import hmac
 import json
 import os
+import secrets
 import socket
 import time
 import uuid
+
+from .engine.fs import try_file_lease
 
 SCHEMA = "pool-broker/1"
 
@@ -176,47 +178,78 @@ class BrokerServer:
         self._lock = None
 
     def acquire(self):
-        handle = open(lock_path(self.root), "a+")
-        try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            handle.close()
-            if exc.errno in (errno.EACCES, errno.EAGAIN):
+        with ExitStack() as locks:
+            if not locks.enter_context(try_file_lease(lock_path(self.root))):
                 return False
-            raise
-        self._lock = handle
+            self._lock = locks.pop_all()
         return True
 
     def serve(self):
         if not self.acquire():
             print(json.dumps({"schema": SCHEMA, "status": "already_running"}))
             return 0
-        if os.path.exists(self.path):
-            os.unlink(self.path)
-        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        listener.bind(self.path)
+        with self._lock:
+            return self._listen()
+
+    def _listen(self):
+        token = None
+        if hasattr(socket, "AF_UNIX"):
+            if os.path.exists(self.path):
+                os.unlink(self.path)
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            listener.bind(self.path)
+        else:
+            listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            listener.bind(("127.0.0.1", 0))
+            token = secrets.token_hex(32)
+            _write_json(self.path, {"host": "127.0.0.1", "port": listener.getsockname()[1],
+                                    "token": token})
         listener.listen(16)
         print(json.dumps({"schema": SCHEMA, "status": "listening", "socket": self.path}), flush=True)
         try:
             while True:
                 connection, _ = listener.accept()
                 with connection:
-                    line = connection.makefile("r", encoding="utf-8").readline()
+                    connection.settimeout(10)
                     try:
-                        request = json.loads(line or "{}")
-                        response = self.handle(request)
+                        with connection.makefile("rb") as stream:
+                            line = stream.readline()
+                    except OSError:
+                        continue
+                    if not line:
+                        continue
+                    try:
+                        envelope = json.loads(line.decode("utf-8"))
+                        if token is not None:
+                            if not isinstance(envelope, dict) or not hmac.compare_digest(
+                                    str(envelope.get("token") or ""), token):
+                                raise BrokerError("pool_unauthorized", "Invalid local broker token")
+                            envelope = envelope.get("request")
+                        if not isinstance(envelope, dict):
+                            raise BrokerError("pool_invalid_request", "Request must be an object")
+                        response = self.handle(envelope)
                     except BrokerError as exc:
                         response = {"schema": SCHEMA, "error": exc.code, "message": str(exc)}
                     except (ValueError, TypeError) as exc:
                         response = {"schema": SCHEMA, "error": "pool_invalid_request",
                                     "message": str(exc)}
-                    connection.sendall((json.dumps(response, sort_keys=True) + "\n").encode())
+                    try:
+                        connection.sendall((json.dumps(response, sort_keys=True) + "\n").encode())
+                    except OSError:
+                        # A client disconnect must not take the shared broker down.
+                        continue
         finally:
             listener.close()
-            try:
-                os.unlink(self.path)
-            except OSError:
-                pass
+            if token is None:
+                try:
+                    os.unlink(self.path)
+                except OSError:
+                    pass
+            elif _read_json(self.path, {}).get("token") == token:
+                try:
+                    os.unlink(self.path)
+                except OSError:
+                    pass
 
     def handle(self, request):
         operation = str((request or {}).get("op") or "")

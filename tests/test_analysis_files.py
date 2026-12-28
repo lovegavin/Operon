@@ -11,6 +11,7 @@ import pytest
 
 from operon import analysis, analysis_files
 from operon.accounts import Accounts
+from runtime_assets import install
 
 
 MARK = 'private-column-2026'
@@ -33,7 +34,7 @@ def put(workspace, path, data=SALES):
 def save(workspace, *keys):
     graph = analysis.discover()['example']['graph']
     graph['inputs'] = {key: {'file': key + '.csv', 'type': 'text'} for key in keys}
-    graph['nodes'] = [{'id': 'group_' + key, 'operator': {'library_id': 'tables', 'library_version': '1.3.0', 'operator_id': 'table.group'},
+    graph['nodes'] = [{'id': 'group_' + key, 'operator': {'library_id': 'tables', 'library_version': '1.4.0', 'operator_id': 'table.group'},
                        'inputs': {'csv': 'input.' + key}, 'params': {'group': 'group', 'value': 'value'}}
                       for key in keys]
     graph['outputs'] = {}
@@ -106,6 +107,7 @@ def test_list_inspect_freeze_and_run_preserve_original_files_only_in_plan(ws, mo
     invoice.write_bytes(COST)
     costs.unlink()
     monkeypatch.setattr(analysis, 'TABLES', ws.data / 'uninstalled')
+    install(ws.data)
     record = ws.run(capsule)
     assert record['result'] == {}
     assert {step['id'].removeprefix('group_'): step['outputs']['groups'] for step in record['steps']} == {
@@ -259,6 +261,7 @@ def test_import_preserves_exact_bytes_and_freezes_on_build(ws):
     built = analysis_files.build(ws, save(ws, 'csv'), {'csv': expected})
     source.unlink()
     assert ws._verified(built['capsule_id'])[1] == {'csv': SALES.decode()}
+    install(ws.data)
     assert ws.run(built['capsule_id'])['steps'][0]['outputs']['groups'][0]['sum'] == 6
 
 

@@ -17,6 +17,7 @@ import pytest
 
 from operon.analysis import _digest
 from operon.capsules import exchange, frozen, interpreter
+from runtime_assets import install, supply_portable
 from test_analysis_exchange_flow import analysis_cli
 from test_codex_https_portable_transfer_live import _execute
 from test_codex_portable_peer_live import Initiator, _login
@@ -48,6 +49,8 @@ PRIOR_DOCUMENTED_PLAN = {
     ("2.3.3", "1.0.2", True): "63f05fbe2ee2ac8c8d93100cfc677716d04b754e1f9cc94ee06e8d29d4cbd03c",
 }
 DOCUMENTED_PLAN_BY_RELEASE = {
+    ("2.7.0", "1.4.0", False): "858bcbfe45dad65b8c27dccf5e35298a8066cb5444c44e04a0a9e596136dadf2",
+    ("2.7.0", "1.4.0", True): "fe0514a97ef7fca4ec9e3b76ce6acfcdaf009d4582b0f1554aceb24e6aed9c60",
     ("2.6.0", "1.3.0", False): "2e4fd9f0106303ac23bdbb89577a193a662d44a5653d1461f665043102b35483",
     ("2.6.0", "1.3.0", True): "9d5e85618ce799a9aae2a7d4aadc3efaf77dc5ee39193a8888c880b87cb4d8e8",
     ("2.3.3", "1.0.2", False): "e362a18da68bcc9af229595713b6357c0257e9135f484e7a10468a526032f403",
@@ -105,12 +108,13 @@ def _reference(folder, *, prior_documented=False):
     else:
         expected_plan = (WRITER_PLAN_BY_RELEASE if writer else PLAN_BY_RELEASE)[seed, spatial]
     archived = frozen.historical(document, graph, operators)
+    file_only = {("2.5.0", "1.2.0"), ("2.6.0", "1.3.0"), ("2.7.0", "1.4.0")}
     if archived:
-        assert (seed, spatial) not in {("2.5.0", "1.2.0"), ("2.6.0", "1.3.0")}
+        assert (seed, spatial) not in file_only
         expected_result = WRITER_RESULT_SHA256 if writer else RESULT_SHA256
     else:
         frozen.verify(document, check_operators=interpreter.check_trusted)
-        assert (seed, spatial) in {("2.5.0", "1.2.0"), ("2.6.0", "1.3.0")}
+        assert (seed, spatial) in file_only
         expected_result = FILE_RESULT_SHA256 if writer else _digest({})
     assert sha256(plan).hexdigest() == expected_plan == plan_digest
     assert document["capsule_id"] == cap and document["manifest"]["graph.json"] == studio["revision"]
@@ -222,6 +226,11 @@ def _pair(folder, build, record_property, *, steps, portable=True, runs=2, link=
         cleanup.callback(source.call, "logout")
         peer, pin, ca_b = _initialize(folder / "peer", record_property, portable=portable)
         cleanup.callback(peer.call, "logout")
+        if portable:
+            runtime_digest = supply_portable(peer, folder / "peer")
+        else:
+            runtime_digest = install(peer.root / "data")["sha256"]
+        record_property("executing_runtime_sha256", runtime_digest)
         assert ca_a != ca_b and origin != pin and origin and pin
         server = cleanup.enter_context(_https(peer, build, receive=True))
         url = str(server.base_url).rstrip("/")

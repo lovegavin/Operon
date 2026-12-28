@@ -9,7 +9,8 @@ import time
 import pytest
 
 from operon import analysis
-from test_analysis_surfaces import analysts
+from runtime_assets import install
+from test_analysis_surfaces import analysts, provisioned
 
 
 CSV = "\ufeff门店,实收\r\n杭州,21\r\n苏州,3\r\n杭州,22\r\n"
@@ -24,6 +25,7 @@ def failure(code, fn, *args, **kwargs):
     return exc.value.details
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_read_original_run_after_library_removal_without_resetting_the_current_graph(analysts, monkeypatch):
     alice, bob = analysts
     original = alice.http("group", **ARGS)
@@ -55,6 +57,7 @@ def test_read_original_run_after_library_removal_without_resetting_the_current_g
 
 
 def test_bad_input_does_not_consume_a_number_and_execution_failure_does(tmp_path):
+    install(tmp_path)
     ws = analysis.Workspace(tmp_path, USER)
     failure("invalid_inputs", ws.group, **{**ARGS, "csv": "A,B\n1,1\n"})
     for key in ("", " user", "../a", "a/b", "x\n", "a" * 65, 1, True):
@@ -71,6 +74,7 @@ def test_bad_input_does_not_consume_a_number_and_execution_failure_does(tmp_path
 
 
 def test_damaged_request_or_run_must_never_schedule_replacement(tmp_path, monkeypatch):
+    install(tmp_path)
     ws = analysis.Workspace(tmp_path, USER)
     first = ws.group(**ARGS)
     claim, = (ws.base / "requests").glob("*/claim.json")
@@ -117,6 +121,7 @@ def pause(*args, **kwargs):
 analysis.interpreter._run = pause
 ws.group(**json.loads(sys.stdin.read()))
 """
+    install(tmp_path)
     ws = analysis.Workspace(tmp_path, USER)
     with subprocess.Popen([sys.executable, "-B", "-c", script, str(tmp_path), json.dumps(USER)],
                           cwd=Path(__file__).resolve().parents[1], stdin=subprocess.PIPE) as process:

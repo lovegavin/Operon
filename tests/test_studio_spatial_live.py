@@ -13,6 +13,7 @@ import pytest
 from operon import analysis
 from operon.capsules import exchange
 from operon.libraries import install_library
+from runtime_assets import install, supply_portable
 from scripts import build_official_library as official, build_spatial_library as spatial
 from test_codex_portable_peer_live import Initiator, _browser
 from test_spatial_capsule import check_domain_csv, check_public_rows, graph
@@ -79,6 +80,16 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
         assert installed["digest"] == digest(wheel)
         libs[wheel.name] = installed["digest"]
     portable = app.proof["mode"] == "portable"
+    if portable:
+        app.login("owner", app.owner)
+        try:
+            runtime = supply_portable(app, tmp_path)
+        finally:
+            app.call("logout")
+    else:
+        runtime = install(app.root / "data")["sha256"]
+        app.proof["runtime_sha256"] = runtime
+    record_property("runtime_sha256", runtime)
     tables = os.getenv("OPERON_TEST_TABLE_WHEEL") if portable and writer else None
     if tables:
         wheel = Path(tables).resolve()
@@ -127,6 +138,13 @@ def test_studio_spatial_live(studio_chrome, tmp_path, record_property, entry):
     path, = (app.root / "data/analysis").glob("*/capsules/*/plan.json")
     frozen = json.loads(path.read_bytes())
     assert frozen["manifest"]["graph.json"] == revision
+    declarations = [json.loads(text) for key, text in frozen["files"].items() if key.endswith("/operator.json")]
+    assert len(declarations) == step_count
+    for declaration in declarations:
+        required = declaration["python_runtime"]
+        assert required["version"] == "3.12.16" and required["asset"] in declaration["environment"]
+        asset, = [row for row in declaration["assets"] if row["id"] == required["asset"]]
+        assert asset["required"] and asset["selector"]["sha256"] == runtime
     saved_graph = json.loads(frozen["files"]["graph.json"])
     assert saved_graph == spec
     reader, = [node for node in saved_graph["nodes"] if node["id"] == "matrix"]

@@ -5,12 +5,14 @@ import json
 import threading
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
 from operon import analysis
 from operon.capsules import interpreter
 from src.web.v0 import create_app
 from test_analysis_stdio_live import CSV, live_root, stdio
+from test_analysis_surfaces import provisioned
 
 
 def _build(api):
@@ -22,6 +24,7 @@ def _build(api):
     return api("build", revision=saved["revision"], inputs=json.dumps({"csv": CSV}))["capsule_id"]
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_cli_enqueue_stdio_cancel_disconnect_http_finish_and_export(live_root, monkeypatch):
     accounts, base, cli, api = live_root
     capsule = _build(api)
@@ -70,6 +73,7 @@ def test_cli_enqueue_stdio_cancel_disconnect_http_finish_and_export(live_root, m
     asyncio.run(asyncio.wait_for(journey(), timeout=90))
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_http_cancel_between_two_real_steps_and_do_not_borrow_another_account(live_root, monkeypatch):
     accounts, _, cli, api = live_root
     capsule = _build(api)
