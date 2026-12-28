@@ -11,7 +11,7 @@ import subprocess
 
 import pytest
 
-from operon.capsules import interpreter, python_runtime, validation, wheels
+from operon.capsules import interpreter, validation
 from operon.libraries.manifest import operator_declaration
 from runtime_assets import install
 from scripts import build_classification_library as library
@@ -271,9 +271,7 @@ def prepare(name, root):
     interpreter.check_trusted({key: pair})
     folder = root / "cache"
     env = interpreter._prepare(folder, meta, root)
-    release, modules, missing = python_runtime.prepare(meta, env, pair[1], 30)
-    wheels.validate_environment(folder, interpreter._wheels(meta), meta["assets"], pair[1],
-                                python_version=release, stdlib_names=modules, missing_stdlib=missing)
+    release = interpreter._verify_environment(env, meta, pair[1], 30)
     assert meta["python_runtime"]["version"] == ".".join(map(str, release))
     assert meta["environment"] == [meta["python_runtime"]["asset"]] and len(meta["assets"]) == 1
     return meta, source, lambda inputs, params: interpreter._run(env, pair, inputs, params)

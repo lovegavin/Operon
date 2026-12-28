@@ -58,7 +58,7 @@ def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path, ru
         binary = hashlib.sha256(archive.read(platform + "/" + python_runtime._EXECUTABLE)).hexdigest()
     graph, inputs, operators = plan
     real_run = subprocess.run
-    calls, probes = [], []
+    calls, probes, checks = [], [], []
 
     def observe(argv, **options):
         directory = Path(options["env"]["HOME"])
@@ -74,8 +74,12 @@ def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path, ru
         assert hashlib.sha256(executable.read_bytes()).hexdigest() == binary
         if argv[-1] == python_runtime._PROBE:
             probes.append(directory)
+        elif argv[-1] == python_runtime._IMPORTS:
+            assert directory == probes[-1]
+            checks.append(directory)
         else:
             assert argv[-1] == interpreter._WORKER
+            assert checks == probes
             assert set(probes[-3:]) == set(directory.parent.iterdir())
             request = json.loads(options["input"])
             assert request["python_version"] == "3.12.16"
@@ -230,7 +234,7 @@ def test_invalid_worker_response_stops_graph(plan, tmp_path, monkeypatch, respon
     real_run = subprocess.run
 
     def simulate(argv, **kwargs):
-        if argv[-1] == python_runtime._PROBE or json.loads(kwargs["input"])["params"]:
+        if argv[-1] in (python_runtime._PROBE, python_runtime._IMPORTS) or json.loads(kwargs["input"])["params"]:
             return real_run(argv, **kwargs)
         return subprocess.CompletedProcess(argv, 0, stdout=response)
 

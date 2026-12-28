@@ -32,6 +32,21 @@ missing = [name for name in names if importlib.util.find_spec(name) is None]
 print(json.dumps([sys.implementation.name, list(sys.version_info[:3]), sys.executable,
                   sys.prefix, sys.base_prefix, sys.path, sorted(names), sorted(missing)]))
 """
+_IMPORTS = """
+import json, sys
+for index, (name, member) in enumerate(json.loads(sys.stdin.buffer.read())):
+    try:
+        if member and member != "*":
+            module = __import__(name, fromlist=(member,))
+            getattr(module, member)
+        else:
+            __import__(name)
+    except Exception:
+        print(index)
+        break
+else:
+    print(-1)
+"""
 
 
 def executable(directory: Path) -> Path:
@@ -39,6 +54,31 @@ def executable(directory: Path) -> Path:
     if os.name == "nt" and len(str(binary).encode("utf-16-le")) // 2 >= 259:
         return io_path(binary)
     return binary
+
+
+def _probe(env, timeout, program, payload):
+    directory = Path(env["HOME"])
+    binary = executable(directory)
+    return subprocess.run([str(binary), "-I", "-B", "-S", "-c", program],
+                          executable=str(binary) if os.name == "nt" else None,
+                          env=env, input=payload, capture_output=True, timeout=timeout,
+                          cwd=directory if os.name != "nt" else None)
+
+
+def verify_standard_imports(env, timeout, imports):
+    """Probe the declared runtime before wheels or operator code per docs/protocol/capsule-run.md."""
+    if not imports:
+        return
+    process = _probe(env, timeout, _IMPORTS, json.dumps(imports).encode())
+    if process.returncode == 0:
+        index = json.loads(process.stdout)
+        if type(index) is int and index == -1:
+            return
+        if type(index) is int and 0 <= index < len(imports):
+            name, member = imports[index]
+            target = f"{name}.{member}" if member else name
+            raise ValueError(f"standard library import unavailable: {target}")
+    raise ValueError("cannot verify declared Python standard library imports")
 
 
 def _unpack(stream, directory):
@@ -87,10 +127,7 @@ def prepare(metadata, env, source, timeout):
     except (BadZipFile, EOFError, RuntimeError, OverflowError, zlib.error) as exc:
         raise ValueError("invalid Python runtime archive") from exc
     binary = executable(directory)
-    process = subprocess.run([str(binary), "-I", "-B", "-S", "-c", _PROBE],
-                             executable=str(binary) if os.name == "nt" else None,
-                             env=env, input=source.encode("utf-8"), capture_output=True, timeout=timeout,
-                             cwd=directory if os.name != "nt" else None)
+    process = _probe(env, timeout, _PROBE, source.encode("utf-8"))
     if process.returncode:
         raise ValueError("cannot prepare declared Python runtime or compile operator")
     try:

@@ -1668,6 +1668,17 @@ def _wheels(metadata: dict) -> dict[str, str]:
             if item["mount"].endswith(".whl")}
 
 
+def _verify_environment(env, metadata, source, timeout):
+    """Prepare and preflight one declared environment before any step."""
+    from . import python_runtime, wheels
+
+    version, modules, missing = python_runtime.prepare(metadata, env, source, timeout)
+    imports = wheels.validate_environment(Path(env["HOME"]), _wheels(metadata), metadata["assets"], source,
+                                          python_version=version, stdlib_names=modules, missing_stdlib=missing)
+    python_runtime.verify_standard_imports(env, timeout, imports)
+    return version
+
+
 # Send the checked source in memory, not by reopening a mutable file. Only the
 # connected inputs and declared parameters are passed to the operator function.
 _WORKER = """
@@ -2012,14 +2023,8 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
             key: _prepare(Path(cache.name).absolute() / str(index), metadata, data)
             for index, (key, (metadata, _)) in enumerate(operators.items())
         }
-        from .python_runtime import prepare
-        from .wheels import validate_environment
-
         for key, (metadata, source) in operators.items():
-            env = environments[key]
-            version, modules, missing = prepare(metadata, env, source, _TIMEOUT_SECONDS)
-            validate_environment(Path(env["HOME"]), _wheels(metadata), metadata["assets"], source,
-                                 python_version=version, stdlib_names=modules, missing_stdlib=missing)
+            _verify_environment(environments[key], metadata, source, _TIMEOUT_SECONDS)
         run_step = _run
         if data is not None and len(reuse) < len(keys):
             code = "compute_node_unavailable"

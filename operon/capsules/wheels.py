@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 from base64 import urlsafe_b64encode
 import csv
+import dis
 from email.parser import BytesParser
 import hashlib
 from io import StringIO
@@ -182,28 +183,41 @@ def _required_nodes(tree, names):
 
 def _imports(tree, package, names, members=None):
     nodes = list(_required_nodes(tree, names))
-    yield from _loader_targets(tree, nodes=nodes)
+    for target in _loader_targets(tree, nodes=nodes):
+        yield target, ""
     for node in nodes:
         if isinstance(node, ast.Import):
-            yield from (alias.name for alias in node.names)
+            yield from ((alias.name, "") for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             if not node.level:
-                yield node.module
+                for alias in node.names:
+                    yield node.module, alias.name
             elif node.level > len(package):
                 raise ValueError("invalid relative import in dependency")
             else:
                 base = ".".join(package[:len(package) + 1 - node.level])
                 if node.module:
-                    yield f"{base}.{node.module}"
+                    for alias in node.names:
+                        yield f"{base}.{node.module}", alias.name
                 else:
                     # "from . import x" can name a package attribute or a submodule.
                     members.update(f"{base}.{a.name}" for a in node.names if a.name != "*")
 
 
+def _exports(code, package):
+    """Inspect module-level stores without running wheel initializers in the root."""
+    names = {"__builtins__", "__cached__", "__doc__", "__file__", "__loader__",
+             "__name__", "__package__", "__spec__"}
+    if package:
+        names.add("__path__")
+    names.update(i.argval for i in dis.get_instructions(code) if i.opname in {"STORE_NAME", "STORE_GLOBAL"})
+    return names
+
+
 def _contents(filename, archive, python_version, stdlib_names):
     members = _members(archive)
     info, = {name.split("/")[0] for name in members if name.split("/")[0].endswith(".dist-info")}
-    headers, modules, packages, required = {}, set(), set(), set()
+    headers, modules, packages, required = {}, {}, set(), set()
     attributes, relative = set(), set()
     for name, payload in _verified_files(archive, members, info + "/RECORD"):
         if name.startswith(info + "/"):
@@ -224,13 +238,13 @@ def _contents(filename, archive, python_version, stdlib_names):
                 or parts[0] in stdlib_names or module in modules):
             raise ValueError("invalid or conflicting Python module")
         tree = ast.parse(payload, name, feature_version=python_version[:2])
-        compile(tree, name, "exec", dont_inherit=True)
+        code = compile(tree, name, "exec", dont_inherit=True)
         names = _bindings(tree)
         if module in packages:
             attributes.update(f"{module}.{name}" for name in names)
         required.update(_imports(tree, parts if module in packages else parts[:-1], names, relative))
-        modules.add(module)
-    required.update(relative - attributes)
+        modules[module] = _exports(code, module in packages)
+    required.update((module, "") for module in relative - attributes)
     if not modules or any("." in m and m.rpartition(".")[0] not in packages for m in modules):
         raise ValueError("missing wheel module or package")
     project, meta = _metadata(filename, info, headers, python_version)
@@ -239,13 +253,13 @@ def _contents(filename, archive, python_version, stdlib_names):
 
 def validate_environment(directory: Path, wheels: dict[str, str], assets: list, source: str, *,
                          python_version: tuple[int, int, int], stdlib_names: frozenset[str],
-                         missing_stdlib: frozenset[str]) -> None:
-    """Require the asset probe's results. Never import or install the operator's dependencies."""
+                         missing_stdlib: frozenset[str]) -> list[tuple[str, str]]:
+    """Check wheels and imports before execution per docs/protocol/capsule-run.md."""
     full_version = ".".join(map(str, python_version))
     markers = {"implementation_name": "cpython", "implementation_version": full_version,
                "platform_python_implementation": "CPython", "python_full_version": full_version,
                "python_version": f"{python_version[0]}.{python_version[1]}"}
-    distributions, available, roots, required = {}, set(), set(), set()
+    distributions, available, roots, required = {}, {}, set(), set()
     for filename, expected in wheels.items():
         try:
             project, meta, modules, imports = _inspect(directory / filename, expected, python_version, stdlib_names)
@@ -259,8 +273,6 @@ def validate_environment(directory: Path, wheels: dict[str, str], assets: list, 
         available.update(modules)
         roots.update(provided)
         required.update(imports)
-    if any(name not in available and name.partition(".")[0] not in stdlib_names for name in required):
-        raise ValueError("missing import in wheel dependency")
     for meta in distributions.values():
         for dependency in meta.requires_dist or ():
             if dependency.marker and not dependency.marker.evaluate(markers):
@@ -274,9 +286,17 @@ def validate_environment(directory: Path, wheels: dict[str, str], assets: list, 
     except (SyntaxError, OverflowError) as exc:
         raise ValueError("operator requires a different Python version") from exc
     check_imports(tree, assets, available=available, stdlib_names=stdlib_names)
-    # The CPython catalog includes modules built only on other platforms.
-    # The runtime reports availability by top-level name, including deferred imports.
     required.update(_imports(tree, (), _bindings(tree)))
-    for root in sorted({name.partition(".")[0] for name in required} & stdlib_names):
-        if root in missing_stdlib:
-            raise ValueError(f"standard library module unavailable: {root}")
+    standard = []
+    for name, member in sorted(required):
+        root = name.partition(".")[0]
+        if root in stdlib_names:
+            if root in missing_stdlib:
+                raise ValueError(f"standard library module unavailable: {root}")
+            standard.append((name, member))
+        elif name not in available:
+            raise ValueError(f"missing import in wheel dependency: {name}")
+        elif (member and member != "*" and member not in available[name]
+              and f"{name}.{member}" not in available):
+            raise ValueError(f"missing import in wheel dependency: {name}.{member}")
+    return standard

@@ -126,7 +126,7 @@ def _runtime_measure(key, parts, root, data, monkeypatch):
     import runpy
     import tempfile
 
-    from operon.capsules import interpreter, python_runtime, wheels
+    from operon.capsules import interpreter, python_runtime
 
     metadata = json.loads(parts["operator.json"])
     source = parts["operator.py"].decode()
@@ -136,9 +136,7 @@ def _runtime_measure(key, parts, root, data, monkeypatch):
     with tempfile.TemporaryDirectory() as temp, monkeypatch.context() as patch:
         directory = Path(temp).resolve() / "operator"
         env = interpreter._prepare(directory, metadata, data)
-        version, modules, missing = python_runtime.prepare(metadata, env, source, 30)
-        wheels.validate_environment(directory, interpreter._wheels(metadata), metadata["assets"], source,
-                                    python_version=version, stdlib_names=modules, missing_stdlib=missing)
+        version = interpreter._verify_environment(env, metadata, source, 30)
         binary = python_runtime.executable(directory)
         assert not binary.samefile(sys.executable)
 

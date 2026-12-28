@@ -78,7 +78,21 @@ def test_relative_package_member_may_be_a_defined_name_or_a_child_module(tmp_pat
     _validate(tmp_path, [asset])
 
 
-@pytest.mark.parametrize("mode", ["missing", "indirect", "supplied"])
+def test_named_wheel_imports_resolve_aliases_and_children_without_running_initializers(tmp_path):
+    asset = _package(tmp_path, modules={
+        "ledger_rates/__init__.py": (b"from .rates import factor as multiplier\n"
+                                     b"raise RuntimeError('preflight must not run wheel source')\n"),
+        "ledger_rates/rates.py": b"factor, label = 3, 'USD'\n",
+        "ledger_rates/client.py": b"from .rates import label\nfrom ledger_rates import multiplier\n",
+    })
+    _validate(tmp_path, [asset], "from ledger_rates import multiplier as f, client")
+    with pytest.raises(ValueError, match=r"ledger_rates\.factor"):
+        _validate(tmp_path, [asset], "from ledger_rates import factor")
+
+
+@pytest.mark.parametrize("mode", ["missing", "indirect", "supplied", "operator_submodule", "wheel_submodule",
+                                  "operator_member", "wheel_member", "loader_submodule", "supplied_submodule",
+                                  "operator_dependency_member", "indirect_member", "relative_member"])
 def test_second_environment_imports_before_first_execution(tmp_path, monkeypatch, record_property, mode):
     base = tmp_path / "wheels"
     base.mkdir()
@@ -88,13 +102,25 @@ def test_second_environment_imports_before_first_execution(tmp_path, monkeypatch
                          b"def apply(x):\n    from price_scale import multiply\n    return multiply(x)\n")})
     first, second = catalog
     meta, _ = catalog[second]
+    if mode.startswith("operator_") or mode == "loader_submodule":
+        statement = {"operator_submodule": "import xml.etree.absent",
+                     "operator_member": "from math import absent",
+                     "operator_dependency_member": "from rate_math import absent as function",
+                     "loader_submodule": "from importlib import import_module as load\nload('xml.etree.absent')"}[mode]
+        catalog[second] = meta, statement + "\n" + catalog[second][1]
     meta["assets"] = [wheel]
     meta["environment"] = [wheel["id"]]
     del files["rate_v2"]
     if mode != "missing":
-        code = (b"def multiply(x):\n    import missing_scale\n    return missing_scale.value * x"
-                if mode == "indirect" else b"def multiply(x):\n    return 3*x")
-        addon = _package(base, project="price_scale", modules={"price_scale.py": code})
+        statement = {"indirect": "import missing_scale", "wheel_submodule": "import xml.etree.absent",
+                     "wheel_member": "from xml.etree import absent",
+                     "indirect_member": "from rate_math import absent",
+                     "relative_member": "from .scale import absent",
+                     "supplied_submodule": "from xml.etree import ElementTree as ET"}.get(mode, "pass")
+        code = f"def multiply(x):\n    {statement}\n    return 3*x".encode()
+        modules = ({"price_scale/__init__.py": code, "price_scale/scale.py": b"factor = 3"}
+                   if mode == "relative_member" else {"price_scale.py": code})
+        addon = _package(base, project="price_scale", modules=modules)
         meta["assets"].append(addon)
         meta["environment"].append(addon["id"])
     for item in meta["assets"]:
@@ -110,7 +136,8 @@ def test_second_environment_imports_before_first_execution(tmp_path, monkeypatch
                     dict(id="adjust", operator=operator_ref(second), params={}, inputs={"form": "read.form"})],
              outputs={})
     ws = analysis.Workspace(tmp_path / "workspace", _ACCOUNT)
-    cap = _rate_capsule(ws, g, catalog, files, monkeypatch, invalid=mode != "supplied")
+    valid = mode in ("supplied", "supplied_submodule")
+    cap = _rate_capsule(ws, g, catalog, files, monkeypatch, invalid=not valid)
     _link(ws, cap, catalog, files)
     before = (ws.capsules / cap / "plan.json").read_bytes()
     calls = []
@@ -121,7 +148,7 @@ def test_second_environment_imports_before_first_execution(tmp_path, monkeypatch
         return run(env, pair, inputs, params)
 
     monkeypatch.setattr(interpreter, "_run", count)
-    if mode == "supplied":
+    if valid:
         record = ws.run(cap, retain_forms=True)
     else:
         with pytest.raises(analysis.AnalysisError) as exc:
@@ -129,11 +156,12 @@ def test_second_environment_imports_before_first_execution(tmp_path, monkeypatch
         record = ws.result(cap, exc.value.details["run_id"], include_failed=True)["record"]
     record_property("wheel_imports", json.dumps(dict(mode=mode, calls=calls, record=record, acceptance=False,
                     plan_sha256=sha256(before).hexdigest(), assets={k: sha256(v).hexdigest() for k, (_, v) in files.items()})))
-    if mode == "supplied":
+    if valid:
         assert record["status"] == "succeeded" and calls == ["acquire", "adjust"]
         assert record["steps"][1]["outputs"]["form"]["data"] == [[18]]
     else:
-        assert record["error"]["code"] == "environment_failed" and "missing import" in record["error"]["message"]
+        expected = "missing import" if mode in ("missing", "indirect") else "absent"
+        assert record["error"]["code"] == "environment_failed" and expected in record["error"]["message"]
         assert not calls and record["steps"] == [] and "result" not in record
     assert not list((ws.base / "cache").iterdir()) and not list(ws.base.parent.glob(".rt-*"))
     assert (ws.capsules / cap / "plan.json").read_bytes() == before

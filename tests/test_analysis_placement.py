@@ -59,7 +59,7 @@ class Scheduler:
         monkeypatch.setattr(subprocess, 'run', self.run)
 
     def run(self, argv, **kwargs):
-        if argv[-1] == python_runtime._PROBE:
+        if argv[-1] in (python_runtime._PROBE, python_runtime._IMPORTS):
             assert argv[0] == str(python_runtime.executable(Path(kwargs['env']['HOME'])))
             return self.launch(argv, **kwargs)
         if argv[0] == '/test/sinfo':

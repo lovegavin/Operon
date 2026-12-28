@@ -229,6 +229,9 @@ def test_adjacent_runtime_assets_on_selected_node(tmp_path, monkeypatch, record_
         if argv[-1] == python_runtime._PROBE:
             probes.append(argv[0])
             return original(argv, **options)
+        if argv[-1] == python_runtime._IMPORTS:
+            assert argv[0] == probes[-1] and not starts
+            return original(argv, **options)
         assert argv[0] == "/mock/srun"
         name = argv[argv.index("--nodelist") + 1]
         worker = argv[argv.index("--export=ALL") + 1:]

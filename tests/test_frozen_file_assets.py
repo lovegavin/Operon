@@ -18,7 +18,7 @@ from operon.accounts import Accounts
 from operon.analysis import AnalysisError, Workspace
 from operon.analysis_delegation import Inbox, Outbox
 from operon.assets import AssetError, blob_store, local_files
-from operon.capsules import interpreter, python_runtime, wheels
+from operon.capsules import interpreter, python_runtime
 from operon.graphs.bindings import validate_declaration
 from runtime_assets import install as install_runtime
 from scripts.build_operator_runtime import FILENAME, SHA256, runtime_declaration
@@ -73,9 +73,7 @@ def lookup_files(tmp_path_factory):
         assert blob_store.add_asset(data, str(source))["sha256"] == _SHA
         folder = data / "validation"
         env = interpreter._prepare(folder, _META, data)
-        release, modules, missing = python_runtime.prepare(_META, env, _SOURCE, 30)
-        wheels.validate_environment(folder, {}, _META["assets"], _SOURCE, python_version=release,
-                                    stdlib_names=modules, missing_stdlib=missing)
+        interpreter._verify_environment(env, _META, _SOURCE, 30)
         output = interpreter._run(env, (_META, _SOURCE), {"groups": form}, {})["rows"]
     observed = list(csv.reader(StringIO(output, newline=""), strict=True))
     expected = [[name, str(form["data"][form["labels"]["sample"][code]][1])]

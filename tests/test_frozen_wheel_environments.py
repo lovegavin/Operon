@@ -14,7 +14,7 @@ import pytest
 
 from operon import analysis
 from operon.assets import blob_store, local_files
-from operon.capsules import interpreter, python_runtime, wheels
+from operon.capsules import interpreter, python_runtime
 from operon.graphs.bindings import operator_ref
 from runtime_assets import archive, declare
 
@@ -125,10 +125,8 @@ def _measure_rate(parent, key, pair, files, args):
             path.write_bytes(payload)
             assert blob_store.add_asset(data, str(path))["sha256"] == item["selector"]["sha256"]
         env = interpreter._prepare(directory, meta, data)
-        release, modules, missing = python_runtime.prepare(meta, env, source, 30)
+        release = interpreter._verify_environment(env, meta, source, 30)
         packages = interpreter._wheels(meta)
-        wheels.validate_environment(directory, packages, meta["assets"], source,
-                                    python_version=release, stdlib_names=modules, missing_stdlib=missing)
         observed = interpreter._run(env, pair, args, {})["form"]
         value = int(args["raw"]) if "raw" in args else args["form"]["data"][0][0]
         paths = {str(directory / name): digest for name, digest in packages.items()}
