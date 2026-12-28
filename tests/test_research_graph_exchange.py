@@ -10,7 +10,8 @@ import sys
 import pytest
 
 from operon import analysis
-from operon.capsules import exchange
+from operon.capsules import exchange, frozen
+from operon.graphs.bindings import normalize
 from runtime_assets import supply_portable
 from test_analysis_exchange_flow import analysis_cli, compare_cli
 from test_codex_portable_peer_live import Initiator
@@ -30,6 +31,16 @@ def _receiver(tmp_path, record_property):
     return app
 
 
+def _check_submission(text, saved, plan):
+    """Replay only graph validation and dependency ordering on the frozen declarations."""
+    graph, _, operators = frozen.verify(plan)
+    declarations = {key: metadata for key, (metadata, _) in operators.items()}
+    proposal = analysis._parse_graph(text)
+    canonical = normalize(proposal, declarations)
+    assert analysis._encode(canonical) == analysis._encode(saved) == analysis._encode(graph)
+    assert analysis._digest(saved) == plan["manifest"]["graph.json"]
+
+
 def _source(folder, pin, item):
     assert _hash(folder / "observation.json") == pin
     obs = json.loads((folder / "observation.json").read_bytes())
@@ -39,7 +50,9 @@ def _source(folder, pin, item):
     graph = json.loads((folder / "graph.json").read_bytes())
     if obs["arm"] == "mcp":
         submitted = (folder / "submitted.txt").read_bytes().decode()
-        assert analysis._digest(submitted) == obs["submission_sha256"] and json.loads(submitted) == graph
+        assert analysis._digest(submitted) == obs["submission_sha256"]
+        plan = json.loads(exchange.unpack((folder / exchange.NAME).read_bytes()))
+        _check_submission(submitted, graph, plan)
     raw = _inputs_for(item, _raw(item["task"]))
     assert raw.keys() == graph["inputs"].keys()
     ref = (folder / "record.json").read_bytes()
@@ -109,8 +122,7 @@ def _failed_source(folder, pin, item):
     assert plan["capsule_id"] == obs["capsule"] == detail["capsule_id"]
     graph = json.loads((folder / "graph.json").read_bytes())
     submitted = (folder / "submitted.txt").read_bytes().decode()
-    assert analysis._encode(json.loads(submitted)) == analysis._encode(graph)
-    assert analysis._encode(graph) == analysis._encode(json.loads(plan["files"]["graph.json"]))
+    _check_submission(submitted, graph, plan)
     assert obs["graph_sha256"] == obs["revision"]
     assert analysis._digest(submitted) == obs["submission_sha256"]
     assert analysis._digest(graph) == obs["revision"] == detail["revision"] == plan["manifest"]["graph.json"]

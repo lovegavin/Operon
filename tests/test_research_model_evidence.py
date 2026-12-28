@@ -346,6 +346,39 @@ def _stats(records):
     return stats
 
 
+def _check_catalog_context(root, plan, methods):
+    """Bind the full optional discovery intervention to both arms of each scheduled pair."""
+    assert _hash(root / "live.json") == plan["live_sha256"]
+    assert _hash(root / "schema.json") == plan["schema_sha256"]
+    live = _read(root / "live.json")
+    event, = live["events"]
+    assert event["tool"] == "analysis__discover" and live["arguments"] == {"bindings": True}
+    assert event["request_sha256"] == analysis._digest(live["arguments"])
+    catalog = live["response"]
+    assert event["response_sha256"] == analysis._digest(catalog)
+    assert not any(catalog[key] for key in ("unsupported_operators", "missing_validation", "ambiguous_operators"))
+    declared = {analysis._identity(m): m for m in methods}
+    assert len(declared) == len(catalog["bindings"]) == len(methods)
+    assert {analysis._identity(x["operator"]) for x in catalog["bindings"]} == declared.keys()
+    for binding in catalog["bindings"]:
+        m = declared[analysis._identity(binding["operator"])]
+        assert binding["inputs"] == m["inputs"]
+        assert binding["params"].keys() == m["parameters"].keys()
+        assert all(v.items() <= binding["params"][k].items() for k, v in m["parameters"].items())
+        for collection, kind in (("form_outputs", "form"), ("file_outputs", "text"), ("log_outputs", "json")):
+            assert sorted(binding[collection]) == sorted(port for port, t in m["outputs"].items() if kind == t)
+        assert all(binding["python_runtime"][field] for field in ("asset", "version"))
+    assert catalog["example_graphs"]
+    for graph in catalog["example_graphs"]:
+        assert all(analysis._identity(node["operator"]) in declared for node in graph["nodes"])
+    schema = _read(root / "schema.json")["graph"]
+    assert schema and "bindings=true" in schema
+    for row in plan["trials"]:
+        assert row["live_sha256"] == event["response_sha256"]
+        content = row["messages"][1]["content"]
+        assert content.count(analysis._encode(catalog).decode()) == content.count(schema) == 1
+
+
 @pytest.mark.skipif(not os.getenv("OPERON_RESEARCH_MODEL"), reason="Requires recorded model calls")
 def test_paired_calls_and_observations(record_property):
     root = Path(os.environ["OPERON_RESEARCH_MODEL"])
@@ -356,6 +389,9 @@ def test_paired_calls_and_observations(record_property):
         assert _hash(root / (name + ".json")) == discovery["inputs"][name]
     methods = _read(root / "methods.json")
     assert len(methods) == 24 and methods == discovery["methods"]
+    plan = _read(root / "schedule.json")
+    if "live_sha256" in plan or (root / "live.json").exists():
+        _check_catalog_context(root, plan, methods)
     scoring = _read(root / "scoring.json")
     assert scoring["libraries"] == discovery["libraries"]
     requests = _read(root / "requests.json")
@@ -543,3 +579,38 @@ def test_resumption_is_only_for_complete_pairs_after_the_last_saved_batch(tmp_pa
         file.write_bytes(b"{}")
     with pytest.raises(AssertionError):
         _resume(tmp_path, schedule, _hash(resume))
+
+
+def test_saved_submission_reorders_nodes_but_preserves_every_binding(monkeypatch):
+    from operon.capsules import frozen
+    from test_research_graph_exchange import _check_submission
+
+    example = analysis.discover()["example"]
+    graph = example["graph"]
+    plan = frozen.freeze(graph, example["inputs"], analysis._catalog())
+    monkeypatch.setattr(analysis, "_catalog", lambda: pytest.fail("used the current catalog"))
+    proposal = deepcopy(graph)
+    proposal["nodes"].reverse()
+    _check_submission(json.dumps(proposal), graph, plan)
+    for field in ("parameter", "file", "output", "operator", "input", "name", "duplicate"):
+        changed = deepcopy(proposal)
+        if field == "parameter":
+            changed["nodes"][-1]["params"]["value"] = "other"
+        elif field == "file":
+            changed["inputs"]["csv"]["file"] = "other.csv"
+        elif field == "output":
+            changed["outputs"]["report"] = "chart.svg"
+        elif field == "operator":
+            changed["nodes"][0]["operator"]["library_version"] = "99.0.0"
+        elif field == "input":
+            changed["nodes"][0]["inputs"]["groups"] = "grouped.groups"
+        elif field == "name":
+            changed["name"] = "another trial"
+        else:
+            changed["nodes"].append(deepcopy(changed["nodes"][0]))
+        with pytest.raises((AssertionError, ValueError)):
+            _check_submission(json.dumps(changed), graph, plan)
+    with pytest.raises(analysis.AnalysisError, match="duplicate"):
+        _check_submission('{"name":"other",' + json.dumps(proposal)[1:], graph, plan)
+    with pytest.raises(AssertionError):
+        _check_submission(json.dumps(proposal), proposal, plan)
