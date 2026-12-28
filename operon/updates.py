@@ -243,15 +243,24 @@ def check(*, identity=None, client=None, repository=None, channel='stable', refr
     except NotFound:
         return _receipt(identity, 'no_release',
                         f'Repository {client.repository} publishes no {channel} release yet.')
-    except RateLimited as error:
-        link = f'https://github.com/{client.repository}/releases/latest'
-        return _receipt(identity, 'offline', f'GitHub rate limit reached. Check the latest release at {link}',
-                        error=str(error), release_url=link)
-    except Offline as error:
-        return _receipt(identity, 'offline', f'GitHub is unreachable: {error}')
     except GitHubError as error:
-        return _receipt(identity, 'offline', f'GitHub request failed: {error}',
-                        error=str(error))
+        link = f'https://github.com/{client.repository}/releases'
+        if channel == 'stable':
+            link += '/latest'
+        if isinstance(error, RateLimited):
+            reason = 'GitHub rate limit reached.'
+        elif isinstance(error, Offline):
+            reason = 'GitHub is unreachable.'
+        else:
+            reason = 'GitHub request failed.'
+        return _receipt(identity, 'offline', f'{reason} Check published releases at {link}',
+                        error=str(error), release_url=link)
+    if channel == 'stable' and getattr(client, 'last_fetch_stale', False):
+        # Preserve the last observation without presenting a cached asset as the current release.
+        link = f'https://github.com/{client.repository}/releases/latest'
+        return _receipt(identity, 'offline', f'Unable to verify the latest release. Check {link}',
+                        repository=client.repository, channel=channel, release_url=link,
+                        cached_release_tag=release.tag, stale_cache=True, cache_age=getattr(client, 'cache_age', None))
     studio = _STUDIO_TAG.fullmatch(release.tag)
     asset = _platform_setup_asset(release, identity)
     if studio and asset is None:

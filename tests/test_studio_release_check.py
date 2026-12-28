@@ -120,3 +120,49 @@ def test_portable_download_requires_the_published_digest(tmp_path, failure):
     with pytest.raises(gh.DigestMismatch):
         updates.prepare(identity=identity, client=InvalidPackage())
     assert updates.status(identity=identity)["state"] == "idle"
+
+
+@pytest.mark.parametrize("installed", [2026122803, 2026122804, 2026122805])
+@pytest.mark.parametrize("disconnected", ["offline", "lost_connection"])
+def test_stale_release_cannot_claim_latest_or_offer_old_download(tmp_path, monkeypatch, installed, disconnected):
+    identity = _identity(tmp_path, "linux", installed)
+    client = gh.Client("lovegavin/Operon", cache_dir=tmp_path / "cache")
+    payload = dict(tag_name=TAG, draft=False, prerelease=False,
+                   assets=[dict(name=LINUX, browser_download_url=f"{ROOT}/download/{TAG}/{LINUX}")])
+    monkeypatch.setattr(client, "_get_json", lambda path: (200, {}, payload))
+    assert updates.check(identity=identity, client=client)["release_tag"] == TAG
+
+    def disconnected_request(path):
+        assert disconnected == "lost_connection"
+        raise gh.Offline("no connection")
+
+    client.offline = disconnected == "offline"
+    monkeypatch.setattr(client, "_get_json", disconnected_request)
+    monkeypatch.setattr(client, "download", lambda *a, **kw: pytest.fail("cached release download"))
+    result = updates.check(identity=identity, client=client)
+    assert result["state"] == "offline" and result["stale_cache"]
+    assert result["cached_release_tag"] == TAG and result["cache_age"] >= 0
+    assert not {"asset", "download", "release_tag", "latest_version", "latest_build"} & result.keys()
+    assert result["release_url"] == ROOT + "/latest" and result["release_url"] in result["message"]
+    with pytest.raises(updates.UpdateError) as error:
+        updates.prepare(identity=identity, client=client)
+    assert error.value.detail == "offline"
+
+    client.offline = False
+    replacement = dict(payload, tag_name=TAG[:-1] + "6", assets=[dict(
+        name=LINUX, browser_download_url=f"{ROOT}/download/{TAG[:-1]}6/{LINUX}")])
+    monkeypatch.setattr(client, "_get_json", lambda path: (200, {}, replacement))
+    fresh = updates.check(identity=identity, client=client)
+    assert fresh["state"] == "update_available" and not fresh["stale_cache"]
+    assert fresh["latest_build"] == 2026122806 and "cached_release_tag" not in fresh
+
+
+@pytest.mark.parametrize("reason", [gh.Offline, gh.GitHubError])
+def test_unavailable_check_still_offers_the_public_release_page(tmp_path, reason):
+    class Unreachable(Published):
+        def latest_release(self, **kwargs):
+            raise reason("unreachable")
+
+    result = updates.check(identity=_identity(tmp_path, "windows", 2026122803), client=Unreachable())
+    assert result["state"] == "offline" and result["release_url"] == ROOT + "/latest"
+    assert result["release_url"] in result["message"] and "asset" not in result
