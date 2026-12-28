@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from test_studio_analysis_live import live_studio, studio_chrome
+from test_studio_canvas_capsule_live import runtime
 from test_studio_canvas_validation_live import DRIVER
 from test_studio_capsule_inputs_live import DRIVER as CAPSULE, INPUTS, _verify_build, revisions
 from test_studio_operator_catalog_live import official_library, tables
@@ -90,7 +91,7 @@ CANVAS = DRIVER + EDIT + r"""
 
 
 @pytest.mark.parametrize('live_studio', [CANVAS], indirect=True, ids=['headerless'])
-def test_canvas_edit_preserves_quoted_ids_and_previous_run(official_library, live_studio, tmp_path, record_property):
+def test_canvas_edit_preserves_quoted_ids_and_previous_run(runtime, official_library, live_studio, tmp_path, record_property):
     seen = live_studio[0].get(timeout=75)
     assert 'after' in seen, seen
     source = '"A\rB",1\r\n"A\nB",2\r\n"A\r\nB",3\r\n001,4\r\n1,5\r\n'
@@ -175,7 +176,7 @@ GROUPS = DRIVER + r"""
 
 
 @pytest.mark.parametrize('live_studio', [GROUPS], indirect=True, ids=['group-cards'])
-def test_canvas_group_cards_keep_exact_sums_means_and_scale(live_studio, tmp_path, record_property):
+def test_canvas_group_cards_keep_exact_sums_means_and_scale(runtime, live_studio, tmp_path, record_property):
     seen = live_studio[0].get(timeout=50)
     assert 'rows' in seen, seen
     path, = (tmp_path / 'data/analysis').glob('*/capsules/*/runs/*.json')
@@ -215,7 +216,7 @@ QUICK = EDIT + r"""
 
 
 @pytest.mark.parametrize('live_studio', [QUICK], indirect=True, ids=['group-page'])
-def test_group_page_edit_and_chart_notes_preserve_values(live_studio, tmp_path, record_property):
+def test_group_page_edit_and_chart_notes_preserve_values(runtime, live_studio, tmp_path, record_property):
     seen = live_studio[0].get(timeout=50)
     assert 'rows' in seen, seen
     source = 'id,x,note\r\n001,9007199254740992,"A\rB"\r\n1,1,"A\nB"\r\n００１,3,"A\r\nB"\r\n'

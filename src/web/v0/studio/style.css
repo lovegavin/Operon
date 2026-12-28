@@ -2331,6 +2331,35 @@ nav#nav a[hidden] { display: none !important; }
 #page-canvas .fields { gap: 8px; }
 #page-canvas .field { font-size: 10px; }
 #page-canvas .field-label { font-size: 10px; }
+#canvas-inspector .fields:has(.column-action) .field-label { color: #364765; font-size: 11px; font-weight: 600; }
+#canvas-inspector .fields:has(.column-action) .field small { font-size: 11px; line-height: 1.5; }
+#canvas-inspector .column-action { display: grid; gap: 4px; color: var(--text-muted); font-size: 12px; }
+#canvas-inspector .column-action button[data-choose-columns] {
+  height: auto; padding: 8px; background: #f0f3ff; border-color: #d1d9fc; color: #334baf; font-weight: 600;
+}
+#canvas-inspector .column-action button[data-choose-columns]:hover:enabled { background: #e4eaff; }
+#canvas-inspector [data-columns-note]:empty { display: none; }
+#canvas-inspector .table-columns { font-size: 13px; }
+.table-columns .column-tools { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin: 12px 0; }
+#canvas-inspector .table-columns button { height: auto; padding: 7px 12px; white-space: normal; }
+.table-columns table { table-layout: fixed; width: 100%; border-collapse: collapse; }
+.table-columns :is(th, td) {
+  color: #29374e; text-align: left; border-bottom: 1px solid #e7ecf4; padding: 9px 8px;
+  vertical-align: middle; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px;
+}
+.table-columns thead th { color: #526580; background: #f5f7fb; font-size: 12px; }
+.table-columns tbody th { font-weight: 600; text-transform: none; letter-spacing: normal; }
+.table-columns tbody tr:last-child th { border-bottom: 0; }
+.table-columns th small { display: block; font-weight: 400; color: #87512c; }
+.table-columns td:nth-child(2) { font-family: var(--font-mono, ui-monospace, monospace); }
+#canvas-inspector .table-columns select { height: auto; padding: 7px 4px; min-width: 0; }
+.table-columns footer [role="status"] { color: #475879; }
+@media (max-width: 520px) {
+  .table-columns thead { display: none; }
+  .table-columns tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(124px, 42%); border-bottom: 1px solid #e7ecf4; }
+  .table-columns tbody :is(td, th) { padding: 4px; border: 0; }
+  .table-columns td:last-child { grid-column: 2; grid-row: 1 / 3; align-self: center; }
+}
 #canvas-inspector .canvas-parameter { position: relative; min-width: 0; }
 #canvas-inspector .canvas-parameter:has([data-unset]) .field-label { padding-right: 65px; overflow-wrap: anywhere; }
 #canvas-inspector .canvas-parameter [data-unset] {

@@ -9,10 +9,11 @@ import httpx
 import pytest
 
 from test_studio_analysis_live import live_studio, studio_chrome
+from test_studio_canvas_capsule_live import runtime
 from test_studio_operator_catalog_live import official_library, tables
 from test_fixed_library_package import make_package
 from operon.libraries import build_library_wheel, install_library
-from library_fixtures import _measured
+from library_fixtures import _fixture_environment, _measured
 
 
 @contextmanager
@@ -134,10 +135,10 @@ def test_duplicate_json_parameters_cannot_overwrite_a_saved_revision(live_studio
 @pytest.fixture
 def numeric_library(tmp_path):
     from contextlib import closing
-    import runpy
     import sqlite3
 
-    from operon.assets.plan import build_operator_plan
+    from operon.assets import local_files, plan
+    from operon.capsules import interpreter, validation
     from operon.libraries.manifest import operator_declaration
 
     folder, manifest = make_package(tmp_path)
@@ -162,17 +163,21 @@ def numeric_library(tmp_path):
     expected = {'rows': count, '__proto__': 'extra', 'constructor': 'other'}
     parameters = dict(limit=9007199254740993, threshold=5.0, zero=-0.0, power=1e20)
     entry = 'operators/count.py'
-    observed = runpy.run_path(str(folder / entry))['run']({'form': form}, parameters)
+    metadata = operator_declaration(manifest['operators'][0], manifest['library'])
+    source = (folder / entry).read_bytes().decode()
+    with _fixture_environment(metadata, source) as (env, _):
+        observed = interpreter._run(env, (metadata, source), {'form': form}, parameters)
     assert observed == expected
     case = dict(reference=dict(implementation='SQLite COUNT(*)', version=sqlite3.sqlite_version),
                 input=dict(source='Three labelled synthetic integer measurements', form=form),
                 parameters=parameters, expected=expected, observed=observed, metric='exact',
                 tolerance=0, deviation=0, scope='Decimal row count and two fixed text outputs.',
                 limitations='The editor accepts numeric parameters this fixture does not use for the count.')
-    metadata = operator_declaration(manifest['operators'][0], manifest['library'])
     target = _measured(folder, entry, metadata, case)
-    plan = build_operator_plan(metadata['operator_id'], [])
-    (target / 'asset-plan.json').write_bytes(json.dumps(plan).encode())
+    assets = [local_files._entry(asset, asset['mount']) for asset in metadata['assets']]
+    document = plan.finalize_plan({'schema': 'asset-plan', 'entries': assets,
+                                   'source': {'type': 'operator', 'operator': metadata['operator_id']}})
+    (target / 'asset-plan.json').write_bytes(validation.canonical(document))
     install_library(tmp_path / 'data', build_library_wheel(folder))
 
 
@@ -322,7 +327,7 @@ HEADERLESS = DRIVER + r"""
 
 
 @pytest.mark.parametrize('live_studio', [HEADERLESS], indirect=True, ids=['headerless'])
-def test_canvas_reader_requires_layout_and_keeps_text_ids(official_library, live_studio, record_property):
+def test_canvas_reader_requires_layout_and_keeps_text_ids(runtime, official_library, live_studio, record_property):
     observed, _, _, url = live_studio
     seen = observed.get(timeout=45)
     assert 'capsule' in seen, seen
@@ -404,7 +409,7 @@ TRANSFORMS = DRIVER + r"""
 
 
 @pytest.mark.parametrize('live_studio', [TRANSFORMS], indirect=True, ids=['transform-writer'])
-def test_canvas_transform_choices_and_csv(official_library, live_studio, tmp_path, record_property):
+def test_canvas_transform_choices_and_csv(runtime, official_library, live_studio, tmp_path, record_property):
     seen = live_studio[0].get(timeout=45)
     assert 'csv' in seen, seen
     assert seen['methods'] == {
@@ -525,7 +530,7 @@ WRITER_PREVIEW = DRIVER + r"""
 
 
 @pytest.mark.parametrize('live_studio', [WRITER_PREVIEW], indirect=True, ids=['writer-preview'])
-def test_verified_csv_preview_and_download_without_resubmission(official_library, live_studio, tmp_path, record_property):
+def test_verified_csv_preview_and_download_without_resubmission(runtime, official_library, live_studio, tmp_path, record_property):
     seen = live_studio[0].get(timeout=45)
     assert 'cells' in seen, seen
     assert seen['cells'] == [['value', 'id', 'note'], ['2.0', '001', '甲'], ['', '1', '西,"侧"\n乙'],
@@ -706,7 +711,7 @@ RENAME = LINKS + r"""
 
 
 @pytest.mark.parametrize('live_studio', [RENAME], indirect=True, ids=['connected-ids'])
-def test_rename_keeps_inputs_connections_and_final_outputs(live_studio):
+def test_rename_keeps_inputs_connections_and_final_outputs(runtime, live_studio):
     observed, _, _, url = live_studio
     seen = observed.get(timeout=45)
     assert 'capsule' in seen, seen
@@ -800,7 +805,7 @@ FORM_LINKS = LINKS + r"""
 
 
 @pytest.mark.parametrize('live_studio', [FORM_LINKS], indirect=True, ids=['form-links'])
-def test_canvas_form_ports_exclude_plain_json(official_library, live_studio, record_property):
+def test_canvas_form_ports_exclude_plain_json(runtime, official_library, live_studio, record_property):
     observed, _, _, url = live_studio
     seen = observed.get(timeout=45)
     assert seen.get('choices') == ['n1.form', 'n2.form', 'n3.form'], seen
@@ -902,7 +907,7 @@ CONNECTIONS = LINKS + r"""
 
 
 @pytest.mark.parametrize('live_studio', [CONNECTIONS], indirect=True, ids=['links-and-validation'])
-def test_canvas_reject_invalid_draft_repair_save_and_rebuild(live_studio):
+def test_canvas_reject_invalid_draft_repair_save_and_rebuild(runtime, live_studio):
     observations, _, _, url = live_studio
     seen = observations.get(timeout=45)
     assert 'rebuilt' in seen, seen
@@ -1045,7 +1050,7 @@ FIRST_SAVE = DRIVER + r"""
 
 
 @pytest.mark.parametrize('live_studio', [FIRST_SAVE], indirect=True, ids=['concurrent-creation'])
-def test_canvas_first_save_collision_requires_review_before_a_new_revision(live_studio):
+def test_canvas_first_save_collision_requires_review_before_a_new_revision(runtime, live_studio):
     observations, resume, _, url = live_studio
     assert observations.get(timeout=35) == {'lease': 'first-save'}
     with _alice(url) as api:

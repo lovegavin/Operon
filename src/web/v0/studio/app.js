@@ -4382,6 +4382,8 @@ async function refreshCanvasGraphPool() {
 
 async function initCanvas() {
   const request = ++canvasState.catalogRequest;
+  const chooser = $("#canvas-inspector [data-choose-columns]");
+  if (chooser) chooser.disabled = true;
   canvasRuns.restore();
   canvasState.catalog = null;
   canvasState.catalogFailed = false;
@@ -4797,6 +4799,11 @@ async function canvasReadFile(node, file) {
     if (reads.get(node.inputRef) === token) {
       reads.delete(node.inputRef);
       if (canvasState.selected === node.key) renderCanvasInspector();
+      else {
+        const selected = canvasState.nodes.find(n => n.key === canvasState.selected);
+        if (selected && !selected.raw && canvasBindings(selected).text === node.key)
+          syncTableColumns($("#canvas-inspector"), selected);
+      }
       canvasSyncActions();
     }
   }
@@ -4908,18 +4915,32 @@ function renderCanvasInspector() {
     host.appendChild(text);
     return;
   }
+  const canChooseColumns = sameBinding(spec, {
+    library_id:"operon-seed", library_version:"2.7.0", operator_id:"operon-seed.read_table",
+  }) && !!canvasState.catalog.form_info && !operatorBindingIssue(canvasState.catalog, [spec]);
+  const columnTitles = canChooseColumns ? {
+    format:L("文件格式", "File format"), column_names:L("无表头列名", "Headerless column names"),
+    columns:L("数值测量列", "Numeric columns"), info_columns:L("文本注释列", "Text annotations"),
+    representation:L("数据表示", "Value type"),
+  } : null;
   const bindings = canvasBindings(node);
   const inputs = Object.entries(spec.inputs).map(([name,type]) => {
     const bound = Object.hasOwn(bindings, name) ? bindings[name] : undefined;
     const choices = canvasSources(node, name);
     if (bound && !choices.has(bound)) choices.set(bound, null);
-    return `<label class="field">${esc(name)} · ${esc(type)}
+    return `<label class="field">${canChooseColumns ? L("原始输入", "Raw input") : esc(name)} · ${esc(type)}
       <select data-connection="${esc(name)}"><option value="">${L("选择来源", "Choose source")}</option>
       ${Array.from(choices.keys(), key => `<option data-no-i18n value="${esc(key)}" ${bound === key ? "selected" : ""}>${esc(key)}</option>`).join("")}
       </select></label>`;
   });
-  const fields = Object.entries(spec.parameters).map(([name, field]) =>
-    canvasFieldHtml(node, name, field, field.required, spec.description?.parameter_help?.[name]));
+  const parameters = Object.entries(spec.parameters);
+  if (canChooseColumns) parameters.sort(([a], [b]) => Number(b === "format") - Number(a === "format"));
+  const fields = parameters.map(([name, field]) =>
+    canvasFieldHtml(node, name, field, field.required, spec.description?.parameter_help?.[name], columnTitles?.[name]));
+  if (canChooseColumns) fields.splice(1, 0, `<div class="column-action" data-no-i18n>
+    <button type="button" data-choose-columns aria-haspopup="dialog" aria-describedby="table-columns-note">
+      ${L("从输入选择列", "Choose columns from input")}</button>
+    <small id="table-columns-note" data-columns-note role="status"></small></div>`);
   const outputs = Object.entries(spec.outputs).map(([name,type]) => {
     if (type !== "text" || catalogRole(spec) !== "writer") {
       const purpose = type === "json" ? L("仅写入日志","Log only") : L("供下游连接","Connect to later steps");
@@ -4967,13 +4988,16 @@ function renderCanvasInspector() {
     }
     if (input.hasAttribute("data-string")) {
       const raw = canvasParam(node, name, spec.parameters[name]) ?? "";
-      const isColumn = (tableOperator(node.operator, "table.group") && (name === "group" || name === "value")) ||
+      const isColumn = (canChooseColumns && ["column_names", "columns", "info_columns"].includes(name)) ||
+        (tableOperator(node.operator, "table.group") && (name === "group" || name === "value")) ||
         (tableOperator(node.operator, "table.m49_region") && (name === "column" || name === "value"));
       input.value = raw;
       showStringHint(input, raw, isColumn);
-      input.oninput = () => {
-        showStringHint(input, input.value, isColumn);
-        canvasSetParam(node, name, input.value);
+      const readEdit = textEditReader(input);
+      input.oninput = event => {
+        const value = isColumn ? readEdit(node.params[name], event) : input.value;
+        showStringHint(input, value, isColumn);
+        canvasSetParam(node, name, value);
       };
     } else if (input.dataset.numeric) {
       const showError = invalid => {
@@ -5039,6 +5063,7 @@ function syncCanvasEditor(host, node) {
   const editor = host.querySelector("[data-params-json]");
   if (!editor) return;
   const drafting = node.draft !== undefined;
+  syncTableColumns(host, node);
   for (const field of host.querySelectorAll("[data-param]")) field.disabled = drafting;
   for (const reset of host.querySelectorAll("[data-unset]")) canvasShowUnset(reset, node, reset.dataset.unset);
   host.querySelector("[data-discard-params]").hidden = !drafting;
@@ -5148,9 +5173,215 @@ function canvasTableLayout(node, key) {
   return key === "format" && catalogRole(canvasSpec(node)) === "reader";
 }
 
-function canvasFieldHtml(node, name, field, required, help) {
+// Read only the header and one example locally. Keep spellings and line endings
+// intact. The reader in the frozen graph still validates the entire input.
+function tablePreviewRecords(text, delimiter, limit, selection = false) {
+  const rows = [];
+  let i = 0;
+  while (i < text.length && rows.length < limit) {
+    const row = [];
+    for (;;) {
+      if (row.length === 256) throw Error(L("超过 256 列，请手动填写列名。",
+        "For more than 256 columns, enter the names manually."));
+      if (selection) while (text[i] === " ") i++;
+      let start = i, field;
+      if (text[i] === '"') {
+        start = ++i;
+        for (;;) {
+          i = text.indexOf('"', i);
+          if (i === -1) throw Error(L("双引号未闭合，请检查输入。", "Check the input for an unclosed quote."));
+          if (text[i + 1] !== '"') break;
+          i += 2;
+        }
+        field = text.slice(start, i++).replaceAll('""', '"');
+        if (i < text.length && ![delimiter, "\r", "\n"].includes(text[i]))
+          throw Error(L("请检查引号后的分隔符。", "Check the separator after a closing quote."));
+      } else {
+        while (i < text.length && text[i] !== delimiter && text[i] !== "\r" && text[i] !== "\n") i++;
+        field = text.slice(start, i);
+      }
+      if (!row.length && start === i && text[i] !== delimiter)
+        throw Error(L("预览中有空行，请检查输入。", "Check the blank line in the preview."));
+      row.push(field);
+      if (text[i] !== delimiter) break;
+      i++;
+    }
+    rows.push(row);
+    if (text[i] === "\r") i++;
+    if (text[i] === "\n") i++;
+  }
+  return rows;
+}
+
+function tablePreview(text, params, catalog) {
+  // Python str.strip treats U+FEFF as a literal and U+001C..1F as whitespace.
+  const space = /[\p{White_Space}\x1c-\x1f]/u;
+  function strip(s) {
+    let start = 0, end = s.length;
+    while (start < end && space.test(s[start])) start++;
+    while (end > start && space.test(s[end - 1])) end--;
+    return s.slice(start, end);
+  }
+  function selection(value) {
+    const rows = tablePreviewRecords(strip(value), ",", 2, true);
+    if (rows.length !== 1) throw Error(L("请检查手填的列名列表，或取消指定。", "Check or unset the manual column list."));
+    return rows[0].map(strip);
+  }
+  const {format, column_names, columns, info_columns} = params;
+  const header = !format.endsWith("_no_header");
+  if (header && column_names !== undefined)
+    throw Error(L("有表头时请先取消指定 column_names。", "Unset column_names for a file with a header."));
+  const rows = tablePreviewRecords(text.replace(/^\ufeff/, ""), format.startsWith("csv") ? "," : "\t", header ? 2 : 1);
+  const sample = rows[header ? 1 : 0];
+  if (!sample) throw Error(L("未找到第一行数据，请检查表头设置。", "No data row found. Check the header setting."));
+  const names = header ? rows[0] : column_names === undefined
+    ? sample.map((_, i) => "column_" + (i + 1)) : selection(column_names);
+  if (names.length !== sample.length)
+    throw Error(L("列名与第一行数据的列数不同，请检查格式和列名。", "Column count differs from the first data row. Check format and names."));
+  if (names.some(name => name.length > 512))
+    throw Error(L("列名过长，无法预览。请手动填写。", "A column name is too long to preview. Enter names manually."));
+  const available = new Set(names);
+  if (available.size !== names.length || names.some(name => !name || name !== strip(name)))
+    throw Error(L("列名须唯一、非空且首尾无空白。", "Use distinct, nonempty names without surrounding whitespace."));
+  const numeric = columns === undefined ? [] : selection(columns);
+  const info = info_columns === undefined ? [] : selection(info_columns);
+  const used = [...numeric, ...info];
+  const reserved = new Set(Object.entries(catalog.form_info).filter(([, item]) => item.axis === null).map(([name]) => name));
+  if (new Set(used).size !== used.length || used.some(name => !available.has(name)) || info.some(name => reserved.has(name)))
+    throw Error(L("已填的列名缺失、重复或与整份 Form 的属性冲突。请先修改或取消指定。",
+      "A selected name is missing, repeated or reserved for the Form. Edit or unset the selection first."));
+  return {names, sample, numeric, info, reserved};
+}
+
+function syncTableColumns(host, node) {
+  const button = host.querySelector("[data-choose-columns]");
+  if (!button) return;
+  const bound = canvasBindings(node).text;
+  const input = canvasState.nodes.find(n => n.raw && n.key === bound);
+  const text = canvasState.values.get(input?.inputRef);
+  const format = node.params.format;
+  // Keep an existing assignment visible so it can still be edited or unset.
+  host.querySelector('[data-param="column_names"]').closest(".canvas-parameter").hidden =
+    !["csv_no_header", "tsv_no_header"].includes(format) && node.params.column_names === undefined;
+  const note = node.draft !== undefined ? L("请先完成或放弃 JSON 草稿。", "Finish or discard your JSON draft first.")
+    : !input ? L("请先连接原始输入。", "Connect a raw input first.")
+    : canvasState.reads.has(input.inputRef) ? L("正在读取文件…", "Reading file…")
+    : !text ? L("请先选择本地文件或输入文本。", "Choose a local file or enter text first.")
+    : text.length > canvasState.inputLimit ? L("输入超出打包限制。", "Input exceeds the capsule limit.")
+    : format === "json" ? L("JSON 请在下方填写列名。", "For JSON, enter column names below.")
+    : !["csv_header", "csv_no_header", "tsv_header", "tsv_no_header"].includes(format)
+      ? L("请先选择 CSV 或 TSV 的表头格式。", "Choose the CSV or TSV header layout first.") : "";
+  button.disabled = !!note;
+  host.querySelector("[data-columns-note]").textContent = note;
+  button.onclick = () => openTableColumns(button, node);
+}
+
+function openTableColumns(button, node) {
+  const host = button.parentElement;
+  const bound = canvasBindings(node).text;
+  const input = canvasState.nodes.find(n => n.raw && n.key === bound);
+  const text = canvasState.values.get(input?.inputRef);
+  const note = host.querySelector("[data-columns-note]");
+  const params = node.params;
+  let preview;
+  try {
+    preview = tablePreview(text, params, canvasState.catalog);
+  } catch (error) {
+    note.textContent = error.message;
+    return;
+  }
+  note.textContent = "";
+  const {names, sample, numeric, info, reserved} = preview;
+  const dialog = document.createElement("dialog");
+  dialog.className = "canvas-review-dialog table-columns";
+  dialog.setAttribute("aria-labelledby", "table-columns-title");
+  dialog.innerHTML = `<header><h2 id="table-columns-title">${L("选择导入列", "Choose columns")}</h2>
+    <button type="button" class="ghost" data-cancel>${L("取消", "Cancel")}</button></header>
+    <div class="canvas-review-content">
+      <div class="column-guide">${L("仅在本机预览第一行数据。编号和分组请选择文本注释，保留 001 等原文。仅将测量值设为数值。",
+        "Preview the first data row locally. Use text annotations for IDs and groups to keep values like 001. Choose numeric only for measurements.")}</div>
+      <div class="column-tools"><code>${esc(input.key)} · ${esc(params.format)}</code>
+        <button type="button" data-fill>${L("未选列全部设为数值", "Set unassigned to numeric")}</button></div>
+      <table><thead><tr><th>${L("列名", "Column")}</th><th>${L("首行原值", "First value")}</th>
+        <th>${L("用途", "Use as")}</th></tr></thead><tbody></tbody></table>
+    </div>
+    <footer><span role="status"></span><button type="button" class="primary-button" data-apply>${L("应用", "Apply")}</button></footer>`;
+  const body = dialog.querySelector("tbody");
+  const literal = value => !value || /[\r\n\t\\\ufeff]/.test(value) ?
+    JSON.stringify(value).replaceAll("\ufeff", "\\ufeff") : value;
+  const fields = names.map((name, index) => {
+    const row = body.insertRow(), label = document.createElement("th");
+    label.scope = "row";
+    label.textContent = literal(name);
+    row.append(label);
+    const example = sample[index];
+    row.insertCell().textContent = example.length > 100 ? literal(example.slice(0, 100)) + "…" : literal(example);
+    const choice = document.createElement("select");
+    choice.setAttribute("aria-label", label.textContent);
+    choice.add(new Option(L("请选择", "Choose"), ""));
+    choice.add(new Option(L("数值测量", "Numeric"), "numeric"));
+    const annotation = new Option(L("文本注释", "Text annotation"), "info");
+    annotation.disabled = reserved.has(name);
+    choice.add(annotation);
+    choice.add(new Option(L("跳过", "Skip"), "skip"));
+    choice.value = info.includes(name) ? "info" : numeric.includes(name) ? "numeric" : params.columns === undefined ? "" : "skip";
+    row.insertCell().append(choice);
+    if (annotation.disabled) {
+      const hint = document.createElement("small");
+      hint.textContent = L("整份 Form 的属性名，不能用作注释。", "Form-wide name. Text annotation unavailable.");
+      label.append(hint);
+    }
+    return choice;
+  });
+  const apply = dialog.querySelector("[data-apply]"), fill = dialog.querySelector("[data-fill]");
+  function refresh() {
+    const count = value => fields.filter(field => field.value === value).length;
+    const blank = count(""), numbers = count("numeric"), annotations = count("info"), skipped = count("skip");
+    fill.disabled = !blank;
+    apply.disabled = !!blank || !numbers;
+    dialog.querySelector('[role="status"]').textContent = blank ? L(`还有 ${blank} 列待选择`, `${blank} unassigned`)
+      : !numbers ? L("请至少选择一列数值测量。", "Choose at least one numeric column.")
+      : L(`数值 ${numbers} · 注释 ${annotations} · 跳过 ${skipped}`, `${numbers} numeric · ${annotations} text · ${skipped} skipped`);
+  }
+  fill.onclick = () => {
+    for (const field of fields) if (!field.value) field.value = "numeric";
+    refresh();
+  };
+  dialog.onchange = refresh;
+  dialog.onclose = () => dialog.remove();
+  dialog.querySelector("[data-cancel]").onclick = () => dialog.close();
+  apply.onclick = () => {
+    if (!dialog.open || !dialog.isConnected || button.disabled || node.params !== params ||
+        canvasState.values.get(input.inputRef) !== text || canvasBindings(node).text !== input.key) return;
+    const next = {...params};
+    function setColumns(key, existing, role) {
+      const selected = new Set(names.filter((_, i) => fields[i].value === role));
+      // Keep the order and spelling of unchanged lists. Append new names in file order.
+      const kept = existing.filter(name => selected.has(name));
+      if (kept.length === existing.length && kept.length === selected.size) return;
+      const ordered = kept.concat([...selected].filter(name => !existing.includes(name)));
+      if (ordered.length) next[key] = ordered.map(name =>
+        /[",\r\n]/.test(name) ? '"' + name.replaceAll('"', '""') + '"' : name).join(",");
+      else delete next[key];
+    }
+    setColumns("columns", numeric, "numeric");
+    setColumns("info_columns", info, "info");
+    dialog.close();
+    if (next.columns === params.columns && next.info_columns === params.info_columns) return;
+    canvasPushHistory();
+    node.params = next;
+    renderCanvas();
+    renderCanvasInspector();
+    $("#canvas-inspector [data-choose-columns]")?.focus();
+  };
+  host.append(dialog);
+  refresh();
+  dialog.showModal();
+}
+
+function canvasFieldHtml(node, name, field, required, help, title) {
   const value = canvasParam(node, name, field);
-  const label = `${esc(field.title || name)}${required ? " *" : ""}`;
+  const label = `${title ? esc(title) + " · " : ""}${esc(field.title || name)}${required ? " *" : ""}`;
   const type = field.type;
   let control;
   if (help?.choices?.length) {
@@ -10739,7 +10970,10 @@ function route(onAnalysis) {
     location.hash = "#/overview";
   }
   if (name !== "analysis" && !$("#page-analysis").hidden) analysisPage.leaveAssetRequest();
-  if (name !== "canvas") canvasRuns.close();
+  if (name !== "canvas") {
+    $("#canvas-inspector dialog[open]")?.close();
+    canvasRuns.close();
+  }
   if (name !== "assets" && !$("#page-assets").hidden) {
     assetRequests.reset();
     resetAssetPlan();
@@ -11249,7 +11483,7 @@ function bind() {
     canvasFitView();
   });
   document.addEventListener("keydown", (event) => {
-    if ($("#page-canvas").hidden || canvasState.busy || event.target.closest?.("input, select, textarea")) return;
+    if ($("#page-canvas").hidden || canvasState.busy || event.target.closest?.("dialog, input, select, textarea")) return;
     if (!(event.ctrlKey || event.metaKey)) return;
     if (event.key === "z" || event.key === "Z") {
       event.preventDefault();

@@ -6,6 +6,7 @@ import json
 import pytest
 
 from test_studio_analysis_live import live_studio, studio_chrome
+from test_studio_canvas_capsule_live import runtime
 from test_studio_canvas_validation_live import DRIVER
 from test_studio_operator_catalog_live import official_library, tables
 
@@ -110,7 +111,7 @@ EXACT = DRIVER + r"""
 
 
 @pytest.mark.parametrize('live_studio', [EXACT], indirect=True, ids=['exact-form'])
-def test_canvas_exact_integer_from_impute_to_writer_and_back(official_library, live_studio, tmp_path, record_property):
+def test_canvas_exact_integer_from_impute_to_writer_and_back(runtime, official_library, live_studio, tmp_path, record_property):
     seen = live_studio[0].get(timeout=60)
     assert 'forms' in seen, seen
     assert seen['changed'] and seen['submits'] == 2
