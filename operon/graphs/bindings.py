@@ -192,7 +192,24 @@ def _reader_hint(declaration, raw):
     return {}
 
 
-def _input_error(message, node, port, owner, raw, bound):
+def _source_help(source, kind, *, result=False):
+    """Explain only references resolved against the graph and its checked declarations."""
+    if kind is None:
+        return "", {}
+    if source.startswith("input."):
+        role, hint = "raw_input", f"{source} is a raw file. Connect it to a reader."
+    elif kind == "form":
+        role, hint = "form", f"{source} is a Form."
+        hint += (" Connect it to a compatible writer to save a file." if result else
+                 " Connect this reader directly to the original raw file.")
+    elif kind == "json":
+        role, hint = "log_entry", f"{source} is recorded in the computation log."
+    else:
+        role, hint = "writer_file", f"{source} is a final writer file."
+    return " " + hint, {"actual_source": {"ref": source, "kind": role}}
+
+
+def _input_error(message, node, port, owner, raw, bound, *, source=None, kind=None):
     declaration = bound[node]
     expected = declaration["inputs"][port]
     if expected == "text":
@@ -205,16 +222,20 @@ def _input_error(message, node, port, owner, raw, bound):
         hint = f"Connect {node}.inputs.{port} to a Form output using the exact node ID and port, including case."
     if sources:
         hint += f" Declared sources: {sources}."
-    return _node_error(f"{message}. {hint}", node, f"inputs.{port}", declaration,
+    explanation, context = _source_help(source, kind)
+    return _node_error(f"{message}. {hint}{explanation}", node, f"inputs.{port}", declaration, **context,
                        expected=expected, sources=sources, **_reader_hint(declaration, raw))
 
 
-def _result_error(message, label, bound):
+def _result_error(message, label, bound, *, source=None, kind=None):
     files = sorted(f"{node}.{port}" for node, spec in bound.items()
                    for port, kind in spec["outputs"].items() if kind == "text")
     hint = (f"Use a writer output from {files}." if files else
-            "Add a writer for file results or leave graph.outputs empty.")
-    return BindingError(f"{message}. {hint}", field=f"graph.outputs.{label}", writer_outputs=files)
+            "Add a writer for file results or leave graph.outputs empty. Without a writer the run keeps "
+            "a computation log and produces no files.")
+    explanation, context = _source_help(source, kind, result=True)
+    return BindingError(f"{message}. {hint}{explanation}", field=f"graph.outputs.{label}",
+                        writer_outputs=files, **context)
 
 
 def _check_params(params: dict, specs: dict, node: str) -> None:
@@ -357,7 +378,7 @@ def _normalize(graph, declarations, history, issues, check):
                 kind = bound[owner]["outputs"][output]
                 if not history and kind != "form":
                     message = f"{node}.{port}: only Form outputs can feed another operator"
-                    _report(_input_error(message, node, port, owner, raw, bound), issues)
+                    _report(_input_error(message, node, port, owner, raw, bound, source=source, kind=kind), issues)
                     continue
             else:
                 message = f"{node}.{port}: unknown source {source}"
@@ -365,7 +386,7 @@ def _normalize(graph, declarations, history, issues, check):
                 continue
             if kind != bound[node]["inputs"][port]:
                 message = f"{node}.{port}: incompatible type from {source}"
-                _report(_input_error(message, node, port, owner, raw, bound), issues)
+                _report(_input_error(message, node, port, owner, raw, bound, source=source, kind=kind), issues)
         sorter.add(node, *dependencies)
     if not issues and (unused := raw.keys() - used):
         raise ValueError(f"unused raw inputs: {sorted(unused)}")
@@ -381,10 +402,12 @@ def _normalize(graph, declarations, history, issues, check):
         if owner in unavailable:
             continue
         if owner not in bound or port not in bound[owner]["outputs"]:
-            _report(_result_error(f"graph.outputs.{label}: unknown node output {source}", label, bound), issues)
+            message = f"graph.outputs.{label}: unknown node output {source}"
+            kind = raw[port]["type"] if owner == "input" and port in raw else None
+            _report(_result_error(message, label, bound, source=source, kind=kind), issues)
         elif not history and bound[owner]["outputs"][port] != "text":
             message = f"graph.outputs.{label}: only writer files can be named as results"
-            _report(_result_error(message, label, bound), issues)
+            _report(_result_error(message, label, bound, source=source, kind=bound[owner]["outputs"][port]), issues)
 
     if issues:
         raise issues[0]

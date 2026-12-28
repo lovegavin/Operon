@@ -72,7 +72,8 @@ def test_binding_report_is_bounded_and_marks_omissions(graph, catalog, count):
     graph["outputs"] = {f"x{i}": "a.rows" for i in range(count)}
     more, truncated = _collected(graph, catalog)
     assert truncated == (count > 16)
-    assert more == [dict(field=f"graph.outputs.x{i}", writer_outputs=[]) for i in range(1, min(count, 16))]
+    assert more == [dict(field=f"graph.outputs.x{i}", writer_outputs=[],
+                         actual_source={"ref": "a.rows", "kind": "form"}) for i in range(1, min(count, 16))]
 
 
 @pytest.mark.parametrize("inputs", [None, [], {"bad": "private-value"}, {"csv": "bad.path.private-value"}])
@@ -118,7 +119,8 @@ def test_rejected_draft_returns_same_binding_locations_across_surfaces(analysts,
     assert (raw["node"], raw["field"], raw["sources"]) == ("grouped", "inputs.csv", ["input.csv"])
     assert raw["node_example"] == {"inputs": {"csv": "input.csv"}}
     assert (form["node"], form["field"], form["sources"]) == ("chart", "inputs.groups", ["grouped.form"])
-    assert output == dict(field="graph.outputs.wrong", writer_outputs=["chart.svg", "summary.report"])
+    assert output == dict(field="graph.outputs.wrong", writer_outputs=["chart.svg", "summary.report"],
+                          actual_source={"ref": "grouped.form", "kind": "form"})
     del g["inputs"]["csv"]["file"]
     for target, key, where, formats in [
         (nodes["grouped"]["inputs"], "csv", "grouped.inputs.csv", ["input.<ID>", "node.port"]),
@@ -204,8 +206,56 @@ def test_reader_examples_do_not_guess_or_change_a_draft(graph, catalog, wrong):
 def test_result_with_no_writer(graph, catalog, source):
     graph["outputs"]["sample"] = source
     error = _error(graph, catalog)
-    assert error.details == dict(field="graph.outputs.sample", writer_outputs=[])
+    expected = dict(field="graph.outputs.sample", writer_outputs=[])
+    kinds = {"input.data": "raw_input", "b.rows": "form", "c.header": "log_entry"}
+    if source in kinds:
+        expected["actual_source"] = {"ref": source, "kind": kinds[source]}
+    assert error.details == expected
     assert "leave graph.outputs empty" in str(error)
+
+
+@pytest.mark.parametrize("source,kind,fragment", [
+    ("input.data", "raw_input", "reader"),
+    ("b.rows", "form", "Form"),
+    ("c.header", "log_entry", "computation log"),
+])
+def test_explain_result_role_without_promising_a_file(graph, catalog, source, kind, fragment):
+    graph["outputs"]["report"] = source
+    error = _error(graph, catalog)
+    assert error.details["actual_source"] == {"ref": source, "kind": kind}
+    assert fragment in str(error) and "no files" in str(error)
+    assert source in str(error) and graph["inputs"]["data"]["file"] not in str(error)
+
+
+@pytest.mark.parametrize("target,port,source,kind,fragment", [
+    (1, "csv", "b.rows", "form", "raw file"),
+    (1, "csv", "b.header", "log_entry", "computation log"),
+    (0, "left", "input.data", "raw_input", "reader"),
+    (0, "left", "c.header", "log_entry", "computation log"),
+    (0, "left", "out.csv", "writer_file", "writer file"),
+])
+def test_resolved_source_explains_wrong_role(graph, catalog, target, port, source, kind, fragment):
+    writer = dict(catalog["prices", "2.0.0", "table.merge"], operator_id="table.write",
+                  inputs={"values": "form"}, outputs={"csv": "text"})
+    catalog["prices", "2.0.0", "table.write"] = writer
+    graph["nodes"].append(dict(id="out", inputs={"values": "b.rows"}, params={},
+                               operator=dict(graph["nodes"][0]["operator"], operator_id="table.write")))
+    graph["nodes"][target]["inputs"][port] = source
+    error = _error(graph, catalog)
+    assert error.details["actual_source"] == {"ref": source, "kind": kind}
+    assert fragment in str(error) and source in str(error)
+    assert source not in error.details["sources"]
+    assert graph["inputs"]["data"]["file"] not in json.dumps(error.details, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("source", [None, 5, {}, "a.secret", "input.secret", "missing.rows", "b.Rows"])
+def test_unknown_sources_have_no_inferred_role(graph, catalog, source):
+    graph["nodes"][0]["inputs"]["left"] = source
+    graph["outputs"]["result"] = source
+    error = _error(graph, catalog)
+    assert "actual_source" not in error.details
+    more, _ = _collected(graph, catalog)
+    assert len(more) == 1 and "actual_source" not in more[0]
 
 
 def test_history_and_unavailable_releases_preserve_original_references(graph, catalog):
@@ -229,6 +279,7 @@ def test_declared_inputs_and_outputs_on_all_surfaces(analysts, record_property):
         ("chart", "inputs", {}, "inputs"),
         ("chart", "inputs", {"groups": "grouped.Form"}, "inputs.groups"),
         ("grouped", "inputs", {"csv": "csv"}, "inputs.csv"),
+        ("grouped", "inputs", {"csv": "grouped.form"}, "inputs.csv"),
         ("grouped", "params", {"group": "x", "value": "y", "format": "hidden_value"}, "params"),
         (None, "outputs", {"file": "grouped.form"}, "graph.outputs.file"),
     ):
@@ -245,13 +296,17 @@ def test_declared_inputs_and_outputs_on_all_surfaces(analysts, record_property):
         assert details["field"] == expected
         if name is None:
             assert details["writer_outputs"] == ["chart.svg", "summary.report"]
+            assert details["actual_source"] == {"ref": "grouped.form", "kind": "form"}
         else:
             assert details["node"] == name and details["operator"] == target["operator"]
             assert set(details["inputs"]) == ({"csv"} if name == "grouped" else {"groups"})
             assert set(details["parameters"]) == ({"group", "value"} if name == "grouped" else set())
             if expected.startswith("inputs."):
                 assert details["sources"] == (["input.csv"] if name == "grouped" else ["grouped.form"])
-        failures[str(name) + "." + expected] = error
+        if value.get("csv") == "grouped.form":
+            assert details["actual_source"] == {"ref": "grouped.form", "kind": "form"}
+            assert details["node_example"] == {"inputs": {"csv": "input.csv"}}
+        failures[str(name) + "." + expected + "." + str(len(failures))] = error
     assert alice.cli("list") == history
     assert alice.http("show", revision=base)["graph"] == g
     assert alice.mcp("save", graph=json.dumps(g))["revision"] == base == analysis._digest(g)
