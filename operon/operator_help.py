@@ -591,6 +591,51 @@ for _name in _AGREEMENT:
     _PARAMETER_HELP['operon-agreement', '1.0.0', _name] = _hints
 
 
+_CALIBRATION = {
+    'calibration.calibration_curve': (
+        '绘制校准曲线所需的分箱表。按预测概率从低到高列出区间、平均预测概率、实际发生比例和样本数。相同概率归入同一箱，省略空箱。',
+        'Build a calibration curve table. Each populated bin gives its bounds, mean predicted probability, '
+        'observed fraction and sample size. Tied probabilities stay together.'),
+    'calibration.calibration_slope': (
+        '估计校准截距、斜率及各自的标准误。截距模型将预测对数几率作为偏置项，斜率模型另拟合截距。概率必须严格介于 0 与 1 之间。拒绝常数预测、分离和不收敛的拟合。',
+        'Estimate calibration intercept and slope with standard errors. Fit the intercept with predicted log odds '
+        'as an offset. Estimate the slope with a separate free intercept. Require probabilities strictly between '
+        '0 and 1. Reject constant predictions, separation and failed fits.'),
+    'calibration.hosmer_lemeshow': (
+        '按概率分位数分组比较实际和预期频数。输出 Hosmer–Lemeshow 统计量、自由度、近似 p 值、非空组数和样本数。'
+        '自由度等于非空组数减二。拒绝零期望频数。日志标出期望频数低于 5 的组，此时近似结果需谨慎解读。',
+        'Compare observed and expected counts in probability quantile groups. Return the Hosmer–Lemeshow statistic, '
+        'degrees of freedom (populated groups minus two), approximate p-value, populated groups and sample size. '
+        'Reject zero expected counts. Interpret the approximation with caution for expected counts below five, '
+        'flagged by zero-based group index in the log.'),
+}
+for _name in _CALIBRATION:
+    _hints = {
+        'sample_key': {'zh': '填写保存唯一文本样本标识的 sample 轴注释名，例如 sid。读取表格时将该列加入 info_columns。',
+                       'en': 'Name the sample annotation with unique text IDs, for example sid. Include that column '
+                             'in info_columns when reading the table.'},
+        'outcome': {'zh': '填写实际结果列名。用 1 表示事件发生，0 表示未发生。',
+                    'en': 'Name the observed outcome column. Use 1 for the event and 0 otherwise.'},
+        'probability': {'zh': '填写预测概率列名，数值表示同一行事件发生的概率。请使用 0 到 1 的概率值，斜率拟合须排除两个端点。',
+                        'en': 'Name the predicted probability column for outcome 1 in the same row. '
+                              'Use probabilities between 0 and 1. The slope fit excludes both endpoints.'},
+    }
+    if _name == 'calibration.calibration_curve':
+        _hints['bins'] = {'zh': '填写 2 到 50 之间的整数。返回的行数等于非空箱数。',
+                          'en': 'Choose 2 to 50 bins. The table contains one row per populated bin.'}
+        _hints['strategy'] = {
+            'zh': '选择分箱方式。等宽按概率范围切分，分位数按样本分布切分。边界值归入左侧箱，首箱包含零。',
+            'en': 'Choose a binning strategy. Uniform bins have equal width. Quantile bins follow the sample '
+                  'distribution. Intervals include their right edge and the first includes zero.',
+            'choices': [{'value': 'uniform', 'zh': '等宽', 'en': 'Uniform'},
+                        {'value': 'quantile', 'zh': '分位数', 'en': 'Quantile'}]}
+    if _name == 'calibration.hosmer_lemeshow':
+        _hints['groups'] = {'zh': '填写 3 到 50 之间的分组数，最多等于完整样本对数。相同概率归在一起，合并后至少需要三组有数据。',
+                            'en': 'Choose 3 to 50 groups, at most the complete sample size. '
+                                  'Ties stay together. At least three populated groups must remain.'}
+    _PARAMETER_HELP['operon-calibration', '1.0.0', _name] = _hints
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     # The runtime-only releases retain the reviewed usage and Form annotations.
@@ -612,6 +657,8 @@ def reviewed(key):
             labels = _TWO_SAMPLE.get(name)
         elif library == 'operon-diagnostics' and version == '1.0.0':
             labels = _DIAGNOSTICS.get(name)
+        elif library == 'operon-calibration' and version == '1.0.0':
+            labels = _CALIBRATION.get(name)
         elif library == 'operon-agreement' and version == '1.0.0':
             labels = _AGREEMENT.get(name)
         elif library == 'operon-influence' and version == '1.0.0':

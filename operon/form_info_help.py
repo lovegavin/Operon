@@ -289,6 +289,22 @@ def description(binding):
                 "info.upper, info.alphabet or info.ploidy. Bind column names in order to output_key on the new "
                 f"sample axis. Write {name}_p with info.representation=pvalue. Drop original annotations, encodings "
                 "and units. Log statistics in column order. Stop on an invalid approximation or probability underflow.")
+    elif library == "operon-calibration" and version == "1.0.0":
+        from .operator_help import _CALIBRATION
+
+        if operator not in _CALIBRATION:
+            return None
+        pair = ("读取表格时将唯一文本样本标识列加入 info_columns。sample 和 feature 轴可互换。"
+                "选择不同的 0/1 结果列和预测概率列。拒绝标识或所选列的 info.encoders 及冲突的 info.representation、"
+                "info.transform、info.ploidy、info.alphabet、info.method、info.normal_score、info.lower 和 info.upper。"
+                "仅剔除所选列含缺失值的行，至少保留四对完整观测，须同时包含两类结果。"
+                "日志记录保留和排除的标识，分组时列出各组成员。输出仅保留 info.missing_code=null，移除轴注释和编码。",
+                "Include the unique text sample ID in info_columns. Use sample and feature axes in either order. "
+                "Select distinct 0/1 outcome and predicted probability columns. Reject info.encoders on IDs or "
+                "selected columns and conflicting info.representation, info.transform, info.ploidy, info.alphabet, "
+                "info.method, info.normal_score, info.lower or info.upper. Exclude missing selected pairs only. "
+                "Require four or more complete pairs and both outcomes. Log included and excluded IDs and group "
+                "membership where applicable. Output retains only info.missing_code=null, dropping annotations and encodings.")
     elif library == "operon-agreement" and version == "1.0.0":
         from .operator_help import _AGREEMENT
 
@@ -474,7 +490,8 @@ def usage(binding):
             writes.update(field.split("=")[0].removeprefix("info.") for field in _updates(version, local))
             if writes:
                 writes.add("missing_code")
-    elif library in ("operon-partition", "operon-classification", "operon-influence", "operon-diagnostics"):
+    elif library in ("operon-partition", "operon-classification", "operon-influence", "operon-diagnostics",
+                     "operon-calibration"):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
         removes.add("encoders")

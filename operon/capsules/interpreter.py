@@ -21,6 +21,18 @@ from ..graphs.bindings import (OperatorKey, _identity, inspect_form_graph, norma
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-calibration", "1.0.0", "calibration.calibration_curve"): (
+        "4eeb79736905d68e69cf2a50a8921b105b538a96a1405f25e8734f5bdf0ed9c6",
+        "7494ed8a2bc1b591ed4139daa8a9c6436b596206650270c8ffdb0a9949ad4246",
+    ),
+    ("operon-calibration", "1.0.0", "calibration.calibration_slope"): (
+        "d55b1c61501efa95cc01af8e0a937e48d9e0fa821ec5afe04dd1590fca9c431b",
+        "3df5ac48255d96e53c898dd001bae8e839d25eea9fc1fd961cddaf447a754740",
+    ),
+    ("operon-calibration", "1.0.0", "calibration.hosmer_lemeshow"): (
+        "3a7b0982b43f7d1fe4a0cc53c4417319fdf19daa0745804d0f11bd996b7e18fe",
+        "225bb5ac9189f0ad74962b1ca970ca16a29022b4fb972bf900c5f8f4d9f80000",
+    ),
     ("operon-agreement", "1.0.0", "agreement.bhapkar_test"): (
         "ab7033ef4b2f4178079aa864ff7f20a4da01185a3c57e474711e1aa099f9d07a",
         "cd58481c60ef9ff9957112b24bdf9aa2239a4c3100d12d2a8d34d4397a277973",

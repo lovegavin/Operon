@@ -24,6 +24,7 @@ PARTITION = ("operon-partition", "1.1.0")
 CLASSIFICATION = ("operon-classification", "1.0.1")
 INFLUENCE = ("operon-influence", "1.0.0")
 TWO_SAMPLE = ("operon-twosample", "1.0.0")
+CALIBRATION = ("operon-calibration", "1.0.0")
 AGREEMENT = ("operon-agreement", "1.0.0")
 ASSOCIATION = ("operon-association", "1.0.0")
 DIAGNOSTICS = ("operon-diagnostics", "1.0.0")
@@ -64,6 +65,8 @@ def _packages(folder, digest, tmp_path):
         libs.add(TWO_SAMPLE)
     if wheel_filename(*ASSOCIATION) in available:
         libs.add(ASSOCIATION)
+    if wheel_filename(*CALIBRATION) in available:
+        libs.add(CALIBRATION)
     if wheel_filename(*AGREEMENT) in available:
         libs.add(AGREEMENT)
     if wheel_filename(*DIAGNOSTICS) in available:
@@ -167,7 +170,11 @@ def _runtime_measure(key, parts, root, data, monkeypatch):
             return {"run": isolated, "OUTPUTS": metadata["outputs"]}
 
         patch.setattr(runpy, "run_path", load_entry)
-        if key[:2] == AGREEMENT:
+        if key[:2] == CALIBRATION:
+            import test_calibration_evidence as calibration
+
+            measured = [calibration.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
+        elif key[:2] == AGREEMENT:
             import test_agreement_evidence as agreement
 
             measured = [agreement.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
@@ -264,6 +271,9 @@ def test_packaged_scientific_replay(tmp_path, monkeypatch, record_property):
     if INFLUENCE in modules:
         extra += 8
         cases += 32
+    if CALIBRATION in modules:
+        extra += 3
+        cases += 24
     if AGREEMENT in modules:
         extra += 5
         cases += 40
