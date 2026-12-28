@@ -13,7 +13,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts import (
-    build_agreement_library, build_association_library, build_binomial_library, build_calibration_library,
+    build_agreement_library, build_alignment_library, build_association_library, build_binomial_library, build_calibration_library,
     build_classification_library,
     build_diagnostics_library, build_grayscale_library, build_influence_library, build_matrix_library,
     build_official_library, build_operator_runtime, build_partial_library, build_partition_library,
@@ -28,7 +28,7 @@ BUILDERS = (
     build_statistics_library, build_classification_library, build_influence_library, build_twosample_library,
     build_association_library, build_diagnostics_library, build_agreement_library, build_calibration_library,
     build_grayscale_library, build_similarity_library, build_partial_library, build_probability_library,
-    build_posthoc_library, build_binomial_library,
+    build_posthoc_library, build_binomial_library, build_alignment_library,
 )
 
 

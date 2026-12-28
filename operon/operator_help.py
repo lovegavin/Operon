@@ -853,6 +853,36 @@ _PARAMETER_HELP['operon-binomial', '1.0.0', 'binomial.interval'] = {
 }
 
 
+_PARAMETER_HELP['operon-alignment', '1.0.0', 'alignment.join'] = {
+    'left_key': {
+        'zh': '左表的编号列名，如 sid。读表时把它选为文本注释。每行编号都要唯一且非空，输出按左表行序排列。',
+        'en': 'Enter the left ID column, e.g. sid. Read it as a text annotation with unique, nonempty IDs. '
+              'The result follows left row order.',
+    },
+    'right_key': {
+        'zh': '右表的编号列名，可以和左表不同。也要选为文本注释。原文精确匹配，001 和 1 是不同编号，空格也保留。',
+        'en': 'Enter the right ID column. It may have a different name. Read it as a text annotation too. '
+              'Matching preserves spaces and distinguishes 001 from 1.',
+    },
+    'how': {
+        'zh': '编号应当一一对应时，选“编号集合一致”。只看两表共有编号时，选“仅保留共有行”。'
+              '保留左表全部行时，右表未匹配的值留空。日志列出匹配数和两侧各自多出的行数。',
+        'en': 'Require identical ID sets for complete pairing. Choose common rows to keep matches only. '
+              'Keep all left rows to leave unmatched right values blank. The log counts matches and IDs unique to each side.',
+        'choices': [
+            {'value': 'exact', 'zh': '编号集合一致', 'en': 'Require identical ID sets'},
+            {'value': 'inner', 'zh': '仅保留共有行', 'en': 'Keep common rows only'},
+            {'value': 'left', 'zh': '保留左表全部行', 'en': 'Keep all left rows'},
+        ],
+    },
+    'prefix': {
+        'zh': '可选。两表有同名数值列时，输入 R. 可将右表的 score 改为 R.score。前缀应用到右表的所有数值列，注释列名保持原样。',
+        'en': 'Optional. If both tables have a score column, enter R. to rename the right one R.score. '
+              'This prefix applies to all right measurements. Annotation names stay unchanged.',
+    },
+}
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     # The runtime-only releases retain the reviewed usage and Form annotations.
@@ -874,6 +904,12 @@ def reviewed(key):
             labels = _TWO_SAMPLE.get(name)
         elif library == 'operon-diagnostics' and version == '1.0.0':
             labels = _DIAGNOSTICS.get(name)
+        elif key == ('operon-alignment', '1.0.0', 'alignment.join'):
+            labels = ('按编号连接两张表。把两次读表的结果分别接到 left 和 right，将两边的编号列都选为文本注释。'
+                      '保留左表行序，把右表数值列接在后面。重复或空白编号会中止连接。',
+                      'Join tables by sample ID. Connect a reader to each of left and right. '
+                      'Select both ID columns as text annotations. Append the right measurements in left row order. '
+                      'Duplicate or blank IDs stop the join.')
         elif library == 'operon-binomial' and version == '1.0.0':
             labels = {
                 'binomial.interval': (

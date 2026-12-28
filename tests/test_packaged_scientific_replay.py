@@ -25,6 +25,7 @@ PARTITION = ("operon-partition", "1.1.0")
 CLASSIFICATION = ("operon-classification", "1.0.1")
 INFLUENCE = ("operon-influence", "1.0.0")
 TWO_SAMPLE = ("operon-twosample", "1.0.0")
+ALIGNMENT = ("operon-alignment", "1.0.0")
 BINOMIAL = ("operon-binomial", "1.0.0")
 POSTHOC = ("operon-posthoc", "1.0.0")
 PROBABILITY = ("operon-probability", "1.0.0")
@@ -72,6 +73,8 @@ def _packages(folder, digest, tmp_path):
         libs.add(TWO_SAMPLE)
     if wheel_filename(*ASSOCIATION) in available:
         libs.add(ASSOCIATION)
+    if wheel_filename(*ALIGNMENT) in available:
+        libs.add(ALIGNMENT)
     if wheel_filename(*BINOMIAL) in available:
         libs.add(BINOMIAL)
     if wheel_filename(*POSTHOC) in available:
@@ -189,7 +192,11 @@ def _runtime_measure(key, parts, root, data, monkeypatch):
             return {"run": isolated, "OUTPUTS": metadata["outputs"]}
 
         patch.setattr(runpy, "run_path", load_entry)
-        if key[:2] == BINOMIAL:
+        if key[:2] == ALIGNMENT:
+            import test_alignment_evidence as alignment
+
+            measured = [alignment.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
+        elif key[:2] == BINOMIAL:
             import test_binomial_evidence as binomial
 
             measured = [binomial.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
@@ -253,6 +260,8 @@ def _count_positions(metadata, saved):
     # An integer-valued measurement need not be a count (e.g. a score or a probability).
     pair = metadata["library_id"], metadata.get("library_version")
     name, source = metadata["operator_id"], saved["input"]
+    if pair == ALIGNMENT:
+        return {("summary", field) for field in ("rows", "features", "matched", "left_only", "right_only")}
     if pair in (POSTHOC, BINOMIAL):
         return ({(0, i, j) for i in range(len(saved["expected"][0])) for j in (0, 1)}
                 | {(1, i) for i in range(len(saved["expected"][1]))})
@@ -406,6 +415,9 @@ def test_packaged_scientific_replay(tmp_path, monkeypatch, record_property):
     if INFLUENCE in modules:
         extra += 8
         cases += 32
+    if ALIGNMENT in modules:
+        extra += 1
+        cases += 54
     if BINOMIAL in modules:
         extra += 1
         cases += 55

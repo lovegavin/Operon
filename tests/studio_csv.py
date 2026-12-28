@@ -5,7 +5,7 @@ import json
 from test_studio_canvas_validation_live import DRIVER
 
 
-def csv_canvas(library, count, method, params, field, table, *, counts=False, info_columns="sid"):
+def csv_canvas(library, count, method, params, field, table, *, counts=False, info_columns="sid", columns=None):
     inputs = {"form": table} if isinstance(table, str) else table
     tables = [[port, value.replace("\r\n", "\n")] for port, value in inputs.items()]
     script = DRIVER + r"""
@@ -21,6 +21,7 @@ def csv_canvas(library, count, method, params, field, table, *, counts=False, in
     edit(port('text'), 'input.csv' + i, 'change');
     edit(param('format'), 'csv_header');
     edit(param('info_columns'), INFO_COLUMNS);
+    if (MEASUREMENTS !== null) edit(param('columns'), MEASUREMENTS);
     if (COUNTS) edit(param('representation'), 'counts');
   }
   select('compute');
@@ -79,4 +80,5 @@ def csv_canvas(library, count, method, params, field, table, *, counts=False, in
     return (script.replace("METHOD", json.dumps(method)).replace("FIELD", json.dumps(field))
             .replace("LIBRARY", json.dumps(library)).replace("SIZE", str(count))
             .replace("COUNTS", json.dumps(counts)).replace("SETTINGS", json.dumps(params))
-            .replace("INFO_COLUMNS", json.dumps(info_columns)).replace("OBSERVATIONS", json.dumps(tables)))
+            .replace("MEASUREMENTS", json.dumps(columns)).replace("INFO_COLUMNS", json.dumps(info_columns))
+            .replace("OBSERVATIONS", json.dumps(tables)))

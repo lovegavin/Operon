@@ -289,6 +289,23 @@ def description(binding):
                 "info.upper, info.alphabet or info.ploidy. Bind column names in order to output_key on the new "
                 f"sample axis. Write {name}_p with info.representation=pvalue. Drop original annotations, encodings "
                 "and units. Log statistics in column order. Stop on an invalid approximation or probability underflow.")
+    elif (library, version, operator) == ("operon-alignment", "1.0.0", "alignment.join"):
+        pair = ("输入需要 sample 和 feature 两轴，顺序不限，info.missing_code=null。以未编码的唯一文本注释匹配行。"
+                "输出按左表顺序保留样本标签、编号及注释，追加右表数值列和编号以外的样本注释。"
+                "同名样本注释在匹配行须一致。特征注释依次拼接，缺少的位置和未匹配的右表字段填 null。"
+                "info.encoders 仅支持无歧义的注释编码，同名编码须一致。"
+                "两表的 info.representation 相同且均无 info.transform、变换参数、info.ploidy 和 info.alphabet 时才保留。"
+                "移除其余整表属性。仅接受未编码的数值列。数值和每个轴的注释分别限 20 万个单元格，右列前缀合计限 100 万字符。"
+                "CSV 仅保留数值和样本注释，空文本与空值写出后无法区分。",
+                "Use sample and feature axes in either order with info.missing_code=null. Match unique unencoded text IDs. "
+                "Keep left sample labels, IDs and annotations in left order. Append right measurements and non-ID "
+                "sample annotations. Shared sample fields must agree on matched rows. Concatenate feature annotations. "
+                "Fill absent annotations and unmatched right fields with null. Allow info.encoders only for unambiguous "
+                "annotations with consistent encodings. Retain matching info.representation only if neither input has "
+                "info.transform, transform parameters, info.ploidy or info.alphabet. Drop remaining table properties. "
+                "Use unencoded measurements. Limit values and annotations on each axis separately to 200,000 cells "
+                "and total added prefix text to 1,000,000 characters. CSV keeps measurements and sample annotations. "
+                "Empty strings and nulls both become empty cells.")
     elif library == "operon-binomial" and version == "1.0.0":
         pair = ("要求 sample 和 feature 两轴，轴可互换，info.missing_code=null 且 info.representation=counts。"
                 "选择两列未编码原始计数和一个样本轴上的唯一文本标识列。拒绝缺失计数、编码标识和 info.transform 等冲突属性。"
@@ -583,6 +600,11 @@ def usage(binding):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
         removes.add("encoders")
+    elif library == "operon-alignment":
+        depends.update(_CLEARED | {"missing_code", "encoders"})
+        writes.add("missing_code")
+        updates.update(("encoders", "representation"))
+        removes.update(_CLEARED)
     elif library in ("operon-probability", "operon-binomial"):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.update(("missing_code", "representation"))
