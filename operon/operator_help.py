@@ -431,6 +431,33 @@ for _name in _CLASSIFICATION:
     _PARAMETER_HELP['operon-classification', '1.0.1', _name] = _fields
 
 
+_INFLUENCE = {
+    'influence.cooks_distance': ('计算逐样本 Cook 距离，衡量删去该样本对全部拟合值的影响。',
+                                 "Compute Cook's distance to measure how deleting each sample changes the fitted values."),
+    'influence.covratio': ('计算删去每个样本后与原拟合的系数协方差行列式之比。',
+                           'Divide the coefficient covariance determinant after each deletion by the full-fit value.'),
+    'influence.dfbetas': ('计算删去单个样本前后的标准化系数差。首列为截距，其余列按预测变量顺序排列。',
+                          'Report standardized coefficient changes after each deletion, intercept first and slopes in input order.'),
+    'influence.dffits': ('计算单个样本对其自身拟合值的标准化影响 DFFITS。',
+                         'Report each observation’s standardized effect on its own fitted value (DFFITS).'),
+    'influence.leverage': ('计算帽子矩阵的对角元，衡量各样本在预测变量空间中的杠杆值。',
+                           'Return the diagonal of the hat matrix to measure leverage in predictor space.'),
+    'influence.press': ('汇总留一预测残差平方和、均方根误差、样本数和含截距的系数个数。',
+                        'Summarize leave-one-out squared prediction error, RMSE, sample count and coefficient count including the intercept.'),
+    'influence.standardized_residuals': ('用全部样本估计残差方差，计算内部学生化残差。',
+                                        'Compute internally studentized residuals using the full-fit residual variance.'),
+    'influence.studentized_residuals': ('逐样本剔除后估计残差方差，计算外部学生化残差。',
+                                       'Compute externally studentized residuals using the variance after each deletion.'),
+}
+for _name in _INFLUENCE:
+    _PARAMETER_HELP['operon-influence', '1.0.0', _name] = {
+        'response': {'zh': '连续响应变量的列名。其余数值列全部作为预测变量，自动添加截距。',
+                     'en': 'Continuous response column. Use all other numeric columns as predictors and add an intercept.'},
+        'sample_key': {'zh': '样本轴上未编码的唯一文本标识列。用读入算子的 info_columns 指定。',
+                       'en': 'Unique unencoded text ID annotation on the sample axis. Select it with the reader’s info_columns.'},
+    }
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     # The runtime-only releases retain the reviewed usage and Form annotations.
@@ -446,6 +473,8 @@ def reviewed(key):
             labels = _PARTITIONS.get(name)
         elif library == 'operon-classification' and version == '1.0.1':
             labels = _CLASSIFICATION.get(name)
+        elif library == 'operon-influence' and version == '1.0.0':
+            labels = _INFLUENCE.get(name)
         elif library == 'operon-statistics' and key in _PARAMETER_HELP:
             labels = next((group[name] for group in (_ADJUSTMENTS, _EXACT_TESTS, _OBSERVATIONS, _NORMALITY, _CONTINGENCY)
                            if name in group), None)

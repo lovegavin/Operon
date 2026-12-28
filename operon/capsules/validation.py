@@ -16,6 +16,22 @@ from .sources import SourceTree
 # Bind the reviewed evidence as well as the implementation. A recalculated
 # manifest alone cannot distinguish a rewritten comparison from an original.
 _REVIEWED = {
+    ("operon-influence", "1.0.0", "influence.cooks_distance"):
+        "c2b98c1285114384eec7d353f29af84386efad9b54ae0921c9c84ea33e001663",
+    ("operon-influence", "1.0.0", "influence.covratio"):
+        "6830902d07639eeb7b94520daf2285a85bf5a2389c9e3c96b119a73b61d60647",
+    ("operon-influence", "1.0.0", "influence.dfbetas"):
+        "7845a93ea7b12341daa32b97c8455a98acb0d74ad3c1f3765dae77c021cbf268",
+    ("operon-influence", "1.0.0", "influence.dffits"):
+        "da1b902f536d3590e33496f898e4d84273ec13d3be5ce830850b877939dd35a9",
+    ("operon-influence", "1.0.0", "influence.leverage"):
+        "549d5adc1570576d87ee1c9b5c9d5c4d63aa4a02a2d45f41829ff02a99067ba6",
+    ("operon-influence", "1.0.0", "influence.press"):
+        "334ebfd3e8b7a355b2f9b0934975b612604b3230dfe5f3740cc56cf62ea873ec",
+    ("operon-influence", "1.0.0", "influence.standardized_residuals"):
+        "e961c3c37f14f205caaf2893a30ed4b3b34e524c2379911d8509c49a46119478",
+    ("operon-influence", "1.0.0", "influence.studentized_residuals"):
+        "795c1304bb998203427990fd5a26994ead04456f9204740852096cbc169ce7f8",
     ("operon-classification", "1.0.1", "classification.classification_metrics"):
         "9b733f1c2b88ebcaa27717509f94e98370f6c987c719fc4cdae64227d6061335",
     ("operon-classification", "1.0.1", "classification.decision_curve"):

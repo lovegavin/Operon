@@ -20,6 +20,38 @@ from ..graphs.bindings import (OperatorKey, _identity, inspect_form_graph, norma
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-influence", "1.0.0", "influence.cooks_distance"): (
+        "513dac2dfa5b74071171fee26ef3b91164bd16ad0997bbe8a0c3d17cadcaa97c",
+        "984b19c3dc9525bd9f6bf247e687257a1680d295a3399d72717b16d963fd21aa",
+    ),
+    ("operon-influence", "1.0.0", "influence.covratio"): (
+        "ca2c5d63e6c1a7bd59ba3a41377a308c52053696ca8531c48aab7e757eff7144",
+        "0ee05f20e39de045e89ac7bf237970e7bf1494186de97ab92d5eb1c904ec1b27",
+    ),
+    ("operon-influence", "1.0.0", "influence.dfbetas"): (
+        "18ed392fe6ccfd1a55f933d992374f7fc276e2ffe6370b4c60c747fc910e5ccb",
+        "de46b4f6b96e0f5dbbc7b5d4946290f90f0e6500b728685d1f09be5b88f3c716",
+    ),
+    ("operon-influence", "1.0.0", "influence.dffits"): (
+        "b1aff4bbb512dcb797766713604123d3407e5fb3659335656b6d972f6527c1d4",
+        "cf077905064a1c732b364173c1f089d8fde41e13896299283a15f95d1b81cef9",
+    ),
+    ("operon-influence", "1.0.0", "influence.leverage"): (
+        "1e4923c63abf3d046c06929c45bce105afe0475e7bc4234c399d16a94b8bab6e",
+        "258e477dc0ba32e60383c85856f304dc775b270e4ba61af06e687f3231015554",
+    ),
+    ("operon-influence", "1.0.0", "influence.press"): (
+        "19e58b8a30513f3904ca85ce1697df1aaf6062207ff201788f0a6d35931f11ac",
+        "933f95711c7157766b5fa41c29ef3a45fec6193885d82837f2f00d39bb3b6d7a",
+    ),
+    ("operon-influence", "1.0.0", "influence.standardized_residuals"): (
+        "916397cb8f83e921b41d023163b695aef4dd3e4b8382b7b06bd3277da3ae95d0",
+        "5741367af927956b7c11f15623614df25295e63680b7bd5e25831d98f01588d8",
+    ),
+    ("operon-influence", "1.0.0", "influence.studentized_residuals"): (
+        "d6336d2868e307c49566da389820440796240a99eb83fe0a848568196b4414d4",
+        "f001db5758fc9ec76545a8ad1dcbdeb5b68b210a927d8cca6e843097f75ddd36",
+    ),
     ("operon-classification", "1.0.1", "classification.classification_metrics"): (
         "008b48d89ceede0a380c07267bdcc41cf45c936a5f08cfcc7eaf2656e930995f",
         "9b3804c51b92e2453625e84a81f68d9a3f79abb16309b5e229d1c94f54cfa331",

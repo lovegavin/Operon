@@ -200,6 +200,30 @@ def description(binding):
                     "Omits other columns, annotations and properties. Input is unchanged.")
         else:
             return None
+    elif library == "operon-influence" and version == "1.0.0":
+        from .operator_help import _INFLUENCE
+
+        if operator not in _INFLUENCE:
+            return None
+        aggregate = operator == "influence.press"
+        deleted = operator.split(".")[1] in ("dfbetas", "dffits", "covratio", "studentized_residuals")
+        internal = operator.split(".")[1] in ("cooks_distance", "standardized_residuals")
+        pair = ("普通最小二乘法，允许 sample 和 feature 轴互换。剔除有空值的样本并记录标识。"
+                "设计矩阵需满秩，完整样本数须比含截距的系数数目至少多二。"
+                + ("要求整体及逐样本删除后的残差方差均足够大。" if deleted else "")
+                + ("要求整体残差方差足够大。" if internal else "")
+                + "拒绝 info.encoders 编码的数值列及样本标识，拒绝 info.representation、info.transform、"
+                "info.method、info.normal_score、info.lower、info.upper、info.ploidy 和 info.alphabet。"
+                "写入 info.missing_code=null，移除编码。"
+                + ("汇总行移除全部注释。" if aggregate else "只保留入选样本的标识注释，顺序不变。"),
+                "Fit ordinary least squares on sample and feature axes in either order. Log and exclude incomplete rows. "
+                "Require full rank and at least two more observations than coefficients including the intercept. "
+                + ("Require sufficient residual variance in the full and deleted fits. " if deleted else "")
+                + ("Require sufficient residual variance in the full fit. " if internal else "")
+                + "Reject numeric columns and IDs with info.encoders, and inputs with info.representation, info.transform, "
+                "info.method, info.normal_score, info.lower, info.upper, info.ploidy or info.alphabet. "
+                "Write info.missing_code=null and remove encodings. "
+                + ("Drop all annotations in the summary." if aggregate else "Keep only the retained ID annotation in input order."))
     elif library == "operon-classification" and version == "1.0.1":
         from .operator_help import _CLASSIFICATION
 
@@ -394,7 +418,7 @@ def usage(binding):
             writes.update(field.split("=")[0].removeprefix("info.") for field in _updates(version, local))
             if writes:
                 writes.add("missing_code")
-    elif library in ("operon-partition", "operon-classification"):
+    elif library in ("operon-partition", "operon-classification", "operon-influence"):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
         removes.add("encoders")
