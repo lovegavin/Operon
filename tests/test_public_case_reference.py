@@ -39,7 +39,8 @@ def _numbers(value, exact):
     return dict(absolute=float(error), relative=float(relative))
 
 
-def _check_group(observed, svg, report, reference):
+def _check_group_chart(observed, svg, reference):
+    """Check the audit Forms, log and actual SVG even when no report writer was requested."""
     expected = {"count": 0, "sum": 1, "mean": 2}
     form = observed["form"]
     assert form["dims"] == ["sample", "feature"] and form["axis_info"] == {}
@@ -49,31 +50,39 @@ def _check_group(observed, svg, report, reference):
     drawing = ElementTree.fromstring(svg)
     assert drawing.findtext(SVG + "title") == "各组均值"
     names = [g.findtext(SVG + "text") for g in drawing.findall(SVG + "g")]
-    heading, empty, *lines = report.splitlines()
-    assert heading == f'分组汇总：共 {len(reference)} 组，{sum(x["count"] for x in reference)} 个有效值。'
-    assert empty == ""
     largest = max(Decimal(x["mean"]) for x in reference)
     differences = []
-    for row, log, cells, bar, name, line in zip(reference, observed["groups"], form["data"], bars,
-                                                 names, lines, strict=True):
+    for row, log, cells, bar, name in zip(reference, observed["groups"], form["data"], bars, names, strict=True):
         assert log["group"] == row["group"] and log["count"] == row["count"]
-        assert type(cells[0]) is int and cells == [log[k] for k in expected]
+        assert type(log["count"]) is type(cells[0]) is int and cells == [log[k] for k in expected]
         item = {"group": row["group"]}
         for key in ("sum", "mean"):
+            assert type(log[key]) in (int, float) and math.isfinite(log[key])
             deviation = _numbers(log[key], row[key])
             assert deviation["absolute"] <= TOLERANCE["group_ulp"] * math.ulp(float(row[key]))
             item[key] = deviation
-        m = re.fullmatch(r'(".*")：有效值 (\d+) 个，合计 ([\d.]+)，均值 ([\d.]+)。', line)
-        assert m and json.loads(m[1]) == row["group"] and int(m[2]) == row["count"]
-        assert bar["title"] == f'{row["group"]}: {bar["value"]}' and bar["value"] == m[4]
+        assert bar["title"] == f'{row["group"]}: {bar["value"]}'
         assert name == (row["group"] if len(row["group"]) <= 11 else row["group"][:10] + "…")
-        for text, attr in ((m[3], "sum"), (m[4], "mean")):
-            deviation = _numbers(text, row[attr])
-            assert deviation["relative"] <= TOLERANCE["decimal_display_rtol"]
-            item["display_" + attr] = deviation
+        assert re.fullmatch(r"\d+(?:\.\d+)?", bar["value"])
+        item["display_mean"] = _numbers(bar["value"], row["mean"])
+        assert item["display_mean"]["relative"] <= TOLERANCE["decimal_display_rtol"]
         item["width_difference_px"] = float(abs(Decimal(bar["width"]) - 460 * Decimal(row["mean"]) / largest))
         assert item["width_difference_px"] <= TOLERANCE["svg_pixels"]
         differences.append(item)
+    return differences
+
+
+def _check_group(observed, svg, report, reference):
+    differences = _check_group_chart(observed, svg, reference)
+    heading, empty, *lines = report.splitlines()
+    assert heading == f'分组汇总：共 {len(reference)} 组，{sum(x["count"] for x in reference)} 个有效值。'
+    assert empty == ""
+    for row, item, bar, line in zip(reference, differences, _bars(svg), lines, strict=True):
+        m = re.fullmatch(r'(".*")：有效值 (\d+) 个，合计 ([\d.]+)，均值 ([\d.]+)。', line)
+        assert m and json.loads(m[1]) == row["group"] and int(m[2]) == row["count"]
+        assert bar["value"] == m[4]
+        item["display_sum"] = _numbers(m[3], row["sum"])
+        assert item["display_sum"]["relative"] <= TOLERANCE["decimal_display_rtol"]
     return differences
 
 
@@ -129,6 +138,35 @@ def _check_output(folder, record, g):
     for n, source in g["outputs"].items():
         f = folder / (n + "." + source.rsplit(".", 1)[1])
         assert _hash(f) == record["file_sha256"][n] and f.read_bytes() == record["result"][n].encode()
+
+
+@pytest.mark.parametrize("fault", ["width", "label", "mean", "group", "count", "sum", "report", "extra"])
+def test_group_chart_and_report_have_separate_checks(fault):
+    reference = [dict(group="x", count=1, sum="3", mean="3")]
+    form = dict(dims=["sample", "feature"], axis_info={}, info=dict(missing_code=None), data=[[1, 3, 3]],
+                labels=dict(sample={"x": 0}, feature={"count": 0, "sum": 1, "mean": 2}))
+    observed = dict(form=form, groups=[dict(group="x", count=1, sum=3, mean=3)])
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg"><title>各组均值</title><g><title>x: 3</title>'
+           '<text>x</text><rect width="460"/><text>3</text></g></svg>')
+    report = '分组汇总：共 1 组，1 个有效值。\n\n"x"：有效值 1 个，合计 3，均值 3。'
+    chart, = _check_group_chart(observed, svg, reference)
+    full, = _check_group(observed, svg, report, reference)
+    assert "display_sum" not in chart and full == dict(chart, display_sum=dict(absolute=0, relative=0))
+    if fault in ("report", "extra"):
+        invalid = report.replace("合计 3", "合计 4") if fault == "report" else report + "\nextra"
+        with pytest.raises((AssertionError, ValueError)):
+            _check_group(observed, svg, invalid, reference)
+        return
+    if fault == "width":
+        svg = svg.replace("460", "459")
+    elif fault == "label":
+        svg = svg.replace(">x<", ">y<")
+    elif fault == "mean":
+        svg = svg.replace("x: 3", "x: 2").replace(">3<", ">2<")
+    else:
+        observed["groups"][0][fault] = {"group": "y", "count": True, "sum": 4}[fault]
+    with pytest.raises(AssertionError):
+        _check_group_chart(observed, svg, reference)
 
 
 def test_group_contrast_detects_equal_totals_with_wrong_identifiers():
