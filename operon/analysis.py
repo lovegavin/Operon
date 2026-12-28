@@ -676,6 +676,22 @@ def _binding(metadata, description):
     }
 
 
+def _connection_template(binding):
+    """Project a node and its usable addresses under docs/protocol/graph.md."""
+    inputs = {}
+    for port, kind in binding['inputs'].items():
+        if kind == 'text':
+            inputs[port] = f'input.<raw_for_{port}>'
+        else:
+            inputs[port] = f'<source_for_{port}>.<output_for_{port}>'
+    required = {key: f"<{spec['type']}>" for key, spec in binding['params'].items() if spec['required']}
+    return {
+        'node': {'id': '<node_id>', 'operator': dict(binding['operator']), 'params': required, 'inputs': inputs},
+        'form_sources': [f'<node_id>.{port}' for port in binding['form_outputs']],
+        'graph_outputs': {f'<{port}_name>': f'<node_id>.{port}' for port in binding['file_outputs']},
+    }
+
+
 def _binding_examples(visible):
     """Show only graphs whose complete bindings are in this filtered catalog."""
     graphs = []
@@ -712,7 +728,10 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
     words = (query or '').casefold().split()
     tables = _catalog()
     original = {} if not bindings and not words and not any(filters) else None
-    catalog, titles, conflicts = _available(data, tables, original_catalog=original)
+    # Compact examples can only refer to visible bindings. Resolve the named release
+    # alone for an exact lookup. Broad searches still need the complete catalog.
+    requested = {filters} if bindings and all(filters) else None
+    catalog, titles, conflicts = _available(data, tables, original_catalog=original, requested=requested)
     if filters in conflicts:
         raise _ambiguous(filters)
     if operator_id and matches(_table_key(operator_id)):
@@ -763,7 +782,7 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
                  if matches(key) and all(word in ' '.join((*key, f'{key[0]}@{key[1]}')).casefold() for word in words)]
     if bindings:
         visible = supported.intersection(_identity(op) for op in operators)
-        return {
+        result = {
             'bindings': [_binding(op, desc) for op, desc in zip(operators, descriptions, strict=True)
                          if _identity(op) in visible],
             'example_graphs': _binding_examples(visible),
@@ -771,6 +790,10 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
             'unsupported_operators': unsupported, 'missing_validation': missing_validation,
             'ambiguous_operators': ambiguous,
         }
+        if len(operators) == 1 and not ambiguous and len(visible) == 1:
+            result['connection_template'] = _connection_template(result['bindings'][0])
+            result['operator_description'] = descriptions[0]
+        return result
 
     example = None
     if operator_id == _REGION or (len(operators) == 1 and _identity(operators[0]) == _table_key(_REGION)):

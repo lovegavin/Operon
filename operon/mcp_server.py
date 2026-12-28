@@ -73,7 +73,10 @@ MODULE_FAMILIES = {
 
 INSTRUCTIONS = (
     "Operon root tools. Every tool is one command from the root command catalog. "
-    "Use only listed tools. For a proposed graph, start with analysis__discover(bindings=true). Confirm ambiguous "
+    "Use only listed tools. For a proposed graph, start with analysis__discover(bindings=true). "
+    "Read example_graphs for wiring. Filter by exact operator triple for a connection_template. "
+    "Replace all placeholders, keep node inputs separate from params and use only writer ports for files. "
+    "Connect text inputs directly to raw inputs. Check the meaning of each Form before connecting it. Confirm ambiguous "
     "inputs and final outputs before saving. Use analysis__draft with a new graph_id and exact "
     "operator triples. Review analysis__show and analysis__check. A check does not verify raw inputs. "
     "Only when asked to package supplied inputs, use analysis__build and analysis__preview(expanded=true). "

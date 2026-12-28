@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from operon import analysis, mcp_server
+from operon import analysis, analysis_catalog, mcp_server
 from operon.capsules import frozen
 from operon.graphs.bindings import normalize, operator_ref, validate_declaration
 from operon.libraries import install_library
@@ -31,6 +31,7 @@ def test_bindings_preserve_independent_runtime_and_typed_ports(analysts, tmp_pat
         install_library(tmp_path / "data", library.build(tmp_path / "dist"))
     user, _ = analysts
     before = user.mcp("discover")
+    assert "connection_template" not in before
     assert "bindings" not in before and "example_graphs" not in before
     catalog = {analysis._identity(op): op for op in before["operators"]}
     brief = user.mcp("discover", bindings=True)
@@ -38,6 +39,7 @@ def test_bindings_preserve_independent_runtime_and_typed_ports(analysts, tmp_pat
     assert user.mcp("discover", bindings=False) == before
     assert not {"official_catalog", "operator_validation", "operators", "example", "form_info"} & brief.keys()
     assert not any(brief[k] for k in ("missing_validation", "ambiguous_operators", "unsupported_operators"))
+    assert "connection_template" not in brief and "operator_description" not in brief
     assert len(analysis._encode(brief)) < len(analysis._encode(before)) // 2
     assert {analysis._identity(row["operator"]) for row in brief["bindings"]} == catalog.keys()
     rows = {}
@@ -61,10 +63,22 @@ def test_bindings_preserve_independent_runtime_and_typed_ports(analysts, tmp_pat
     assert smooth["python_runtime"] == {"version": "3.12.16", "asset": "cpython_3_12_16_x86_64"}
     assert smooth["inputs"] == {"form": "form", "graph": "form"}
     assert smooth["dependencies"] == smooth["resources"] == []
+    reader = user.mcp("discover", bindings=True, **rows["operon-seed.read_table"]["operator"])
+    assert reader["connection_template"]["node"]["params"] == {"format": "<string>"}
     assert "csv_header" in rows["operon-seed.read_table"]["params"]["format"]["choices"]
     assert not user.cli("discover", bindings=True, operator_id="report.summary")["example_graphs"]
     for read in (user.cli, user.http, user.mcp):
         single = read("discover", bindings=True, **smooth["operator"])
+        wiring = single["connection_template"]
+        assert wiring == {
+            "node": {"id": "<node_id>", "operator": smooth["operator"], "params": {"rounds": "<integer>"},
+                     "inputs": {"form": "<source_for_form>.<output_for_form>",
+                                "graph": "<source_for_graph>.<output_for_graph>"}},
+            "form_sources": ["<node_id>.form"], "graph_outputs": {},
+        }
+        description = single["operator_description"]
+        assert description in before["operator_descriptions"]
+        assert all("info.spot" in description["form_info"][lang] for lang in ("zh", "en"))
         assert single["bindings"] == [smooth] and single["example_graphs"] == []
     assert user.cli("list") == {"graphs": [], "capsules": []}
     assert len(brief["example_graphs"]) == 2
@@ -108,6 +122,10 @@ def test_filtered_examples_never_point_at_ineligible_operators(monkeypatch):
     assert result["ambiguous_operators"] == [operator_ref(chart)]
     assert result["unsupported_operators"] == [operator_ref(summary)]
     assert result["example_graphs"] == []
+    assert "connection_template" not in result and "operator_description" not in result
+    for key in (group, summary):
+        hidden = analysis.discover(bindings=True, **operator_ref(key))
+        assert not hidden["bindings"] and "connection_template" not in hidden
     assert [row["operator"]["operator_id"] for row in result["bindings"]] == ["table.m49_region"]
     with pytest.raises(analysis.AnalysisError) as error:
         analysis.discover(bindings=True, **operator_ref(chart))
@@ -127,3 +145,92 @@ def test_dependency_and_resource_ids_cannot_replace_the_runtime():
     row["inputs"].clear()
     row["params"]["column"].clear()
     assert meta == original
+
+
+@pytest.mark.usefixtures("provisioned")
+def test_fill_discovered_nodes_and_export_only_writer_files(analysts, record_property):
+    user, _ = analysts
+    graph = dict(graph_id="measures", inputs={"source": {"type": "text", "file": "trial.csv"}},
+                 nodes=[], outputs={})
+    reader, chart, report = [user.mcp("discover", bindings=True, **operator_ref(analysis._table_key(op)))
+                             for op in ("table.group", "chart.bar", "report.summary")]
+    assert not user.mcp("list")["graphs"]
+    first = reader["connection_template"]
+    assert first["node"]["inputs"] == {"csv": "input.<raw_for_csv>"}
+    assert first["node"]["params"] == {"group": "<string>", "value": "<string>"}
+    assert first["form_sources"] == ["<node_id>.form"] and first["graph_outputs"] == {}
+    graph["nodes"].append(first["node"])
+    user.mcp("draft", graph=json.dumps(graph), error="invalid_graph")
+    assert not user.mcp("list")["graphs"]
+    first["node"].update(id="measure", inputs={"csv": "input.source"}, params={"group": "site", "value": "mass"})
+    source = first["form_sources"][0].replace("<node_id>", "measure")
+    for reply, name, port in ((chart, "bars", "svg"), (report, "table", "report")):
+        wiring = reply["connection_template"]
+        assert wiring["node"]["params"] == {} and not wiring["form_sources"]
+        assert wiring["node"]["inputs"] == {"groups": "<source_for_groups>.<output_for_groups>"}
+        wiring["node"].update(id=name, inputs={"groups": source})
+        graph["nodes"].append(wiring["node"])
+        address = wiring["graph_outputs"][f"<{port}_name>"]
+        graph["outputs"][name] = address.replace("<node_id>", name)
+    draft = user.mcp("draft", graph=json.dumps(graph))
+    assert draft["graph"] == graph
+    assert not user.mcp("list")["capsules"]
+    built = user.http("build", revision=draft["revision"], inputs=json.dumps({"source": "site,mass\nA,2\nA,6\nB,9\n"}))
+    result = user.cli("run", capsule=built["capsule_id"])
+    assert result["status"] == "succeeded" and result["result"].keys() == {"bars", "table"}
+    assert "<svg" in result["result"]["bars"]
+    assert result["result"]["table"].splitlines()[-2:] == [
+        '"A"：有效值 2 个，合计 8，均值 4。', '"B"：有效值 1 个，合计 9，均值 9。']
+    record_property("authoring", json.dumps(dict(revision=draft["revision"], capsule=built["capsule_id"],
+                                                 run=result["run_id"], files=result["file_sha256"])))
+
+
+def test_template_projects_arbitrary_ports_without_resolving_an_operator():
+    meta = deepcopy(analysis._catalog()[analysis._table_key("chart.bar")][0])
+    meta.update(operator_id="tools.save", inputs={"Rows": "form", "Cols": "form"},
+                outputs={"A": "text", "B": "text", "summary": "json"},
+                parameters={"round": {"required": True, "type": "boolean"},
+                            "width": {"required": False, "type": "number"}})
+    validate_declaration(meta)
+    binding = analysis._binding(meta, {})
+    template = analysis._connection_template(binding)
+    assert template["node"]["params"] == {"round": "<boolean>"}
+    assert template["node"]["inputs"] == {"Rows": "<source_for_Rows>.<output_for_Rows>",
+                                          "Cols": "<source_for_Cols>.<output_for_Cols>"}
+    assert template["graph_outputs"] == {"<A_name>": "<node_id>.A", "<B_name>": "<node_id>.B"}
+    assert template["form_sources"] == [] and template["node"]["operator"] == binding["operator"]
+    template["node"]["operator"].clear()
+    assert binding["operator"]["operator_id"] == "tools.save"
+
+
+def test_exact_binding_reads_only_its_release_and_keeps_filter_semantics(monkeypatch, tmp_path):
+    data = tmp_path / "data"
+    for library in (build_official_library, build_spatial_library):
+        install_library(data, library.build(tmp_path / "dist"))
+    reads = []
+    snapshot = analysis_catalog._snapshot
+
+    def observed(directory, name, version):
+        reads.append((name, version))
+        return snapshot(directory, name, version)
+
+    monkeypatch.setattr(analysis_catalog, "_snapshot", observed)
+    by_name = analysis.discover(data=data, bindings=True, operator_id="spatial.smooth")
+    assert len(reads) == 2
+    binding, = by_name["bindings"]
+    key = binding["operator"]
+    release = (key["library_id"], key["library_version"])
+    assert release in reads
+    reads.clear()
+    assert analysis.discover(data=data, bindings=True, **key) == by_name
+    assert reads == [release]
+    reads.clear()
+    empty = analysis.discover(data=data, bindings=True, query="no_match_for_this_term", **key)
+    assert not empty["bindings"] and "connection_template" not in empty
+    assert reads == [release]
+    reads.clear()
+    missing = analysis.discover(data=data, bindings=True, **dict(key, library_version="99.0.0"))
+    assert not missing["bindings"] and "connection_template" not in missing and not reads
+    complete = analysis.discover(data=data, **key)
+    assert complete["operator_descriptions"] == [by_name["operator_description"]]
+    assert "operator_validation" in complete and "connection_template" not in complete

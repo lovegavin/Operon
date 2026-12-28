@@ -6,7 +6,7 @@
     {
       "name": "analysis.discover",
       "kind": "query",
-      "description": "For a graph, use bindings=true to list approved operators with evidence and matching example_graphs. Use the default view for complete declarations and descriptions. Search installed operators or inspect an exact implementation, ports, parameters and requirements. Bind library_id, library_version and operator_id together. Use operator_descriptions for localized labels. Do not select ambiguous_operators or missing_validation for new capsules. missing_validation identifies older releases without evidence. One match with evidence includes operator_validation. unsupported_operators cannot run on this root. table_library reports the standalone CSV library even when filtering. Ask the host administrator to repair missing or conflicting definitions. Existing capsules do not need the installed operator library. Never substitute sample data for user data.",
+      "description": "For a graph, use bindings=true to list approved operators with evidence and matching example_graphs. Filter to one exact binding for a connection_template and localized operator_description. Use the default view for complete declarations and descriptions. Search installed operators or inspect an exact implementation, ports, parameters and requirements. Bind library_id, library_version and operator_id together. Use operator_descriptions for localized labels. Do not select ambiguous_operators or missing_validation for new capsules. missing_validation identifies older releases without evidence. One match with evidence includes operator_validation. unsupported_operators cannot run on this root. table_library reports the standalone CSV library even when filtering. Ask the host administrator to repair missing or conflicting definitions. Existing capsules do not need the installed operator library. Never substitute sample data for user data.",
       "args": [
         {
           "name": "query",
@@ -41,7 +41,7 @@
           "flag": "--bindings",
           "type": "boolean",
           "required": false,
-          "description": "Compact graph view. Use each operator triple verbatim. Input ports go in node.inputs and parameter values in node.params. Connect form_outputs between nodes and name file_outputs in graph.outputs. Required assets are declarations only. Check availability separately."
+          "description": "Compact graph view. Use each operator triple verbatim. In connection_template replace every <placeholder> with a real ID, declared port, output name or typed value. Add optional parameters only when needed. Input ports go in node.inputs and parameter values in node.params. Connect form_outputs between nodes and name file_outputs in graph.outputs. Required assets are declarations only. Check availability separately."
         }
       ],
       "roles": [
@@ -329,7 +329,7 @@
           "flag": "--graph",
           "type": "string",
           "required": true,
-          "description": "JSON string with graph_id, inputs (logical ID to {file,type}), nodes and outputs. Use analysis.discover with bindings=true. Each node needs id, operator (exact library_id, library_version, operator_id), params and inputs. Put only parameter values in params, or {}. Connect every inputs key to input.ID for text or nodeID.port for a Form. Copy port names exactly, including case. Only file_outputs can appear in outputs as name to writerID.port. Use {} to leave files unnamed. Keep log_outputs, assets, raw contents and results out of the graph."
+          "description": "JSON string with graph_id, inputs (logical ID to {file,type}), nodes and outputs. Use analysis.discover with bindings=true. Each node needs id, operator (exact library_id, library_version, operator_id), params and inputs. Put only parameter values in params, or {}. Connect every inputs key to input.ID for text or nodeID.port for a Form. Copy port names exactly, including case. A text input connects directly to input.ID. Use only form_sources between nodes. To export a Form, connect a suitable writer. Only file_outputs can appear in outputs as name to writerID.port. Use {} to leave files unnamed. Keep log_outputs, assets, raw contents and results out of the graph."
         }
       ],
       "roles": [
@@ -373,7 +373,7 @@
           "flag": "--graph",
           "type": "string",
           "required": true,
-          "description": "JSON string with graph_id, inputs (logical ID to {file,type}), nodes and outputs. Use analysis.discover with bindings=true. Each node needs id, operator (exact library_id, library_version, operator_id), params and inputs. Put only parameter values in params, or {}. Connect every inputs key to input.ID for text or nodeID.port for a Form. Copy port names exactly, including case. Only file_outputs can appear in outputs as name to writerID.port. Use {} to leave files unnamed. Keep log_outputs, assets, raw contents and results out of the graph."
+          "description": "JSON string with graph_id, inputs (logical ID to {file,type}), nodes and outputs. Use analysis.discover with bindings=true. Each node needs id, operator (exact library_id, library_version, operator_id), params and inputs. Put only parameter values in params, or {}. Connect every inputs key to input.ID for text or nodeID.port for a Form. Copy port names exactly, including case. A text input connects directly to input.ID. Use only form_sources between nodes. To export a Form, connect a suitable writer. Only file_outputs can appear in outputs as name to writerID.port. Use {} to leave files unnamed. Keep log_outputs, assets, raw contents and results out of the graph."
         },
         {
           "name": "base_revision",
