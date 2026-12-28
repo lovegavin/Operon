@@ -1,8 +1,8 @@
 """Check for, download and apply an Operon Studio update.
 
-The installer is the only component allowed to replace the application: this
-module prepares a verified payload and then hands the install directory to
-``Operon_Setup_<version>_<platform>_<arch>.exe --quiet --force``.  Every call
+Studio archives and setup programs are downloaded for manual installation.
+Only installers supporting the managed installation contract are launched
+with the install directory and verification arguments. Every call
 returns a receipt dict with an explicit ``state`` and ``message`` so the CLI,
 the HTTP API and the UI can show the user what happened instead of failing
 silently.
@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__ as _application_version
+from . import version as product
 from .github_release import (
     Asset,
     Client,
@@ -29,6 +30,7 @@ from .github_release import (
     GitHubError,
     NotFound,
     Offline,
+    RateLimited,
     UnsupportedAsset,
     current_platform,
     version_key,
@@ -36,6 +38,7 @@ from .github_release import (
 
 FORMAT = 'operon-update-state/1'
 CHANNELS = ('stable', 'beta')
+_STUDIO_TAG = re.compile(r'studio-v([0-9]+\.[0-9]+\.[0-9]+)-build\.([1-9][0-9]{0,17})')
 STATES = (
     'up_to_date',
     'update_available',
@@ -114,6 +117,8 @@ def updates_enabled():
 
 
 def _application_build():
+    if build := product.build_int():
+        return str(build)
     try:
         from . import build_info
 
@@ -156,7 +161,7 @@ def identity(install_root=None):
     return Identity(
         install_root=root if root is not None else Path.cwd(),
         workspace=workspace or (Path(root) / 'workspace' if root is not None else Path.cwd() / 'workspace'),
-        version=_application_version,
+        version=product.PRODUCT if product.build_int() else _application_version,
         build=_application_build(),
         platform=platform_name,
         arch=arch,
@@ -238,13 +243,26 @@ def check(*, identity=None, client=None, repository=None, channel='stable', refr
     except NotFound:
         return _receipt(identity, 'no_release',
                         f'Repository {client.repository} publishes no {channel} release yet.')
+    except RateLimited as error:
+        link = f'https://github.com/{client.repository}/releases/latest'
+        return _receipt(identity, 'offline', f'GitHub rate limit reached. Check the latest release at {link}',
+                        error=str(error), release_url=link)
     except Offline as error:
         return _receipt(identity, 'offline', f'GitHub is unreachable: {error}')
     except GitHubError as error:
         return _receipt(identity, 'offline', f'GitHub request failed: {error}',
                         error=str(error))
+    studio = _STUDIO_TAG.fullmatch(release.tag)
     asset = _platform_setup_asset(release, identity)
-    downloaded = read_state(identity)
+    if studio and asset is None:
+        try:
+            asset = release.asset('portable', platform=identity.platform, arch=identity.arch)
+        except UnsupportedAsset:
+            pass
+    downloaded = read_state(identity).get('download')
+    if not isinstance(downloaded, dict):
+        downloaded = {}
+    link = 'latest' if channel == 'stable' else f'tag/{release.tag}'
     try:
         available_key = version_key(release.version)
         installed_key = version_key(identity.version)
@@ -256,14 +274,17 @@ def check(*, identity=None, client=None, repository=None, channel='stable', refr
         latest_version=release.version,
         release_tag=release.tag,
         published_at=release.published_at,
-        release_url=f'https://github.com/{client.repository}/releases/tag/{release.tag}',
+        release_url=f'https://github.com/{client.repository}/releases/{link}',
         stale_cache=bool(getattr(client, 'last_fetch_stale', False)),
         cache_age=getattr(client, 'cache_age', None),
-        download=downloaded.get('download') if downloaded.get('version') == release.version else None,
+        download=downloaded if downloaded.get('release_tag') == release.tag and asset is not None
+                 and downloaded.get('asset') == asset.name and downloaded.get('sha256') == asset.sha256 else None,
     )
+    if studio:
+        common.update(latest_build=int(studio[2]), installation='manual')
     if asset is None:
         return _receipt(identity, 'unsupported_platform',
-                        f'Release {release.tag} has no setup package for '
+                        f'Release {release.tag} has no compatible package for '
                         f'{identity.platform}/{identity.arch}.', **common)
     setup = {
         'name': asset.name,
@@ -273,6 +294,18 @@ def check(*, identity=None, client=None, repository=None, channel='stable', refr
         'platform': asset.platform[0] or None,
         'arch': asset.platform[1] or None,
     }
+    if studio:
+        # A published Studio build is a complete product release, not a prerelease suffix.
+        number = str(identity.build)
+        installed_build = int(number) if re.fullmatch('[0-9]{1,18}', number) else 0
+        installed_key = (installed_key, installed_build)
+        available_key = (version_key(studio[1]), common['latest_build'])
+        state = 'update_available' if available_key > installed_key else 'up_to_date'
+        message = (f'Installed Operon Studio {identity.version} (build {number or "unknown"}). '
+                   f'Published {studio[1]} (build {common["latest_build"]}).')
+        if state == 'update_available':
+            message += f' Download and install manually from {common["release_url"]}'
+        return _receipt(identity, state, message, asset=setup, **common)
     if available_key > installed_key:
         return _receipt(identity, 'update_available',
                         f'Operon Studio {release.version} is available '
@@ -320,8 +353,13 @@ def prepare(*, identity=None, client=None, repository=None, channel='stable', re
     version = status['latest_version']
     target = Path(destination) if destination else (
         update_directory(identity) / version / asset.name)
+    manual = status.get('installation') == 'manual'
+    if manual and not re.fullmatch('[0-9a-f]{64}', asset.sha256):
+        raise DigestMismatch(f'Missing SHA-256 for {asset.name}.')
     path = client.download(asset, target, progress=progress)
     digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    if manual and (digest != asset.sha256 or Path(path).stat().st_size != asset.size_bytes):
+        raise DigestMismatch(f'The downloaded package does not match {asset.name}.')
     download = {
         'version': version,
         'release_tag': status['release_tag'],
@@ -333,10 +371,12 @@ def prepare(*, identity=None, client=None, repository=None, channel='stable', re
         'recorded_at': _now(),
         'source': 'github',
     }
+    if manual:
+        download['installation'] = 'manual'
     _write_state(identity, dict(read_state(identity), state='ready', download=download))
     return dict(status, state='ready', download=download,
                 message=f'Downloaded {asset.name} ({download["size_bytes"]} bytes) '
-                        f'and verified its sha256.')
+                        f'and verified its sha256.' + (' Install it manually.' if manual else ''))
 
 
 def running_jobs(identity):
@@ -462,7 +502,11 @@ def apply(*, identity=None, installer=None, version=None, result_path=None, clos
         raise UpdatesDisabled('Update checks are disabled by OPERON_UPDATES.')
     state = read_state(identity)
     pending_download = None
-    selected = (state.get('download') or {}).get('path')
+    download = state.get('download') or {}
+    selected = download.get('path')
+    if selected and download.get('installation') == 'manual':
+        # Neither a portable archive nor StudioSetup.nsi uses the legacy installer's switches.
+        raise UpdateError(f'This Studio package requires manual installation: {selected}')
     named = os.environ.get('OPERON_UPDATE_INSTALLER', '').strip()
     if installer is None and not selected and named:
         # An operator can name the installer through the environment; treat it
