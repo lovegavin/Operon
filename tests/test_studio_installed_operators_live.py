@@ -235,8 +235,8 @@ def test_exact_implementation_can_be_saved_and_frozen_without_authorizing_execut
 
 
 @pytest.fixture
-def conflict(ws, monkeypatch):
-    folder, manifest = make_package(ws.data.parent, library="tables", version="1.3.0")
+def conflict(ws, monkeypatch, request):
+    folder, manifest = make_package(ws.data.parent, library="tables", version=request.param)
     manifest["operators"][0]["id"] = "table.group"
     (folder / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(LibraryError) as refused:
@@ -249,7 +249,7 @@ def conflict(ws, monkeypatch):
 
     def prior_conflict(*args, **kwargs):
         catalog, titles, conflicts = available(*args, **kwargs)
-        key = ("tables", "1.3.0", "table.group")
+        key = ("tables", request.param, "table.group")
         catalog.pop(key, None)
         return catalog, titles, conflicts | {key}
 
@@ -261,22 +261,31 @@ CONFLICT = HEAD + r"""
   await go('operators');
   await wait('operator catalog', () => q('#operator-list [data-operator="chart.bar"]'));
   const status = q('#operator-status');
-  check(!q('#operator-list [data-operator="table.group"]') && status.innerText.includes('冲突') &&
-    status.innerText.includes('table.group'), 'conflict');
+  const groups = root => [...q(root).querySelectorAll('[data-library="tables"][data-operator="table.group"]')]
+    .map(el => el.dataset.version);
+  const available = BLOCKED === CURRENT ? [] : [CURRENT];
+  check(JSON.stringify(groups('#operator-list')) === JSON.stringify(available) &&
+    status.innerText.includes('冲突') && status.innerText.includes('table.group'), 'conflict');
   lang('en');
-  check(status.innerText.includes('conflict') && status.innerText.includes('tables@1.3.0'), 'version');
+  check(status.innerText.includes('conflict') && status.innerText.includes('tables@' + BLOCKED), 'version');
   await go('canvas');
   await wait('palette', () => q('#canvas-palette [data-operator="chart.bar"]'));
   const list = q('#canvas-palette');
-  check(!q('#canvas-palette [data-operator="table.group"]') && list.innerText.includes('conflict') &&
-    list.innerText.includes('table.group'), 'not selectable');
+  check(JSON.stringify(groups('#canvas-palette')) === JSON.stringify(available) &&
+    list.innerText.includes('conflict') && list.innerText.includes('tables@' + BLOCKED) &&
+    list.innerText.includes('table.group'), 'only the conflicting release is unavailable');
+  const selectable = groups('#canvas-palette');
   await logout();
   check(!list.textContent && !q('#canvas-binding').textContent && !status.textContent, 'logout');
-  await observe({commands, leak});
+  await observe({commands, leak, selectable});
 """
 
 
-@pytest.mark.parametrize("live_studio", [CONFLICT], indirect=True, ids=["conflicting-definition"])
-def test_studio_does_not_offer_conflicting_implementations(conflict, live_studio):
+@pytest.mark.parametrize("conflict,live_studio", [
+    (version, CONFLICT.replace("BLOCKED", json.dumps(version)).replace("CURRENT", json.dumps(analysis._TABLE_VERSION)))
+    for version in (analysis._TABLE_VERSION, "1.3.0")
+], indirect=True, ids=["conflicting-definition", "different-release"])
+def test_studio_does_not_offer_conflicting_implementations(conflict, live_studio, record_property):
     result = live_studio[0].get(timeout=50)
     assert result.get("leak") is False and "analysis.save" not in result["commands"], result
+    record_property("selectable_table_versions", json.dumps(result["selectable"]))

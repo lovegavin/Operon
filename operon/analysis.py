@@ -728,10 +728,10 @@ def discover(query=None, operator_id=None, library_version=None, *, library_id=N
     words = (query or '').casefold().split()
     tables = _catalog()
     original = {} if not bindings and not words and not any(filters) else None
-    # Compact examples can only refer to visible bindings. Resolve the named release
-    # alone for an exact lookup. Broad searches still need the complete catalog.
+    # A full example can use siblings in the same release. Compact examples only use visible bindings.
     requested = {filters} if bindings and all(filters) else None
-    catalog, titles, conflicts = _available(data, tables, original_catalog=original, requested=requested)
+    catalog, titles, conflicts = _available(data, tables, original_catalog=original, requested=requested,
+                                           library_id=library_id, library_version=library_version)
     if filters in conflicts:
         raise _ambiguous(filters)
     if operator_id and matches(_table_key(operator_id)):

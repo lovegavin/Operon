@@ -296,6 +296,56 @@ def test_root_operator_catalog_merges_exact_table_copies_and_keeps_distinct_rele
     assert detail == show_operator(ws.data, "tables", "table.group", library_version="1.4.0")
 
 
+def test_library_filter_reads_only_named_packages_and_rechecks_contents(ws, monkeypatch, record_property):
+    _install(ws)
+    _install(ws, "3.0.0")
+    _install_table_packages(ws)
+    reads = []
+    snapshot = catalog._snapshot
+
+    def observed(directory, name, version):
+        reads.append((name, version))
+        return snapshot(directory, name, version)
+
+    monkeypatch.setattr(catalog, "_snapshot", observed)
+    all_rows = root_maintenance.operator_list(ws.data)
+    assert reads == [("prices", "2.0.0"), ("prices", "3.0.0"), ("tables", "1.4.0")]
+    table_keys = {"library": "tables", "library_version": "1.4.0"}
+    expected = [row for row in all_rows if row["library_id"] == "tables"]
+    reads.clear()
+    assert root_maintenance.operator_list(ws.data, **table_keys) == expected
+    detail = root_maintenance.operator_show(ws.data, "table.group", **table_keys)
+    assert detail["declaration"]["operator_id"] == "table.group"
+    assert reads == [("tables", "1.4.0")] * 2
+    reads.clear()
+    with pytest.raises(root_maintenance.MaintenanceError) as error:
+        root_maintenance.operator_show(ws.data, "prices.count", library="prices", library_version="4.0.0")
+    assert error.value.code == "library_version_unavailable"
+    assert error.value.details == {"available": ["2.0.0", "3.0.0"]}
+    assert reads == [("prices", "2.0.0"), ("prices", "3.0.0")]
+    reads.clear()
+    select = {"library_id": "prices", "library_version": "2.0.0"}
+    before = analysis.discover(data=ws.data, **select)
+    assert [v["operator_id"] for v in before["operators"]] == ["prices.count", "prices.length"]
+    assert before["operators"][0] == declaration()
+    assert reads == [("prices", "2.0.0")]
+    module, = (ws.data / "libraries/prices/2.0.0").rglob("count.py")
+    original = module.read_bytes()
+    module.write_bytes(original + b"# changed after lookup\n")
+    assert not analysis.discover(data=ws.data, **select)["operators"]
+    with pytest.raises(root_maintenance.MaintenanceError) as invalid:
+        root_maintenance.operator_show(ws.data, "prices.count", library="prices", library_version="2.0.0")
+    assert invalid.value.details == {"available": ["3.0.0"]}
+    module.write_bytes(original)
+    assert analysis.discover(data=ws.data, **select) == before
+    assert reads == [("prices", "2.0.0")] * 3 + [("prices", "3.0.0"), ("prices", "2.0.0")]
+    reads.clear()
+    assert not analysis.discover(data=ws.data, library_id="absent")["operators"]
+    assert not root_maintenance.operator_list(ws.data, "absent") and not reads
+    record_property("catalog_scope", json.dumps(dict(full=3, selected=1, uninstalled=0,
+        tampering_detected=True, restored=True, available=error.value.details["available"])))
+
+
 def test_explicit_tables_selection_does_not_follow_a_workspace_package(ws, monkeypatch):
     approved = _install_table_packages(ws)
     _install(ws)

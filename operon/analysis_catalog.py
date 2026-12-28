@@ -101,7 +101,7 @@ def _children(data, parts, validate):
 
 
 def select(data: Path, standalone: dict, *, requested=None, building=False, sources=None, entry_points=None,
-           original_catalog=None):
+           original_catalog=None, library_id=None, library_version=None):
     """Resolve only exact implementation identities. Conflicts affect their own key."""
     selected = frozen.Operators(standalone)
     titles, ambiguous, incomplete = {}, set(), set()
@@ -120,7 +120,11 @@ def select(data: Path, standalone: dict, *, requested=None, building=False, sour
         except (AnalysisError, LibraryError, KeyError, OSError, TypeError, ValueError):
             pass
     for name in names:
+        if library_id is not None and name != library_id:
+            continue
         for release in _children(data, ("libraries", name), validate_library_version):
+            if library_version is not None and release != library_version:
+                continue
             if relevant is not None and (name, release) not in relevant:
                 continue
             try:
@@ -192,7 +196,9 @@ def operator_rows(data, library, library_version, *, operator_id=None):
         validate_library_version(library_version, "library_version")
     tables = analysis._catalog()
     entry_points = {}
-    catalog, titles, conflicts = analysis._available(Path(data), tables, entry_points=entry_points)
+    # Keep other verified versions of this library for the unavailable-version diagnostic.
+    catalog, titles, conflicts = analysis._available(Path(data), tables, entry_points=entry_points,
+                                                    library_id=library)
     if operator_id is not None:
         key = library, library_version, operator_id
         if key in conflicts:

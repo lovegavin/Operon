@@ -234,3 +234,12 @@ def test_exact_binding_reads_only_its_release_and_keeps_filter_semantics(monkeyp
     complete = analysis.discover(data=data, **key)
     assert complete["operator_descriptions"] == [by_name["operator_description"]]
     assert "operator_validation" in complete and "connection_template" not in complete
+    assert reads == [release]
+    reads.clear()
+    assert analysis.discover(data=data, **dict(key, library_version="99.0.0"))["operators"] == []
+    assert not reads
+    scoped = analysis.discover(data=data, library_id=release[0])
+    assert reads == [release] and complete["operators"][0] in scoped["operators"]
+    reads.clear()
+    assert analysis.discover(data=data, operator_id="spatial.smooth") == complete
+    assert len(reads) == 2
