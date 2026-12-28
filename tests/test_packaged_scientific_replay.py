@@ -25,6 +25,7 @@ PARTITION = ("operon-partition", "1.1.0")
 CLASSIFICATION = ("operon-classification", "1.0.1")
 INFLUENCE = ("operon-influence", "1.0.0")
 TWO_SAMPLE = ("operon-twosample", "1.0.0")
+PROBABILITY = ("operon-probability", "1.0.0")
 PARTIAL = ("operon-partial", "1.0.0")
 SIMILARITY = ("operon-similarity", "1.0.0")
 GRAYSCALE = ("operon-grayscale", "1.0.0")
@@ -69,6 +70,8 @@ def _packages(folder, digest, tmp_path):
         libs.add(TWO_SAMPLE)
     if wheel_filename(*ASSOCIATION) in available:
         libs.add(ASSOCIATION)
+    if wheel_filename(*PROBABILITY) in available:
+        libs.add(PROBABILITY)
     if wheel_filename(*PARTIAL) in available:
         libs.add(PARTIAL)
     if wheel_filename(*SIMILARITY) in available:
@@ -180,7 +183,11 @@ def _runtime_measure(key, parts, root, data, monkeypatch):
             return {"run": isolated, "OUTPUTS": metadata["outputs"]}
 
         patch.setattr(runpy, "run_path", load_entry)
-        if key[:2] == PARTIAL:
+        if key[:2] == PROBABILITY:
+            import test_probability_evidence as probability
+
+            measured = [probability.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
+        elif key[:2] == PARTIAL:
             import test_partial_evidence as partial
 
             measured = [partial.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
@@ -232,6 +239,9 @@ def _count_positions(metadata, saved):
     # An integer-valued measurement need not be a count (e.g. a score or a probability).
     pair = metadata["library_id"], metadata.get("library_version")
     name, source = metadata["operator_id"], saved["input"]
+    if pair == PROBABILITY:
+        return ({(0, i) for i in source["decisions"]}
+                | {(1, source["summary_fields"].index(k)) for k in source["counts"]})
     if pair == PARTIAL and name == "partial.pearson":
         return ({(0, i, 3) for i in range(len(saved["expected"][0]))}
                 | {(1, i) for i in range(len(source["summary_fields"]))})
@@ -379,6 +389,9 @@ def test_packaged_scientific_replay(tmp_path, monkeypatch, record_property):
     if INFLUENCE in modules:
         extra += 8
         cases += 32
+    if PROBABILITY in modules:
+        extra += 3
+        cases += 61
     if PARTIAL in modules:
         extra += 1
         cases += 17

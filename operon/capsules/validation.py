@@ -16,6 +16,12 @@ from .sources import SourceTree
 # Bind the reviewed evidence as well as the implementation. A recalculated
 # manifest alone cannot distinguish a rewritten comparison from an original.
 _REVIEWED = {
+    ("operon-probability", "1.0.0", "probability.correction"):
+        "f279be668ebc1fabf3968b94058d94a7e4a2ec5c05177aae3c2ab3ee2cfcf0df",
+    ("operon-probability", "1.0.0", "probability.fisher_combined"):
+        "a5ee423a5286870a34dedb0d08e62499359993839c2b96c9b2ab2af31541e291",
+    ("operon-probability", "1.0.0", "probability.storey_qvalue"):
+        "50a01ad9a9b78807b10db1dc2268fad349ddf51e8ee9f613412060e17dc46530",
     ("operon-partial", "1.0.0", "partial.pearson"):
         "a1c8579c64ef480a717e7a33d23f0e9ef8eb72cf17ef2c3de28c8029ee964065",
     ("operon-similarity", "1.0.0", "similarity.sample_matrix"):

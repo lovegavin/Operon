@@ -289,6 +289,26 @@ def description(binding):
                 "info.upper, info.alphabet or info.ploidy. Bind column names in order to output_key on the new "
                 f"sample axis. Write {name}_p with info.representation=pvalue. Drop original annotations, encodings "
                 "and units. Log statistics in column order. Stop on an invalid approximation or probability underflow.")
+    elif library == "operon-probability" and version == "1.0.0":
+        combine = operator == "probability.fisher_combined"
+        pair = ("输入为 sample 和 feature 两轴的数值矩阵，轴可互换。要求 info.missing_code=null。"
+                "整数绝对值须小于 2^53。拒绝数值或标识编码、info.transform 等冲突属性。"
+                "原始 p 值需经确认，可带 info.representation=pvalue。"
+                + ("移除原特征列、特征注释和对应编码。" if combine else
+                   "也可选择偏相关或 Fisher 合并结果中的 p 列。保留原特征，新增列的特征注释补空值。"
+                   "新增列名不得与保留的特征注释编码同名。")
+                + "输出按样本行、特征列排列，保留样本标识、注释和有效的 info.encoders。"
+                f"写入 info.representation={operator} 和缺失标记。其余全表属性移除。CSV 省略特征注释和矩阵属性。",
+                "Use sample and feature axes in either order with info.missing_code=null and integer magnitudes "
+                "below 2^53. Reject encoded measurements or IDs and conflicting properties such as info.transform. "
+                "Confirm raw p-values, optionally marked info.representation=pvalue. "
+                + ("Remove original features, their annotations and associated codes. " if combine else
+                   "Also accept the p column from partial correlation or Fisher combination. "
+                   "Keep original features and pad feature annotations with null for new columns. "
+                   "New column names must not collide with retained feature annotation encoders. ")
+                + "Return samples by features with sample IDs, annotations and applicable info.encoders. "
+                f"Write info.representation={operator} and the missing marker. Remove other matrix properties. "
+                "CSV omits feature annotations and matrix properties.")
     elif (library, version, operator) == ("operon-partial", "1.0.0", "partial.pearson"):
         pair = ("三个输入均为 sample 与 feature 两轴的数值矩阵，轴可互换，要求 info.missing_code=null。"
                 "整数绝对值小于 2^53。拒绝编码的数值、编码的样本标识或含 info.transform、info.representation 等值属性的输入。"
@@ -535,6 +555,12 @@ def usage(binding):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
         removes.add("encoders")
+    elif library == "operon-probability":
+        depends.update(_CLEARED | {"missing_code", "encoders"})
+        writes.update(("missing_code", "representation"))
+        updates.add("encoders")
+        if name == "probability.fisher_combined":
+            removes.add("encoders")
     elif library == "operon-partial":
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.update(("missing_code", "representation"))

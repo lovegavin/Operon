@@ -706,6 +706,65 @@ _PARAMETER_HELP['operon-partial', '1.0.0', 'partial.pearson'] = {
 }
 
 
+_TEST_ID = {
+    'zh': '填写样本轴上标识每项检验的注释列名，如 test_id。每项标识须为未编码、非空且唯一的文本。',
+    'en': 'Name the sample annotation containing a distinct, unencoded text ID per test, e.g. test_id.',
+}
+_FAMILY = {
+    'sample_key': _TEST_ID,
+    'column': {
+        'zh': '多列结果表须填写原始 p 值列名，如 p。只有一列时可留空。偏相关和 Fisher 合并结果都选 p。',
+        'en': 'Name the unadjusted p-value column. Omit only for a single column. '
+              'Use p after partial correlation or Fisher combination.',
+    },
+    'confirm_raw': {
+        'zh': '仅在确认所选列为同一检验族的原始 p 值时勾选。请勿重复校正。',
+        'en': 'Confirm that the selected column contains raw p-values from one test family. Avoid repeated adjustment.',
+    },
+}
+_PARAMETER_HELP['operon-probability', '1.0.0', 'probability.correction'] = {
+    **_FAMILY,
+    'method': {
+        'zh': 'BH 和 BY 控制错误发现率。BH 适用于独立或满足正相关条件的检验，BY 允许任意依赖。Holm 和 Bonferroni 控制族错误率。',
+        'en': 'BH and BY target the false discovery rate. BH assumes independence or suitable positive dependence. '
+              'BY allows arbitrary dependence. Holm and Bonferroni target family-wise error.',
+        'choices': [{'value': name, 'zh': title, 'en': title} for name, title in (
+            ('bh', 'Benjamini–Hochberg'), ('by', 'Benjamini–Yekutieli'),
+            ('holm', 'Holm'), ('bonferroni', 'Bonferroni'))],
+    },
+    'alpha': {
+        'zh': '显著性阈值须在 0 与 1 之间，默认 0.05。校正值严格小于阈值时才标记为 1。',
+        'en': 'Choose a threshold strictly between 0 and 1. Default 0.05. Only values strictly below it receive 1.',
+    },
+    'missing': {
+        'zh': '默认拒绝缺失。若有依据排除缺失项，可选择仅校正观测值。排除项的校正值和显著性均留空。',
+        'en': 'Reject missing values by default. If exclusion is justified, adjust observed tests only. '
+              'Both added fields stay blank for excluded rows.',
+        'choices': [{'value': 'reject', 'zh': '拒绝缺失', 'en': 'Reject missing values'},
+                    {'value': 'omit', 'zh': '仅校正观测值', 'en': 'Adjust observed tests only'}],
+    },
+}
+_PARAMETER_HELP['operon-probability', '1.0.0', 'probability.storey_qvalue'] = {
+    **_FAMILY,
+    'lambda': {
+        'zh': '固定阈值，默认 0.5，须满足 0 ≤ λ < 1。用 p ≥ λ 的比例除以 1 − λ 估计零假设占比，上限为 1。',
+        'en': 'Fixed threshold with 0 ≤ λ < 1. Default 0.5. Estimate the null fraction from the share '
+              'with p ≥ λ divided by 1 − λ, capped at 1.',
+    },
+}
+_PARAMETER_HELP['operon-probability', '1.0.0', 'probability.fisher_combined'] = {
+    'sample_key': _TEST_ID,
+    'columns': {
+        'zh': '输入至少两个不同的 p 值列名，用英文逗号分隔，如 p1,p2。列名中含逗号时用双引号括起。',
+        'en': 'List at least two distinct p-value columns, e.g. p1,p2. Double-quote names containing commas.',
+    },
+    'confirm_independent': {
+        'zh': '仅在确认同一行内各检验相互独立，且原始 p 值在零假设下服从连续均匀分布时勾选。',
+        'en': 'Confirm independent tests within each row with continuous uniform raw p-values under the null.',
+    },
+}
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     # The runtime-only releases retain the reviewed usage and Form annotations.
@@ -727,6 +786,24 @@ def reviewed(key):
             labels = _TWO_SAMPLE.get(name)
         elif library == 'operon-diagnostics' and version == '1.0.0':
             labels = _DIAGNOSTICS.get(name)
+        elif library == 'operon-probability' and version == '1.0.0':
+            labels = {
+                'probability.correction': (
+                    '多重检验校正。保留原统计量，追加校正值 adjusted_p 和显著性标记 significant。'
+                    '按原行顺序输出，日志记录纳入、排除和显著的检验数。',
+                    'Adjust a family of tests. Keep the original statistics and append adjusted_p and significant '
+                    'in input order. Log included, omitted and significant test counts.'),
+                'probability.storey_qvalue': (
+                    'Storey q 值。用固定阈值估计零假设占比，逐行追加 qvalue。要求完整检验族。'
+                    '若没有 p 值达到阈值，停止估计。小样本的占比估计可能不稳定。',
+                    'Append Storey qvalue using a fixed threshold to estimate the null fraction. Require a complete '
+                    'family. Stop if no p-value reaches the threshold. Small samples may give unstable estimates.'),
+                'probability.fisher_combined': (
+                    'Fisher 概率合并。对每行计算卡方统计量 chi2 和合并 p 值 p。所选列必须完整且满足 0 < p ≤ 1。'
+                    '每列贡献两个自由度。合并概率下溢时停止。',
+                    'Combine independent probabilities within each row into chi2 and p. Require complete selected '
+                    'columns with 0 < p ≤ 1. Each contributes two degrees of freedom. Stop on probability underflow.'),
+            }.get(name)
         elif key == ('operon-partial', '1.0.0', 'partial.pearson'):
             labels = ('偏相关分析。将左表、右表和协变量表分别接到 left、right 和 controls。'
                       '对每对特征计算控制线性效应后的 Pearson 相关系数、t 值、未校正双侧 p 值和自由度。'

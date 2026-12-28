@@ -31,7 +31,13 @@ def csv_canvas(library, count, method, params, field, table, *, counts=False):
   op(METHOD).click();
   for (const [i, [key]] of tables.entries()) edit(port(key), 'n' + (i + 1) + '.form', 'change');
   const params = SETTINGS;
-  for (const [key,value] of Object.entries(params)) edit(param(key), String(value));
+  for (const [key,value] of Object.entries(params)) {
+    if (typeof value === 'boolean') {
+      const box = param(key);
+      check(enabled(box) && box.type === 'checkbox' && !box.checked, 'opt in explicitly ' + key);
+      if (value) box.click();
+    } else edit(param(key), String(value));
+  }
   const hints = {};
   for (const lang of ['zh', 'en']) {
     if (q('#lang').value !== lang) {
@@ -40,7 +46,10 @@ def csv_canvas(library, count, method, params, field, table, *, counts=False):
       await workspacePage('canvas');
       await wait('translated parameter hint', () => enabled(param(FIELD)));
     }
-    for (const [key,value] of Object.entries(params)) check(param(key).value === String(value), 'preserve ' + key);
+    for (const [key,value] of Object.entries(params)) {
+      const field = param(key);
+      check(typeof value === 'boolean' ? field.checked === value : field.value === String(value), 'preserve ' + key);
+    }
     const field = param(FIELD);
     hints[lang] = {runtime:control('[data-runtime]').innerText, argument:field.closest('label').innerText,
       choices:[...(field.options || [])].filter(o => o.value).map(o => [o.value,o.text])};

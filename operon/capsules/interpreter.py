@@ -21,6 +21,18 @@ from ..graphs.bindings import (OperatorKey, _identity, inspect_form_graph, norma
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-probability", "1.0.0", "probability.correction"): (
+        "cda36a2fcb86e316149bce3c398472548a55e24136989214cb44ff9dac3a59a7",
+        "4a746f9c2e8b43c5f391517b59f7dc01bb3b6628985b417401fca1e467184759",
+    ),
+    ("operon-probability", "1.0.0", "probability.fisher_combined"): (
+        "a8b5e8f9c0580ac884b0e73ee7eeadef82df847ba4b8e9222e1539bd4a38b7d8",
+        "3a43aed141098e7b8d59f8f84879cf28a6595d584883422e99ce9776248f1b76",
+    ),
+    ("operon-probability", "1.0.0", "probability.storey_qvalue"): (
+        "c7da095b2703a07a087374de186fe3bbd2c024fcc4103530ad8b92d7fd9caf39",
+        "f3dcf6fcb59da628affcfc3f32154fbd738de1848569fdf34464a0515ee8ac87",
+    ),
     ("operon-partial", "1.0.0", "partial.pearson"): (
         "16aa9742fd895e59ec71112be36e9be76b5cced899da0d35320850cb592af828",
         "c85df25e420e585bba3776937365af44095ad049f924551363f5af44e3b8a0df",

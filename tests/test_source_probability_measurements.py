@@ -223,7 +223,20 @@ def test_archived_probabilities(name, method, case, isolated_runtime, record_pro
                              "a fixed-lambda estimate and BH components only. Fisher checks use positive probabilities.")
     proof["helper_sha256"] = {path.as_posix(): _sha(path) for path in {
         Path("src/core/forms/metadata.py"), Path("library/seed/src/task/step/steps/_ml_validation.py")}}
-    expected = "reject invalid input" if method == "invalid" else _reference(name, params, ids, p, before)
+    no_tail = name == STOREY and case == "no_tail"
+    if no_tail:
+        control = Path(__file__).parent / "fixtures" / "probability_qvalue.json"
+        table = json.loads(control.read_bytes())
+        assert table["script"] == _sha(Path(__file__).with_name("probability_reference.R"))
+        answer, = [v for v in table["records"] if v["inputs"] == [params["lambda"], *p.tolist()]]
+        assert answer["outputs"] is None and not (p >= params["lambda"]).any()
+        proof.update(reference="Bioconductor qvalue::qvalue(p, lambda, lfdr.out=FALSE)",
+                     control_sha256=_sha(control), control=answer, metric="Reject nonpositive pi0",
+                     limitations="Archived source only. Fixed lambda and no p-value in the upper tail.")
+        proof["versions"].update(R=table["R"], qvalue=table["qvalue"])
+        expected = "reject nonpositive pi0"
+    else:
+        expected = "reject invalid input" if method == "invalid" else _reference(name, params, ids, p, before)
     try:
         step.run(ctx, [form])
     except StepError as error:
@@ -233,7 +246,7 @@ def test_archived_probabilities(name, method, case, isolated_runtime, record_pro
     else:
         assert list(ctx) == ["measured"]
         actual = dict(form=_snapshot(ctx["measured"]), log=step.export(ctx))
-        if method == "invalid":
+        if method == "invalid" or no_tail:
             outcome = "discrepancy"
         else:
             errors = _compare(name, expected, actual)
@@ -249,6 +262,9 @@ def test_archived_probabilities(name, method, case, isolated_runtime, record_pro
         assert actual["log"]["results"][1] == {
             "label": "1", "p": p[1], "q": adjusted, "significant": case == "negative"}
         assert actual["form"]["data"][1][2:] == [float(np.float32(adjusted)), float(case == "negative")]
+    elif no_tail:
+        assert outcome == "discrepancy" and actual["log"]["pi0"] == 0
+        assert actual["form"]["data"] == [[0.0] for _ in ids]
     elif case == "schema_default_axis":
         assert name == STOREY and before["dims"] == ["feature", "pvalue"]
         assert outcome == "discrepancy" and "expected 'feature' and 'statistic'" in actual
