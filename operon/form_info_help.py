@@ -289,6 +289,19 @@ def description(binding):
                 "info.upper, info.alphabet or info.ploidy. Bind column names in order to output_key on the new "
                 f"sample axis. Write {name}_p with info.representation=pvalue. Drop original annotations, encodings "
                 "and units. Log statistics in column order. Stop on an invalid approximation or probability underflow.")
+    elif (library, version, operator) == ("operon-partial", "1.0.0", "partial.pearson"):
+        pair = ("三个输入均为 sample 与 feature 两轴的数值矩阵，轴可互换，要求 info.missing_code=null。"
+                "整数绝对值小于 2^53。拒绝编码的数值、编码的样本标识或含 info.transform、info.representation 等值属性的输入。"
+                "输出每行一对特征，按所填列名写入左右特征名作为 sample 轴注释。移除原注释和 info.encoders，"
+                "写入 info.representation=partial.pearson 及缺失标记。CSV 保留统计量和两列特征名，省略矩阵属性。"
+                "日志记录实际样本、排除项、填补数、协变量名与设计矩阵秩。",
+                "Use three numeric matrices on sample and feature axes in either order with info.missing_code=null. "
+                "Integer magnitudes must be below 2^53. Reject encoded values or IDs and value properties "
+                "such as info.transform and info.representation. Output one row per feature pair. "
+                "Write both names as user-named sample annotations. Drop original annotations and info.encoders. "
+                "Set info.representation=partial.pearson and the missing marker. CSV retains the statistics and "
+                "both feature names but drops matrix properties. Log included and excluded IDs, imputation count, "
+                "control names and design rank.")
     elif (library, version, operator) == ("operon-similarity", "1.0.0", "similarity.sample_matrix"):
         pair = ("输入至少两个样本的数值矩阵，sample 和 feature 可互换，要求 info.missing_code=null。"
                 "整数绝对值小于 2^53。拒绝数值编码，保留样本注释及其 info.encoders。"
@@ -521,6 +534,10 @@ def usage(binding):
                      "operon-calibration"):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
+        removes.add("encoders")
+    elif library == "operon-partial":
+        depends.update(_CLEARED | {"missing_code", "encoders"})
+        writes.update(("missing_code", "representation"))
         removes.add("encoders")
     elif library == "operon-similarity":
         depends.update(_CLEARED | {"missing_code", "encoders"})

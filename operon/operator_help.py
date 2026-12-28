@@ -669,6 +669,43 @@ _PARAMETER_HELP['operon-similarity', '1.0.0', 'similarity.sample_matrix'] = {
 }
 
 
+_PARAMETER_HELP['operon-partial', '1.0.0', 'partial.pearson'] = {
+    'id_column': {
+        'zh': '填入三张表共有的样本标识列名，如 sid。标识须为唯一非空文本。留空时用样本轴标签，自动编号不能识别换行顺序。',
+        'en': 'Name the unique text sample ID annotation in all three tables, such as sid. '
+              'If blank, use sample axis labels. Automatic row numbers cannot detect a reorder.',
+    },
+    'pairing': {
+        'zh': '默认按特征名配对并按左表顺序输出。仅在两表列顺序相互对应时选择按位置配对。',
+        'en': 'Match features by name in left-table order by default. Choose position only for corresponding columns.',
+        'choices': [{'value': 'label', 'zh': '按特征名', 'en': 'By feature name'},
+                    {'value': 'position', 'zh': '按列位置', 'en': 'By column position'}],
+    },
+    'samples': {
+        'zh': '默认要求三表样本集合相同，允许顺序不同。也可仅保留三表共有的样本。',
+        'en': 'Require the same sample IDs in any order by default. Alternatively keep the intersection.',
+        'choices': [{'value': 'strict', 'zh': '相同集合', 'en': 'Same IDs'},
+                    {'value': 'shared', 'zh': '仅共有样本', 'en': 'Shared IDs only'}],
+    },
+    'missing': {
+        'zh': '默认拒绝匹配样本中的缺失值。可删除任一列缺失的样本，或按匹配前各原表列均值填补。填补会影响推断。',
+        'en': 'Reject missing matched values by default. Omit incomplete samples across all columns or fill '
+              'from each original column mean before matching. Imputation can bias inference.',
+        'choices': [{'value': 'reject', 'zh': '拒绝缺失值', 'en': 'Reject missing values'},
+                    {'value': 'complete', 'zh': '仅完整样本', 'en': 'Complete samples only'},
+                    {'value': 'mean', 'zh': '原列均值填补', 'en': 'Original column means'}],
+    },
+    'left_label': {
+        'zh': '指定记录左表特征名的输出列名，如 left_id。不能与统计量、右表标签列或保留名称重名。',
+        'en': 'Output column for left feature names, e.g. left_id. Avoid statistics, the other ID and reserved names.',
+    },
+    'right_label': {
+        'zh': '指定记录右表特征名的输出列名，如 right_id。不能与统计量、左表标签列或保留名称重名。',
+        'en': 'Output column for right feature names, e.g. right_id. Avoid statistics, the other ID and reserved names.',
+    },
+}
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     # The runtime-only releases retain the reviewed usage and Form annotations.
@@ -690,6 +727,16 @@ def reviewed(key):
             labels = _TWO_SAMPLE.get(name)
         elif library == 'operon-diagnostics' and version == '1.0.0':
             labels = _DIAGNOSTICS.get(name)
+        elif key == ('operon-partial', '1.0.0', 'partial.pearson'):
+            labels = ('偏相关分析。将左表、右表和协变量表分别接到 left、right 和 controls。'
+                      '对每对特征计算控制线性效应后的 Pearson 相关系数、t 值、未校正双侧 p 值和自由度。'
+                      '自由度等于样本数减去含截距的协变量矩阵秩再减一。拒绝近共线、无残差变异或残差近完全相关的输入。'
+                      '检验假设观测独立，误差服从同方差正态分布。',
+                      'Connect paired measurements to left and right, and covariates to controls. '
+                      'Compute partial Pearson r, t, unadjusted two-sided p and df for each feature pair. '
+                      'Subtract the rank of the controls including the intercept and one more from the sample size. '
+                      'Reject near dependence, no residual variation and near-perfect residual correlations. '
+                      'Inference assumes independent observations and Gaussian errors with equal variance.')
         elif key == ('operon-similarity', '1.0.0', 'similarity.sample_matrix'):
             labels = ('逐对计算样本相似度并返回对称矩阵。仅使用两行共同有值的特征。'
                       '有效特征不足、相关系数遇到常量行、余弦遇到零向量时返回缺失值，对角线同样适用。'

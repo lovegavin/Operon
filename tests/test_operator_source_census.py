@@ -145,6 +145,7 @@ def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_
     from scripts import build_calibration_library as calibration
     from scripts import build_grayscale_library as grayscale
     from scripts import build_similarity_library as similarity
+    from scripts import build_partial_library as partial
     from scripts import build_association_library as association, build_diagnostics_library as diagnostics
     from scripts import build_matrix_library as matrix, build_statistics_library as stats
 
@@ -159,7 +160,7 @@ def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_
     assert len(released) == 85 and sum(len(v["comparisons"]) for v in released.values()) == 243
     wheels = [*base, diagnostics.build(tmp_path / "new"), agreement.build(tmp_path / "new"),
               calibration.build(tmp_path / "new"), grayscale.build(tmp_path / "new"),
-              similarity.build(tmp_path / "new")]
+              similarity.build(tmp_path / "new"), partial.build(tmp_path / "new")]
     combined = _delivered(wheels)
     assert {key: combined[key] for key in released} == released
     extra = combined.keys() - released.keys()
@@ -168,12 +169,13 @@ def test_development_bindings_keep_downloaded_release_distinct(tmp_path, record_
     expected.update(("operon-calibration", "1.0.0", "calibration." + name) for name in calibration.METHODS)
     expected.update(("operon-grayscale", "1.0.0", "grayscale." + name) for name in grayscale.METHODS)
     expected.update(("operon-similarity", "1.0.0", "similarity." + name) for name in similarity.METHODS)
+    expected.update(("operon-partial", "1.0.0", "partial." + name) for name in partial.METHODS)
     assert extra == expected
-    assert len(combined) == 99 and sum(len(v["comparisons"]) for v in combined.values()) == 381
+    assert len(combined) == 100 and sum(len(v["comparisons"]) for v in combined.values()) == 398
     report = _census(wheels)
-    assert report["current_roles"] == {"reader": 5, "computation": 90, "writer": 4}
+    assert report["current_roles"] == {"reader": 5, "computation": 91, "writer": 4}
     assert report["registered_outside_current_delivery"] == 322
-    assert report["registered_identities"] == 421
+    assert report["registered_identities"] == 422
     assert not any(x["evidence_in_current_wheels"] for x in report["original"])
     original = report.pop("original")
     registered = report.pop("registered")

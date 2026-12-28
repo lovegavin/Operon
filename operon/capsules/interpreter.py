@@ -21,6 +21,10 @@ from ..graphs.bindings import (OperatorKey, _identity, inspect_form_graph, norma
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-partial", "1.0.0", "partial.pearson"): (
+        "16aa9742fd895e59ec71112be36e9be76b5cced899da0d35320850cb592af828",
+        "c85df25e420e585bba3776937365af44095ad049f924551363f5af44e3b8a0df",
+    ),
     ("operon-similarity", "1.0.0", "similarity.sample_matrix"): (
         "badd6dd72e3c635240782f1f4a198eba8e9335a32ae30c3e2c8cb6c3e43e6904",
         "eaa39968f15b5e1e9d304522df1682fecde67b0e3c09773eea8a257b4aea6a28",

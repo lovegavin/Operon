@@ -6,22 +6,30 @@ from test_studio_canvas_validation_live import DRIVER
 
 
 def csv_canvas(library, count, method, params, field, table, *, counts=False):
+    inputs = {"form": table} if isinstance(table, str) else table
+    tables = [[port, value.replace("\r\n", "\n")] for port, value in inputs.items()]
     script = DRIVER + r"""
   const select = key => q('#canvas-sources [data-source="' + key + '"]').click();
-  edit(raw(), OBSERVATIONS);
+  const tables = OBSERVATIONS;
+  for (const [i, [, text]] of tables.entries()) {
+    if (i) addInput();
+    edit(raw(), text);
+  }
   select('reader');
-  op('operon-seed.read_table').click();
-  edit(port('text'), 'input.csv1', 'change');
-  edit(param('format'), 'csv_header');
-  edit(param('info_columns'), 'sid');
-  if (COUNTS) edit(param('representation'), 'counts');
+  for (let i = 1; i <= tables.length; i++) {
+    op('operon-seed.read_table').click();
+    edit(port('text'), 'input.csv' + i, 'change');
+    edit(param('format'), 'csv_header');
+    edit(param('info_columns'), 'sid');
+    if (COUNTS) edit(param('representation'), 'counts');
+  }
   select('compute');
   edit(c('search'), LIBRARY);
   const methods = [...c('palette').querySelectorAll('button[data-operator]')];
   check(methods.length === SIZE && methods.every(enabled), 'complete library available');
   const catalog = methods.map(item => [item.dataset.library,item.dataset.version,item.dataset.operator]);
   op(METHOD).click();
-  edit(port('form'), 'n1.form', 'change');
+  for (const [i, [key]] of tables.entries()) edit(port(key), 'n' + (i + 1) + '.form', 'change');
   const params = SETTINGS;
   for (const [key,value] of Object.entries(params)) edit(param(key), String(value));
   const hints = {};
@@ -42,7 +50,7 @@ def csv_canvas(library, count, method, params, field, table, *, counts=False):
   await wait('writer category', () => enabled(q('#canvas-sources [data-source="writer"]')));
   select('writer');
   op('operon-seed.to_csv').click();
-  edit(port('form'), 'n2.form', 'change');
+  edit(port('form'), 'n' + (tables.length + 1) + '.form', 'change');
   edit(output('csv'), 'statistics');
   const saved = await saveGraph();
   await perform('build');
@@ -62,4 +70,4 @@ def csv_canvas(library, count, method, params, field, table, *, counts=False):
     return (script.replace("METHOD", json.dumps(method)).replace("FIELD", json.dumps(field))
             .replace("LIBRARY", json.dumps(library)).replace("SIZE", str(count))
             .replace("COUNTS", json.dumps(counts)).replace("SETTINGS", json.dumps(params))
-            .replace("OBSERVATIONS", json.dumps(table.replace("\r\n", "\n"))))
+            .replace("OBSERVATIONS", json.dumps(tables)))
