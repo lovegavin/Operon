@@ -52,7 +52,7 @@ def test_staging_keeps_analyst_inputs_assets_and_approval_separate(analysts, tmp
     assert alice.cli("assets")["files"] == [runtime, file]
     assert not (data / "assets/blobs").exists()
     assert supplier.cli("list") == {"graphs": [], "capsules": []}
-    example = supplier.cli("discover", library_id="tables", library_version="1.4.0", operator_id="table.m49_region")["example"]
+    example = supplier.cli("discover", library_id="tables", library_version="1.4.1", operator_id="table.m49_region")["example"]
     revision = supplier.cli("save", graph=json.dumps(example["graph"]))["revision"]
     capsule = supplier.cli("build", revision=revision, inputs=json.dumps(example["inputs"]))["capsule_id"]
     monkeypatch.setattr(analysis, "TABLES", tmp_path / "uninstalled")

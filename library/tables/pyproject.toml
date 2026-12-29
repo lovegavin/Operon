@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "operon-table-library"
-version = "1.4.0"
+version = "1.4.1"
 description = "Independent grouped CSV and UN M49 Form readers, SVG chart and text report writers for Operon"
 requires-python = ">=3.11"
 

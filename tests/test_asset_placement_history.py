@@ -10,7 +10,7 @@ from operon.assets import AssetError, blob_store, fetch, inspection, plan, saved
 from operon.assets.sources import supply_files
 from operon.capsules import frozen
 from operon.libraries import deploy_assets
-from runtime_assets import install, stage_runtime
+from runtime_assets import install, select_links, stage_runtime
 from scripts.build_operator_runtime import SHA256, SIZE
 from test_asset_file_selection import SOURCE
 from test_asset_install_cli import _http_entry, _plan, local_mirror
@@ -79,7 +79,7 @@ def test_local_store_owns_links_for_both_frozen_layouts(actors, tmp_path, monkey
         with pytest.raises(AssetError, match="asset_plan_changed"):
             saved.import_plan(ws.data, plan.finalize_plan(forbidden), access)
         assert saved_path.read_bytes() == material
-        edited = deepcopy(doc)
+        edited = select_links(doc)
         edited["entries"][1]["sources"][0]["path"] = "历史素材/自选.csv"
         edited = saved.save_plan(ws.data, edited, access)
         edited_bytes = saved_path.read_bytes()

@@ -411,10 +411,9 @@ def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_byte
             if exc.code != "asset_not_found":
                 raise AssetError(exc.code, exc.message) from exc
             path = next((s["path"] for s in entry["sources"] if s["kind"] == "local"), None)
-            if item["id"] in fetched:
+            if path is None and item["id"] in fetched:
                 path = fetched[item["id"]]
-            elif (any(s["kind"] == "https" for s in entry["sources"])
-                  and (not path or not _source(workspace, path).is_file())):
+            elif path is None and any(s["kind"] == "https" for s in entry["sources"]):
                 remote.append((item, entry))
                 continue
             paths[item["id"]] = path

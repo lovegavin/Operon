@@ -91,6 +91,10 @@ def test_plan_feedback_and_picker_follow_active_language(published, live_studio,
     import re
     from operon import command_tasks
 
+    from runtime_assets import runtime_path
+    owner = tmp_path / "data/workspaces/owner"
+    owner.mkdir(exist_ok=True, parents=True)
+    (owner / "independent.zip").write_bytes(runtime_path().read_bytes())
     seen = live_studio[0].get(timeout=60)
     assert "findings" in seen, seen
     record_property("asset_feedback", json.dumps(seen, ensure_ascii=False))

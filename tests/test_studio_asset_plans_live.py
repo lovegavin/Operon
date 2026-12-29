@@ -194,9 +194,10 @@ ASSET_REQUESTS = r"""
   await wait('open verified copy', () => !el('plan-editor').hidden && !copy.disabled);
   const planId = q('.asset-plan-row').dataset.planId;
   check(!el('plan-run').disabled && el('editor-title').textContent.includes(planId), 'manual deployment only');
-  q('[data-asset-resource-edit="0"]').click();
+  q('[data-asset-resource-edit="1"]').click();
+  check(!el('rs-path').value && !el('rs-urls'), 'no preset link or editable addresses');
   el('rs-path').value = '本根/地区.csv';
-  q('[data-asset-resource-apply="0"]').click();
+  q('[data-asset-resource-apply="1"]').click();
   el('plan-save').click();
   await wait('save local path', () => !el('plan-save').disabled && !copy.disabled);
   copy.click();
@@ -247,7 +248,7 @@ def test_local_admin_inspects_original_and_saves_separate_copy(live_studio, tmp_
     sender = Outbox(Workspace(tmp_path / "sender/data", {"username": "author", "created_at": "test"}))
     peer = Inbox(accounts, root_id, accounts.issue_remote_session("alice")["session_token"])
     accounts.set_compute_limits("alice", root_id, actor="owner", binding=peer.target["binding"],
-                                limits=dict(max_plan_bytes=131072, max_runs=1, max_running=1, step_budget=4))
+                                limits=dict(max_plan_bytes=4194304, max_runs=1, max_running=1, step_budget=4))
     cap = _build(sender.workspace)
     run = sender.prepare(cap, peer.target)
     request, plan = sender.submission(run, peer.target)
@@ -293,12 +294,16 @@ def test_local_admin_inspects_original_and_saves_separate_copy(live_studio, tmp_
     assert copy["plan_id"] == done["planId"] and copy["asset_request_id"] == download["id"]
     assert copy["created_by"]["username"] == "curator" and copy["created_by"]["account_created_at"] == admin["created_at"]
     assert done["staged"] == done["saved"] == copy and done["approvals"] == 0
-    assert copy["entries"][0]["sources"][0]["path"] == "本根/地区.csv"
+    original = json.loads(raw)["entries"]
+    runtime, region = copy["entries"]
+    assert runtime == original[0] and len(runtime["sources"]) == 2
+    assert region["id"] == "m49_regions" and region["sources"][0]["path"] == "本根/地区.csv"
+    assert region["sources"][1:] == original[1]["sources"]
     assert (record.read_bytes(), bundle.read_bytes()) == before
     assert not (data / "assets/store.json").exists() and peer.usage()["usage"]["accepted_runs"] == 1
     record_property("studio_admin_asset_request", json.dumps(dict(
         capsule_id=cap, run_id=run, request_id=download["id"], original_sha256=digest, bytes=len(raw),
-        plan_id=copy["plan_id"], copy_sha256=copy["content_sha256"], local_path=copy["entries"][0]["sources"][0]["path"],
+        plan_id=copy["plan_id"], copy_sha256=copy["content_sha256"], local_path=region["sources"][0]["path"],
         commands=done["commands"], immutable=True, no_deployment=True, no_retry=True,
         staged_matches_saved=True, deployment_cancelled=True, approvals=done["approvals"],
         rejected_originals=4, rejected_copies=7, late_responses=2,
@@ -440,8 +445,11 @@ EXTRACT = CHOOSE + r"""
     check(!verify.disabled && !verify.hidden, who + ' can check saved plan');
     verify.click();
     await wait('checked library', () => !verify.disabled);
-    check(checked.querySelector('[data-asset-check="' + state + '"]'), checked.textContent);
-    checks.push({who, state, digest:checked.textContent.match(/SHA-256 ([a-f0-9]{64})/)?.[1] || null});
+    const items = [...checked.querySelectorAll('[data-asset-check]')];
+    check(items.length === 2 && items.every(row => row.dataset.assetCheck === state), checked.textContent);
+    const digests = Object.fromEntries(items.map(row =>
+      [row.querySelector('strong').textContent, row.textContent.match(/SHA-256 ([a-f0-9]{64})/)?.[1] || null]));
+    checks.push({who, state, digests});
   };
   await inspect('alice', 'missing');
   check(el('plan-run').disabled && el('plan-add-entry').disabled &&
@@ -466,13 +474,17 @@ EXTRACT = CHOOSE + r"""
   q('[data-plan-id="' + plan + '"] [data-asset-plan-action="edit"]').click();
   await wait('admin editor', () => !el('plan-editor').hidden && !el('plan-run').disabled);
   q('[data-asset-resource-edit="0"]').click();
-  check(!el('rs-urls'), 'local file only');
-  el('rs-path').value = '../bad.csv';
+  check(!el('rs-urls') && !el('rs-path').value, 'runtime link is optional and blank');
+  el('rs-path').value = 'my-python.zip';
   q('[data-asset-resource-apply="0"]').click();
+  q('[data-asset-resource-edit="1"]').click();
+  check(!el('rs-urls') && !el('rs-path').value, 'resource link is optional and blank');
+  el('rs-path').value = '../bad.csv';
+  q('[data-asset-resource-apply="1"]').click();
   check(el('plan-edit-status').classList.contains('error'), 'invalid relative path');
   el('rs-path').value = '基础数据/大区.csv';
-  q('[data-asset-resource-apply="0"]').click();
-  const card = q('#asset-resources-list .reference-picker');
+  q('[data-asset-resource-apply="1"]').click();
+  const card = q('#asset-resources-list [data-resource-index="1"] .reference-picker');
   check(card && card.innerText.includes('owner / 基础数据/大区.csv'), 'administrator source');
   pick(card);
   await wait('checked file', () => !ready(card).disabled);
@@ -486,7 +498,7 @@ EXTRACT = CHOOSE + r"""
              el('plan-edit-status').classList.contains('error'));
   check(q('#credential-dialog').open, el('plan-edit-status').textContent);
   const detail = q('#credential-detail').textContent;
-  check(detail.includes('基础数据/大区.csv') && /SHA-256 [a-f0-9]{64}/.test(detail), 'confirm source and digest');
+  check(detail.includes('my-python.zip') && detail.includes('基础数据/大区.csv') && /SHA-256 [a-f0-9]{64}/.test(detail), 'confirm source and digest');
   q('#credential-cancel').click();
   await wait('cancel', () => !el('plan-run').disabled);
   check(el('plan-edit-status').textContent.includes('已取消部署'), 'cancelled without submission');
@@ -529,8 +541,10 @@ EXTRACT = CHOOSE + r"""
 
 @pytest.mark.parametrize("live_studio", [EXTRACT], indirect=True, ids=["asset-extraction"])
 def test_extract_from_library_and_capsule_approve_deployment_then_recover(published, live_studio, tmp_path, record_property):
+    import shutil
     import time
 
+    from runtime_assets import runtime_path
     from operon import command_tasks
     from operon.analysis import AnalysisError, Workspace
     from operon.assets.plan import list_plans, prepare_store_plan
@@ -542,6 +556,8 @@ def test_extract_from_library_and_capsule_approve_deployment_then_recover(publis
     prepared = observations.get(timeout=60)
     assert prepared == {"probe": "prepared", "path": "基础数据/大区.csv"}, prepared
     assert source.stat().st_size == published["bytes"] and source.stat().st_nlink == 1
+    runtime = data / "workspaces/owner/my-python.zip"
+    shutil.copyfile(runtime_path(), runtime)
     assert not (data / "assets/blobs").exists() and not command_tasks.list_tasks(data)
     resume.set()
     first = observations.get(timeout=60)
@@ -556,12 +572,14 @@ def test_extract_from_library_and_capsule_approve_deployment_then_recover(publis
     assert len(command_tasks.list_tasks(data)) == 1
     plans = {doc["plan_id"]: doc for doc in list_plans(data)}
     assert set(plans) == {first["plan"], first["library"]}
-    assert list(plans[first["library"]]["operators"]) == ["tables@1.3.0:table.m49_region"]
+    assert list(plans[first["library"]]["operators"]) == ["tables@1.4.1:table.m49_region"]
     saved = plans[first["plan"]]
     assert saved["created_by"]["username"] == "alice" and saved["capsule_id"] == first["capsule"]
-    assert saved["entries"][0]["sources"][0]["path"] == "基础数据/大区.csv"
     assert prepare_store_plan(saved, data / "assets")["status"] == "plan_ready"
-    assert (data / "assets/blobs" / saved["entries"][0]["sha256"]).samefile(source)
+    for entry, chosen, original in zip(saved["entries"], (runtime, source), plans[first["library"]]["entries"], strict=True):
+        assert entry["sources"][0]["path"] == chosen.relative_to(data / "workspaces/owner").as_posix()
+        assert entry["sources"][1:] == original["sources"] and len(original["sources"]) == 2
+        assert (data / "assets/blobs" / entry["sha256"]).samefile(chosen)
     workspace = Workspace(data, accounts.list(only="alice")[0])
     with pytest.raises(AnalysisError) as failure:
         workspace.result(first["capsule"], first["failed"])
@@ -574,7 +592,8 @@ def test_extract_from_library_and_capsule_approve_deployment_then_recover(publis
     observed = observations.get(timeout=35)
     assert observed.get("rows") == [["Africa", "1", "3", "3"], ["Asia", "2", "12", "6"]], observed
     assert observed["checks"] == [
-        {"who": who, "state": "missing" if i < 3 else "verified", "digest": None if i < 3 else published["sha256"]}
+        {"who": who, "state": "missing" if i < 3 else "verified",
+         "digests": {e["id"]: None if i < 3 else e["sha256"] for e in saved["entries"]}}
         for i, who in enumerate(["alice", "alice", "owner", "owner", "alice", "alice"])
     ]
     assert len(command_tasks.list_tasks(data)) == 1

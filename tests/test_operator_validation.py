@@ -41,7 +41,7 @@ def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_
     assert not ambiguous
     approved = {k for k in interpreter._APPROVED if k[:2] in validation.RELEASES}
     assert approved == validation._REVIEWED.keys()
-    assert len(approved - catalog.keys()) == 117
+    assert len(approved - catalog.keys()) == 117 + 85
     assert catalog.keys() <= approved and len(catalog) == 117
     rows = []
     for key, pair in sorted(catalog.items()):
@@ -55,11 +55,11 @@ def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_
         assert all(case["conclusion"] == "pass" and case["deviation"] <= case["tolerance"]
                    for case in result["cases"])
         rows.append(dict(identity=key, sha256=sha256(raw).hexdigest(), cases=len(result["cases"])))
-    expected = {("operon-seed", "2.7.0"): (14, 14), ("tables", "1.4.0"): (4, 6),
-                ("operon-spatial", "1.4.0"): (6, 8), ("operon-matrix", "1.3.0"): (5, 7),
-                ("operon-statistics", "1.5.0"): (24, 53), ("operon-partition", "1.1.0"): (8, 24),
-                ("operon-classification", "1.0.1"): (7, 35), ("operon-influence", "1.0.0"): (8, 32),
-                ("operon-twosample", "1.0.0"): (4, 24), ("operon-association", "1.0.0"): (5, 40),
+    expected = {("operon-seed", "2.7.1"): (14, 14), ("tables", "1.4.1"): (4, 6),
+                ("operon-spatial", "1.4.1"): (6, 8), ("operon-matrix", "1.3.1"): (5, 7),
+                ("operon-statistics", "1.5.1"): (24, 53), ("operon-partition", "1.1.1"): (8, 24),
+                ("operon-classification", "1.0.2"): (7, 35), ("operon-influence", "1.0.1"): (8, 32),
+                ("operon-twosample", "1.0.1"): (4, 24), ("operon-association", "1.0.1"): (5, 40),
                 ("operon-diagnostics", "1.0.0"): (4, 32), ("operon-agreement", "1.0.0"): (5, 40),
                 ("operon-calibration", "1.0.0"): (3, 24), ("operon-grayscale", "1.0.0"): (1, 12),
                 ("operon-similarity", "1.0.0"): (1, 30), ("operon-partial", "1.0.0"): (1, 17),

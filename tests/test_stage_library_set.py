@@ -37,7 +37,19 @@ def test_cumulative_preview(baseline, tmp_path, record_property):
     report = release.stage(released, pin, out)
     assert not report["make_latest"] and not report["published"] and not report["release_ready"]
     assert not report["acceptance"] and json.loads((out / "inventory.json").read_bytes()) == report
-    assert len(report["retained"]) == 10 and len(report["wheels"]) == 12 and not report["deferred"]
+    upgraded = report["superseded"]
+    if pin == delivery.ANCHOR_PIN:
+        assert not report["retained"] and upgraded.keys() == release.SOURCE_UPGRADES.keys()
+        assert not upgraded.keys() & report["wheels"].keys()
+        for old, record in upgraded.items():
+            new = release.SOURCE_UPGRADES[old]
+            assert record["previous_sha256"] == file_sha256(released / old)
+            assert record["replacement"] == new and record["sha256"] == file_sha256(out / new)
+            assert record["comparisons"] and all(not item["fresh_execution"] for item in record["comparisons"])
+        assert sum(len(item["comparisons"]) for item in upgraded.values()) == 85
+    else:
+        assert not upgraded and len(report["retained"]) == 10
+    assert len(report["wheels"]) == 12 and not report["deferred"] and report["operator_plans"] == 117
     assert set(report["wheels"]) == {p.name for p in out.glob("*.whl")}
     assert set(p.name for p in out.iterdir()) == set(report["wheels"]) | {"inventory.json", "SHA256SUMS.txt", "form-info.json"}
     from operon import _form_info
@@ -56,7 +68,7 @@ def test_cumulative_preview(baseline, tmp_path, record_property):
         assert (released / name).read_bytes() == (out / name).read_bytes()
     components = {m.LIBRARY["name"]: m for m in release.BUILDERS}
     originals = {}
-    for group in release._plan(report["retained"]).values():
+    for group in release._plan(report["wheels"]).values():
         for module in group:
             package = read_library_wheel(module.build(tmp_path / "originals"))
             for meta, entry, _ in operator_entries(package["manifest"], package["files"]):
@@ -92,6 +104,9 @@ def test_cumulative_preview(baseline, tmp_path, record_property):
 
 def test_previous_wheels_cannot_be_lost_or_rebound(baseline):
     previous = release._prior(*baseline)
+    if baseline[1] == delivery.ANCHOR_PIN:
+        assert previous.keys() == release.SOURCE_UPGRADES.keys()
+        previous = set(release.SOURCE_UPGRADES.values())
     with pytest.raises(ValueError, match="complete build"):
         release._plan(set(previous) - {release.TABLE_WHEEL})
     with pytest.raises(ValueError, match="already published"):
@@ -107,7 +122,8 @@ def test_pinned_release_is_verified_before_staging(baseline, tmp_path):
     output = tmp_path / "partial"
     with pytest.raises(ValueError, match="supplied digest"):
         release.stage(source, "0" * 64, output)
-    (source / release.TABLE_WHEEL).write_bytes(b"bad")
+    table, = source.glob("operon_table_library-*.whl")
+    table.write_bytes(b"bad")
     with pytest.raises(ValueError, match="changed previous wheel"):
         release.stage(source, pin, output)
     assert not output.exists()
@@ -118,7 +134,8 @@ def test_add_one_library_at_a_time(baseline, tmp_path, first, record_property):
     second, = release.GROUPS.keys() - {first}
     start, finish = tmp_path / "start", tmp_path / "finish"
     one = release.stage(*baseline, start, add=first)
-    assert len(one["retained"]) == 10 and len(one["wheels"]) == 11
+    assert len(one["retained"]) + len(one["superseded"]) == 10 and len(one["wheels"]) == 11
+    assert one["operator_plans"] == 101
     assert one["deferred"] == [second]
     assert set(one["regrouped"]) == {release.wheel_filename(first, release.CANDIDATE)}
     pin = file_sha256(start / "SHA256SUMS.txt")
@@ -128,7 +145,7 @@ def test_add_one_library_at_a_time(baseline, tmp_path, first, record_property):
         release.stage(start, pin, finish, add="operon-alignment")
     assert not finish.exists()
     two = release.stage(start, pin, finish, add=second)
-    assert two["retained"] == one["wheels"] and not two["deferred"]
+    assert two["retained"] == one["wheels"] and not two["deferred"] and not two["superseded"]
     assert set(two["regrouped"]) == {release.wheel_filename(second, release.CANDIDATE)}
     assert len(two["wheels"]) == 12
     assert one["form_info"] == two["form_info"]
@@ -270,7 +287,7 @@ def test_download_visits_pages_after_anchor_and_never_keeps_a_partial_set(baseli
             return json.dumps([older]).encode()
         name = url.rsplit("/", 1)[-1]
         assert name in assets and url.endswith("/" + delivery.ANCHOR + "/" + name)
-        return b"bad" if corrupt and name == release.TABLE_WHEEL else (folder / name).read_bytes()
+        return b"bad" if corrupt and name.startswith("operon_table_library-") else (folder / name).read_bytes()
 
     monkeypatch.setattr(delivery, "_get", get)
     target = tmp_path / "previous"
@@ -332,11 +349,29 @@ def test_cross_platform_rebuild_catches_changed_artifacts_and_blocks_candidates(
         delivery.verify(*baseline, [], add=group)
 
 
+def test_only_original_anchor_can_transition_to_official_downloads():
+    old = {name: "a" * 64 for name in release.SOURCE_UPGRADES}
+    anchor = _release(delivery.ANCHOR, 10, {**old, delivery.SUMS: delivery.ANCHOR_PIN})
+    updated = {name: "b" * 64 for name in release.SOURCE_UPGRADES.values()}
+    assets = {**updated, "added.whl": "c" * 64, release.KEYWORDS: "d" * 64,
+              "inventory.json": "e" * 64, delivery.SUMS: "f" * 64}
+    first = _release("library-v2.0.0", 11, assets)
+    assert delivery.predecessor([anchor, first], delivery.ANCHOR) == (first, "f" * 64)
+    for bad in (assets | old, {k: v for k, v in assets.items() if k != release.TABLE_WHEEL},
+                assets | {"extra.whl": "9" * 64}, {k: v for k, v in assets.items() if k != "added.whl"}):
+        with pytest.raises(ValueError, match="Missing upgraded library"):
+            delivery.predecessor([anchor, _release("library-v2.0.0", 11, bad)], delivery.ANCHOR)
+    second = _release("library-v2.0.1", 12, assets | {release.TABLE_WHEEL: "9" * 64, "extra.whl": "8" * 64})
+    with pytest.raises(ValueError, match="Previous wheel"):
+        delivery.predecessor([anchor, first, second], delivery.ANCHOR)
+
+
 def test_publication_only_appends_one_explicit_library_and_keeps_studio_latest():
     workflow = (release.check_docs.ROOT / ".github/workflows/library-release.yml").read_text(encoding="utf-8")
     for token in ("gh release delete", "--clobber", "git push", "release edit"):
         assert token not in workflow
     assert workflow.count("gh release create") == 1
+    assert "python scripts/verify_operator_assets.py artifacts" in workflow.split("\n  publish:\n")[0]
     publish = workflow.split("\n  publish:\n")[1]
     assert "needs: verify" in publish and "inputs.add != 'all'" in publish
     assert "startsWith(github.ref, 'refs/tags/library-v')" in publish

@@ -144,6 +144,16 @@ def _updates(version, name):
 
 
 _SAME_FORM_BEHAVIOR = {
+    ("operon-association", "1.0.1"): "1.0.0",
+    ("operon-classification", "1.0.2"): "1.0.1",
+    ("operon-influence", "1.0.1"): "1.0.0",
+    ("operon-matrix", "1.3.1"): "1.2.0",
+    ("operon-partition", "1.1.1"): "1.0.0",
+    ("operon-seed", "2.7.1"): "2.6.0",
+    ("operon-spatial", "1.4.1"): "1.3.0",
+    ("operon-statistics", "1.5.1"): "1.4.0",
+    ("operon-twosample", "1.0.1"): "1.0.0",
+    ("tables", "1.4.1"): "1.3.0",
     ("operon-seed", "2.7.0"): "2.6.0",
     ("operon-matrix", "1.3.0"): "1.2.0",
     ("operon-spatial", "1.4.0"): "1.3.0",

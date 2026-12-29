@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PROTOCOL = {
     "README.md": "603ce222804c89933079e7a01036305348741108e4158ab79451526555c1046a",
-    "operator.md": "e9e10fb0f8f43f3b374a6a40c2a687685cff9d3b7fca1e1990007d18a6d78743",
+    "operator.md": "57d827f0fd6c7a8522d3193711c566d3d4822eeed85a8306ccd1f459614d609a",
     "form-info.md": "3f9a356d47e2e1fa7029a7a9cdc06df3fc03783d9d2f820c52fa82be836652d3",
     "operator-library.md": "88f2041a8a629b7f02d7bfbd4251069e0474451fea86df2ad49d8e26fa6cb6ac",
     "graph.md": "933f5a93adbcfec888f844516e3f7cd533e2f6f710b952dfba0cbd6e8d5d04c0",

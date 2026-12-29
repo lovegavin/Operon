@@ -9,7 +9,7 @@ from ..graphs.bindings import _identity, reference_key
 from ..libraries.installer import _installed_manifest, resolve_library
 from ..libraries.manifest import LibraryError, operator_declaration, validate_library_name, validate_library_version
 from ..libraries.package import WHEEL_DIST
-from . import local_files, plan
+from . import local_files, official, plan
 from .errors import AssetError
 from .manifest import strict_loads
 from .media import guess_media_type
@@ -315,7 +315,7 @@ def validate_sources(item, entry, *, frozen=False):
 
 def source_choices(document):
     """Local filenames can be edited. Every download must remain explicitly declared."""
-    return {entry["id"]: (entry.get("size"), [s.get("url") for s in entry["sources"]])
+    return {entry["id"]: (entry.get("size"), [s["url"] for s in entry["sources"] if s["kind"] == "https"])
             for entry in document["entries"]}
 
 
@@ -362,8 +362,7 @@ def _download(entry, addresses, target, limit):
             # The downloader calls this for each redirect, including same-host redirects.
             if url not in addresses:
                 raise AssetError("asset_url_rejected", "Unapproved download location")
-            request = client.build_request("GET", url, headers={"Accept-Encoding": "identity", **(headers or {})})
-            return client.send(request, stream=True)
+            return official.open_response(client, entry, url, {"Accept-Encoding": "identity", **(headers or {})})
 
         transfer = Downloader(opener=open_declared, retries=0, max_bytes=limit)
         try:

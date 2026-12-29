@@ -193,10 +193,10 @@ def test_different_library_version_cannot_silently_switch_an_earlier_revision(ws
     assert ws.show(saved["revision"]) == saved
 
 
-def _install_table_packages(ws, *, change=None, library="tables", version="1.4.0"):
+def _install_table_packages(ws, *, change=None, library="tables", version="1.4.1"):
     approved = {}
     folder = ws.data.parent / f"{library}-{version}"
-    current = (library, version) == ("tables", "1.4.0")
+    current = (library, version) == ("tables", "1.4.1")
     (folder / "operators").mkdir(parents=True)
     if change == "initializer":
         (folder / "operators/__init__.py").write_bytes(b"extra = True\n")
@@ -206,8 +206,8 @@ def _install_table_packages(ws, *, change=None, library="tables", version="1.4.0
         payload = TABLES / identifier
         meta = json.loads((payload / "operator.json").read_bytes())
         source = (payload / "operator.py").read_bytes()
-        approved["tables", "1.4.0", identifier] = meta.copy(), source.decode("utf-8")
-        assert meta.pop("library_id") == "tables" and meta.pop("library_version") == "1.4.0"
+        approved["tables", "1.4.1", identifier] = meta.copy(), source.decode("utf-8")
+        assert meta.pop("library_id") == "tables" and meta.pop("library_version") == "1.4.1"
         assert meta.pop("operator_id") == identifier
         if identifier == "table.group":
             if change == "source":
@@ -249,7 +249,7 @@ def test_exact_approved_source_in_wheels_is_selectable_and_replays_after_uninsta
     install_runtime(ws.data)
     first = ws.run(capsule, "first")
     files = ws.export(capsule, first["run_id"])["files"]
-    uninstall_library(ws.data, "tables", "1.4.0")
+    uninstall_library(ws.data, "tables", "1.4.1")
     monkeypatch.setattr(analysis, "TABLES", missing)
     assert not list_operators(ws.data)
     with pytest.raises(analysis.AnalysisError):
@@ -276,7 +276,7 @@ def test_identical_implementation_in_two_releases_preserves_distinct_pins(ws):
 
 
 def test_root_operator_catalog_merges_exact_table_copies_and_keeps_distinct_releases(ws, monkeypatch):
-    rows = root_maintenance.operator_list(ws.data, "tables", library_version="1.4.0")
+    rows = root_maintenance.operator_list(ws.data, "tables", library_version="1.4.1")
     assert len(rows) == 4 and not list_operators(ws.data)
     approved = _install_table_packages(ws)
     _install_table_packages(ws, library="table", version="7.0.0")
@@ -288,12 +288,12 @@ def test_root_operator_catalog_merges_exact_table_copies_and_keeps_distinct_rele
     with pytest.raises(root_maintenance.MaintenanceError) as unavailable:
         root_maintenance.operator_show(ws.data, "table.group", library="tables", library_version="7.0.0")
     assert unavailable.value.code == "library_version_unavailable"
-    assert unavailable.value.details == {"available": ["1.4.0"]}
+    assert unavailable.value.details == {"available": ["1.4.1"]}
     monkeypatch.setattr(analysis, "TABLES", ws.data.parent / "absent")
     assert root_maintenance.operator_list(ws.data, "tables") == list_operators(ws.data, library="tables")
-    detail = root_maintenance.operator_show(ws.data, "table.group", library="tables", library_version="1.4.0")
+    detail = root_maintenance.operator_show(ws.data, "table.group", library="tables", library_version="1.4.1")
     assert "missing_code" in detail.pop("form_info")["en"]
-    assert detail == show_operator(ws.data, "tables", "table.group", library_version="1.4.0")
+    assert detail == show_operator(ws.data, "tables", "table.group", library_version="1.4.1")
 
 
 def test_library_filter_reads_only_named_packages_and_rechecks_contents(ws, monkeypatch, record_property):
@@ -309,14 +309,14 @@ def test_library_filter_reads_only_named_packages_and_rechecks_contents(ws, monk
 
     monkeypatch.setattr(catalog, "_snapshot", observed)
     all_rows = root_maintenance.operator_list(ws.data)
-    assert reads == [("prices", "2.0.0"), ("prices", "3.0.0"), ("tables", "1.4.0")]
-    table_keys = {"library": "tables", "library_version": "1.4.0"}
+    assert reads == [("prices", "2.0.0"), ("prices", "3.0.0"), ("tables", "1.4.1")]
+    table_keys = {"library": "tables", "library_version": "1.4.1"}
     expected = [row for row in all_rows if row["library_id"] == "tables"]
     reads.clear()
     assert root_maintenance.operator_list(ws.data, **table_keys) == expected
     detail = root_maintenance.operator_show(ws.data, "table.group", **table_keys)
     assert detail["declaration"]["operator_id"] == "table.group"
-    assert reads == [("tables", "1.4.0")] * 2
+    assert reads == [("tables", "1.4.1")] * 2
     reads.clear()
     with pytest.raises(root_maintenance.MaintenanceError) as error:
         root_maintenance.operator_show(ws.data, "prices.count", library="prices", library_version="4.0.0")
@@ -350,14 +350,14 @@ def test_explicit_tables_selection_does_not_follow_a_workspace_package(ws, monke
     approved = _install_table_packages(ws)
     _install(ws)
     creator = {"username": ws.username}
-    selected = ws.asset_plan(creator, names=["table.m49_region"], version="1.4.0")
-    assert selected["source"]["files"] == approved["tables", "1.4.0", "table.m49_region"][0]["assets"]
+    selected = ws.asset_plan(creator, names=["table.m49_region"], version="1.4.1")
+    assert selected["source"]["files"] == approved["tables", "1.4.1", "table.m49_region"][0]["assets"]
     monkeypatch.setattr(analysis, "TABLES", ws.data.parent / "absent")
-    report = analysis.discover(data=ws.data, library_id="tables", operator_id="table.m49_region", library_version="1.4.0")
+    report = analysis.discover(data=ws.data, library_id="tables", operator_id="table.m49_region", library_version="1.4.1")
     assert "unsupported_operators" not in report
     assert report["example"] and report["table_library"]["state"] == "absent"
     assert [row["mount"] for row in ws.assets()["files"]] == [FILENAME, "m49-regions.csv"]
-    for version in (None, "1.0.0", "1.4.0"):
+    for version in (None, "1.0.0", "1.4.1"):
         with pytest.raises(analysis.AnalysisError) as error:
             ws.asset_plan(creator, names=["table.m49_region"], version=version)
         assert error.value.code == "operator_not_found"
@@ -379,7 +379,7 @@ def test_stale_table_selection_can_only_use_a_matching_verified_release(ws, monk
     standalone = root / "standalone"
     shutil.copytree(TABLES, standalone)
     monkeypatch.setattr(analysis, "TABLES", standalone)
-    choice = {"library": "tables", "operators": name, "version": "1.4.0"}
+    choice = {"library": "tables", "operators": name, "version": "1.4.1"}
     selected = _resolve(root, **choice)["plan"]
     workspace = _resolve(root, library="table", operators=name, version="7.0.0")["plan"]
     assert workspace["source"]["library_version"] == "7.0.0"
@@ -391,7 +391,7 @@ def test_stale_table_selection_can_only_use_a_matching_verified_release(ws, monk
         (standalone / name).rename(root / "removed")
     for names in (name, "table.group," + name):
         failed = (_resolve(root, **choice) if names == name else
-                  _resolve(root, library="tables", operators=names, version="1.4.0"))
+                  _resolve(root, library="tables", operators=names, version="1.4.1"))
         assert failed["status"] == "failed"
         assert failed["code"] == ("library_invalid" if damaged else "operator_not_found")
     assert _resolve(root, library="table", operators=name, version="7.0.0")["plan"] == workspace
@@ -400,7 +400,9 @@ def test_stale_table_selection_can_only_use_a_matching_verified_release(ws, monk
     restored = _resolve(root, **choice)["plan"]
     assert restored["source"]["packaged"] is True
     assert restored["source"]["implementations"] == selected["source"]["implementations"]
-    assert restored["plan_id"] not in {workspace["plan_id"], selected["plan_id"]}
+    assert restored["plan_id"] != workspace["plan_id"]
+    assert selected["source"]["packaged"] is True
+    assert restored == selected
     assert [row["mount"] for row in ws.assets()["files"]] == [FILENAME, "m49-regions.csv"]
 
 
@@ -552,7 +554,7 @@ def test_source_is_not_reopened_after_its_package_is_verified(ws, monkeypatch):
     approved = _install_table_packages(ws)
     monkeypatch.setattr(analysis, "TABLES", ws.data.parent / "absent")
     saved = ws.save(json.dumps(example["graph"]))
-    source = ws.data / "libraries/tables/1.4.0/operon_library/tables/operators/group.py"
+    source = ws.data / "libraries/tables/1.4.1/operon_library/tables/operators/group.py"
     validate = catalog.validate_manifest
 
     def update_after_snapshot(document, payload):
@@ -566,7 +568,7 @@ def test_source_is_not_reopened_after_its_package_is_verified(ws, monkeypatch):
         built = ws.build(saved["revision"], json.dumps(example["inputs"]))
     path = ws.capsules / built["capsule_id"] / "plan.json"
     _, _, selected = frozen.verify(json.loads(path.read_bytes()), check_operators=interpreter.check_trusted)
-    assert selected["tables", "1.4.0", "table.group"] == approved["tables", "1.4.0", "table.group"]
+    assert selected["tables", "1.4.1", "table.group"] == approved["tables", "1.4.1", "table.group"]
     with pytest.raises(analysis.AnalysisError):
         ws.build(saved["revision"], json.dumps(example["inputs"]))
     assert analysis.discover(data=ws.data, operator_id="table.group")["operators"] == []
@@ -581,7 +583,7 @@ def test_cli_freezes_only_referenced_approved_operators_and_replays_without_the_
         argv = [item for name, value in fields.items() for item in ("--" + name.replace("_", "-"), value)]
         return cli("analysis", verb, *argv)
 
-    discovery = call("discover", library_id="tables", operator_id="table.m49_region", library_version="1.4.0")
+    discovery = call("discover", library_id="tables", operator_id="table.m49_region", library_version="1.4.1")
     assert discovery["table_library"]["state"] == "absent"
     example = discovery["example"]
     example["inputs"]["csv"] = "region,value\n002,2\n142,4\n002,3\n"
@@ -595,7 +597,7 @@ def test_cli_freezes_only_referenced_approved_operators_and_replays_without_the_
     before = path.read_bytes()
     assert frozen.verify(json.loads(before), check_operators=interpreter.check_trusted) == (
         saved["graph"], example["inputs"], {k: v for k, v in approved.items() if k[2] != "table.group"})
-    uninstall_library(ws.data, "tables", "1.4.0")
+    uninstall_library(ws.data, "tables", "1.4.1")
     assert call("discover")["operators"] == []
     monkeypatch.setattr(catalog, "select", lambda *args: pytest.fail("unexpected installed library lookup"))
     assert call("show", revision=edited["revision"]) == edited
@@ -638,14 +640,14 @@ def test_damaged_standalone_table_is_reported_but_verified_equivalent_package_is
     shutil.copytree(TABLES, damaged)
     (damaged / "table.group/operator.py").write_bytes(b"# damaged\n")
     monkeypatch.setattr(analysis, "TABLES", damaged)
-    report = analysis.discover(library_id="tables", operator_id="table.group", library_version="1.4.0", data=ws.data)
+    report = analysis.discover(library_id="tables", operator_id="table.group", library_version="1.4.1", data=ws.data)
     assert report["table_library"]["invalid"] == ["table.group"]
     assert [op["operator_id"] for op in report["operators"]] == ["table.group"]
     assert report["example"] == example
     saved = ws.save(json.dumps(example["graph"]))
     built = ws.build(saved["revision"], json.dumps(example["inputs"]))
     assert ws.preview(built["capsule_id"])["revision"] == saved["revision"]
-    uninstall_library(ws.data, "tables", "1.4.0")
+    uninstall_library(ws.data, "tables", "1.4.1")
     with pytest.raises(analysis.AnalysisError) as failure:
         ws.save(json.dumps(example["graph"]))
     assert failure.value.code == "library_invalid"

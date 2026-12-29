@@ -15,7 +15,7 @@ from operon.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 
 
-LIBRARY = {"name": "operon-matrix", "version": "1.3.0"}
+LIBRARY = {"name": "operon-matrix", "version": "1.3.1"}
 SOURCES = ROOT / "library/matrix"
 TITLES = {"read_mtx": "Read Matrix Market integers, feature IDs and barcodes",
           "to_mtx": "Write Matrix Market integers, feature IDs and barcodes",

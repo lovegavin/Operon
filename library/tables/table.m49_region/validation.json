@@ -414,10 +414,10 @@
       "tolerance": 0
     }
   ],
-  "metadata_sha256": "a25c1ad68a286a12a3df39c89bf0326244bd06f3d53f1c3a4a63994586371731",
+  "metadata_sha256": "d1c2cc361141b16d747678208c0fb2103556b465bb0b7e0dabf07d7ea9163857",
   "operator": {
     "library_id": "tables",
-    "library_version": "1.4.0",
+    "library_version": "1.4.1",
     "operator_id": "table.m49_region"
   },
   "source_sha256": "b0552e1c544ff4cbdbb42979e1f399ec121a289f660de922eec8de34bc838a60"

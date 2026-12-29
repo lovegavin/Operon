@@ -35,6 +35,14 @@ Each [asset plan](asset-plan.md) includes at least the declared runtime
 asset, even for an operator with no imports. The plan describes acquisition
 only. Parameters and environment requirements belong to the declaration.
 
+In a published operator package, every asset in `asset-plan.json`, including
+the runtime, must have a `sources` list of at least two distinct public,
+official HTTPS download URLs. Each entry contains only `kind` set to `https`
+and `url` set to a download URL for the same artifact, verified against the
+declared size and digest. Published packages must omit local link sources
+and local source paths. The interface may show how to enter a local path.
+Only the user can supply a local link in their own copy of the plan.
+
 ## Scientific validation evidence
 
 Validate a reader against the original files, the format specification and a

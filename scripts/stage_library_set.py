@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+from zipfile import ZipFile
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -20,7 +21,8 @@ from operon.libraries.manifest import operator_declaration, operator_entries
 from operon.libraries.package import build_library_wheel, file_sha256, read_library_wheel, wheel_filename
 from scripts import check_docs
 from scripts.build_studio_libraries import BUILDERS
-from scripts.build_windows_setup import TABLE_WHEEL
+from scripts.build_windows_setup import TABLE_WHEEL, build_table_wheel
+from scripts.verify_operator_assets import inventory, operators as wheel_operators
 
 
 # Only unpublished components move. Never resolve a saved binding to a new group.
@@ -33,6 +35,20 @@ GROUPS = {
 }
 CANDIDATE = "1.0.0-rc.1"
 KEYWORDS = "form-info.json"
+ANCHOR_PIN = "2dc26e5d85d4996b9c1e49952cec30f01316fcd399200a2ae5360b351d958b7e"
+ANCHOR_TABLE = "operon_table_library-1.4.0-py3-none-any.whl"
+# Only the checksum-pinned 1.0.1 bundle used workspace links in every operator.
+SOURCE_UPGRADES = {
+    wheel_filename("operon-" + name, before): wheel_filename("operon-" + name, after)
+    for name, before, after in (
+        ("association", "1.0.0", "1.0.1"), ("classification", "1.0.1", "1.0.2"),
+        ("influence", "1.0.0", "1.0.1"), ("matrix", "1.3.0", "1.3.1"),
+        ("partition", "1.1.0", "1.1.1"), ("seed", "2.7.0", "2.7.1"),
+        ("spatial", "1.4.0", "1.4.1"), ("statistics", "1.5.0", "1.5.1"),
+        ("twosample", "1.0.0", "1.0.1"),
+    )
+}
+SOURCE_UPGRADES[ANCHOR_TABLE] = "operon_table_library-1.4.1-py3-none-any.whl"
 
 
 def keyword_snapshot():
@@ -183,11 +199,73 @@ def _combine(root, output, name, modules):
     return wheel, mapping
 
 
+def _originals(wheel):
+    if wheel.name != ANCHOR_TABLE:
+        yield from wheel_operators(wheel)
+        return
+    # Read the verified historical distribution without installing it as current tables.
+    with ZipFile(wheel) as archive:
+        for name in sorted(table_wheel.ALL):
+            parts = {member: archive.read(f"library/tables/{name}/{member}")
+                     for member in table_wheel.OPERATOR_FILES}
+            yield json.loads(parts["operator.json"]), parts
+
+
+def _check_upgrade(old, new):
+    originals = {meta["operator_id"]: (meta, parts) for meta, parts in _originals(old)}
+    records = []
+    for meta, parts in wheel_operators(new):
+        op = meta["operator_id"]
+        before, files = originals.pop(op)
+        key = before["library_id"], before["library_version"], op
+        pair = before, files["operator.py"].decode("utf-8")
+        validation.check_files(key, pair, files)
+        interpreter.check_trusted({key: pair})
+        interpreter.check_trusted({(key[0], meta["library_version"], op): (meta, pair[1])})
+        prior = json.loads(files["validation.json"])
+        current = json.loads(parts["validation.json"])
+        if (meta != dict(before, library_version=meta["library_version"])
+                or before["library_version"] == meta["library_version"]
+                or files["operator.py"] != parts["operator.py"]
+                or prior["cases"] != current["cases"] or prior["source_sha256"] != current["source_sha256"]):
+            raise ValueError(f"Source upgrade changed requirements, implementation or measurements for {op}")
+        records.append(dict(operator_id=op, source_sha256=prior["source_sha256"], cases=len(prior["cases"]),
+                            previous_validation_sha256=sha256(files["validation.json"]).hexdigest(),
+                            validation_sha256=sha256(parts["validation.json"]).hexdigest(), fresh_execution=False))
+    if originals:
+        raise ValueError("An operator was lost in the source upgrade")
+    return records
+
+
+def _upgrade_anchor(released, previous, root, preview):
+    builders = {_wheel(module): module for module in BUILDERS}
+    updated = {}
+    for old, name in SOURCE_UPGRADES.items():
+        original = released / old
+        if name == TABLE_WHEEL:
+            target = preview / name
+            target.write_bytes(build_table_wheel(root).read_bytes())
+        else:
+            target = builders[name].build(preview)
+        if target.name != name or file_sha256(original) != previous[old]:
+            raise ValueError("Changed source upgrade input")
+        updated[old] = dict(previous_sha256=previous[old], replacement=name, sha256=file_sha256(target),
+                            comparisons=_check_upgrade(original, target))
+    if sum(len(item["comparisons"]) for item in updated.values()) != 85:
+        raise ValueError("Incomplete 1.0.1 operator inventory")
+    return updated
+
+
 def stage(released, pin, out, *, add=None):
     if os.path.lexists(out):
         raise FileExistsError(out)
     previous = _prior(released, pin)
-    groups = _plan(previous)
+    upgrading = pin == ANCHOR_PIN
+    if upgrading and previous.keys() != SOURCE_UPGRADES.keys():
+        raise ValueError("Unexpected 1.0.1 wheel inventory")
+    retained = {} if upgrading else previous
+    base = set(SOURCE_UPGRADES.values()) if upgrading else set(retained)
+    groups = _plan(base)
     existing = {name for name in groups if wheel_filename(name, CANDIDATE) in previous}
     available = groups.keys() - existing
     selected = available if add is None else {add}
@@ -198,7 +276,8 @@ def stage(released, pin, out, *, add=None):
         root = Path(temp)
         preview = root / "preview"
         preview.mkdir()
-        for name, digest in previous.items():
+        superseded = _upgrade_anchor(released, previous, root, preview) if upgrading else {}
+        for name, digest in retained.items():
             wheel = preview / name
             wheel.write_bytes((released / name).read_bytes())
             if file_sha256(wheel) != digest:
@@ -220,13 +299,17 @@ def stage(released, pin, out, *, add=None):
                 wheel, mapping = _combine(root, preview, name, modules)
                 staged[wheel.name] = mapping
         sums = {p.name: file_sha256(p) for p in sorted(preview.glob("*.whl"))}
-        if sums.keys() != previous.keys() | staged.keys():
+        if sums.keys() != base | staged.keys():
             raise ValueError("Missing or unexpected wheel")
+        reviewed = inventory(preview)
+        if {row["wheel"] for row in reviewed.values()} != sums.keys():
+            raise ValueError("Incomplete operator plan inspection")
         snapshot = keyword_snapshot()
         (preview / KEYWORDS).write_bytes(validation.canonical(snapshot))
         info = dict(file=KEYWORDS, sha256=file_sha256(preview / KEYWORDS),
                     source_sha256=snapshot["sha256"], active=len(snapshot["active"]), retired=len(snapshot["retired"]))
-        report = dict(form_info=info, previous_manifest_sha256=pin, retained=previous, regrouped=staged, wheels=sums,
+        report = dict(form_info=info, previous_manifest_sha256=pin, retained=retained, superseded=superseded,
+                      regrouped=staged, wheels=sums, operator_plans=len(reviewed),
                       deferred=sorted(available - selected), published=False, release_ready=False,
                       acceptance=False, make_latest=False,
                       scope="Package review only. New identities need target application approval and run evidence.")
@@ -246,5 +329,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     result = stage(args.released, args.manifest_sha256, args.out, add=args.add)
     print(json.dumps(dict(wheels=len(result["wheels"]), retained=len(result["retained"]),
+                          superseded=len(result["superseded"]),
                           candidates={k: len(v) for k, v in result["regrouped"].items()},
                           deferred=result["deferred"], published=False)))

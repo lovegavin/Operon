@@ -15,7 +15,7 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests/fixtures/observations"
 FIELDS = ("sepal_length", "sepal_width", "petal_length", "petal_width")
-TABLE_RELEASE = "1.4.0"
+TABLE_RELEASE = "1.4.1"
 PREVIOUS_RELEASE = "1.3.0"
 MVP_RELEASE = "1.0.2"
 PORTS = {"groups": "table.group", "svg": "chart.bar", "report": "report.summary"}

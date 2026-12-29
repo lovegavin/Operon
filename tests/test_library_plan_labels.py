@@ -212,10 +212,12 @@ def test_manual_metadata_and_older_sources_do_not_claim_a_match(tmp_path, accoun
     older.write_text(json.dumps({**earlier, "source": expected["source"], "operators": expected["operators"]}),
                      encoding="utf-8")
     table = root_modules.handle({"module": "asset", "kind": "resolve", "save": True, "library": "tables",
-                                 "operators": "table.group", "version": "1.4.0"},
+                                 "operators": "table.group", "version": "1.4.1"},
                                 {"root": tmp_path, "data": data, "account": "alice", "role": "agent"})["plan"]
     result = _list(tmp_path)
-    assert result["library_plans"] == [_label(expected)] and not result.get("plans_incomplete")
+    table_label = dict(plan_id=table["plan_id"], library="tables", library_version="1.4.1", operators=["table.group"])
+    assert sorted(result["library_plans"], key=lambda item: item["library"]) == [_label(expected), table_label]
+    assert not result.get("plans_incomplete")
     assert {row["plan_id"] for row in result["verification_refs"]} == {
         doc["plan_id"] for doc in (expected, legacy, table)}
     assert earlier["plan_id"] + ".json" in result["plans"]

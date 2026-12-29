@@ -60,8 +60,16 @@ RECOVER = SETUP.replace(json.dumps(CSV), json.dumps(SALES)) + r"""
   }
   await verify('missing');
   await observe({lease:'missing', failed, reason, selection, original});
+  // The administrator saved a new revision with local links. Reopen that exact copy.
+  a('editor-close').click();
+  a('saved-refresh').click();
+  await wait('refresh latest selection', () => a('saved-status').innerText.includes('已读取'));
+  q('[data-plan-id="' + selection + '"] [data-asset-plan-action="edit"]').click();
+  await wait('administrator selection', () => !a('plan-editor').hidden &&
+    a('resources-list').querySelectorAll('.asset-tag-link').length === 2);
   await verify('verified');
-  check(a('verification').innerText.includes(asset.plan.entries[0].sha256), 'verified artifact digest');
+  check(asset.plan.entries.every(entry => a('verification').innerText.includes(entry.sha256)),
+    'verified runtime and resource digests');
 
   await workspacePage('canvas');
   await wait('original failed receipt', () => visible(c('rerun')) && receipt.dataset.run === failed);

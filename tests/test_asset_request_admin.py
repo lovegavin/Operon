@@ -14,7 +14,7 @@ from operon.assets import AssetError, inspection, saved
 from operon.libraries import LibraryError, deploy_assets
 from operon.root_remote import RemoteAdapter
 from src.web.v0 import create_app
-from runtime_assets import stage_runtime
+from runtime_assets import select_links, stage_runtime
 from test_analysis_surfaces import Analyst
 from test_compute_asset_requests import _build, _job, pending
 from test_compute_receive import receiver
@@ -124,7 +124,7 @@ def test_repeat_save_edit_revalidation_and_account_generation(delivered):
         else:
             del altered["asset_request_id"]
         assert _post(admin, "asset-plans/save", plan=altered).status_code >= 400
-    edited = deepcopy(original)
+    edited = select_links(original)
     edited["entries"][1]["sources"][0]["path"] = "changed.csv"
     response = _post(admin, "asset-plans/save", plan=edited)
     assert response.status_code == 200, response.text
@@ -164,7 +164,7 @@ def test_damaged_pointer_blocks_deployment_and_is_not_a_complete_empty_list(deli
     doc = admin.cli("save-asset-request", **args)["plan"]
     current, = peer.accounts.list(only="curator")
     path, _ = inspection.saved_match(data, doc["plan_id"])
-    source = data / "workspaces" / "curator" / doc["entries"][1]["sources"][0]["path"]
+    source = data / "workspaces" / "curator" / doc["source"]["files"][1]["mount"]
     stage_runtime(source.parent)
     source.write_bytes((Path(__file__).parents[1] / "assets/tables/m49-regions.csv").read_bytes())
     approval = inspection.reference(doc)
@@ -222,6 +222,8 @@ def test_detached_data_uses_the_active_installation_without_writing_an_identity(
     assert expected == RemoteAdapter(root, data).local_root_id() == doc["created_by"]["root_id"]
     assert expected == root_state.runtime_fingerprint(root, data)
     assert root_state.runtime_fingerprint(root, root / "data") is None
+    access = saved.PlanAccess(accounts, admin, expected, root=root)
+    doc = saved.save_plan(data, select_links(doc), access)
     path = data / "workspaces" / "curator" / doc["entries"][1]["sources"][0]["path"]
     stage_runtime(path.parent)
     path.write_bytes((Path(__file__).parents[1] / "assets/tables/m49-regions.csv").read_bytes())
@@ -353,6 +355,8 @@ def test_admin_can_read_and_deploy_a_request_with_separate_data(tmp_path, monkey
         copy = admin.http("save-asset-request", **_save(row))["plan"]
         assert copy["created_by"]["root_id"] == pin
         assert _listed(admin)[0]["plan_id"] == copy["plan_id"]
+        edited = _post(admin, "asset-plans/save", plan=select_links(copy))
+        copy = edited.raise_for_status().json()["plan"]
         staged = _post(admin, "plans", document=copy)
         assert staged.status_code == 201, staged.text
         path = data / "workspaces" / "curator" / copy["entries"][1]["sources"][0]["path"]

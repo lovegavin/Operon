@@ -23,6 +23,7 @@ from scripts import (
 )
 from scripts.build_portable import digest, publish_table_files
 from scripts.build_windows_setup import build_table_wheel
+from scripts.verify_operator_assets import inventory
 
 BUILDERS = (
     build_official_library, build_spatial_library, build_matrix_library, build_partition_library,
@@ -49,6 +50,7 @@ def build(runtime: Path, out: Path) -> dict:
             build_official_library.inspect_wheel(wheel, index=None)
         if len(list(stage.glob("*.whl"))) != len(BUILDERS) + 1:
             raise ValueError("Missing or conflicting library wheels")
+        inventory(stage)
         files = {p.name: {"sha256": digest(p), "bytes": p.stat().st_size} for p in sorted(stage.iterdir())}
         sums = "".join(f"{v['sha256']}  {name}\n" for name, v in files.items())
         (stage / "SHA256SUMS.txt").write_bytes(sums.encode("utf-8"))

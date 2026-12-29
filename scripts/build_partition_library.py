@@ -15,7 +15,7 @@ from operon.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 
 
-LIBRARY = {"name": "operon-partition", "version": "1.1.0"}
+LIBRARY = {"name": "operon-partition", "version": "1.1.1"}
 SOURCES = ROOT / "library/partition"
 PAIRS = {
     "pair_confusion_matrix": "Ordered pair confusion matrix",

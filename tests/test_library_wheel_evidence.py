@@ -125,6 +125,17 @@ def test_historical_wheel_is_readable_but_new_build_requires_evidence(tmp_path):
 
 
 @pytest.mark.parametrize("library,release", [
+    ("operon-association", "1.0.1"),
+    ("operon-classification", "1.0.2"),
+    ("operon-influence", "1.0.1"),
+    ("operon-matrix", "1.3.1"),
+    ("operon-partition", "1.1.1"),
+    ("operon-seed", "2.7.1"),
+    ("operon-spatial", "1.4.1"),
+    ("operon-statistics", "1.5.1"),
+    ("operon-twosample", "1.0.1"),
+    ("tables", "1.4.1"),
+
     ("tables", "1.3.0"), ("operon-seed", "2.6.0"), ("operon-spatial", "1.3.0"),
     ("tables", "1.4.0"), ("operon-seed", "2.7.0"), ("operon-spatial", "1.4.0"),
     ("operon-statistics", "1.5.0"), ("operon-matrix", "1.3.0"), ("operon-partition", "1.1.0"),

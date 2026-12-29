@@ -30,9 +30,14 @@ def descriptions(version):
     if not (root / "operon/capsules/documentation.py").is_file():
         raise ValueError("Build from the Operon checkout or set OPERON_TABLE_BUILD_ROOT to its root")
     sys.path.insert(0, str(root))
+    from operon.assets.official import check_plan
     from operon.table_wheel import reviewed_descriptions
 
-    return reviewed_descriptions(operator_files(), version)
+    files = operator_files()
+    for name, raw in files.items():
+        if name.endswith("/asset-plan.json"):
+            check_plan(json.loads(raw))
+    return reviewed_descriptions(files, version)
 
 
 def operator_files():

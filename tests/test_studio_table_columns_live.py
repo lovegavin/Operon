@@ -160,7 +160,7 @@ def test_column_selection_and_replay(runtime, official_library, live_studio, lay
     params = dict(source['params'], info_columns=_record(info)[:-2], columns=_record(features)[:-2])
     assert seen['selected'] == params
     with _alice(live_studio[3]) as api:
-        binding = dict(library_id='operon-seed', library_version='2.7.0', operator_id='operon-seed.read_table')
+        binding = dict(library_id='operon-seed', library_version='2.7.1', operator_id='operon-seed.read_table')
         details, = api('discover', **binding)['operator_descriptions']
         assert binding.items() <= details.items()
         help_text = details['parameter_help']

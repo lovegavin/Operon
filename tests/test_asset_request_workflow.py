@@ -17,7 +17,7 @@ from test_analysis_named_outputs import INPUTS, _check_branches, _graph, _json, 
 from test_analysis_surfaces import Analyst, analysts
 from test_compute_transfer_live import _collect, _limits, _sha, service
 from test_stage_table_file import DIGEST, RAW
-from runtime_assets import runtime_path
+from runtime_assets import runtime_path, select_links
 from scripts.build_operator_runtime import FILENAME, SHA256, SIZE
 from test_web_tasks import _wait
 
@@ -25,10 +25,17 @@ from test_web_tasks import _wait
 def _approve_and_deploy(admin, accounts, plan):
     client, data = admin.client, accounts.data_root
     headers = {"Authorization": "Bearer " + admin.token}
+    local = select_links(plan)
+    reply = client.post("/api/asset-plans/save", headers=headers, json={"plan": local, "target": "local"})
+    selected = reply.raise_for_status().json()["plan"]
+    assert selected["plan_id"] == plan["plan_id"] and selected["entries"] == local["entries"]
+    for original, entry in zip(plan["entries"], selected["entries"], strict=True):
+        assert entry["sources"][1:] == original["sources"] and len(original["sources"]) == 2
+    plan = selected
     runtime, item = plan["entries"]
     assert runtime["sha256"] == SHA256 and runtime["size"] == SIZE
-    assert runtime["sources"] == [{"kind": "local", "path": FILENAME, "mode": "hardlink"}]
-    source, = item["sources"]
+    assert runtime["sources"][0] == {"kind": "local", "path": FILENAME, "mode": "hardlink"}
+    source = item["sources"][0]
     assert source["kind"] == "local" and source["mode"] == "hardlink" and item["sha256"] == DIGEST
     filename = source["path"]
     assert admin.http("stage-file", path=filename, sha256=DIGEST, csv=RAW.decode()) == {

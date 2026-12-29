@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
+from operon.assets.official import check_plan
 from operon.capsules import documentation, validation
 from operon.capsules.sources import check_imports
 from operon.libraries.manifest import operator_declaration, operator_entries, parse_manifest
@@ -22,7 +23,7 @@ from operon.libraries.package import build_library_wheel, canonical_json_bytes, 
 
 SEED = ROOT / "library/seed"
 SOURCES = ROOT / "library/official"
-LIBRARY = {"name": "operon-seed", "version": "2.7.0"}
+LIBRARY = {"name": "operon-seed", "version": "2.7.1"}
 INDEX = "catalog/original.json"
 READERS = {"read_table": ("CsvReader", "TsvReader", "JsonTableReader")}
 EXTRA = {"read_table": "Read numeric Form · CSV / TSV / JSON", "to_csv": "Export Form to CSV"}
@@ -103,6 +104,7 @@ def stage_files(source, dest, item, library):
         "validation.json": validation.bind(metadata, text, source.with_suffix(".validation.json").read_bytes()),
     }
     validation.check_files(key, pair, files)
+    check_plan(json.loads(files["asset-plan.json"]))
     for name, raw in files.items():
         (folder / name).write_bytes(raw)
 

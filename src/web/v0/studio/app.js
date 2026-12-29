@@ -857,8 +857,8 @@ function elementBinding({dataset}) {
   return {library_id: dataset.library, library_version: dataset.version, operator_id: dataset.operator};
 }
 
-const TABLE_RELEASE = "1.4.0";
-const FORM_TABLE_RELEASES = [TABLE_RELEASE, "1.3.0", "1.2.0"];
+const TABLE_RELEASE = "1.4.1";
+const FORM_TABLE_RELEASES = [TABLE_RELEASE, "1.4.0", "1.3.0", "1.2.0"];
 
 function tableOperator(op, id) {
   return [...FORM_TABLE_RELEASES, "1.1.0", "1.0.2"].some(library_version =>
@@ -4917,9 +4917,9 @@ function renderCanvasInspector() {
     host.appendChild(text);
     return;
   }
-  const canChooseColumns = sameBinding(spec, {
-    library_id:"operon-seed", library_version:"2.7.0", operator_id:"operon-seed.read_table",
-  }) && !!canvasState.catalog.form_info && !operatorBindingIssue(canvasState.catalog, [spec]);
+  const canChooseColumns = ["2.7.0", "2.7.1"].some(library_version => sameBinding(spec, {
+    library_id:"operon-seed", library_version, operator_id:"operon-seed.read_table",
+  })) && !!canvasState.catalog.form_info && !operatorBindingIssue(canvasState.catalog, [spec]);
   const columnTitles = canChooseColumns ? {
     format:L("文件格式", "File format"), column_names:L("无表头列名", "Headerless column names"),
     columns:L("数值测量列", "Numeric columns"), info_columns:L("文本注释列", "Text annotations"),
@@ -5798,7 +5798,7 @@ async function freezeStudioGraph(revision, entries, limit = 1024 * 1024) {
 
 function spatialOutput(step, source, value) {
   if (step.operator.library_id !== "operon-spatial" ||
-      !["1.0.0","1.0.1","1.0.2","1.1.0","1.2.0","1.3.0","1.4.0"].includes(step.operator.library_version)) return;
+      !["1.0.0","1.0.1","1.0.2","1.1.0","1.2.0","1.3.0","1.4.0","1.4.1"].includes(step.operator.library_version)) return;
   const op = step.operator.operator_id;
   const index = (n, end) => Number.isInteger(n) && n >= 0 && n < end;
   const coord = n => index(n, 10000001);
@@ -5814,7 +5814,7 @@ function spatialOutput(step, source, value) {
     return {kind:"domains", title, total:points.length, points, sizes};
   }
   if (op !== "spatial.agreement" || !value) return;
-  if (["1.2.0","1.3.0","1.4.0"].includes(step.operator.library_version) && source === step.id + ".comparison") {
+  if (["1.2.0","1.3.0","1.4.0","1.4.1"].includes(step.operator.library_version) && source === step.id + ".comparison") {
     const {data, info} = value, summary = step.outputs.summary;
     if (!Array.isArray(data) || data.length !== summary?.total || data.length > 10000 ||
         !["x","y","spot"].every(key => Array.isArray(info?.[key]) && info[key].length === data.length) ||
@@ -12248,14 +12248,15 @@ async function checkedCapsuleAssetPlan(result, capsule, requestId = null) {
     const original = JSON.parse(frozen.content);
     let edited = false;
     const entries = plan.entries.map((entry, i) => {
-      const sources = entry.sources.map((source, j) => {
-        if (source.kind !== "local") return source;
-        const prior = original.entries[i].sources[j];
-        if (source.mode !== "hardlink" || prior.kind !== "local" || prior.mode !== "hardlink" ||
-            !relativeAssetPath(source.path) || !relativeAssetPath(prior.path)) throw new Error();
-        if (source.path !== prior.path) edited = true;
-        return {...source, path:prior.path};
-      });
+      const prior = original.entries[i].sources;
+      const links = entry.sources.filter(source => source.kind === "local");
+      if (links.length > 1 || links.some(source => source.mode !== "hardlink" ||
+          !relativeAssetPath(source.path) || Object.keys(source).length !== 3)) throw new Error();
+      const downloads = list => list.filter(source => source.kind !== "local");
+      if (!entry.sources.length || canonicalAssetPlan(downloads(entry.sources)) !== canonicalAssetPlan(downloads(prior)))
+        throw new Error();
+      if (canonicalAssetPlan(entry.sources) !== canonicalAssetPlan(prior)) edited = true;
+      const sources = prior;
       return {...entry, sources};
     });
     const {schema, source, operators, bytes_total} = plan;
@@ -12558,6 +12559,13 @@ function localizeAssetChoices() {
   if (!state.assetResolving) setExtractLabels();
   for (const option of document.querySelectorAll("#asset-plan-capsule option[data-steps]")) {
     option.textContent = option.value + " · " + assetCount(Number(option.dataset.steps), "步", "step");
+  }
+  for (const tag of document.querySelectorAll("#asset-resources-list .asset-download-sources .asset-tag")) {
+    tag.textContent = tag.closest(".asset-resource-source").querySelector(".asset-tag-link")
+      ? L("已停用下载", "Downloads disabled") : L("下载来源", "Download sources");
+  }
+  for (const tag of document.querySelectorAll("#asset-resources-list .asset-tag-link")) {
+    if (tag.parentElement.querySelector(".asset-download-sources")) tag.textContent = L("自选链接", "Local override");
   }
   const field = $("#asset-rs-path");
   if (field && hasDeclaredFiles(state.editingAssetPlan)) {
@@ -12866,9 +12874,10 @@ function deploymentReview(plan, fetchedDir) {
     const sources = entry.sources?.length ? entry.sources : [
       ...(info.path ? [{kind: "local", path: info.path}] : []), ...info.urls.map(url => ({url})),
     ];
-    const staged = fetchedDir && sources.some(source => source.kind === "https");
+    const workspaceLink = hasDeclaredFiles(plan) && sources.find(source => source.kind === "local");
+    const staged = fetchedDir && !workspaceLink && sources.some(source => source.kind === "https");
     if (staged) lines.push(L("下载目录中的子目录 ", "Subfolder in download folder ") + entry.id);
-    for (const source of staged ? [] : sources) {
+    for (const source of staged ? [] : workspaceLink ? [workspaceLink] : sources) {
       const kind = source.kind || source.type;
       if (kind === "local") {
         lines.push(L("本地文件 ", "Local file ") + source.path);
@@ -12878,7 +12887,7 @@ function deploymentReview(plan, fetchedDir) {
         try {
           const remote = new URL(source.url);
           if (!["http:", "https:"].includes(remote.protocol)) throw new Error();
-          lines.push(L("远程来源 ", "Remote source ") + remote.origin);
+          lines.push(L("远程来源 ", "Remote source ") + (hasDeclaredFiles(plan) ? source.url : remote.origin));
         } catch (_) {
           lines.push(L("无法确认远程来源", "Unconfirmed remote source"));
         }
@@ -13222,14 +13231,15 @@ function hasDeclaredFiles(plan) {
   return Array.isArray(plan?.source?.files);
 }
 
-function declaredLink(entry) {
+function editableFileSource(entry) {
   const sources = entry?.sources;
-  return sources?.length === 1 && sources[0]?.kind === "local" && sources[0].mode === "hardlink";
+  return !!sources?.length && sources.every(source => source.kind === "https" ||
+    (source.kind === "local" && source.mode === "hardlink"));
 }
 
 function hasDeclaredDownloads(plan) {
   return hasDeclaredFiles(plan) && plan.entries?.some(entry =>
-    entry.sources?.some(source => source.kind === "https"));
+    entry.sources?.some(source => source.kind === "https") && !entry.sources.some(source => source.kind === "local"));
 }
 
 function assetPlanIsLibrary(plan) {
@@ -13435,7 +13445,12 @@ function renderAssetResources() {
     }
     const info = assetEntrySourceInfo(entry);
     let sourceHtml;
-    if (info.mode === "link") {
+    if (hasDeclaredFiles(plan) && info.urls.length) {
+      const link = info.path ? `<span class="asset-tag asset-tag-link">${esc(L("自选链接", "Local override"))}</span><code class="asset-source-value">${esc(info.path)}</code>` : "";
+      const list = info.urls.map(url => `<code class="asset-source-value">${esc(url)}</code>`).join("");
+      sourceHtml = link + `<div class="asset-download-sources"><span class="asset-tag asset-tag-source">${esc(info.path ?
+        L("已停用下载", "Downloads disabled") : L("下载来源", "Download sources"))}</span>${list}</div>`;
+    } else if (info.mode === "link") {
       sourceHtml = `<span class="asset-tag asset-tag-link">链接</span><code class="asset-source-value">${esc(info.path || "（未填写路径）")}</code>${info.count > 1 ? `<span class="muted small"> · 等 ${info.count} 个来源</span>` : ""}`;
     } else if (info.mode === "source") {
       const url = info.first ? (info.first.url || info.first.path || "") : "";
@@ -13452,14 +13467,14 @@ function renderAssetResources() {
     if (entry.sha256) facts.push(`<span class="asset-chip" title="${esc(entry.sha256)}">SHA-256 ${esc(assetShortSha(entry.sha256))}</span>`);
     if (entry.media_type) facts.push(`<span class="asset-chip">${esc(entry.media_type)}</span>`);
     if (entry.security_state) facts.push(`<span class="asset-chip">${esc(entry.security_state)}</span>`);
-    return `<div class="asset-resource-row" data-resource-index="${index}"><div class="asset-resource-main"><div class="asset-resource-title"><span class="asset-kind-badge">${esc(assetKindLabel(entry.kind))}</span><code class="asset-resource-id">${esc(label)}</code>${facts.join("")}</div><div class="asset-resource-source">${sourceHtml}</div>${entry.path ? `<div class="asset-resource-path"><span class="asset-resource-path-label">本根路径</span><code>${esc(entry.path)}</code></div>` : ""}${entry.requirement_id && entry.requirement_id !== label ? `<div class="asset-resource-meta muted small">需求标识 ${esc(entry.requirement_id)}</div>` : ""}</div>${state.editingAssetPlanCanManage && (!hasDeclaredFiles(plan) || declaredLink(entry)) ? `<div class="asset-resource-actions"><button class="ghost asset-edit-btn" type="button" data-asset-resource-edit="${index}" aria-label="${esc(L("编辑资源 ", "Edit resource ") + label)}">${esc(L("编辑", "Edit"))}</button></div>` : ""}</div>`;
+    return `<div class="asset-resource-row" data-resource-index="${index}"><div class="asset-resource-main"><div class="asset-resource-title"><span class="asset-kind-badge">${esc(assetKindLabel(entry.kind))}</span><code class="asset-resource-id">${esc(label)}</code>${facts.join("")}</div><div class="asset-resource-source">${sourceHtml}</div>${entry.path ? `<div class="asset-resource-path"><span class="asset-resource-path-label">本根路径</span><code>${esc(entry.path)}</code></div>` : ""}${entry.requirement_id && entry.requirement_id !== label ? `<div class="asset-resource-meta muted small">需求标识 ${esc(entry.requirement_id)}</div>` : ""}</div>${state.editingAssetPlanCanManage && (!hasDeclaredFiles(plan) || editableFileSource(entry)) ? `<div class="asset-resource-actions"><button class="ghost asset-edit-btn" type="button" data-asset-resource-edit="${index}" aria-label="${esc(L("编辑资源 ", "Edit resource ") + label)}">${esc(L("编辑", "Edit"))}</button></div>` : ""}</div>`;
   }).join("");
   syncAssetActions();
   if (!hasDeclaredFiles(plan) || !state.editingAssetPlanCanManage ||
       state.editingAssetPlanTarget !== "local" || !targetRootCanAdmin("local")) return;
   for (const [index, entry] of entries.entries()) {
     const item = plan.source.files.find(file => file.id === entry.id && file.selector?.sha256 === entry.sha256);
-    const location = entry.sources?.[0];
+    const location = entry.sources?.find(source => source.kind === "local");
     if (location?.kind !== "local" || location.mode !== "hardlink") continue;
     addReferencePicker(host.querySelector('[data-resource-index="' + index + '"] .asset-resource-main'), item, {
       plan: true,
@@ -13520,9 +13535,9 @@ function renderAssetPlanLabels() {
   if (hasDeclaredDownloads(plan)) hints.push(L(
     "HTTPS 下载来源由计划指定。批准部署前，请核对来源和文件摘要。",
     "The plan specifies the HTTPS download sources. Check the sources and digests before approving deployment."));
-  if (declared && entries.some(declaredLink)) hints.push(L(
-    "编辑时请填写部署管理员在本根工作区内的相对 CSV 路径。目录间用 / 分隔。硬链接共享文件内容，修改源文件会影响所有使用者。",
-    "Enter a CSV path relative to the deploying administrator’s workspace on this root. Use / between folders. Editing a hard-linked file changes it for everyone."));
+  if (declared && entries.some(editableFileSource)) hints.push(L(
+    "如需改用本地文件，请编辑并填写管理员工作区内的相对路径。清空路径可恢复计划中的下载来源。修改硬链接源文件会影响所有使用者。",
+    "Enter a path relative to the administrator’s workspace to link an existing file. Clear it to restore available downloads. Editing a hard-linked file changes it for everyone."));
   guidance.hidden = !hints.length;
   guidance.textContent = hints.join(" ");
 }
@@ -14097,9 +14112,9 @@ function openAssetResourceEditor(index) {
   const plan = state.editingAssetPlan;
   if (!plan) return;
   const entry = (plan.entries || [])[index];
-  if (!entry || (hasDeclaredFiles(plan) && !declaredLink(entry))) return;
+  if (!entry || (hasDeclaredFiles(plan) && !editableFileSource(entry))) return;
   const info = assetEntrySourceInfo(entry);
-  const defaultMode = info.mode !== "none" ? info.mode : (state.editingAssetPlanIsLibrary ? "source" : "link");
+  const defaultMode = hasDeclaredFiles(plan) ? "link" : info.mode !== "none" ? info.mode : (state.editingAssetPlanIsLibrary ? "source" : "link");
   state.assetEditingResource = index;
   state.assetResourceDraft = {
     index,
@@ -14129,20 +14144,21 @@ function applyAssetResourceEditor(index) {
   captureAssetResourceDraft(index);
   const entry = (plan.entries || [])[index];
   const draft = state.assetResourceDraft;
-  if (!entry || !draft || (hasDeclaredFiles(plan) && !declaredLink(entry))) return;
+  if (!entry || !draft || (hasDeclaredFiles(plan) && !editableFileSource(entry))) return;
   const label = entry.id || entry.requirement_id || "未命名资源";
   if (draft.mode === "link") {
     const path = String(draft.path || "").trim();
     if (hasDeclaredFiles(plan)) {
-      if (!path || path.includes(String.fromCharCode(92)) || path.includes(":") ||
-          path.split("/").some(part => !part || part === "." || part === "..")) {
+      const urls = entry.sources.filter(source => source.kind === "https");
+      if (path ? !relativeAssetPath(path) : !urls.length) {
         assetPlanStatus(["请填写管理员工作区内的相对路径。", "Enter a relative workspace path."], true);
         return;
       }
       state.assetPlanModified = true;
-      entry.sources = [{kind: "local", path, mode: "hardlink"}];
+      entry.sources = path ? [{kind: "local", path, mode: "hardlink"}, ...urls] : urls;
       cancelAssetResourceEditor();
-      assetPlanStatus(["已更新文件路径，请保存计划。", "File path updated. Save the plan to keep it."]);
+      assetPlanStatus(path ? ["已更新文件路径，请保存计划。", "File path updated. Save the plan to keep it."] :
+        ["已恢复下载来源，请保存计划。", "Download sources restored. Save the plan to keep it."]);
       return;
     }
     if (!path) {

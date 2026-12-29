@@ -15,7 +15,7 @@ from operon.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 
 
-LIBRARY = {"name": "operon-classification", "version": "1.0.1"}
+LIBRARY = {"name": "operon-classification", "version": "1.0.2"}
 SOURCES = ROOT / "library/classification"
 CURVES = {
     "roc_curve": "Receiver operating characteristic curve",

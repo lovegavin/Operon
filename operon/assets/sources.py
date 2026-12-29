@@ -5,6 +5,7 @@ from __future__ import annotations
 import urllib.parse
 from typing import Any, Mapping
 
+from . import official
 from .errors import AssetError
 from .plan import source_kind
 
@@ -41,7 +42,7 @@ def file_groups(entry: Mapping[str, Any], *, single_file=False) -> dict[str, lis
     """Mirrors of a file share its name. Each distinct file is required."""
     groups: dict[str, list[dict[str, Any]]] = {}
     sources = entry_sources(entry)
-    if single_file and sources:
+    if sources and (single_file or official.same_artifact(entry, sources)):
         # A single declared artifact may have differently named mirrors.
         first = next((s for s in sources if source_kind(s) == "https"), sources[0])
         return {_file_name(first): sources}

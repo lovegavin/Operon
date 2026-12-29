@@ -172,7 +172,7 @@ def test_group_column_missing_only_in_the_input_is_still_a_step_failure(workspac
 
 def test_unapproved_source_with_same_identity_does_not_inherit_column_rules(workspace, monkeypatch):
     catalog = analysis._catalog()
-    key = "tables", "1.4.0", "table.group"
+    key = "tables", "1.4.1", "table.group"
     meta, _ = catalog[key]
     catalog[key] = (meta, "def run(inputs, params):\n    return {'groups': []}\n")
     monkeypatch.setattr(analysis, "_graph_catalog", lambda *args, **kwargs: catalog)

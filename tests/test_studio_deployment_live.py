@@ -13,6 +13,15 @@ from test_studio_stage_file_live import CHECK_VIEW
 from test_table_asset_downloads import published
 
 
+@pytest.fixture(autouse=True)
+def owner_runtime(tmp_path):
+    from runtime_assets import runtime_path
+
+    workspace = tmp_path / "data/workspaces/owner"
+    workspace.mkdir(exist_ok=True, parents=True)
+    (workspace / "independent.zip").write_bytes(runtime_path().read_bytes())
+
+
 DEPLOY = CHECK_VIEW + r"""
   const el = name => doc.getElementById('asset-' + name);
   const card = await openPlan(), submit = el('plan-run');
@@ -155,7 +164,10 @@ def test_lost_and_truncated_acceptance_do_not_repeat_a_deployment(published, liv
         task, = [t for t in tasks if t["correlation"] == step["id"]]
         assert transfer["task"] == task["task_id"] and task["state"] == "succeeded"
         assert task["receipt_id"] in step["text"] and task["task_id"] in step["text"]
-        artifact, = store.get(task["receipt_id"])["artifacts"]
+        from scripts.build_operator_runtime import SHA256, SIZE
+        runtime, artifact = store.get(task["receipt_id"])["artifacts"]
+        assert runtime["sha256"] == SHA256 and SHA256 in step["text"] and runtime["size"] == SIZE
+        assert runtime["mode"] == artifact["mode"]
         assert artifact["sha256"] == DIGEST and DIGEST in step["text"] and artifact["size"] == len(RAW)
         assert artifact["mode"] == ("hardlink" if name == "first" else "existing")
     assert [kind for kind, _ in seen["readbacks"]] == ["lookup", "receipt", "lookup", "lookup", "receipt"]

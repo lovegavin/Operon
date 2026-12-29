@@ -1,6 +1,6 @@
 {
   "library_id": "tables",
-  "library_version": "1.4.0",
+  "library_version": "1.4.1",
   "operator_id": "chart.bar",
   "inputs": {
     "groups": "form"

@@ -15,7 +15,7 @@ from scripts.build_official_library import inspect_wheel, stage_files, stage_ope
 from scripts.build_operator_runtime import runtime_declaration
 
 
-LIBRARY = {"name": "operon-association", "version": "1.0.0"}
+LIBRARY = {"name": "operon-association", "version": "1.0.1"}
 SOURCES = ROOT / "library/association"
 METHODS = {
     "cramer_v": ("Cramér’s V", "_nominal"),

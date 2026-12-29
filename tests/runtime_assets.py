@@ -88,3 +88,15 @@ def prepare(directory, metadata, source):
         env["SystemRoot"] = os.environ["SystemRoot"]
     python_runtime.prepare(metadata, env, source, 30)
     return env
+
+
+def select_links(document):
+    """Simulate a user choosing existing workspace files, without modifying the official originals."""
+    from copy import deepcopy
+
+    edited = deepcopy(document)
+    for item, entry in zip(edited["source"]["files"], edited["entries"], strict=True):
+        assert item["id"] == entry["id"]
+        assert len(entry["sources"]) >= 2 and all(s["kind"] == "https" for s in entry["sources"])
+        entry["sources"].insert(0, {"kind": "local", "mode": "hardlink", "path": item["mount"]})
+    return edited

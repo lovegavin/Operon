@@ -96,16 +96,25 @@ DOWNLOAD_ORIGINAL = ORIGINAL_PLAN + r"""
         el('copy-note').textContent.includes('本地副本') && el('plan-edit-summary').textContent.includes(capsule),
         'copy and frozen original ' + el('status').textContent);
   const id = q('.asset-plan-row').dataset.planId, first = link.href;
-  check(!q('[data-asset-resource-edit="0"]') && q('[data-asset-resource-edit="1"]'),
-        'do not replace a collection of sources with one link');
+  const resource = name => [...el('resources-list').querySelectorAll('[data-resource-index]')]
+    .find(row => row.querySelector('.asset-resource-id')?.textContent === name);
+  const prices = resource('prices');
+  check(prices.innerText.includes('备用/prices.csv') &&
+        prices.innerText.includes('https://example.invalid/prices.csv'), 'mixed sources are visible');
+  prices.querySelector('[data-asset-resource-edit]').click();
+  check(el('rs-path').value === '备用/prices.csv' && !el('rs-urls'), 'only the local path can change');
+  el('rs-path').value = 'cancel.csv';
+  q('[data-asset-resource-cancel]').click();
+  check(resource('prices').innerText.includes('备用/prices.csv') &&
+        resource('prices').innerText.includes('https://example.invalid/prices.csv'), 'cancel preserves both sources');
   await observe({probe:'copy', capsule, id});
   await extract();
   check(!clear() && await revoked(first) && el('copy-note').textContent.includes('已保留'),
         'preserve local path within mixed sources ' + el('status').textContent);
-  q('[data-asset-resource-edit="1"]').click();
+  resource('regions').querySelector('[data-asset-resource-edit]').click();
   check(el('rs-path').value === '现有/regions.csv', 'original local path');
   el('rs-path').value = '本地/地区.csv';
-  q('[data-asset-resource-apply="1"]').click();
+  q('[data-asset-resource-apply]').click();
   el('plan-save').click();
   await wait('saved local copy', () => !el('plan-save').disabled);
   check(!el('plan-edit-status').classList.contains('error'), el('plan-edit-status').textContent);

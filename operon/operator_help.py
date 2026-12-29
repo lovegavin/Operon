@@ -3,8 +3,8 @@
 from . import form_info_help
 
 
-_TABLE_VERSION = '1.4.0'
-_FORM_TABLE_RELEASES = ('1.2.0', '1.3.0', _TABLE_VERSION)
+_TABLE_VERSION = '1.4.1'
+_FORM_TABLE_RELEASES = ('1.2.0', '1.3.0', '1.4.0', _TABLE_VERSION)
 _TABLE_RELEASES = ('1.0.2', '1.1.0', *_FORM_TABLE_RELEASES)
 _REGION = 'table.m49_region'
 _SPATIAL_DESCRIPTIONS = {
@@ -16,7 +16,7 @@ _SPATIAL_DESCRIPTIONS = {
     'spatial.agreement': ('按点位标识对齐分区和参考标签，计算调整兰德指数 ARI。',
                           'Compare assignments by spot ID with reference labels using adjusted Rand index (ARI).'),
 }
-_LAYOUT_RELEASES = ('2.1.0', '2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0', '2.4.1', '2.5.0', '2.6.0', '2.7.0')
+_LAYOUT_RELEASES = ('2.1.0', '2.2.0', '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.4.0', '2.4.1', '2.5.0', '2.6.0', '2.7.0', '2.7.1')
 _MATRIX_RELEASES = ('2.0.0', '2.0.1', '2.0.2', '2.0.3', *_LAYOUT_RELEASES)
 _TABLE_READERS = tuple(('operon-seed', v, 'operon-seed.read_table') for v in _LAYOUT_RELEASES)
 _CSV_WRITERS = {('operon-seed', version, 'operon-seed.to_csv') for version in _MATRIX_RELEASES}

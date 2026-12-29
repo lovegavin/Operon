@@ -2268,7 +2268,7 @@ class Workspace(_RunStorage):
             value = result[output]
             if key in _CSV_WRITERS and port == 'csv':
                 artifacts = [('result.csv', 'text/csv', value)]
-            elif (key[0] == 'operon-matrix' and key[1] in ('1.2.0', '1.3.0')
+            elif (key[0] == 'operon-matrix' and key[1] in ('1.2.0', '1.3.0', '1.3.1')
                   and key[2] == 'matrix.to_mtx' and port in _MTX_FILES):
                 artifacts = [(*_MTX_FILES[port], value)]
             elif (key[0] == 'tables' and key[1] in _FORM_TABLE_RELEASES

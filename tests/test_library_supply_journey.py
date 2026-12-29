@@ -28,7 +28,7 @@ from scripts.build_operator_runtime import FILENAME, SIZE, SHA256, runtime_decla
 CODES = b"code,region\n002,Africa\n009,Oceania\n019,Americas\n142,Asia\n150,Europe\n"
 SALES = b"store,turnover\nA,31\nB,45\n"
 VERSION = "1.9.0"
-TRUSTED = "1.4.0"
+TRUSTED = "1.4.1"
 ARGS = ("--library", "tables", "--version", TRUSTED)
 
 

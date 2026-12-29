@@ -1,6 +1,6 @@
 {
   "library_id": "tables",
-  "library_version": "1.4.0",
+  "library_version": "1.4.1",
   "operator_id": "table.m49_region",
   "inputs": {
     "csv": "text"

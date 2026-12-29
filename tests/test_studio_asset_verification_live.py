@@ -62,8 +62,11 @@ LIFETIME = VIEW + r"""
     await read(state);
     const text = panel.innerText;
     const good = state === 'verified';
-    check(text.includes('m49_regions') && text.includes((good ? '1' : '0') + ' / 1') &&
-          good === /SHA-256 [a-f0-9]{64}/.test(text), text);
+    const count = good ? 2 : state === 'missing' ? 0 : 1;
+    const region = [...panel.querySelectorAll('[data-asset-check]')]
+      .find(item => item.querySelector('strong').textContent === 'm49_regions');
+    check(region.dataset.assetCheck === state && text.includes(count + ' / 2') &&
+          good === /SHA-256 [a-f0-9]{64}/.test(region.textContent), text);
     for (const lang of ['en','zh']) {
       language(lang);
       await new Promise(resolve => setTimeout(resolve, 45));
@@ -101,7 +104,7 @@ LIFETIME = VIEW + r"""
   check(verify.disabled && !row('verified'), 'editing clears the result');
   q('[data-asset-resource-cancel]').click();
   await read('verified');
-  q('[data-asset-resource-edit]').click();
+  q('[data-asset-resource-edit="1"]').click();
   el('rs-path').value = 'revised.csv';
   q('[data-asset-resource-apply]').click();
   check(verify.disabled && !row('verified') && q('[data-asset-plan-action="run"]').disabled, 'unpublished edit');
@@ -132,8 +135,11 @@ def test_verify_workspace_link_damage_repair_and_revision(published, live_studio
     source = data / "workspaces/owner" / published["name"]
     source.parent.mkdir(parents=True, exist_ok=True)
     assert not source.exists()
+    from runtime_assets import runtime_path
+    from operon.assets.inspection import reference
     source.write_bytes(RAW)
-    deploy_assets(data, plan=str(path), account=owner)
+    (source.parent / "independent.zip").write_bytes(runtime_path().read_bytes())
+    deploy_assets(data, plan=str(path), account=owner, expected_plan=reference(plan.load_plan(path)))
     assert source.samefile(data / "assets/blobs" / published["sha256"])
     resume.set()
     good = observations.get(timeout=45)
@@ -147,7 +153,7 @@ def test_verify_workspace_link_damage_repair_and_revision(published, live_studio
     final = observations.get(timeout=45)
     assert "samples" in final, final
     _, doc, updated = saved_selection(data)
-    assert doc["entries"][0]["sources"][0]["path"] == "revised.csv"
+    assert doc["entries"][1]["sources"][0]["path"] == "revised.csv"
     assert updated["plan_id"] == original["plan_id"] and updated != original
     assert final["requests"] == [original] * 5 + [updated]
     assert len(final["samples"]) == 40 and not command_tasks.list_tasks(data)
@@ -218,7 +224,7 @@ def test_late_reply_close_refresh_and_logout(published, live_studio, tmp_path, r
     _, doc, original = saved_selection(data)
     owner, = accounts.list(only="owner")
     access = saved.PlanAccess(accounts, owner, saved.local_identity(tmp_path, data))
-    doc["entries"][0]["sources"][0]["path"] = "other.csv"
+    doc["entries"][1]["sources"][0]["path"] = "other.csv"
     saved.save_plan(data, doc, access)
     _, _, current = saved_selection(data)
     assert original != current
@@ -232,24 +238,24 @@ REPLIES = VIEW + r"""
   const invalid = [
     v => {v.content_sha256 = 'f'.repeat(64);},
     v => {v.plan_id = 'e'.repeat(64);},
-    v => {v.entry_count = 2;},
+    v => {v.entry_count = 1;},
     v => {v.verified_count = 0;},
     v => {v.entries = [];},
-    v => {v.entries[0].platform = 'win-x64';},
-    v => {v.entries[0].state = 'installed';},
-    v => {v.entries[0].bytes++;},
-    v => {v.entries[0].sha256 = 'b'.repeat(64);},
-    v => {v.entries[0].sha256 = [v.entries[0].sha256];},
-    v => {v.entries[0].artifact_type = 'tree';},
-    v => {v.entries[0].recorded_source_bytes = 12;},
-    v => {v.entries[0].state = 'changed'; v.verified_count = 0;},
+    v => {v.entries[1].platform = 'win-x64';},
+    v => {v.entries[1].state = 'installed';},
+    v => {v.entries[1].bytes++;},
+    v => {v.entries[1].sha256 = 'b'.repeat(64);},
+    v => {v.entries[1].sha256 = [v.entries[1].sha256];},
+    v => {v.entries[1].artifact_type = 'tree';},
+    v => {v.entries[1].recorded_source_bytes = 12;},
+    v => {v.entries[1].state = 'changed'; v.verified_count = 0;},
   ];
   language('en');
-  const original = q('.asset-chip[title]')?.title || '__DIGEST__';
+  const original = '__DIGEST__';
   for (const mutate of invalid) {
     intercept = async reply => {
       const body = await reply.json(), v = body.result;
-      Object.assign(v.entries[0], {state:'verified', artifact_type:'file', bytes:68, sha256:original});
+      Object.assign(v.entries[1], {state:'verified', artifact_type:'file', bytes:68, sha256:original});
       v.verified_count = 1;
       mutate(v);
       return new win.Response(JSON.stringify(body));

@@ -16,6 +16,176 @@ from .sources import SourceTree
 # Bind the reviewed evidence as well as the implementation. A recalculated
 # manifest alone cannot distinguish a rewritten comparison from an original.
 _REVIEWED = {
+    ("operon-association", "1.0.1", "association.cramer_v"):
+        "58eecf5689bd642379444e7ae7124785bcfc65aee883c7d7f575fc0617e7e3d2",
+    ("operon-association", "1.0.1", "association.kendall_tau_b"):
+        "f52a966b5dd67d45d0a66395fa4147eda23a1da2da8f1c6ae7d1d3bfe7338d5d",
+    ("operon-association", "1.0.1", "association.pearson_contingency"):
+        "5865ec48a1f1b5b0731be8f03076dca02d0239ae556cc7446b70a5b920431795",
+    ("operon-association", "1.0.1", "association.somers_d"):
+        "448cbcf38a43d3f8cc269ce8a4b32ef74da838753a076ab7e6afad1fd6719738",
+    ("operon-association", "1.0.1", "association.tschuprow_t"):
+        "d8bfd4d69225d3b8a38ba8fee55f4050fdbb7b32f6ab3058d53980efee2a9756",
+    ("operon-classification", "1.0.2", "classification.classification_metrics"):
+        "b3f15e2dc53d87a48d25054cd5baf51424ba97cd68fdccaaa49ed6b0ac943144",
+    ("operon-classification", "1.0.2", "classification.decision_curve"):
+        "a5e1ea48f6c9cb6ceccab78ff69347b2ad49e51809bb66b52e806239ddab6faf",
+    ("operon-classification", "1.0.2", "classification.delong_auc"):
+        "0e3ade3d429cd9cec7355007df9f95ead115e903ab3bc84360449c1494f11710",
+    ("operon-classification", "1.0.2", "classification.precision_recall_curve"):
+        "7f88380c4eb39f7448a6af3f1eaf999b54b456a4226a3ec02fd40dffd373fce8",
+    ("operon-classification", "1.0.2", "classification.roc_comparison"):
+        "0282b54187a023fa5ed72441af4cf7f3551ce8f13f19fce631bbcf3a207a4a6f",
+    ("operon-classification", "1.0.2", "classification.roc_curve"):
+        "2fa0c45dc7255878c0e4be1e4eb361098f6375552c660d199d82de8fc849ad98",
+    ("operon-classification", "1.0.2", "classification.youden_index"):
+        "193533ddd4d49759ab085c223d0e93f10c0e39a199715f257bb76a51c20bf4d7",
+    ("operon-influence", "1.0.1", "influence.cooks_distance"):
+        "b7c93b6d15a308ac14856671c5e0f9811ac4c116c0c1c17858c0009f191a2903",
+    ("operon-influence", "1.0.1", "influence.covratio"):
+        "9925672194ba29c7bdb8db9da432319addd7e8d7404e9f6b77fc2f2141c2aa98",
+    ("operon-influence", "1.0.1", "influence.dfbetas"):
+        "c475fecbd586538f53f54a28538470b2ef880fc7c89d9f1c871ea0f5bcb3bad2",
+    ("operon-influence", "1.0.1", "influence.dffits"):
+        "b3ac932f8bacb1188f425472804bb266276ed4c3847fa535d97c4f60ee4cfbba",
+    ("operon-influence", "1.0.1", "influence.leverage"):
+        "d57d4fe6fb15b565cfcedff626c0da20b932837c1fc42c780dcad8fe563401b4",
+    ("operon-influence", "1.0.1", "influence.press"):
+        "e2504b7198af20c27488edd57f354d260355554de466b39d53c25bac41cd3583",
+    ("operon-influence", "1.0.1", "influence.standardized_residuals"):
+        "b05729d7a049bb4d200e9833282220c6bc1bd455395715b457e3610ea641400a",
+    ("operon-influence", "1.0.1", "influence.studentized_residuals"):
+        "56d9a42a0860c01b1538cea146270a822ee0005a885102b355693d340ee4fa49",
+    ("operon-matrix", "1.3.1", "matrix.cpm"):
+        "8e5d8d5f65822f2ac76323e4f9cf061b95cd889699a92155b632fc4ffe4f0730",
+    ("operon-matrix", "1.3.1", "matrix.read_mtx"):
+        "2ea9163c947d81c16530ee76394ce6df2b2dae915ffaaf32ca91597fb3f4e86f",
+    ("operon-matrix", "1.3.1", "matrix.score_difference"):
+        "5a6ae08faa31702fa1a05c3c01089eca13803d20ab9c3ebce9c271efcc8db0ee",
+    ("operon-matrix", "1.3.1", "matrix.select"):
+        "4125796a1063af3960ff1c4ee36ec97b18f9bae8db3f2b8ca1a11eee8024031e",
+    ("operon-matrix", "1.3.1", "matrix.to_mtx"):
+        "15dc2c19a3805831b7639b2e4092f1ac6c4820c1991f1bfed2c952c31bba437c",
+    ("operon-partition", "1.1.1", "partition.adjusted_rand_index"):
+        "c85a65fd6d451f41ad90ed881335a7cfe8616b6c0f657d37200dd6a4dbae0bc0",
+    ("operon-partition", "1.1.1", "partition.fowlkes_mallows"):
+        "389cc43b21fa3050d32bf1e3102f00a1201c16c5f42c316b89cddb93b373c381",
+    ("operon-partition", "1.1.1", "partition.homogeneity_completeness_v_measure"):
+        "c79606dac7a28fcd1cfe8fedc404efe19b4df0971a84863658e4da147d46dfa5",
+    ("operon-partition", "1.1.1", "partition.mutual_info_score"):
+        "4e80daadfd0c6ebf7885c8936224089e0fe8289b8725a98c72ce6bd9aaab4fe5",
+    ("operon-partition", "1.1.1", "partition.normalized_mutual_info"):
+        "c6fefdbbea086511026e4b45b8e9abb17cd681b1b18e1ec59db816320fea6dcf",
+    ("operon-partition", "1.1.1", "partition.pair_confusion_matrix"):
+        "8beebf35cf36ce9a18f390cb6254b23b290512794063caa807583b6b31261821",
+    ("operon-partition", "1.1.1", "partition.rand_index"):
+        "a5fba18cf9b0d1a03ef5086b228217889ebdf37dd869ba87b28a17c3cdbc3c88",
+    ("operon-partition", "1.1.1", "partition.variation_of_information"):
+        "e16f61bf93eb88383931f7563a9036e37f498e4a373cf38159516c3da5902959",
+    ("operon-seed", "2.7.1", "operon-seed.describe"):
+        "f13744a4f267184eb16a4e2376f4c4f9474af5b59a2e9546928ada82e8a23c08",
+    ("operon-seed", "2.7.1", "operon-seed.impute"):
+        "5c5a0d1284d5cbc0606b296c9ff8ba3c12a3b70f4f2169c5adc234573c93aadd",
+    ("operon-seed", "2.7.1", "operon-seed.log_transform"):
+        "0468980f6791a819798a1089b7a513b17465f21f229f80f953bcd1603fd64907",
+    ("operon-seed", "2.7.1", "operon-seed.min_max_scale"):
+        "1b974df95c80f5b7d06cdd8c609a1bc770711132e1ebbe28179f1fef68e7c6a0",
+    ("operon-seed", "2.7.1", "operon-seed.missing"):
+        "50497cd7a78c5b588f11618ffc0343c57222722ec8605a8e5b848d832a4554c3",
+    ("operon-seed", "2.7.1", "operon-seed.rank_transform"):
+        "8740c34a4900838910102596ebc9f1ce1b602702ab834fff95852126cb925ecd",
+    ("operon-seed", "2.7.1", "operon-seed.read_table"):
+        "411e25f07fd268d3db7aafd695570230d78eabfd2b3da05972b4cb56ba1d1e20",
+    ("operon-seed", "2.7.1", "operon-seed.robust_scale"):
+        "0e9dbb5a3c6f4a1879748f86a41d146ee2d9301d023c7724d05052e25da44b01",
+    ("operon-seed", "2.7.1", "operon-seed.scale_features"):
+        "915cc06ab5a6bef65ce394c8bdd1ba1bc4ee257d77a26675598b0f9540b5fde0",
+    ("operon-seed", "2.7.1", "operon-seed.softmax"):
+        "50ea8e69bf1b1e59aa93ba832667f38225e5f898a4f40fdc574c486ef78c13ac",
+    ("operon-seed", "2.7.1", "operon-seed.to_csv"):
+        "c847e59424399ecf8e9f927ee3f5dbb80bf1a627ab336c32635bab9cac4a9f3c",
+    ("operon-seed", "2.7.1", "operon-seed.transpose"):
+        "200eb9aeaab545c5a0e70f8d764b90b6da5aa8fc3f125af519aa2f820d91734b",
+    ("operon-seed", "2.7.1", "operon-seed.winsorize"):
+        "8f80f6b354333a3ab4f4b1179552e3c7e2bc07314d5017ecc91db4a96e70e9fa",
+    ("operon-seed", "2.7.1", "operon-seed.zscore"):
+        "9deaa5fe4142a2d78a15b8f36613da76a419f5906cb1a73476fa31fa32dfe35e",
+    ("operon-spatial", "1.4.1", "spatial.agreement"):
+        "d06003d008b0be35524028ea3779668b7ac16e6f712c236193dcb5ac859b9274",
+    ("operon-spatial", "1.4.1", "spatial.neighbors"):
+        "48e6206e3a06670a54296cc8de38aaa8080a2a536096c3bacf0cda3935a642f0",
+    ("operon-spatial", "1.4.1", "spatial.normalize"):
+        "ea4339129f57a6e3d12ce99edd770dba4350618f7bf15cb9d769c0aeecf19ab1",
+    ("operon-spatial", "1.4.1", "spatial.partition"):
+        "29f5bb2c1e0e0777604f958c27e53a1f89c74b6a2d510021132d90c90b901719",
+    ("operon-spatial", "1.4.1", "spatial.read_reference"):
+        "eed6e55a3bfcfbe70723d7b06328de1d17ac4185c008c6476845ed4fbc1876db",
+    ("operon-spatial", "1.4.1", "spatial.smooth"):
+        "ccd0f1a1e5212317aa5354c08c5d55b2c51f8fd73581b9ee91cacdc7bca8fccd",
+    ("operon-statistics", "1.5.1", "statistics.agostino_test"):
+        "12b9e5dd0864bc7f01c82b9ad675dbbd99e4197cac2514f113c84c3b751b4495",
+    ("operon-statistics", "1.5.1", "statistics.anova"):
+        "047f6ccff2f9029c927cb1e7ae524b5802e49bb6643aed3d59fc985f3461bbb3",
+    ("operon-statistics", "1.5.1", "statistics.anscombe_test"):
+        "cc19e7b5b06df2d64b5b778b0478b6712ca95b9ffdd1e1a9913739e9c9acc2af",
+    ("operon-statistics", "1.5.1", "statistics.bartlett"):
+        "d388c690da8a456766e38966d3f0d26e0dc10f3ee2c9072fd1ab665ed2095de2",
+    ("operon-statistics", "1.5.1", "statistics.bh_adjust"):
+        "19e09726e54f2387ddc4f85152440f8a278daa5c9649c2c27877eeecfe0a32ec",
+    ("operon-statistics", "1.5.1", "statistics.bonferroni"):
+        "6247b3e662f6569b99af16d6188185f7ba804556d83e8c4b0dc8dec81fb9e702",
+    ("operon-statistics", "1.5.1", "statistics.by_adjust"):
+        "d283eee84975c0700eee5ffd6dad2fb3c4c551fca828fae98b68bf95e0ae0933",
+    ("operon-statistics", "1.5.1", "statistics.chi_square"):
+        "80874623baeb1c23d25fb375601bf7917b78cc88c3d2aff4e691bb7b06aa09b8",
+    ("operon-statistics", "1.5.1", "statistics.fisher_exact"):
+        "f400266809d4cf60d3905c3f3c8d62e6cd386eeac524a634ddd55efd1cac5554",
+    ("operon-statistics", "1.5.1", "statistics.friedman"):
+        "2a68b520faf45925f08d010626fdb815e4358e0f47c10e215a69cd9cadcb6bc0",
+    ("operon-statistics", "1.5.1", "statistics.g_test"):
+        "fb3f37c9c3240da63904f9afbcb9735295e6599ec1297d69a1fcf1b140e3de9b",
+    ("operon-statistics", "1.5.1", "statistics.holm_adjust"):
+        "048f9596cf68189b65d0cdbabb4780cdf0d5a1422d009d5904fb8f1f9207e0a0",
+    ("operon-statistics", "1.5.1", "statistics.jarque_bera"):
+        "edd3b1442e5d4bccea3ebd25f6e2ef55d2a306c261cce736984333fccc445f0d",
+    ("operon-statistics", "1.5.1", "statistics.kruskal"):
+        "6f509f8ab35e54feccb53accb93f662becc96eab9132d0cfb3b51fdc03c5e644",
+    ("operon-statistics", "1.5.1", "statistics.levene"):
+        "df5a105b72a1d6263b3a9c62aeecdc78e4cac008a65a22f6c15846ccc161ede1",
+    ("operon-statistics", "1.5.1", "statistics.mann_whitney"):
+        "1820a6c31edb448caf8963b7bf120789b5340bc4dcfe0e70ba158cfce4959b38",
+    ("operon-statistics", "1.5.1", "statistics.mcnemar"):
+        "66687d12f1f473d8ff8bea6e08eddccc1ebbaba2d298c612045545d836017e68",
+    ("operon-statistics", "1.5.1", "statistics.normaltest"):
+        "3a1047308c06f1edab93098dd7159b6747e32d8d6c7af8f97d8757e8394a3e5d",
+    ("operon-statistics", "1.5.1", "statistics.sign_test"):
+        "9b5e20979301e4d884cff3ba887d0d63006b6beee85459f2ab5ded4c1814a4a8",
+    ("operon-statistics", "1.5.1", "statistics.ttest_independent"):
+        "49ea6eb244ef9e4fd43e73f9b15b3ed3774f4356d448823b37039731b08e706a",
+    ("operon-statistics", "1.5.1", "statistics.ttest_one_sample"):
+        "aa429a514df0739d1f9ea260ebb0cedfc399428facce68745274e98cacb2bd12",
+    ("operon-statistics", "1.5.1", "statistics.ttest_paired"):
+        "2a5b1585157f8753be2af1831dc867994374b3afa81f7d97c53a81b11763691a",
+    ("operon-statistics", "1.5.1", "statistics.var_test"):
+        "9f4fc22b5f6e3ae4845be4d455aa459f6d41333e538428cdd228085eef5356f9",
+    ("operon-statistics", "1.5.1", "statistics.welch_anova"):
+        "5dc4bdbdeb855f761cf996e6f6dc1bb58e001282b03da51d98114a0b8616ecdd",
+    ("operon-twosample", "1.0.1", "twosample.ansari_bradley"):
+        "444af3f47db05caccc8f6b1cea99cf86028d673d76cb71ae6bf50e3f2b58457f",
+    ("operon-twosample", "1.0.1", "twosample.mood_median_test"):
+        "7d402b0ff0770dcc5c1a96492dc10998198b52191121af1c9a1a1d9a2c6a39fd",
+    ("operon-twosample", "1.0.1", "twosample.mood_scale"):
+        "fff62c815e4e971abb027651b145bd5cd094da7c258661e3455ffaa8f9c250c2",
+    ("operon-twosample", "1.0.1", "twosample.yuen_test"):
+        "2964e60691cf76b2e1c4992e04d329bda8fe5de3a3a69c168b61c7aec4fb577d",
+    ("tables", "1.4.1", "chart.bar"):
+        "7f7a663fb91435bd2b1a8250d728d2a9ca64daa8ae3cbecd1bc2ec9c260dfce1",
+    ("tables", "1.4.1", "report.summary"):
+        "e40e16b42858c54f80d77d4bcc47ece2e73ee4c4dc21ae52142c108b491fdf36",
+    ("tables", "1.4.1", "table.group"):
+        "99b0c30032ac7176b06605b9d3e2c02198494c08c1eeeb7b474e53dcbcf71449",
+    ("tables", "1.4.1", "table.m49_region"):
+        "e4f6fcfd18f9d2a021efc730883d8987c480e733772d20f24b8c3157991dd0ec",
     ("operon-forecast", "1.0.0", "forecast.binary_set"):
         "c005de9c267aa0730b3be3f49bfae654a28ee3f1c0bcc01299cb1e974f430f49",
     ("operon-forecast", "1.0.0", "forecast.changepoints"):

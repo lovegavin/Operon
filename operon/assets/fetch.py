@@ -26,6 +26,7 @@ from typing import Any, Callable, Iterable
 import httpx
 
 from ..engine.fs import FileLock, atomic_json
+from . import official
 from .errors import AssetError
 from .materialize import _file_sha256
 from .sources import supply_files
@@ -133,7 +134,7 @@ def _download_one(item: dict[str, Any], part: Path, *, client: httpx.Client,
     for attempt in range(2):
         headers = {"Range": f"bytes={have}-"} if have else {}
         try:
-            with client.stream("GET", item["url"], headers=headers) as response:
+            with official.stream(client, item, item["url"], headers) as response:
                 if have and response.status_code == 416:
                     if attempt:
                         raise AssetError("asset_range_invalid", "Continuation refused")
@@ -434,7 +435,7 @@ def _download_chunk(item: dict[str, Any], target: Path, index: int, start: int, 
 
     def _fetch(part: int, begin: int, finish: int) -> None:
         headers = {"Range": f"bytes={begin}-{finish}"}
-        with client.stream("GET", url, headers=headers) as response:
+        with official.stream(client, item, url, headers) as response:
             if response.status_code == 416:
                 raise AssetError("asset_range_invalid",
                                  f"{item['url']}: range not satisfiable, restarting")
@@ -660,7 +661,11 @@ def _plan_files(entries: list[dict], dest: Path, *, layout=None, limits=None) ->
     targets = set()
     link_files = 0
     for entry in entries:
-        files, links = supply_files(entry, layout=layout, single_file=entry["id"] in (limits or {}))
+        single_file = entry["id"] in (limits or {})
+        if single_file and any(source["kind"] == "local" for source in entry.get("sources", ())):
+            link_files += 1
+            continue
+        files, links = supply_files(entry, layout=layout, single_file=single_file)
         link_files += len(links)
         if not files and not links:
             raise AssetError("asset_source_missing", f"{entry['id']}: no download source")

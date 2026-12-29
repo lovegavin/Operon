@@ -151,8 +151,8 @@ echo "=== SHA256SUMS ==="
     "operon-1.0.1-$BUILD-windows-x64-setup.exe" \
     "operon-1.0.1-$BUILD-windows-x86_64.zip" \
     "operon-1.0.1-$BUILD.zip" \
-    packages/operon_table_library-1.4.0-py3-none-any.whl \
-    operon_table_library-1.4.0-py3-none-any.whl \
+    packages/operon_table_library-1.4.1-py3-none-any.whl \
+    operon_table_library-1.4.1-py3-none-any.whl \
     m49-regions.csv \
     "$RUNTIME_FILE" \
     "studio-1.0.1-$BUILD.zip" > SHA256SUMS

@@ -9,13 +9,13 @@ import pytest
 
 from operon import analysis
 from operon.analysis_scheduling import observe_root
-from operon.assets import blob_store, plan
+from operon.assets import blob_store, plan, saved
 from operon.capsules import interpreter
 from operon.capsules.timing import capture_runs
 from operon.libraries import LibraryError, deploy_assets
 from operon.operator_runtime_asset import FILENAME, SHA256, SIZE
 from operon.table_data import REGION_DIGEST, REGION_FILE, REGION_SIZE
-from runtime_assets import stage_runtime
+from runtime_assets import select_links, stage_runtime
 from test_analysis_queue import build, failure, stored
 from test_asset_file_selection import selection, SOURCE
 
@@ -25,6 +25,7 @@ def test_link_once_measure_reuse_then_repair_without_changing_results(selection,
     cap = build(ws, name="table.m49_region", csv="region,value\n002,3\n142,5\n142,7\n")
     doc = ws.asset_plan(access.creator(), capsule=cap)
     path = plan.publish_plan(data, doc)
+    doc = saved.save_plan(data, select_links(doc), access)
     assert doc["bytes_total"] == SIZE + REGION_SIZE
     frozen = ws.capsules / cap / "plan.json"
     original = frozen.read_bytes()

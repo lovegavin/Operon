@@ -14,7 +14,7 @@ from operon.accounts import DEPLOY_ASSETS
 from operon.assets import plan, saved
 from operon.receipts import ReceiptStore, sha256_of
 from src.web.v0 import commands, create_app
-from runtime_assets import stage_runtime
+from runtime_assets import select_links, stage_runtime
 from scripts.build_operator_runtime import SHA256, SIZE
 from test_stage_table_file import DIGEST, RAW
 from test_web_tasks import _wait
@@ -29,7 +29,8 @@ def material(site, who="alice"):
     actor, auth = register(who)
     data = accounts.data_root
     access = saved.PlanAccess(accounts, actor, saved.local_identity(data.parent, data))
-    doc = analysis.Workspace(data, actor).asset_plan(access.creator(), names=["table.m49_region"], version="1.4.0")
+    doc = analysis.Workspace(data, actor).asset_plan(access.creator(), names=["table.m49_region"], version="1.4.1")
+    doc = plan.finalize_plan(select_links(doc))
     response = client.post("/api/plans", headers=auth, json={"document": doc})
     path = Path(response.raise_for_status().json()["path"])
     runtime, entry = doc["entries"]

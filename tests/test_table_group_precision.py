@@ -152,7 +152,7 @@ def test_group_keys_and_integer_captions_survive_all_exports(ws, record_property
     record_property('keys_and_captions', json.dumps(dict(csv=csv, record=run, acceptance=False)))
 
 
-def _group_ref(library='tables', release='1.4.0'):
+def _group_ref(library='tables', release='1.4.1'):
     return {'library_id': library, 'library_version': release, 'operator_id': 'table.group'}
 
 
@@ -303,6 +303,6 @@ def test_same_local_id_does_not_confer_approval_or_change_table_plan(ws):
     _install_group(ws, other)
     found = analysis.discover(data=ws.data, **other)
     assert found['unsupported_operators'] == [other] and found['example'] is None
-    plan = ws.asset_plan({'username': 'alice'}, names=['table.group'], version='1.4.0')
-    assert plan['source']['implementations'] == {'tables@1.4.0:table.group': _group_ref()}
+    plan = ws.asset_plan({'username': 'alice'}, names=['table.group'], version='1.4.1')
+    assert plan['source']['implementations'] == {'tables@1.4.1:table.group': _group_ref()}
     assert ws.group(HEADER + CANCEL, 'group', 'value')['steps'][0]['outputs']['groups'][0]['sum'] == 1.0

@@ -123,10 +123,10 @@
       "tolerance": 0
     }
   ],
-  "metadata_sha256": "04296aea27a35028466a69a7ac4cd89c11fdda68ee542fb1cc9281ad91a77a6c",
+  "metadata_sha256": "0a4918b7c3203ce31f811472e95cdcd889360c8da7ea66b611a13b0bc9cab566",
   "operator": {
     "library_id": "tables",
-    "library_version": "1.4.0",
+    "library_version": "1.4.1",
     "operator_id": "report.summary"
   },
   "source_sha256": "dda8a466e2f58643e508835e3a17fba067bb9ea1a9fc63a48275c9b265896128"

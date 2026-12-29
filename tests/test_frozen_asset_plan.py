@@ -136,7 +136,9 @@ def test_exact_runtime_plan_and_m49_link(actors):
         assert all(required.count(ref) == 1 for required in body["operators"].values())
         if n == 2:
             entry = body["entries"][1]
-            assert entry["id"] == "m49_regions" and entry["sources"][0]["mode"] == "hardlink"
+            assert entry["id"] == "m49_regions"
+            assert all(len(e["sources"]) >= 2 and all(s["kind"] == "https" for s in e["sources"])
+                       for e in body["entries"])
             assert "placement" not in entry and body["bytes_total"] == SIZE + entry["size"]
         else:
             assert body["bytes_total"] == SIZE and all(items == [ref] for items in body["operators"].values())

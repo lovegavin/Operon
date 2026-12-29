@@ -24,7 +24,7 @@ def runtime_root(tmp_path_factory):
 def plan():
     from operon.analysis import _catalog
     operators = _catalog()
-    del operators["tables", "1.4.0", "table.m49_region"]
+    del operators["tables", "1.4.1", "table.m49_region"]
     graph = {
         "graph_id": "sales",
         "inputs": {"sales": {"type": "text", "file": "monthly.csv"}},
@@ -42,7 +42,7 @@ def plan():
 
 
 def _table(operator):
-    return {"library_id": "tables", "library_version": "1.4.0", "operator_id": operator}
+    return {"library_id": "tables", "library_version": "1.4.1", "operator_id": operator}
 
 
 def _digest(data):
@@ -114,7 +114,7 @@ def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path, ru
         assert step["status"] == "succeeded"
         name = ("table.group", "chart.bar", "report.summary")[index]
         assert step["operator"] == _table(name)
-        metadata, source = operators["tables", "1.4.0", name]
+        metadata, source = operators["tables", "1.4.1", name]
         assert calls[index][1]["source"] == source
         if index:
             assert calls[index][1]["inputs"] == {"groups": form}
@@ -133,7 +133,7 @@ def test_real_fanout_isolated_reruns_and_digests(plan, monkeypatch, tmp_path, ru
 @pytest.mark.parametrize("change", ["metadata", "source", "identity", "library", "operator", "assets", "environment"])
 def test_reject_before_assembly(plan, change, tmp_path):
     _, _, operators = plan
-    key = ("tables", "1.4.0", "chart.bar")
+    key = ("tables", "1.4.1", "chart.bar")
     metadata, source = operators[key]
     if change == "metadata":
         metadata["outputs"]["svg"] = "json"

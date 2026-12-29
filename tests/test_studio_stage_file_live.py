@@ -35,7 +35,10 @@ ANALYSIS = CHOOSE + r"""
   await logout();
   await login('Owner');
   await click('library-files');
-  const card = picker(), source = field('sources').querySelector('[data-digest]');
+  const card = picker(), [runtime, source] = field('sources').querySelectorAll('[data-digest]');
+  check(runtime.placeholder.endsWith('.zip') && !runtime.value, 'runtime choice is empty');
+  runtime.value = 'independent.zip';
+  runtime.dispatchEvent(new win.Event('input', {bubbles:true}));
   check(card && card.textContent.includes('owner / m49-regions.csv') &&
         card.textContent.includes(source.dataset.digest), 'destination and digest');
   check(fileName(card) === '未选择文件', 'empty lookup picker');
@@ -117,7 +120,7 @@ LATE = CHOOSE + r"""
     }
     return reply;
   };
-  const source = field('sources').querySelector('[data-digest]');
+  const source = field('sources').querySelectorAll('[data-digest]')[1];
   pick(card);
   source.value = '更换/大区.csv';
   source.dispatchEvent(new win.Event('input', {bubbles:true}));
@@ -155,8 +158,12 @@ def test_stage_before_link_in_browser(published, live_studio, tmp_path, record_p
     assert before == {"probe": "staged", "calls": 3, "digest": published["sha256"]}
     source = owner / published["name"]
     assert source.read_bytes() == RAW and source.stat().st_nlink == 1
+    from runtime_assets import runtime_path
+    from scripts.build_operator_runtime import SHA256
+    (owner / "independent.zip").write_bytes(runtime_path().read_bytes())
     resume.set()
     assert observations.get(timeout=30) == {"verified": True}
+    assert (owner / "independent.zip").samefile(data / "assets/blobs" / SHA256)
     assert source.samefile(data / "assets/blobs" / published["sha256"])
     record_property("direct_link", json.dumps({**published, "calls": before["calls"], "separate_link": True}))
 
@@ -182,7 +189,20 @@ CHECK_VIEW = CHOOSE + r"""
     if (!option().checked) option().click();
     q('#asset-resolve-library').click();
     await wait('saved plan', () => !q('#asset-resolve-library').disabled &&
-      q('#asset-resources-list .reference-picker') && q('[data-asset-plan-action="run"]'));
+      q('#asset-resources-list .asset-download-sources') && q('[data-asset-plan-action="run"]'));
+    check(!q('#asset-resources-list .reference-picker') &&
+      doc.querySelectorAll('#asset-resources-list .asset-download-sources code').length === 4, 'public sources only');
+    for (const [index, path] of ['independent.zip', 'm49-regions.csv'].entries()) {
+      q('[data-asset-resource-edit="' + index + '"]').click();
+      const box = q('#asset-rs-path');
+      check(!box.value && !q('#asset-rs-urls'), 'blank private override');
+      box.value = path;
+      q('[data-asset-resource-apply="' + index + '"]').click();
+    }
+    q('#asset-plan-save').click();
+    await wait('save user links', () => !q('#asset-plan-save').disabled &&
+      !q('#asset-plan-verify').disabled && q('#asset-resources-list .reference-picker'));
+    check(!q('#asset-plan-edit-status').classList.contains('error'), 'user links saved');
     return q('#asset-resources-list .reference-picker');
   };
 """
@@ -268,7 +288,7 @@ PLAN_LABELS = CHECK_VIEW + r"""
     const info = q('#asset-saved-rows').innerText;
     labels.push({lang, title, count:q('#asset-res-count').textContent,
       untranslated:lang === 'en' && /[\u3400-\u9fff]/.test(editor + info),
-      singular:editor.includes('1 asset') && !editor.includes('1 assets'),
+      plural:editor.includes('2 assets') || editor.includes('2 resources'),
       selected:card.isConnected && !ready(card).disabled && card.querySelector('input').files.length === 1});
   }
   await observe({labels});
@@ -284,7 +304,7 @@ def test_pinned_source_labels_survive_language_changes(published, live_studio, r
     assert en == again and en["selected"] and zh["selected"]
     assert "relative" in en["title"].lower() and "absolute" not in en["title"].lower()
     assert "相对" in zh["title"] and "绝对" not in zh["title"]
-    assert en["singular"] and not en["untranslated"] and "条" not in en["count"]
+    assert en["plural"] and not en["untranslated"] and "条" not in en["count"]
 
 
 PREPARING = CHECK_VIEW + r"""

@@ -25,7 +25,7 @@ APP_TAG = re.compile("studio-v" + VERSION)
 SUMS = "SHA256SUMS.txt"
 REPOSITORY = "lovegavin/Operon"
 ANCHOR = "studio-v1.0.1"
-ANCHOR_PIN = "2dc26e5d85d4996b9c1e49952cec30f01316fcd399200a2ae5360b351d958b7e"
+ANCHOR_PIN = staging.ANCHOR_PIN
 
 
 def _assets(release):
@@ -76,7 +76,12 @@ def predecessor(releases, latest, tag=None):
                 raise ValueError("Unexpected cumulative release tag")
             continue
         current, pin = _assets(release)
-        if not wheels.items() < current.items():
+        if previous is anchor and wheels.keys() == staging.SOURCE_UPGRADES.keys():
+            replacements = set(staging.SOURCE_UPGRADES.values())
+            if (not replacements < current.keys() or len(current) != len(replacements) + 1
+                    or wheels.keys() & current.keys()):
+                raise ValueError("Missing upgraded library, retained local sources or unexpected addition")
+        elif not wheels.items() < current.items():
             raise ValueError("Previous wheel missing, renamed, changed or no library added")
         previous, wheels = release, current
     return previous, pin

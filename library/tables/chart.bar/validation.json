@@ -107,10 +107,10 @@
       "tolerance": 0.000500001
     }
   ],
-  "metadata_sha256": "77ae220ef02daaa4bc9423de323361db6049e5afaf1be2a8f78f9f2967b48b2c",
+  "metadata_sha256": "bc20fa456104cf1ebc6febf764b16e2244f2a213f3a2ef5970db8d5488d1b3ee",
   "operator": {
     "library_id": "tables",
-    "library_version": "1.4.0",
+    "library_version": "1.4.1",
     "operator_id": "chart.bar"
   },
   "source_sha256": "de4469e7370c7c1d5cb53202da9a17ebbd1f76146c1f525ea1725f43fd08ce51"

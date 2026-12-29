@@ -14,7 +14,7 @@ from scripts.build_operator_runtime import runtime_declaration
 from operon.libraries.package import build_library_wheel, canonical_json_bytes
 from scripts.build_official_library import inspect_wheel, stage_files, stage_operator
 
-LIBRARY = {"name": "operon-statistics", "version": "1.5.0"}
+LIBRARY = {"name": "operon-statistics", "version": "1.5.1"}
 SOURCES = ROOT / "library/statistics"
 ADJUSTMENTS = {"bh_adjust": "Benjamini-Hochberg adjusted p-values",
                "bonferroni": "Bonferroni adjusted p-values",
@@ -48,7 +48,7 @@ CONTINGENCY = {"chi_square": "Pearson chi-square test of independence for 2 by 2
 TITLES = {**ADJUSTMENTS, **EXACT, **{name: row[0] for name, row in COLUMN_TESTS.items()}, **CONTINGENCY}
 MEMBERS = {"1.0.0": tuple(ADJUSTMENTS), "1.1.0": (*ADJUSTMENTS, *EXACT),
            "1.2.0": (*ADJUSTMENTS, *EXACT, *OBSERVATIONS), "1.3.0": (*ADJUSTMENTS, *EXACT, *COLUMN_TESTS),
-           "1.4.0": tuple(TITLES), "1.5.0": tuple(TITLES)}
+           "1.4.0": tuple(TITLES), "1.5.0": tuple(TITLES), "1.5.1": tuple(TITLES)}
 
 
 def source(name):

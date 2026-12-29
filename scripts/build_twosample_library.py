@@ -16,7 +16,7 @@ from scripts.build_operator_runtime import runtime_declaration
 from scripts.build_statistics_library import SOURCES as STATISTICS
 
 
-LIBRARY = {"name": "operon-twosample", "version": "1.0.0"}
+LIBRARY = {"name": "operon-twosample", "version": "1.0.1"}
 SOURCES = ROOT / "library/twosample"
 METHODS = {
     "ansari_bradley": ("Ansari-Bradley test of scale", ("_ranks", "_chi", "_normal_tail")),

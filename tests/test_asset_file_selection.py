@@ -11,7 +11,7 @@ from operon.accounts import Accounts
 from operon.assets import AssetError, plan, saved
 from operon.assets.install import install_plan
 from operon.libraries import LibraryError, deploy_assets
-from runtime_assets import stage_runtime
+from runtime_assets import select_links, stage_runtime
 from scripts.build_operator_runtime import SHA256, SIZE
 
 NAME = "table.m49_region"
@@ -26,18 +26,18 @@ def selection(tmp_path):
     user = accounts.create("alice", "agent")["account"]
     access = saved.PlanAccess(accounts, user, saved.local_identity(tmp_path, data))
     workspace = analysis.Workspace(data, user)
-    doc = workspace.asset_plan(access.creator(), version="1.4.0", names=[NAME])
+    doc = workspace.asset_plan(access.creator(), version="1.4.1", names=[NAME])
     return data, owner, workspace, access, doc
 
 
 def test_extracted_capsule_survives_library_removal_and_rejects_damage(selection, monkeypatch):
     data, _, workspace, access, _ = selection
-    graph = analysis.discover(library_id="tables", library_version="1.4.0", operator_id=NAME)["example"]["graph"]
+    graph = analysis.discover(library_id="tables", library_version="1.4.1", operator_id=NAME)["example"]["graph"]
     revision = workspace.save(json.dumps(graph))["revision"]
     capsule = workspace.build(revision, json.dumps({"csv": "a,b\nA,1\n"}))["capsule_id"]
     monkeypatch.setattr(analysis, "TABLES", data / "absent")
     with pytest.raises(analysis.AnalysisError, match="unavailable"):
-        workspace.asset_plan(access.creator(), version="1.4.0", names=[NAME])
+        workspace.asset_plan(access.creator(), version="1.4.1", names=[NAME])
     document = workspace.asset_plan(access.creator(), capsule=capsule)
     assert document["capsule_id"] == capsule and len(document["operators"]) == 3
     assert "a,b" not in str(document) and "def run" not in str(document)
@@ -57,10 +57,10 @@ def test_extracted_capsule_survives_library_removal_and_rejects_damage(selection
 def test_path_edit_only_and_same_selection_reloads_saved_source(selection):
     data, _, workspace, access, doc = selection
     imported = saved.import_plan(data, doc, access)
-    changed = deepcopy(imported)
+    changed = select_links(imported)
     changed["entries"][0]["sources"][0]["path"] = "新目录/地区.csv"
     current = saved.save_plan(data, changed, access)
-    path = plan.publish_plan(data, workspace.asset_plan(access.creator(), version="1.4.0", names=[NAME]),
+    path = plan.publish_plan(data, workspace.asset_plan(access.creator(), version="1.4.1", names=[NAME]),
                              origin={"kind": "library", "name": "tables"}, publisher="alice")
     assert plan.load_plan(path) == current
     assert plan._plan_files(data) == [path]
@@ -75,10 +75,10 @@ def test_path_edit_only_and_same_selection_reloads_saved_source(selection):
         lambda p: p["entries"][0]["sources"][0].update(path="../data"),
         lambda p: p["entries"][0]["sources"][0].update(path=12),
         lambda p: p["entries"][0]["sources"].append({"kind": "local", "path": "other.csv"}),
-        lambda p: p["operators"].update({"tables@1.4.0:" + NAME: []}),
+        lambda p: p["operators"].update({"tables@1.4.1:" + NAME: []}),
         lambda p: p["entries"].clear(),
         lambda p: p["entries"].append(p["entries"][0]),
-        lambda p: p["source"]["implementations"]["tables@1.4.0:" + NAME].update(library_version="2.0.0"),
+        lambda p: p["source"]["implementations"]["tables@1.4.1:" + NAME].update(library_version="2.0.0"),
         lambda p: p["source"]["files"][0]["selector"].update(sha256="b" * 64),
         lambda p: p["source"].pop("files"),
         lambda p: p.update(source=None),
@@ -99,6 +99,7 @@ def test_path_edit_only_and_same_selection_reloads_saved_source(selection):
 def test_deploy_requires_verified_administrator_source_and_budget(selection):
     data, owner, workspace, access, doc = selection
     path = plan.publish_plan(data, doc)
+    doc = saved.save_plan(data, select_links(doc), selection[3])
     source = data / "workspaces/owner" / SOURCE.name
     stage_runtime(source.parent)
     source.write_bytes(SOURCE.read_bytes())
@@ -136,9 +137,10 @@ def test_deploy_requires_verified_administrator_source_and_budget(selection):
     with pytest.raises(LibraryError) as damaged:
         deploy_assets(data, plan=str(path), account=owner)
     assert damaged.value.code == "asset_store_corrupt"
-    only = workspace.asset_plan(access.creator(), version="1.4.0", names=["table.group"])
-    assert only["entries"] == [doc["entries"][0]]
-    assert only["operators"] == {"tables@1.4.0:table.group": ["cpython_3_12_16_x86_64@any@" + SHA256]}
+    only = workspace.asset_plan(access.creator(), version="1.4.1", names=["table.group"])
+    assert only["entries"] == [selection[4]["entries"][0]]
+    assert select_links(only)["entries"] == [doc["entries"][0]]
+    assert only["operators"] == {"tables@1.4.1:table.group": ["cpython_3_12_16_x86_64@any@" + SHA256]}
     reused = deploy_assets(data, plan=str(plan.publish_plan(data, only)), account=owner, budget_bytes=0)
     assert not reused["installed"] and reused["bytes_skipped"] == SIZE
 
@@ -150,6 +152,7 @@ def test_mcp_deployment_cannot_issue_its_own_approval_or_reuse_one(selection):
     key = accounts.issue_mcp_key("owner")["key"]
     command = "library-installer.deploy-assets"
     args = {"plan": str(plan.publish_plan(data, doc))}
+    doc = saved.save_plan(data, select_links(doc), selection[3])
     source = data / "workspaces/owner" / SOURCE.name
     stage_runtime(source.parent)
     source.write_bytes(SOURCE.read_bytes())
@@ -174,6 +177,7 @@ def test_equal_bytes_in_unregistered_file_are_not_a_verified_hardlink(selection,
     runtime, entry = doc["entries"]
     assert runtime["sha256"] == SHA256 and entry["id"] == "m49_regions"
     path = plan.publish_plan(data, doc)
+    doc = saved.save_plan(data, select_links(doc), selection[3])
     source = data / "workspaces/owner" / SOURCE.name
     target = data / "assets/blobs" / entry["sha256"]
     for file in (source, target):
@@ -201,6 +205,7 @@ def test_concurrent_approved_installers_count_a_new_blob_once(selection, monkeyp
 
     data, owner, _, _, doc = selection
     path = plan.publish_plan(data, doc)
+    doc = saved.save_plan(data, select_links(doc), selection[3])
     source = data / "workspaces/owner" / SOURCE.name
     stage_runtime(source.parent)
     source.write_bytes(SOURCE.read_bytes())
