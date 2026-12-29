@@ -173,13 +173,23 @@ def label(text):
     return text["zh"] + " / " + text["en"]
 
 
-def render(tree):
+def render(tree, documents):
     lines = []
     for group in tree["groups"]:
         lines += ["<details>", "<summary>📁 " + label(group["title"]) + "</summary>", ""]
         for library in group["libraries"]:
             lines += [f'<details><summary>📁 <code>{library["id"]}</code> · {label(library["title"])}</summary>', ""]
-            logs = []
+            link = library["changelog"]
+            lines += [f'📄 [CHANGELOG.md]({link}) · 更新日志 / Change log', ""]
+            if not group["archive"]:
+                text = documents[link.rsplit("/", 1)[1]].decode()
+                entries = text.split("\n## ")[1:]
+                lines += ["<details><summary>展开阅读 / Read changes</summary>", ""]
+                for entry in entries[:4]:
+                    # The version rows below already link every file. Keep long evidence tables in the download.
+                    excerpt = entry.split("\n- [", 1)[0].split("\n| ", 1)[0].strip()
+                    lines += ["#### " + excerpt, ""]
+                lines += ["</details>", ""]
             for row in library["versions"]:
                 names = []
                 for item in row["files"]:
@@ -194,9 +204,7 @@ def render(tree):
                     names.append(f"[{title}]({official.RELEASES}/download/{tag}/{name})")
                 archived = all(f["tag"] != official.TAG for f in row["files"])
                 suffix = " · 归档 / Archive" if archived and not group["archive"] else ""
-                lines.append(f'- **{row["version"]}**{suffix} → ' + " · ".join(names))
-                logs.append(f'- {row["date"]} · {row["version"]} · {label(row["change"])}')
-            lines += ["", "<details><summary>更新日志 / Change log</summary>", "", *logs, "", "</details>", "",
-                      "</details>", ""]
+                lines.append(f'- **{row["version"]}** · {row["date"]}{suffix} → ' + " · ".join(names))
+            lines += ["", "</details>", ""]
         lines += ["</details>", ""]
-    return "\n".join(lines)
+    return "\n".join(lines).rstrip()

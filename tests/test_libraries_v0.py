@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from operon.accounts import Accounts
-from operon.assets import blob_store
+from operon.assets import blob_store, local_files
 from operon.libraries.installer import (
     deploy_assets,
     fetch_library_assets,
@@ -40,6 +40,8 @@ from operon.libraries.package import (
     wheel_filename,
 )
 from library_fixtures import legacy_wheel
+from runtime_assets import stage_runtime
+from scripts.build_operator_runtime import FILENAME, SHA256, SIZE, runtime_declaration
 
 NAME = "operon-core"
 VERSION = "1.0.0"
@@ -56,8 +58,7 @@ def _manifest(name: str = NAME, version: str = VERSION, **overrides) -> dict:
                 "inputs": {"csv": "text"},
                 "parameters": {"limit": {"type": "integer", "required": True}},
                 "outputs": {"form": "form", "rows": "json"},
-                "assets": [],
-                "environment": [],
+                **runtime_declaration(),
             }
         ],
     }
@@ -191,6 +192,7 @@ _MANIFEST_CASES = [
         "operators[0].id",
     ),
     ("duplicate_id", _duplicate_operator, "library_manifest_invalid", "operators[1].id"),
+    ("missing_runtime", lambda d: d["operators"][0].pop("python_runtime"), "library_manifest_invalid", "operators[0]"),
     (
         "missing_environment",
         lambda d: d["operators"][0].pop("environment"),
@@ -527,7 +529,7 @@ def _install_file_library(tmp_path: Path, files: dict[str, tuple[str, bytes]]) -
     """Pair every location with the operator's declaration per docs/protocol/operator-library.md."""
     manifest = _manifest()
     operator = manifest["operators"][0]
-    entries = []
+    entries = [local_files._entry(operator["assets"][0], FILENAME)]
     for name, (location, payload) in files.items():
         digest = hashlib.sha256(payload).hexdigest()
         selector = {"sha256": digest, "min_bytes": len(payload), "max_bytes": len(payload)}
@@ -542,7 +544,7 @@ def _install_file_library(tmp_path: Path, files: dict[str, tuple[str, bytes]]) -
     plan = finalize_plan({
         "schema": "asset-plan",
         "source": {"type": "library", "library_id": NAME, "library_version": VERSION},
-        "operators": {operator["id"]: [name + "@any@1" for name in files]},
+        "operators": {operator["id"]: [entry["id"] + "@any@" + entry["version"] for entry in entries]},
         "entries": entries,
     })
     (folder / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
@@ -557,9 +559,10 @@ def test_deploy_assets_materialises_a_library_plan(tmp_path: Path) -> None:
     weights = Accounts.workspace_directory(root, "supplier") / "inputs/weights.bin"
     weights.parent.mkdir(parents=True)
     weights.write_bytes(b"abc")
+    runtime = stage_runtime(weights.parent.parent)
     args = {"library": NAME, "version": VERSION}
     status = fetch_status(root, **args)
-    assert status["link_files"] == 1 and status["files_expected"] == 0
+    assert status["link_files"] == 2 and status["files_expected"] == 0
     for extra, code in [({}, "permission_denied"), ({"account": account, "mode": "copy"}, "invalid_argument")]:
         with pytest.raises(LibraryError) as denied:
             deploy_assets(root, **args, **extra)
@@ -570,32 +573,54 @@ def test_deploy_assets_materialises_a_library_plan(tmp_path: Path) -> None:
     assert result["plan_id"] == status["plan_id"] and result["plan_path"] is None
     assert result["library"] == NAME and result["library_version"] == VERSION
     assert result["store_kind"] == "root_files" and result["network_downloads"] == 0
-    item, = result["installed"]
-    assert item["id"] == "weights" and item["mode"] == "hardlink"
-    assert item["size"] == result["bytes_installed"] == 3
+    installed = {item["id"]: item for item in result["installed"]}
+    assert set(installed) == {"weights", runtime_declaration()["python_runtime"]["asset"]}
+    assert (root / "assets/blobs" / SHA256).samefile(runtime)
+    item = installed["weights"]
+    assert item["mode"] == "hardlink"
+    assert item["size"] == 3 and result["bytes_installed"] == SIZE + 3
     digest = hashlib.sha256(b"abc").hexdigest()
     assert item["sha256"] == digest and (root / "assets/blobs" / digest).samefile(weights)
     assert blob_store.supply(root, {"sha256": digest}, None) == 3
 
 
 @pytest.mark.parametrize("referenced", [False, True])
-def test_packaged_location_cannot_add_an_undeclared_file(tmp_path: Path, referenced: bool) -> None:
+@pytest.mark.parametrize("include_runtime", [False, True])
+def test_packaged_location_cannot_add_an_undeclared_file(tmp_path: Path, referenced: bool, include_runtime: bool) -> None:
     folder = _make_source(tmp_path / "source")
+    runtime = local_files._entry(runtime_declaration()["assets"][0], FILENAME)
+    refs = [runtime["id"] + "@any@" + runtime["version"]] if include_runtime else []
+    if referenced:
+        refs.append("extra@any@1")
     plan = finalize_plan({
         "schema": "asset-plan",
         "source": {"type": "library", "library_id": NAME},
-        "operators": {f"{NAME}.count": ["extra@any@1"] if referenced else []},
-        "entries": [{"id": "extra", "version": "1", "kind": "resource", "platform": "any",
+        "operators": {f"{NAME}.count": refs},
+        "entries": [*([runtime] if include_runtime else []),
+                    {"id": "extra", "version": "1", "kind": "resource", "platform": "any",
                      "unpack": "none", "sources": [{"kind": "https", "url": "https://example.invalid/extra.bin"}]}],
     })
     (folder / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
     root = tmp_path / "data"
     install_library(root, legacy_wheel(folder))
     account = Accounts(root, tmp_path / "secrets").create("supplier", "admin")["account"]
+    if include_runtime and not referenced:
+        runtime_file = stage_runtime(Accounts.workspace_directory(root, "supplier"))
+        with pytest.raises(LibraryError) as empty:
+            fetch_library_assets(root, library=NAME, version=VERSION, dry_run=True)
+        assert empty.value.code == "asset_plan_empty"
+        status = fetch_status(root, library=NAME, version=VERSION)
+        assert status["files_expected"] == 0 and status["link_files"] == 1
+        deployed = deploy_assets(root, library=NAME, version=VERSION, account=account)
+        assert [item["id"] for item in deployed["installed"]] == [runtime["id"]]
+        assert deployed["network_downloads"] == 0 and (root / "assets/blobs" / SHA256).samefile(runtime_file)
+        assert not (root / "asset-files").exists()
+        return
+    # Omitting the mandatory runtime and referencing an undeclared asset are both conflicts.
     for operation, options in [(fetch_library_assets, {"dry_run": True}), (deploy_assets, {"account": account})]:
         with pytest.raises(LibraryError) as denied:
             operation(root, library=NAME, version=VERSION, **options)
-        assert denied.value.code == ("asset_plan_conflict" if referenced else "asset_plan_empty")
+        assert denied.value.code == "asset_plan_conflict"
     assert not (root / "assets").exists() and not (root / "asset-files").exists()
 
 
@@ -708,7 +733,7 @@ def test_verify_assets_reports_missing_and_size_mismatch(tmp_path: Path) -> None
     (dest / "ok" / "ok.bin").write_bytes(b"data")
     (dest / "short" / "short.bin").write_bytes(b"abc")
     result = verify_library_assets(root, library=NAME, version=VERSION, dest=dest, digest_limit=0)
-    assert result["entries"] == 3
+    assert result["entries"] == 4 and result["link_files"] == 1
     assert not result["verified"] and result["digest_unchecked"] == 3
     assert result["counts"] == {
         "ok": 1, "missing": 1, "size_mismatch": 1, "digest_mismatch": 0, "no_source": 0,

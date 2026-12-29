@@ -12,7 +12,8 @@ from mcp.shared.memory import create_connected_server_and_client_session
 
 from operon import analysis, mcp_server
 from operon.libraries import LibraryError, list_libraries, official
-from scripts import library_channel as channel, library_delivery as delivery, library_tree
+from scripts import library_channel as channel, library_delivery as delivery, library_logs, library_tree
+from scripts import stage_library_set as staging
 from scripts.stage_library_set import BUILDERS, keyword_snapshot, build_table_wheel, SOURCE_UPGRADES
 from test_root_cli import invoke
 from test_studio_account_roles_live import SCENARIO
@@ -95,7 +96,8 @@ def _publish(repo, directory, wheels, before=None):
     snapshot = keyword_snapshot()
     data = json.dumps(snapshot).encode()
     (directory / "form-info.json").write_bytes(data)
-    report = dict(previous_manifest_sha256=previous, retained=retained, operator_plans=85,
+    report = dict(previous_manifest_sha256=previous, retained=retained,
+                  operator_plans=sum(len(list(staging.wheel_operators(path))) for path in wheels),
                   wheels={path.name: sha256(path.read_bytes()).hexdigest() for path in wheels},
                   form_info=dict(file="form-info.json", sha256=sha256(data).hexdigest(),
                                  source_sha256=snapshot["sha256"], active=len(snapshot["active"]),
@@ -140,23 +142,35 @@ def distribution(wheels, tmp_path, monkeypatch):
     return repo
 
 
-def test_cumulative_publications_preserve_every_attachment(wheels, distribution, tmp_path):
+def test_cumulative_publications_preserve_every_attachment(wheels, distribution, tmp_path, monkeypatch):
     repo = distribution
     before = dict(repo.files)
     previous = channel.current(repo.release)[0]
-    extra = tmp_path / "operon_library-operon-seed-2.8.0-py3-none-any.whl"
-    extra.write_bytes(b"transport fixture")
+    monkeypatch.setattr(staging, "CANDIDATE", "1.5.0")
+    spatial = next(m for m in BUILDERS if m.LIBRARY["name"] == "operon-spatial")
+    extra, _ = staging._combine(tmp_path, tmp_path / "fixtures", "operon-spatial", [spatial])
     updated = _publish(repo, tmp_path / "next", [*wheels, extra],
                        dict(manifest=previous, assets={a["name"]: a["digest"] for a in repo.release["assets"]}))
     assert repo.files.items() > before.items()
-    assert len(repo.files) == len(before) + 5 and updated["latest"] == delivery.ANCHOR
+    additions = repo.files.keys() - before.keys()
+    assert len(additions) == 9 and updated["latest"] == delivery.ANCHOR
+    assert {k for k in additions if not k.endswith(".md")} == {
+        extra.name, official.tree_name(updated["manifest"]), *channel.names(updated["manifest"]).values()}
+    assert len([k for k in additions if k.endswith(".md")]) == 4
     tree = official.catalog()
     assert [h["manifest"] for h in tree["history"]] == [updated["manifest"], previous]
-    assert tree["history"][0]["added"] == ["operon-seed 2.8.0"]
-    versions = tree["groups"][0]["libraries"][0]["versions"]
-    assert versions[0]["version"] == "2.8.0" and versions[1]["version"] == "2.7.1"
+    assert tree["history"][0]["added"] == ["operon-spatial 1.5.0"]
+    library = next(lib for g in tree["groups"] for lib in g["libraries"] if lib["id"] == "operon-spatial")
+    versions = library["versions"]
+    assert versions[0]["version"] == "1.5.0" and versions[1]["version"] == "1.4.1"
+    history = repo.files[library["changelog"].split("/")[-1]].decode()
+    assert history.index("## 1.5.0") < history.index("## 1.4.1")
+    current = tree["history"][0]["logs"]
+    assert "无变更 / No changes" in repo.files[current["form-info"].split("/")[-1]].decode()
+    assert all(event["manifest"][:16] in repo.files[current["CHANGELOG"].split("/")[-1]].decode()
+               for event in tree["history"])
     assert all("install" not in f for v in versions[2:] for f in v["files"])
-    assert library_tree.render(tree) in repo.release["body"] and repo.release["body"].count(channel.HISTORY) == 1
+    assert library_tree.render(tree, repo.files) in repo.release["body"] and repo.release["body"].count(channel.HISTORY) == 1
     assert repo.release["body"].count("Change log") == sum(len(g["libraries"]) for g in tree["groups"])
     repo.release["assets"].pop()
     with pytest.raises(ValueError, match="Incomplete"):
@@ -218,6 +232,124 @@ def test_reject_changed_selection_or_download(distribution, tmp_path, fault):
     assert not list_libraries(tmp_path / "data")
 
 
+def test_release_documents_are_read_only_and_complete(distribution, wheels, tmp_path):
+    repo = distribution
+    tree = official.catalog()
+    libraries = [library for group in tree["groups"] for library in group["libraries"]]
+    docs = tree["history"][0]["logs"]
+    assert docs.keys() == official.LOG_BASES
+    keywords = repo.files[docs["form-info"].split("/")[-1]].decode()
+    for key, row in keyword_snapshot()["active"].items():
+        assert f"### `{key}`" in keywords and row["zh"] in keywords and row["en"] in keywords
+    assert "`operon-spatial@1.4.1`" in keywords and "`spatial.smooth`" in keywords
+    assert repo.release["body"].count("Read changes") == len(wheels)
+    assert "6 个算子 / operators · 8/8" in repo.release["body"]
+    linked = {url.split("/")[-1] for url in docs.values()}
+    available = set()
+    for library in libraries:
+        file = library["changelog"].split("/")[-1]
+        linked.add(file)
+        log = repo.files[file].decode()
+        assert f"`{library['id']}`" in log and library["changelog"] in repo.release["body"]
+        for row in library["versions"]:
+            assert f"## {row['version']} · {row['date']}" in log
+            for item in row["files"]:
+                assert item["sha256"] in log and item["url"] in log
+                if "install" in item:
+                    assert item["name"].endswith(".whl") and item["tag"] == channel.TAG
+                    available.add(item["name"])
+    assert available == {w.name for w in wheels}
+    assert linked == {name for name in repo.files if name.endswith(".md")}
+    assert len(linked) == len(libraries) + 3
+    assert not linked.intersection(channel.current(repo.release)[1])
+    repo.requests.clear()
+    for name in repo.files.keys() - available:
+        with pytest.raises(LibraryError, match="pinned official"):
+            official.install(tmp_path, official.DOWNLOAD + name + "#sha256=" + sha256(repo.files[name]).hexdigest())
+    assert not repo.requests
+    doc = next(a for a in repo.release["assets"] if a["name"] in linked)
+    doc["digest"] = "sha256:" + "1" * 64
+    with pytest.raises(ValueError, match="altered release log"):
+        channel.current(repo.release)
+    clean = official.catalog()
+    assert "logs" not in clean["history"][0]
+    assert {item["name"] for g in clean["groups"] for lib in g["libraries"] for row in lib["versions"]
+            for item in row["files"] if "install" in item} == available
+
+
+def test_log_maintenance_can_resume_and_cannot_replace_files(distribution, tmp_path, monkeypatch):
+    repo = distribution
+    before = deepcopy(repo.release)
+    before["assets"] = [a for a in before["assets"] if not a["name"].endswith(".md")]
+    before["body"] = channel.HISTORY + "\n<!-- operon-set:" + channel.current(repo.release)[0] + " -->"
+    expected = dict(repo.files)
+    repo.release = deepcopy(before)
+    repo.files = {k: v for k, v in repo.files.items() if not k.endswith(".md")}
+    original = repo.upload
+
+    def interrupted(*args, **kwargs):
+        if len(repo.files) == len(before["assets"]) + 2:
+            raise OSError("connection lost")
+        return original(*args, **kwargs)
+
+    def refresh():
+        return channel.refresh_logs(repo, tmp_path / "first", baseline=before, latest=repo.latest, archives=None)
+
+    monkeypatch.setattr(repo, "upload", interrupted)
+    with pytest.raises(OSError, match="connection lost"):
+        refresh()
+    assert repo.release["body"] == before["body"]
+    monkeypatch.setattr(repo, "upload", original)
+    result = refresh()
+    assert repo.files == expected and refresh() == result and result["release"] == before["id"]
+    assert result["manifest"] == official.catalog()["manifest_sha256"]
+    repo.release["assets"][0]["digest"] = "sha256:" + "0" * 64
+    with pytest.raises(ValueError, match="Original attachment changed"):
+        refresh()
+
+
+def test_keyword_changes_and_retirements():
+    previous = dict(active={"a": 1, "b": 2, "c": 3}, retired={"d": 4})
+    updated = dict(active={"a": 1, "b": 3, "e": 5}, retired={"c": 3, "d": 4})
+    assert library_logs._keyword_delta(updated, previous) == [
+        "新增 / Added — `e`", "定义更新 / Definitions updated — `b`", "废弃 / Retired — `c`"]
+
+
+def test_only_whl_is_eligible_for_local_import(wheels, env, tmp_path, monkeypatch):
+    from operon.libraries import installer
+
+    root, accounts, web = env
+    headers = _owner_headers(web)
+    key = accounts.issue_mcp_key("owner")["key"]
+    command = "library-installer.install"
+
+    def grant():
+        return web.post("/api/elevated", headers=headers, json={"purpose": command, "password": "owner-pass-1"}
+                        ).raise_for_status().json()["ticket"]
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Non-wheel reached package hashing")
+
+    monkeypatch.setattr(installer, "file_sha256", unexpected)
+    raw = wheels[0].read_bytes()
+    for suffix in (".md", ".whl.json", ".zip", ".txt", ".WHL", ""):
+        package = tmp_path / ("library" + suffix)
+        package.write_bytes(raw)
+        staged = web.post("/api/packages/stage", params={"name": package.name}, headers=headers, content=raw)
+        assert staged.status_code == 400 and staged.json()["error"]["code"] == "invalid_argument"
+        body = dict(command=command, args=dict(file=str(package)), ticket=grant())
+        result = web.post("/api/execute", headers=headers, json=body).raise_for_status().json()
+        assert result["error"]["code"] == "library_wheel_invalid"
+        args = ["--json", "--token", headers["Authorization"].split()[1], "--ticket", grant(),
+                "library-installer", "install", "--file", str(package)]
+        cli = invoke(root, args)
+        assert cli.code and json.loads(cli.err)["error"]["code"] == "library_wheel_invalid", cli.err
+        result = mcp_server.dispatch_tool(root, key, command, dict(file=str(package), ticket=grant()))
+        assert result["error"]["code"] == "library_wheel_invalid", result
+    assert not list_libraries(root / "data")
+    assert not (root / "data/package-uploads").exists()
+
+
 def _scenario(request):
     if not os.getenv("OPERON_TEST_LIVE_STORE"):
         request.getfixturevalue("distribution")
@@ -248,6 +380,18 @@ def _scenario(request):
   await ready(() => buttons().length);
   check(visible(q('#library-browse')) && visible(q('#library-install')), 'keep local import');
   const files = buttons().map(b => b.dataset.officialInstall);
+  check(files.every(name => name.endsWith('.whl')), 'wheel buttons only');
+  check([...tree.querySelectorAll('a[href$=".md"]')].length >= 12, 'readable log links');
+  check(q('#library-picker').accept === '.whl', 'wheel picker');
+  q('#library-file').value = 'CHANGELOG.whl.md';
+  q('#library-install').click();
+  check(!q('#credential-dialog').open && !q('#library-file').value &&
+        q('#library-status').textContent.includes('.whl'), 'reject document before approval');
+  const invalid = new win.DataTransfer();
+  invalid.items.add(new win.File(['not a wheel'], 'form-info.json'));
+  q('#library-picker').files = invalid.files;
+  q('#library-picker').dispatchEvent(new win.Event('change'));
+  check(!q('#library-file').value && q('#library-status').textContent.includes('.whl'), 'reject non-wheel picker');
   const filter = q('#library-store-filter');
   function search(text) {filter.value=text;filter.dispatchEvent(new win.Event('input',{bubbles:true}));}
   language('zh');

@@ -1,12 +1,14 @@
 """Append distributions and immutable keyword snapshots for docs/protocol/operator-library.md."""
 
+from copy import deepcopy
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
 import tempfile
 
 from operon.libraries import official
-from scripts import library_tree
+from scripts import library_logs, library_tree
 
 TAG = official.TAG
 TITLE = "Operon 算子库 · Operator Libraries"
@@ -40,6 +42,8 @@ def current(release):
         raise ValueError("Missing or duplicate library snapshot")
     expected.update(official.tree_name(pin) for pin in pins)
     assets = {a["name"]: a for a in release["assets"]}
+    index = official.log_index(body, pins, assets)
+    expected.update(official.log_name(k, v) for row in index.values() for k, v in row.items())
     if (len(assets) != len(release["assets"]) or {k for k in assets if not k.endswith(".whl")} != expected
             or any(a["state"] != "uploaded" or not re.fullmatch(r"sha256:[a-f0-9]{64}", a.get("digest") or "")
                    for a in assets.values())):
@@ -49,28 +53,83 @@ def current(release):
     return pins[0], selected
 
 
-def page(repo, report, tree):
+def page(repo, report, tree, logs):
+    index, documents_by_name, overview, keywords = logs
+    tree = deepcopy(tree)
+    official.attach_logs(tree, index)
     root = f"https://github.com/{repo}/releases"
-    header = [f"**[Studio 最新版 / Latest Studio]({root}/latest)**",
-              f'{len(report["wheels"])} 个可安装版本 / installable versions · '
-              f'{report["operator_plans"]} 个算子 / operators · '
-              f'{report["form_info"]["active"]} 个 Form info 关键词 / keywords',
-              "正式库已在 Studio 1.0.2 验证。历史归档保留原件，不纳入商店安装。  \n"
-              "Verified with Studio 1.0.2. Archived originals are available for download only.",
-              "## 文件树 · Files", library_tree.render(tree), HISTORY]
+    documents = tree["history"][0]["logs"]
+    header = [
+        f"**[Studio 最新版 / Latest Studio]({root}/latest)**",
+        f'{len(report["wheels"])} 个可安装版本 / installable versions · '
+        f'{report["operator_plans"]} 个算子 / operators · '
+        f'{report["form_info"]["active"]} 个 Form info 关键字 / keywords',
+        "仅正式 `.whl` 支持商店安装。历史原件和文档可单独下载。  \n"
+        "The store installs verified `.whl` releases only. Archives and documents are available for download.",
+        "## 文件树 · Files",
+        "<details open>\n<summary>📁 发行日志 / Release logs</summary>",
+        f"📄 [CHANGELOG.md]({documents['CHANGELOG']}) · 全库累计日志 / All releases  \n"
+        f"📄 [form-info.md]({documents['form-info']}) · 关键字维护 / Keyword register",
+        "<details><summary>本次变更 / Current changes</summary>", overview, "</details>",
+        "<details><summary>关键字表 / Keyword table</summary>", keywords.replace("# ", "### ", 1), "</details>",
+        "<details><summary>📁 历史发行记录 / Release history</summary>", HISTORY,
+    ]
     for row in tree["history"]:
         pin = row["manifest"]
         files = names(pin)
-        links = [(official.tree_name(pin), "文件树 / Tree"), (files["form-info.json"], "Form info"),
-                 (files["inventory.json"], "清单 / Inventory"), (files[SUMS], "SHA-256")]
+        links = [(official.tree_name(pin), "tree.json"), (files["form-info.json"], "form-info.json"),
+                 (files["inventory.json"], "inventory.json"), (files[SUMS], SUMS)]
         metadata = " · ".join(f"[{text}]({root}/download/{TAG}/{name})" for name, text in links)
-        header.extend([f'<!-- operon-set:{pin} -->\n### {row["date"]} UTC',
+        marker = json.dumps(index[pin], separators=(",", ":"), sort_keys=True)
+        header.extend([f"<!-- operon-set:{pin} -->\n<!-- operon-logs:{pin} {marker} -->",
+                       f'<details><summary>📁 {row["date"]} UTC · {pin[:8]}</summary>',
                        library_tree.label(row["change"]), " · ".join(row["added"]),
-                       metadata + f' · [源码 / Source](https://github.com/{repo}/commit/{row["commit"]})'])
-    if tree["archive_history"]:
-        rows = [f'- {event["date"]} · ' + " · ".join(event["added"]) for event in tree["archive_history"]]
-        header.extend(["<details><summary>历史收录记录 / Archive history</summary>", "\n".join(rows), "</details>"])
+                       f'[CHANGELOG.md]({row["logs"]["release"]}) · [form-info.md]({row["logs"]["form-info"]})',
+                       metadata + f' · [源码 / Source](https://github.com/{repo}/commit/{row["commit"]})',
+                       "</details>"])
+    header.extend(["</details>", "</details>", library_tree.render(tree, documents_by_name)])
     return "\n\n".join(header).strip()
+
+
+def refresh_logs(client, folder, *, baseline, latest, archives):
+    """Attach logs to the existing first set without replacing its tree, tag or packages."""
+    from scripts import library_delivery as delivery
+
+    if (client.repo != delivery.REPOSITORY or not delivery.APP_TAG.fullmatch(latest)
+            or baseline["name"] != TITLE or baseline["draft"] or baseline["prerelease"]
+            or "<!-- operon-logs:" in baseline["body"]):
+        raise ValueError("Expected the original public release before log maintenance")
+    pin, assets = current(baseline)
+    report = json.loads((folder / "inventory.json").read_bytes())
+    delivery.check_ready(report, folder)
+    if delivery.staging._prior(folder, pin) != report["wheels"] or report["retained"]:
+        raise ValueError("Changed initial publication")
+    release = client.release_by_tag(TAG)
+    if any(release[k] != baseline[k] for k in ("id", "tag_name", "name", "draft", "prerelease", "html_url")):
+        raise ValueError("Changed public release")
+    existing = {a["name"]: a for a in release["assets"]}
+    if len(existing) != len(release["assets"]):
+        raise ValueError("Duplicate public files")
+    for asset in baseline["assets"]:
+        actual = existing.get(asset["name"])
+        if not actual or any(actual.get(k) != asset.get(k) for k in
+                             ("id", "digest", "size", "state", "browser_download_url")):
+            raise ValueError("Original attachment changed")
+    if set(assets) != set(report["wheels"]) | set(SNAPSHOTS):
+        raise ValueError("Unexpected original files")
+    for k, asset in assets.items():
+        data = (folder / k).read_bytes()
+        if k == SUMS:
+            data = checksums(data, pin)
+        if "sha256:" + sha256(data).hexdigest() != asset["digest"]:
+            raise ValueError("Snapshot differs from release")
+    tree = library_tree._prior_tree(client, baseline, pin)
+    logs = library_logs.prepare(client, folder, report, tree, archives=archives)
+    body = page(client.repo, report, tree, logs)
+    if (release["body"].replace("\r\n", "\n") not in (body, baseline["body"].replace("\r\n", "\n"))
+            or existing.keys() - {a["name"] for a in baseline["assets"]} - logs[1].keys()):
+        raise ValueError("Unexpected public changes during log maintenance")
+    return _append(client, release, body, pin, latest, logs[1])
 
 
 def publish(client, folder, commit, *, previous_pin, latest):
@@ -100,7 +159,21 @@ def publish(client, folder, commit, *, previous_pin, latest):
         if before != previous_pin or pin == before or prior != report["retained"]:
             raise ValueError("Changed previous library publication")
     tree = library_tree.build(client, folder, report, pin, commit, previous)
-    body = page(client.repo, report, tree)
+    logs = library_logs.prepare(client, folder, report, tree, previous)
+    body = page(client.repo, report, tree, logs)
+    files = dict(logs[1])
+    files[official.tree_name(pin)] = json.dumps(tree, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
+    for source, name in names(pin).items():
+        data = (folder / source).read_bytes()
+        files[name] = checksums(data, pin) if source == SUMS else data
+    return _append(client, previous, body, pin, latest, files, commit=commit,
+                   wheels={name: folder / name for name in report["wheels"]})
+
+
+def _append(client, previous, body, pin, latest, files, *, commit=None, wheels=None):
+    from scripts import library_delivery as delivery
+
+    base = "/repos/" + client.repo
     if len(body) > 124000:
         raise ValueError("Release tree exceeds the GitHub release body limit")
     payload = dict(name=TITLE, body=body, prerelease=False, make_latest="false")
@@ -122,16 +195,14 @@ def publish(client, folder, commit, *, previous_pin, latest):
     address = base + "/releases/" + str(release["id"])
     expected = {a["name"]: a["digest"] for a in release["assets"]}
     with tempfile.TemporaryDirectory() as tmp:
-        staged = {name: folder / name for name in report["wheels"]}
-        tree_file = Path(tmp) / official.tree_name(pin)
-        tree_file.write_bytes(json.dumps(tree, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode())
-        staged[tree_file.name] = tree_file
-        for source, name in names(pin).items():
-            if name in expected:
-                raise ValueError("Refusing to overwrite an earlier snapshot")
-            staged[name] = Path(tmp) / name
-            data = (folder / source).read_bytes()
-            staged[name].write_bytes(checksums(data, pin) if source == SUMS else data)
+        staged = dict(wheels or {})
+        for name, data in files.items():
+            file = Path(tmp) / name
+            file.write_bytes(data)
+            staged[name] = file
+        if not wheels and any(name in expected and expected[name] != "sha256:" + delivery.file_sha256(file)
+                              for name, file in staged.items()):
+            raise ValueError("Conflicting release attachment")
         for name, file in staged.items():
             digest = "sha256:" + delivery.file_sha256(file)
             if name in expected:
@@ -150,11 +221,16 @@ def publish(client, folder, commit, *, previous_pin, latest):
 
     fresh = client.get(address)[0]
     verify_assets(fresh)
-    if fresh["body"] != release["body"] or fresh["draft"] != release["draft"]:
+    if any(fresh[k] != release[k] for k in ("body", "draft", "name", "prerelease")):
         raise ValueError("The release changed during upload")
+    if current(dict(fresh, body=body))[0] != pin:
+        raise ValueError("Changed release before publication")
     verify_latest()
-    status, _, raw = client.request("PATCH", address, payload=dict(payload, draft=False))
-    published = client.json(status, raw, (200,))
+    if not fresh["draft"] and fresh["body"].replace("\r\n", "\n") == body:
+        published = fresh
+    else:
+        status, _, raw = client.request("PATCH", address, payload=dict(payload, draft=False))
+        published = client.json(status, raw, (200,))
     verify_assets(published)
     if (published["draft"] or published["prerelease"] or published["body"].replace("\r\n", "\n") != body
             or current(published)[0] != pin):

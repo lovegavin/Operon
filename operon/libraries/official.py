@@ -24,6 +24,56 @@ MAX_TREE = 8 * 1024 * 1024
 MAX_WHEEL = 64 * 1024 * 1024
 
 
+# Markdown references are deliberately separate from installable files.
+LOG_MARKER = re.compile(r"^<!-- operon-logs:([a-f0-9]{64}) (\{[^\n]*\}) -->$", re.MULTILINE)
+LOG_BASES = {"CHANGELOG", "release", "form-info"}
+
+
+def log_name(key, digest):
+    if (key not in LOG_BASES and not re.fullmatch(r"CHANGELOG-[A-Za-z0-9_-]{1,80}", key)
+            or not re.fullmatch("[a-f0-9]{64}", digest)):
+        raise ValueError("Invalid log file")
+    return f"{key}-{digest[:16]}.md"
+
+
+def log_index(body, pins, assets):
+    rows = LOG_MARKER.findall(body)
+    if (body.count("<!-- operon-logs:") != len(rows)
+            or rows and [pin for pin, _ in rows] != pins):
+        raise ValueError("Incomplete release log index")
+    result = {}
+    for pin, raw in rows:
+        hashes = json.loads(raw)
+        if not isinstance(hashes, dict) or not LOG_BASES <= hashes.keys():
+            raise ValueError("Incomplete release logs")
+        for key, digest in hashes.items():
+            name = log_name(key, digest)
+            item = assets.get(name)
+            if (not item or item["state"] != "uploaded" or item["digest"] != "sha256:" + digest
+                    or item["browser_download_url"] != DOWNLOAD + name):
+                raise ValueError("Incomplete or altered release log")
+        result[pin] = hashes
+    return result
+
+
+def attach_logs(tree, index):
+    """Map verified release notes to their folders, never to a package selection."""
+    if not index:
+        return
+    by_id = {}
+    for row in tree["history"]:
+        batch = index[row["manifest"]]
+        row["logs"] = {k: DOWNLOAD + log_name(k, batch[k]) for k in sorted(LOG_BASES)}
+        for key, digest in batch.items():
+            if key not in LOG_BASES:
+                by_id.setdefault(key.removeprefix("CHANGELOG-"), DOWNLOAD + log_name(key, digest))
+    for group in tree["groups"]:
+        for library in group["libraries"]:
+            library["changelog"] = by_id.pop(library["id"])
+    if by_id:
+        raise ValueError("Unexpected library log")
+
+
 def tree_name(pin):
     return f"tree-{pin[:16]}.json"
 
@@ -100,6 +150,7 @@ def _parse(release):
             raise ValueError("Missing file tree label")
 
     for event in tree["history"] + tree["archive_history"]:
+        event.pop("logs", None)
         text_pair(event["change"])
         if not isinstance(event["added"], list) or not all(isinstance(s, str) for s in event["added"]):
             raise ValueError("Invalid update history")
@@ -107,6 +158,7 @@ def _parse(release):
     for group in tree["groups"]:
         text_pair(group["title"])
         for library in group["libraries"]:
+            library.pop("changelog", None)
             text_pair(library["title"])
             for version in library["versions"]:
                 text_pair(version["change"])
@@ -131,6 +183,16 @@ def _parse(release):
                     item["install"] = item["url"] + "#sha256=" + item["sha256"]
     if not packages or packages != {k for k in assets if k.endswith(".whl")}:
         raise ValueError("Incomplete official library tree")
+    # Only verified documentation links are displayed. Documents are not install prerequisites.
+    body = release["body"].replace("\r\n", "\n")
+    try:
+        attach_logs(tree, log_index(body, pins, assets))
+    except (KeyError, TypeError, ValueError, RecursionError):
+        for row in tree["history"]:
+            row.pop("logs", None)
+        for group in tree["groups"]:
+            for library in group["libraries"]:
+                library.pop("changelog", None)
     return tree
 
 
@@ -145,7 +207,8 @@ def install(root, selection):
     """Resolve a pinned tree leaf again after approval. The caller cannot choose a network destination."""
     from .installer import install_library
 
-    if not isinstance(selection, str) or not selection.startswith(DOWNLOAD):
+    if (not isinstance(selection, str) or not selection.startswith(DOWNLOAD)
+            or not re.fullmatch(WHEEL.pattern + r"#sha256=[0-9a-f]{64}", selection[len(DOWNLOAD):])):
         raise LibraryError("library_selection_invalid", "Select a pinned official file")
     entries = (item for group in catalog()["groups"] for library in group["libraries"]
                for version in library["versions"] for item in version["files"])

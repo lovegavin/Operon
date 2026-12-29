@@ -533,6 +533,8 @@ def install_library(
     """
 
     path = Path(wheel)
+    if path.suffix != ".whl":
+        raise LibraryError("library_wheel_invalid", "Select a .whl operator library", "wheel")
     if not path.is_file():
         raise LibraryError(
             "library_wheel_invalid", f"library wheel not found: {path}", "wheel"

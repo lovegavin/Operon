@@ -8354,7 +8354,7 @@ const libraryStore = (() => {
       '><summary>' + title + '</summary>' + body + '</details>';
     function leaf(file, library, version) {
       const installed = local().find(row => row.name === library.id && row.version === version.version);
-      const status = !file.install ? (file.preview ? L("预发行存档", "Preview archive") : L("历史存档", "Archive")) :
+      const status = !file.install || !file.name.endsWith(".whl") ? (file.preview ? L("预发行存档", "Preview archive") : L("历史存档", "Archive")) :
         installed ? (installed.digest === file.sha256 ? L("已安装", "Installed") : L("同版本内容不同", "Version conflict")) :
         !canInstall ? L("只读", "Read only") : "";
       const action = status ? '<span class="muted small">' + esc(status) + '</span>' :
@@ -8365,6 +8365,8 @@ const libraryStore = (() => {
         '</a><small>' + esc(file.date + " · " + Math.ceil(file.size / 1024) + " KiB · " + file.sha256.slice(0,12)) +
         '</small></div>' + action + '</div>';
     }
+    const logLink = (url, name) => '<a target="_blank" rel="noopener noreferrer" href="' +
+      esc(url) + '">' + esc(name + ".md") + '</a>';
     const groups = tree.groups.map((group, index) => {
       const children = group.libraries.map(library => {
         const title = label(library.title);
@@ -8374,7 +8376,8 @@ const libraryStore = (() => {
         if (!versions.length) return "";
         const history = library.versions.map(v =>
           '<li>' + esc(v.date + " · " + v.version + " · " + label(v.change)) + '</li>').join("");
-        const log = folder(library.id + "-log", esc(L("更新日志", "Change log")), "<ul>" + history + "</ul>");
+        const log = folder(library.id + "-log", esc(L("更新日志", "Change log")),
+          (library.changelog ? logLink(library.changelog, "CHANGELOG") : "") + "<ul>" + history + "</ul>");
         const entries = versions.map(v => folder(library.id + "/" + v.version, esc(v.version),
           v.files.map(f => leaf(f, library, v)).join(""), !!query || v === versions[0] && !group.archive)).join("");
         return folder(library.id, esc(title) + ' <code>' + esc(library.id) + '</code>', entries + log, !!query);
@@ -8382,9 +8385,12 @@ const libraryStore = (() => {
       return children ? folder("g" + index, esc(label(group.title)), children,
         !!query || first && !group.archive) : "";
     }).join("");
+    const current = tree.history[0]?.logs;
+    const documents = current ? logLink(current.CHANGELOG, "CHANGELOG") + " · " + logLink(current["form-info"], "form-info") : "";
     const log = tree.history.concat(tree.archive_history).map(h => '<li>' + esc(h.date + " · " + label(h.change) + " · " +
-      h.added.join(", ")) + '</li>').join("");
-    host.innerHTML = groups ? folder("history", esc(L("全库更新日志", "All changes")), "<ul>" + log + "</ul>") +
+      h.added.join(", ")) + (h.logs ? "<br>" + logLink(h.logs.release, "CHANGELOG") +
+        " · " + logLink(h.logs["form-info"], "form-info") : "") + '</li>').join("");
+    host.innerHTML = groups ? folder("history", esc(L("全库更新日志", "All changes")), documents + "<ul>" + log + "</ul>") +
       groups : '<p class="muted">' + esc(L("没有匹配的文件", "No matching files")) + '</p>';
   }
   async function load() {
@@ -8408,7 +8414,7 @@ const libraryStore = (() => {
     }
   }
   async function install(name) {
-    if (!name || busy || !tree || !hasCommand("library-installer.install")) return;
+    if (!name?.endsWith(".whl") || busy || !tree || !hasCommand("library-installer.install")) return;
     const file = tree.groups.flatMap(g => g.libraries).flatMap(l => l.versions)
       .flatMap(v => v.files).find(f => f.name === name && f.install);
     if (!file) return;
@@ -8486,9 +8492,17 @@ function browsePackage(kind) {
   target.picker.click();
 }
 
+function validLibraryFile(target, path) {
+  if (path.endsWith(target.accept)) return true;
+  target.input.value = "";
+  target.status.hidden = false;
+  target.status.textContent = L("请选择 .whl 算子库文件。", "Select a .whl operator library.");
+  return false;
+}
+
 function applyPickedPackage(kind, path) {
   const target = packageTarget();
-  if (!path) return;
+  if (!path || !validLibraryFile(target, path)) return;
   target.input.value = path;
   target.input.dispatchEvent(new Event("input", { bubbles: true }));
   target.status.hidden = false;
@@ -8499,7 +8513,7 @@ async function handlePickedPackage(kind, file) {
   if (!hasCommand("library-installer.install")) return;
   const epoch = state.sessionEpoch;
   const target = packageTarget();
-  if (!file) return;
+  if (!file || !validLibraryFile(target, file.name)) return;
   target.status.hidden = false;
   target.status.textContent = L(`正在读取 ${file.name} …`, `reading ${file.name} ...`);
   try {
@@ -8526,6 +8540,7 @@ async function installExternalPackage(kind) {
     status.textContent = L("请指定包文件路径。", "Specify a package file path.");
     return;
   }
+  if (!validLibraryFile(packageTarget(), file)) return;
   status.textContent = L(`正在安装 ${file} 到本根…`, `installing ${file} on this root…`);
   try {
     const outcome = await commandWithTicket("library-installer.install", { file });

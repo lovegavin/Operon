@@ -1056,8 +1056,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         name = str(request.query_params.get("name") or "").strip()
         if not name or Path(name).name != name or "\\" in name:
             raise ApiError("invalid_argument", "package name must be a plain file name")
-        suffix = Path(name).suffix.lower()
-        if suffix != ".whl":
+        if Path(name).suffix != ".whl":
             raise ApiError("invalid_argument", "package must be .whl")
         data = await request.body()
         if not data:
