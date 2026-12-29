@@ -24,8 +24,10 @@ from scripts.build_windows_setup import TABLE_WHEEL
 
 # Only unpublished components move. Never resolve a saved binding to a new group.
 GROUPS = {
-    "operon-preparation": ("alignment", "annotation", "grayscale", "similarity"),
-    "operon-inference": ("agreement", "binomial", "partial", "posthoc", "probability"),
+    "operon-analysis": (
+        "alignment", "annotation", "grayscale", "similarity",
+        "agreement", "binomial", "partial", "posthoc", "probability",
+    ),
     "operon-modeling": ("calibration", "diagnostics", "forecast", "glm"),
 }
 CANDIDATE = "1.0.0-rc.1"
@@ -59,7 +61,8 @@ def _plan(previous):
     chosen = [_wheel(module) for group in groups.values() for module in group]
     if len(chosen) != len(set(chosen)) or set(chosen).intersection(previous):
         raise ValueError("Duplicate or already published component")
-    if set(chosen).union(previous) != {TABLE_WHEEL, *map(_wheel, BUILDERS)}:
+    prior_groups = {wheel_filename(name, CANDIDATE) for name in groups}
+    if set(chosen).union(set(previous) - prior_groups) != {TABLE_WHEEL, *map(_wheel, BUILDERS)}:
         raise ValueError("Cumulative wheel inventory does not cover the complete build")
     return groups
 
@@ -124,11 +127,16 @@ def _combine(root, output, name, modules):
     return wheel, mapping
 
 
-def stage(released, pin, out):
+def stage(released, pin, out, *, add=None):
     if os.path.lexists(out):
         raise FileExistsError(out)
     previous = _prior(released, pin)
     groups = _plan(previous)
+    existing = {name for name in groups if wheel_filename(name, CANDIDATE) in previous}
+    available = groups.keys() - existing
+    selected = available if add is None else {add}
+    if not selected or not selected <= available:
+        raise ValueError("Select a new, known library group")
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
         root = Path(temp)
@@ -145,13 +153,20 @@ def stage(released, pin, out):
                 read_library_wheel(wheel)
         staged = {}
         for name, modules in groups.items():
-            wheel, mapping = _combine(root, preview, name, modules)
-            staged[wheel.name] = mapping
+            if name in existing:
+                # Rebuild separately to catch a changed payload under an existing identity.
+                check, _ = _combine(root, root / "rebuilt", name, modules)
+                if file_sha256(check) != previous[check.name]:
+                    raise ValueError(f"Conflicting contents for retained library {name}")
+            elif name in selected:
+                wheel, mapping = _combine(root, preview, name, modules)
+                staged[wheel.name] = mapping
         sums = {p.name: file_sha256(p) for p in sorted(preview.glob("*.whl"))}
         if sums.keys() != previous.keys() | staged.keys():
             raise ValueError("Missing or unexpected wheel")
         report = dict(previous_manifest_sha256=pin, retained=previous, regrouped=staged, wheels=sums,
-                      published=False, release_ready=False, acceptance=False, make_latest=False,
+                      deferred=sorted(available - selected), published=False, release_ready=False,
+                      acceptance=False, make_latest=False,
                       scope="Package review only. New identities need target application approval and run evidence.")
         (preview / "inventory.json").write_bytes(validation.canonical(report))
         checked = dict(sums, **{"inventory.json": file_sha256(preview / "inventory.json")})
@@ -165,7 +180,9 @@ if __name__ == "__main__":
     parser.add_argument("--released", type=Path, required=True)
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--add", choices=sorted(GROUPS), help="Stage just one new group alongside prior wheels")
     args = parser.parse_args()
-    result = stage(args.released, args.manifest_sha256, args.out)
+    result = stage(args.released, args.manifest_sha256, args.out, add=args.add)
     print(json.dumps(dict(wheels=len(result["wheels"]), retained=len(result["retained"]),
-                          candidates={k: len(v) for k, v in result["regrouped"].items()}, published=False)))
+                          candidates={k: len(v) for k, v in result["regrouped"].items()},
+                          deferred=result["deferred"], published=False)))
