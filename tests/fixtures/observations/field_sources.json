@@ -1,0 +1,66 @@
+{
+  "penguins": {
+    "file": "penguins_raw.csv",
+    "rows": 344,
+    "sha256": "144f623143c9360fd77322a4f86acb06dc198814dbd2669724c63e6457b907bd",
+    "title": "Palmer Archipelago penguin data",
+    "creators": [
+      "Kristen Gorman",
+      "Palmer Station LTER",
+      "Allison Horst",
+      "Alison Hill"
+    ],
+    "doi": "10.5281/zenodo.3960218",
+    "url": "https://raw.githubusercontent.com/allisonhorst/palmerpenguins/8957207b78d6ccd1b4654a9dd9c9041b657478ab/inst/extdata/penguins_raw.csv",
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "release": "0.1.1",
+    "modifications": [],
+    "numeric_missing": "NA",
+    "units": {
+      "Culmen Length (mm)": "mm",
+      "Culmen Depth (mm)": "mm",
+      "Flipper Length (mm)": "mm",
+      "Body Mass (g)": "g",
+      "Delta 15 N (o/oo)": "per mille",
+      "Delta 13 C (o/oo)": "per mille"
+    }
+  },
+  "huairou": {
+    "file": "huairou_week.csv",
+    "rows": 168,
+    "sha256": "5ad17e3afc093f0fe72710386f79865da34d1b1535869e49d575413bf56b1426",
+    "title": "Beijing Multi-Site Air Quality",
+    "creator": "Song Chen (2017), UCI Machine Learning Repository",
+    "doi": "10.24432/C5RK5G",
+    "license": "CC-BY-4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "url": "https://archive.ics.uci.edu/static/public/501/beijing+multi+site+air+quality+data.zip",
+    "archive_sha256": "b04da438b2f331ac0ffd45aebdfec0d20d2367feb5f6948c4b1f7ce1191e33c4",
+    "nested": "PRSA2017_Data_20130301-20170228.zip",
+    "nested_sha256": "d1b9261c54132f04c374f762f1e5e512af19f95c95fd6bfa1e8ac7e927e3b0b8",
+    "member": "PRSA_Data_20130301-20170228/PRSA_Data_Huairou_20130301-20170228.csv",
+    "member_sha256": "812dcbe848b3ba2c2d25731064797bff803c46eb0c602156a1fa044df136dc26",
+    "source_rows": 35064,
+    "slice_sha256": "664d845c1362070e3d153230cdae26f8b9aea09f67513ea276833b91c5d48abc",
+    "modifications": [
+      "Huairou station, first 168 consecutive hours (2013-03-01 through 2013-03-07) with original header",
+      "CRLF to LF"
+    ],
+    "numeric_missing": "NA",
+    "metadata_conflict": "The UCI API flag has_missing_values is no. The source description and actual CSV show NA.",
+    "units": {
+      "PM2.5": "ug/m^3",
+      "PM10": "ug/m^3",
+      "SO2": "ug/m^3",
+      "NO2": "ug/m^3",
+      "CO": "ug/m^3",
+      "O3": "ug/m^3",
+      "TEMP": "degree Celsius",
+      "PRES": "hPa",
+      "DEWP": "degree Celsius",
+      "RAIN": "mm",
+      "WSPM": "m/s"
+    }
+  }
+}
