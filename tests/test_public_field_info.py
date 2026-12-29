@@ -14,13 +14,17 @@ import sys
 import pandas as pd
 import pytest
 
+from field_models import penguin_calibration, penguin_mass, spray_counts
 from field_observations import ID, MASS, SOURCES, observations
 from field_reference import Case, conformal, declared, hourly, iris_regression, traits
 from operon import analysis
 from operon.capsules import exchange, frozen, interpreter
 from operon.libraries import install_library
 from runtime_assets import install
-from scripts import build_alignment_library, build_diagnostics_library, build_forecast_library, build_influence_library
+from scripts import (
+    build_alignment_library, build_calibration_library, build_diagnostics_library,
+    build_forecast_library, build_glm_library, build_influence_library,
+)
 from scripts.build_operator_runtime import SHA256
 from test_forecast_evidence import DISCRETE
 from test_official_form_formats import _node, official, workspace
@@ -38,7 +42,8 @@ def _prepare(case, workspace, tmp_path):
         path = Path(parent) / case.graph["graph_id"]
         path.mkdir(parents=True)
     libraries = {node["operator"]["library_id"] for node in case.graph["nodes"]}
-    for library in (build_alignment_library, build_forecast_library, build_diagnostics_library, build_influence_library):
+    for library in (build_alignment_library, build_forecast_library, build_diagnostics_library,
+                    build_influence_library, build_calibration_library, build_glm_library):
         if library.LIBRARY["name"] in libraries:
             install_library(workspace.data, library.build(tmp_path / "wheels"))
     install(workspace.data)
@@ -78,6 +83,10 @@ def _compare(expected, observed):
     assert set(actual) == set(ref)
     differences, missing = [], []
     fields = sorted(ref["labels"]["feature"], key=ref["labels"]["feature"].get)
+    integers = DISCRETE | {"n_valid", "n_missing", "df_num", "df_denom", "n", "df", "n_bins", "events"}
+    # PRESS reports p as the number of fitted coefficients. Other models use p for a probability.
+    if "press" in fields:
+        integers.add("p")
 
     def check(key, x, y, discrete=False):
         if x is None:
@@ -106,14 +115,25 @@ def _compare(expected, observed):
             field = fields[i if ref["dims"][0] == "feature" else j]
             # read_table projects numeric CSV fields to binary64, including input symbols.
             # Integer output types are checked separately from exact input equality.
-            integer = field in DISCRETE | {"n_valid", "n_missing", "df_num", "df_denom", "n", "p"}
-            integer = integer and expected["summary"] is not None
+            integer = field in integers and expected["summary"] is not None
+            if field == "p" and "p" not in integers and expected["summary"] is not None and x is not None:
+                assert type(y) is float and 0 <= y <= 1
+            if "solver" in expected and field == "p":
+                if x is None:
+                    assert y is None and math.exp(values[fields.index("log_p")]) == 0
+                else:
+                    assert y > 0 and math.isclose(x, y, rel_tol=expected["solver"]["positive_p_rtol"])
             check(f"{i}/{j}", x, y, integer)
     if expected["summary"] is None:
         assert observed.keys() == {"form"}
     else:
         assert observed.keys() == {"form", "summary"}
-        check("summary", expected["summary"], observed["summary"])
+        summary = observed["summary"].copy()
+        if "solver" in expected:
+            iterations = summary.pop("iterations")
+            low, high = expected["solver"]["iterations"]
+            assert type(iterations) is int and low <= iterations <= high
+        check("summary", expected["summary"], summary)
     names = actual["axis_info"].get("sample", [])
     return dict(conclusion="pass", sample_annotations=names, annotation_cells=len(actual["labels"]["sample"])*len(names),
                 axes_sha256=analysis._digest(actual["axis_info"]), info_sha256=analysis._digest(actual["info"]),
@@ -123,7 +143,7 @@ def _compare(expected, observed):
 
 def _writer(text, source):
     fields = sorted(source["labels"]["feature"], key=source["labels"]["feature"].get)
-    names = source["axis_info"]["sample"]
+    names = source["axis_info"].get("sample", [])
     rows = pd.read_csv(StringIO(text), dtype=str, na_filter=False)
     assert rows.columns.tolist() == fields + names
     assert rows[names].to_dict("list") == {k: source["info"][k] for k in names}
@@ -163,7 +183,8 @@ def audit(case, record):
     return result
 
 
-@pytest.mark.parametrize("case_fn", [traits, conformal, hourly, iris_regression])
+@pytest.mark.parametrize("case_fn", [traits, conformal, hourly, iris_regression,
+                                     penguin_calibration, penguin_mass, spray_counts])
 def test_field_comparisons(case_fn, workspace, tmp_path, record_property):
     case = case_fn()
     cap, path, ops = _prepare(case, workspace, tmp_path)
@@ -263,3 +284,22 @@ def test_field_detects_corruption(change):
         form["data"][0][0] += .01
     with pytest.raises(AssertionError):
         _compare(entry, altered)
+
+
+@pytest.mark.parametrize("change", ["probability", "underflow", "iterations", "missing_id", "term_order"])
+def test_field_detects_model_corruption(change):
+    entry = penguin_mass().expected["gamma"]
+    result = deepcopy(dict(form=entry["form"], summary=dict(entry["summary"], iterations=8)))
+    _compare(entry, result)
+    if change == "probability":
+        result["form"]["data"][1][3] *= 2
+    elif change == "underflow":
+        result["form"]["data"][0][3] = 0.
+    elif change == "iterations":
+        result["summary"]["iterations"] = 0
+    elif change == "missing_id":
+        result["summary"]["excluded_ids"].pop()
+    else:
+        result["form"]["info"]["term"].reverse()
+    with pytest.raises(AssertionError):
+        _compare(entry, result)
