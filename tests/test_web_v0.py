@@ -55,7 +55,7 @@ def test_bootstrap_is_anonymous_and_does_not_leak(tmp_path):
     assert response.status_code == 200
     body = response.json()
     assert body["schema"] == "bootstrap/1"
-    assert body["product"]["version"] == "1.0.0"
+    assert body["product"]["version"] == "1.0.1"
     assert body["bootstrap_required"] is True
     assert body["authenticated"] is False
     text = response.text
@@ -405,20 +405,19 @@ def test_user_role_cannot_execute_mutation(env):
 
 def _install_valid_library(root, tmp_path):
     from operon.libraries.installer import install_library
-    from library_fixtures import legacy_wheel
-    from test_libraries_v0 import _make_source
+    from scripts.build_association_library import LIBRARY, build
 
-    source = _make_source(tmp_path / "valid-library-source", name="counts-fixture")
-    install_library(root / "data", legacy_wheel(source))
+    install_library(root / "data", build(tmp_path / "valid-library"))
+    return LIBRARY["name"]
 
 
 def test_status_counts_only_valid_installed_libraries(env, tmp_path):
     root, _, client = env
-    _install_valid_library(root, tmp_path)
+    name = _install_valid_library(root, tmp_path)
     libraries = root / "data" / "libraries"
     (libraries / "README.txt").write_text("not an installed library", encoding="utf-8")
     (libraries / "orphan" / "9.9.9").mkdir(parents=True)
-    (libraries / "counts-fixture" / "0.9.0").mkdir()
+    (libraries / name / "0.9.0").mkdir()
     response = client.get("/api/status", headers=_owner_headers(client))
     assert response.status_code == 200
     assert response.json()["counts"]["libraries"] == 1
@@ -444,7 +443,7 @@ def test_status_projection(env):
     _, _, client = env
     body = client.get("/api/status", headers=_owner_headers(client)).json()
     assert body["schema"] == "status/1"
-    assert body["product"]["version"] == "1.0.0"
+    assert body["product"]["version"] == "1.0.1"
     assert set(body["counts"]) == {"accounts", "libraries", "receipts", "runs"}
     assert body["counts"]["accounts"] >= 2
 
@@ -482,7 +481,7 @@ def test_execute_version_command(env):
     assert body["ok"] is True
     assert body["exit_code"] == 0
     product = body["result"]
-    assert product["product"] == "1.0.0"
+    assert product["product"] == "1.0.1"
     assert product["data_schema"] == "data/1" and isinstance(product["build"], int)
     assert "protocols" not in product
 
@@ -735,7 +734,7 @@ def test_root_status_and_audit_through_execute(env):
         "/api/execute", headers=headers, json={"command": "root.status", "args": {}}
     ).json()
     assert status["ok"] is True, status
-    assert status["result"]["version"] == "1.0.0"
+    assert status["result"]["version"] == "1.0.1"
 
     audit = client.post(
         "/api/execute",

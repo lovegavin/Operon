@@ -1,30 +1,28 @@
 #!/usr/bin/env bash
-# Build reproducible Operon 1.0.0 build-N release artifacts (candidate or final).
+# Build reproducible Operon 1.0.1 release artifacts (candidate or final).
 #
 # Usage (from the WSL checkout):
-#   bash scripts/build_release.sh <build-number> <new-output-dir-inside-repo> [log-dir]
+#   bash scripts/build_release.sh [legacy-build-number] <new-output-dir-inside-repo> [log-dir]
 #
-# Use a build number greater than 80 and an empty output directory.
+# The numeric stamp is derived from the product version by default.
 #
 # Requires the dev build dependencies on Linux and Windows Python with csc
 # reachable through WSL interop. Stage the ZIP from build_operator_runtime.py
 # in build/operator-assets or pass its path as OPERON_OPERATOR_RUNTIME.
 set -euo pipefail
 
-if [[ $# -lt 2 || $# -gt 3 ]]; then
-  echo "usage: $0 <build-number> <new-output-dir-inside-repo> [log-dir]" >&2
-  exit 2
-fi
-
-BUILD="$1"
-if [[ ! "$BUILD" =~ ^[1-9][0-9]*$ ]] || (( BUILD <= 80 )); then
-  echo "error: build-number must be an integer greater than 80 (got '$BUILD')" >&2
-  exit 2
-fi
-shift
-
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
+if [[ $# -ge 2 && $1 =~ ^[1-9][0-9]*$ ]]; then
+  BUILD="$1"
+  shift
+else
+  BUILD="$(python3 -c 'from operon.version import release_stamp; print(release_stamp())')"
+fi
+if [[ $# -lt 1 || $# -gt 2 ]] || (( BUILD <= 80 )); then
+  echo "usage: $0 [legacy-build-number] <new-output-dir-inside-repo> [log-dir]" >&2
+  exit 2
+fi
 ARG_OUT="${1%/}"
 mkdir -p "$ARG_OUT"
 OUT="$(cd "$ARG_OUT" && pwd -P)"
@@ -119,7 +117,7 @@ PYTHON
 
 echo "=== package_release (root zip) ==="
 python3 scripts/package_release.py --build "$BUILD" --output-dir "$OUT"
-python3 scripts/package_release.py --check "$OUT/operon-1.0.0-$BUILD.zip"
+python3 scripts/package_release.py --check "$OUT/operon-1.0.1-$BUILD.zip"
 
 echo "=== package_studio (Studio zip + studio-$BUILD.json) ==="
 python3 scripts/package_studio.py --build "$BUILD" --output-dir "$OUT"
@@ -127,12 +125,12 @@ python3 scripts/package_studio.py --build "$BUILD" --output-dir "$OUT"
 echo "=== build_platform_packages (Linux tar + Windows payload zip) ==="
 python3 scripts/build_platform_packages.py --build "$BUILD" --release-dir "$OUT" \
   --linux-runtime build/python-runtime-linux --docs "" \
-  --studio "$OUT/studio-1.0.0-$BUILD.zip"
+  --studio "$OUT/studio-1.0.1-$BUILD.zip"
 
 echo "=== build_windows_setup (Windows Python via WSL interop) ==="
 # Pass paths relative to the UNC working directory for Windows Python.
 python.exe scripts/build_windows_setup.py \
-  --release "$REL_OUT/operon-1.0.0-$BUILD.zip" --build "$BUILD" --out "$REL_OUT"
+  --release "$REL_OUT/operon-1.0.1-$BUILD.zip" --build "$BUILD" --out "$REL_OUT"
 
 echo "=== checked independent table downloads ==="
 python3 - "$OUT" <<'PYTHON'
@@ -149,15 +147,15 @@ echo "=== SHA256SUMS ==="
 (
   cd "$OUT"
   sha256sum \
-    "operon-1.0.0-$BUILD-linux-x86_64.tar.gz" \
-    "operon-1.0.0-$BUILD-windows-x64-setup.exe" \
-    "operon-1.0.0-$BUILD-windows-x86_64.zip" \
-    "operon-1.0.0-$BUILD.zip" \
+    "operon-1.0.1-$BUILD-linux-x86_64.tar.gz" \
+    "operon-1.0.1-$BUILD-windows-x64-setup.exe" \
+    "operon-1.0.1-$BUILD-windows-x86_64.zip" \
+    "operon-1.0.1-$BUILD.zip" \
     packages/operon_table_library-1.4.0-py3-none-any.whl \
     operon_table_library-1.4.0-py3-none-any.whl \
     m49-regions.csv \
     "$RUNTIME_FILE" \
-    "studio-1.0.0-$BUILD.zip" > SHA256SUMS
+    "studio-1.0.1-$BUILD.zip" > SHA256SUMS
   sha256sum -c SHA256SUMS
 ) | tee "$LOG_DIR/sha256sum-check.log"
 

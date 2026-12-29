@@ -313,7 +313,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
 
     app = FastAPI(
         lifespan=lifespan,
-        title="Operon 1.0.0 commands",
+        title=f"Operon {status_views.PRODUCT_VERSION} commands",
         version=status_views.PRODUCT_VERSION,
         docs_url=None,
         redoc_url=None,

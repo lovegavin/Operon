@@ -11,7 +11,7 @@ namespace Operon.StudioDesktop;
 internal static class Program
 {
     internal const string Product = "Operon Studio";
-    internal const string Version = "1.0.0";
+    internal const string Version = "1.0.1";
 
     [STAThread]
     private static int Main(string[] args)

@@ -9,9 +9,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-#: One product version for an entire release; the build integer distinguishes
-#: two packages of the same version.
-PRODUCT = "1.0.0"
+PRODUCT = "1.0.1"
 
 #: Backwards-compatible alias.  ``operon.__version__`` resolves the same value
 #: from ``pyproject.toml`` or ``_version.txt`` at import time.
@@ -19,6 +17,14 @@ APP_VERSION = PRODUCT
 
 #: Schema identifier of the mutable ``<data>`` directory.
 DATA_SCHEMA = "data/1"
+
+
+def release_stamp(version: str = PRODUCT) -> int:
+    """Encode three 16-bit version components for existing numeric receipts."""
+    major, minor, patch = map(int, version.split("."))
+    if not all(0 <= n < 65536 for n in (major, minor, patch)) or version != f"{major}.{minor}.{patch}":
+        raise ValueError("Expected three canonical release version components")
+    return (major << 32) | (minor << 16) | patch
 
 
 def _read_build() -> int:

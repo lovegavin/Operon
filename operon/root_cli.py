@@ -1259,7 +1259,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
         "__remote-exec", help=argparse.SUPPRESS
     )
 
-    subparsers.add_parser("version", help="print product version, build and data schema")
+    subparsers.add_parser("version", help="print product version and data schema")
     subparsers.add_parser("help", help="show the command tree")
     return parser
 
@@ -2495,7 +2495,7 @@ class RootApp:
 
         document = identity()
         payload = {key: document[key] for key in ("product", "build", "data_schema")}
-        return payload, "Operon {product} (build {build}, data schema {data_schema})".format(**payload)
+        return payload, "Operon {product} (data schema {data_schema})".format(**payload)
 
     def cmd_version(self, args):
         self.emit(*self._version_report())

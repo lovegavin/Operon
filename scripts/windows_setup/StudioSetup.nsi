@@ -3,13 +3,13 @@ RequestExecutionLevel user
 SetCompressor /SOLID zlib
 ManifestDPIAware true
 Name "Operon Studio"
-OutFile "operon-1.0.0-setup-windows-x86_64.exe"
+OutFile "operon-${VERSION}-setup-windows-x86_64.exe"
 InstallDir "$LOCALAPPDATA\Programs\Operon Studio"
-BrandingText "Operon Studio 1.0.0 · ${BUILD}"
-VIProductVersion "1.0.0.0"
+BrandingText "Operon Studio ${VERSION}"
+VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "Operon Studio"
 VIAddVersionKey "FileDescription" "Operon Studio · Windows x64"
-VIAddVersionKey "FileVersion" "1.0.0.${BUILD}"
+VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "Operon contributors"
 
 !include "MUI2.nsh"
@@ -139,7 +139,7 @@ Section "Operon Studio"
   IfErrors failed
   FileOpen $0 "$INSTDIR\${MARKER}" w
   IfErrors failed
-  FileWriteUTF16LE $0 "Operon Studio ${BUILD}|$INSTDIR|$NoReg"
+  FileWriteUTF16LE $0 "Operon Studio ${VERSION}|$INSTDIR|$NoReg"
   FileClose $0
   IfErrors failed
   ${If} $NoReg != 1
@@ -147,7 +147,7 @@ Section "Operon Studio"
     CreateShortcut "$SMPROGRAMS\${LINK}" "$INSTDIR\${EXE}"
     CreateShortcut "$DESKTOP\${LINK}" "$INSTDIR\${EXE}"
     WriteRegStr HKCU "${REGKEY}" "DisplayName" "Operon Studio"
-    WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "1.0.0 (${BUILD})"
+    WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "${VERSION}"
     WriteRegStr HKCU "${REGKEY}" "DisplayIcon" "$INSTDIR\${EXE}"
     WriteRegStr HKCU "${REGKEY}" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "${REGKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -196,9 +196,9 @@ Section "Uninstall"
   FileReadUTF16LE $0 $1
   FileClose $0
   IfErrors failed
-  ${If} $1 == "Operon Studio ${BUILD}|$INSTDIR|1"
+  ${If} $1 == "Operon Studio ${VERSION}|$INSTDIR|1"
     StrCpy $NoReg 1
-  ${ElseIf} $1 != "Operon Studio ${BUILD}|$INSTDIR|"
+  ${ElseIf} $1 != "Operon Studio ${VERSION}|$INSTDIR|"
     Goto failed
   ${EndIf}
   !insertmacro CheckFolders

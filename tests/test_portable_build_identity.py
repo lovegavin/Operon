@@ -214,3 +214,23 @@ def test_missing_build_rejected_only_when_requested(tmp_path):
     with pytest.raises(ValueError, match="SHA256"):
         build_portable.build(*args)
     assert not (tmp_path / "out").exists()
+
+
+def test_studio_wheel_defaults_to_product_version(tmp_path):
+    from operon.version import PRODUCT, release_stamp
+
+    out = tmp_path / "version"
+    command = [sys.executable, "-B", "scripts/build_portable_wheel.py"]
+    result = subprocess.run([*command, "--out", out], cwd=build_portable_wheel.ROOT,
+                            env=dict(os.environ, OPERON_BUILD="123"), check=True,
+                            capture_output=True, text=True, timeout=150)
+    report = json.loads(result.stdout)
+    wheel = Path(report["wheel"])
+    assert wheel.name == f"operon_studio-{PRODUCT}-py3-none-any.whl"
+    assert report["build"] == release_stamp(PRODUCT)
+    data = subprocess.check_output([*command, "--check", wheel], cwd=build_portable_wheel.ROOT)
+    assert json.loads(data)["verified"] == {str(wheel): "operon/__build__.py"}
+    assert release_stamp("1.0.99") < release_stamp("1.1.0") < release_stamp("2.0.0")
+    for invalid in ("01.0.1", "1.65536.0", "1.0.-1", "1.0.1.2"):
+        with pytest.raises(ValueError):
+            release_stamp(invalid)

@@ -21,8 +21,8 @@ from test_install_wheels import check_table_members
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = 901
-APP = f"operon-1.0.0-{BUILD}.zip"
-STUDIO = f"studio-1.0.0-{BUILD}.zip"
+APP = f"operon-1.0.1-{BUILD}.zip"
+STUDIO = f"studio-1.0.1-{BUILD}.zip"
 WHEEL = Path("packages") / setup.TABLE_WHEEL
 
 
@@ -254,7 +254,7 @@ def test_setup_stages_only_requested_inputs_and_leaves_siblings_alone(candidate,
 
 
 def test_renamed_archive_cannot_be_mixed_with_another_build(candidate):
-    renamed = candidate / f"operon-1.0.0-{BUILD + 1}.zip"
+    renamed = candidate / f"operon-1.0.1-{BUILD + 1}.zip"
     (candidate / APP).rename(renamed)
     with pytest.raises(ValueError, match="manifest build mismatch"):
         setup.build(renamed, candidate, BUILD + 1)

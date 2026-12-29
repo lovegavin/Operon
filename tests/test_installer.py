@@ -230,7 +230,7 @@ def _studio_zip(directory: Path, build: int = 1, members=("index.html", "app.js"
 
 
 def test_studio_build_parser_reads_the_current_release_archive_name():
-    assert install_server._studio_build(Path("studio-1.0.0-129.zip")) == 129
+    assert install_server._studio_build(Path("studio-1.0.1-129.zip")) == 129
 
 
 def test_install_ships_studio_bundle(archives, tmp_path):

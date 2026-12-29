@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from operon.version import release_stamp
 from operon.analysis import parse_table_metadata
 from operon.table_data import REGION_FILE, read_reference
 from operon.table_wheel import present, release_bytes
@@ -277,10 +278,11 @@ assert all(Path(p).resolve().is_relative_to(Path.cwd()) for p in sys.path)
             probe += """
 from src.web.v0.status import product
 assert product()["build"] == int(sys.argv[1]), "Installed Studio build mismatch"
+assert product()["version"] == sys.argv[2], "Installed Studio version mismatch"
 """
         env = os.environ.copy()
         env.pop("OPERON_BUILD", None)
-        subprocess.run([*command, "-c", probe, *([str(build)] if build is not None else [])],
+        subprocess.run([*command, "-c", probe, *([str(build), version] if build is not None else [])],
                        cwd=directory, check=True, timeout=60, env=env if build is not None else None)
         for name in ("LICENSE", "NOTICE"):
             shutil.copyfile(ROOT / name, directory / name)
@@ -318,7 +320,7 @@ if __name__ == "__main__":
     parser.add_argument("--runtime", type=Path, required=True, help="python-build-standalone install_only tar.gz")
     parser.add_argument("--sha256", required=True, help="published digest of the standalone runtime archive")
     parser.add_argument("--wheel", type=Path, required=True)
-    parser.add_argument("--build", type=int, help="require this positive build in the wheel, Studio and final archive")
+    parser.add_argument("--build", type=int, default=release_stamp(), help="override the version stamp for historical packages")
     parser.add_argument("--wheelhouse", type=Path, help="resolve dependencies offline from this directory")
     parser.add_argument("--include-table-data", action="store_true",
                         help="publish the sibling table wheel and M49 file separately beside the archive")

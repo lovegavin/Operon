@@ -9,11 +9,17 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from operon.version import PRODUCT, release_stamp
+
 SOURCE = ROOT / "scripts/windows_setup"
 ICON = ROOT / "assets/branding/operon.ico"
 CSC = "Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
@@ -47,6 +53,10 @@ def inspect(bundle, build):
         seen.add(name.lower())
     if not REQUIRED.issubset(names) or bundle.read("Operon/" + STAMP) != f"BUILD = {build}\n".encode():
         raise ValueError("portable executable or build identity missing")
+    metadata = [n for n in names if re.fullmatch(r"python/Lib/site-packages/operon_studio-[^/]+\.dist-info/METADATA", n)]
+    if (len(metadata) != 1 or f"Version: {PRODUCT}".encode() not in
+            bundle.read("Operon/" + metadata[0]).split(b"\n\n", 1)[0].splitlines()):
+        raise ValueError("portable product version mismatch")
     for attr in ("LICENSE", "NOTICE"):
         if bundle.read("Operon/" + attr) != (ROOT / attr).read_bytes():
             raise ValueError("unexpected attribution file: " + attr)
@@ -110,9 +120,9 @@ def build(portable, digest, build_id, output, makensis):
         (staging / "payload.nsh").write_text("\n".join(instructions(names + [LAUNCHER])) + "\n",
                                              encoding="utf-8-sig")
         flag = "/" if os.name == "nt" else "-"
-        subprocess.run([makensis, flag + "V2", flag + "WX", flag + "DBUILD=" + str(build_id), "StudioSetup.nsi"],
+        subprocess.run([makensis, flag + "V2", flag + "WX", flag + "DVERSION=" + PRODUCT, "StudioSetup.nsi"],
                        cwd=staging, check=True, timeout=300)
-        with (staging / "operon-1.0.0-setup-windows-x86_64.exe").open("rb") as src, output.open("xb") as dest:
+        with (staging / f"operon-{PRODUCT}-setup-windows-x86_64.exe").open("rb") as src, output.open("xb") as dest:
             shutil.copyfileobj(src, dest)
         return {"name": output.name, "sha256": sha(output), "bytes": output.stat().st_size,
                 "build": build_id, "portable_sha256": digest, "portable_files": len(names),
@@ -123,7 +133,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--portable", required=True, type=Path)
     parser.add_argument("--sha256", required=True)
-    parser.add_argument("--build", required=True, type=int)
+    parser.add_argument("--build", default=release_stamp(), type=int)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--makensis", default="makensis")
     args = parser.parse_args()

@@ -809,7 +809,7 @@ def test_version_flag_prints_identity(tmp_path, command):
 
     result = invoke(tmp_path, [command])
     assert result.code == 0, result.err
-    assert result.out.strip() == f"Operon 1.0.0 (build {build_int()}, data schema data/1)"
+    assert result.out.strip() == "Operon 1.0.1 (data schema data/1)"
     if command.startswith("-"):
         assert not (tmp_path / "data").exists()
 
@@ -820,7 +820,7 @@ def test_version_reports_product_identity(tmp_path):
     result = invoke(tmp_path, ["version", "--json"])
     assert result.code == 0, result.err
     payload = json.loads(result.out)
-    assert payload == {"product": "1.0.0", "build": build_int(), "data_schema": "data/1"}
+    assert payload == {"product": "1.0.1", "build": build_int(), "data_schema": "data/1"}
     assert type(payload["build"]) is int
     marker = json.loads((tmp_path / "data" / "root" / "root.json").read_text(encoding="utf-8"))
     assert marker["schema"] == payload["data_schema"]

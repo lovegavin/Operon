@@ -38,7 +38,15 @@ def test_cumulative_preview(baseline, tmp_path, record_property):
     assert not report["acceptance"] and json.loads((out / "inventory.json").read_bytes()) == report
     assert len(report["retained"]) == 10 and len(report["wheels"]) == 12 and not report["deferred"]
     assert set(report["wheels"]) == {p.name for p in out.glob("*.whl")}
-    assert set(p.name for p in out.iterdir()) == set(report["wheels"]) | {"inventory.json", "SHA256SUMS.txt"}
+    assert set(p.name for p in out.iterdir()) == set(report["wheels"]) | {"inventory.json", "SHA256SUMS.txt", "form-info.json"}
+    from operon import _form_info
+
+    snapshot = out / "form-info.json"
+    info = json.loads(snapshot.read_bytes())
+    assert info["active"] == _form_info.catalog()
+    assert info["retired"] == getattr(_form_info, "retired", dict)()
+    assert info["sha256"] == file_sha256(release.check_docs.ROOT / info["source"])
+    assert report["form_info"]["sha256"] == file_sha256(snapshot)
     for line in (out / "SHA256SUMS.txt").read_text().splitlines():
         digest, name = line.split("  ")
         assert file_sha256(out / name) == digest
@@ -122,6 +130,8 @@ def test_add_one_library_at_a_time(baseline, tmp_path, first, record_property):
     assert two["retained"] == one["wheels"] and not two["deferred"]
     assert set(two["regrouped"]) == {release.wheel_filename(second, release.CANDIDATE)}
     assert len(two["wheels"]) == 12
+    assert one["form_info"] == two["form_info"]
+    assert (start / release.KEYWORDS).read_bytes() == (finish / release.KEYWORDS).read_bytes()
     for name in one["wheels"]:
         assert (finish / name).read_bytes() == (start / name).read_bytes()
     for report in (one, two):
@@ -149,3 +159,19 @@ def test_previous_group_bytes_cannot_be_replaced(baseline, tmp_path, monkeypatch
     with pytest.raises(ValueError, match="Conflicting contents"):
         release.stage(start, pin, finish)
     assert not finish.exists() and release._prior(start, pin) == before["wheels"]
+
+
+def test_changed_or_untracked_keyword_table_is_rejected(baseline, tmp_path, monkeypatch):
+    one = tmp_path / "one"
+    release.stage(*baseline, one, add="operon-analysis")
+    manifest = one / "SHA256SUMS.txt"
+    (one / release.KEYWORDS).write_bytes(b"{}")
+    with pytest.raises(ValueError, match="Changed previous Form info"):
+        release.stage(one, file_sha256(manifest), tmp_path / "two")
+    manifest.write_bytes(b"".join(line for line in manifest.read_bytes().splitlines(True)
+                                  if b"form-info.json" not in line))
+    with pytest.raises(ValueError, match="Missing previous Form info"):
+        release.stage(one, file_sha256(manifest), tmp_path / "two")
+    monkeypatch.setattr(release.check_docs, "INFO_MODULE", one / release.KEYWORDS)
+    with pytest.raises(ValueError, match="stale generated"):
+        release.keyword_snapshot()

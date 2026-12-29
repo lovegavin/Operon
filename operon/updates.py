@@ -38,7 +38,7 @@ from .github_release import (
 
 FORMAT = 'operon-update-state/1'
 CHANNELS = ('stable', 'beta')
-_STUDIO_TAG = re.compile(r'studio-v([0-9]+\.[0-9]+\.[0-9]+)-build\.([1-9][0-9]{0,17})')
+_STUDIO_TAG = re.compile(r'studio-v([0-9]+\.[0-9]+\.[0-9]+)(?:-build\.([1-9][0-9]{0,17}))?')
 STATES = (
     'up_to_date',
     'update_available',
@@ -290,7 +290,9 @@ def check(*, identity=None, client=None, repository=None, channel='stable', refr
                  and downloaded.get('asset') == asset.name and downloaded.get('sha256') == asset.sha256 else None,
     )
     if studio:
-        common.update(latest_build=int(studio[2]), installation='manual')
+        common['installation'] = 'manual'
+        if studio[2]:
+            common['latest_build'] = int(studio[2])
     if asset is None:
         return _receipt(identity, 'unsupported_platform',
                         f'Release {release.tag} has no compatible package for '
@@ -304,14 +306,17 @@ def check(*, identity=None, client=None, repository=None, channel='stable', refr
         'arch': asset.platform[1] or None,
     }
     if studio:
-        # A published Studio build is a complete product release, not a prerelease suffix.
-        number = str(identity.build)
-        installed_build = int(number) if re.fullmatch('[0-9]{1,18}', number) else 0
-        installed_key = (installed_key, installed_build)
-        available_key = (version_key(studio[1]), common['latest_build'])
+        if studio[2]:
+            # Historical Studio tags can distinguish releases of the same product version.
+            number = str(identity.build)
+            installed_build = int(number) if re.fullmatch('[0-9]{1,18}', number) else 0
+            installed_key = (installed_key, installed_build)
+            available_key = (version_key(studio[1]), common['latest_build'])
+            message = (f'Installed Operon Studio {identity.version} (build {number or "unknown"}). '
+                       f'Published {studio[1]} (build {common["latest_build"]}).')
+        else:
+            message = f'Installed Operon Studio {identity.version}. Published {studio[1]}.'
         state = 'update_available' if available_key > installed_key else 'up_to_date'
-        message = (f'Installed Operon Studio {identity.version} (build {number or "unknown"}). '
-                   f'Published {studio[1]} (build {common["latest_build"]}).')
         if state == 'update_available':
             message += f' Download and install manually from {common["release_url"]}'
         return _receipt(identity, state, message, asset=setup, **common)

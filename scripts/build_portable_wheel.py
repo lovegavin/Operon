@@ -15,10 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from operon.version import release_stamp
 from scripts.build_portable import _publish, build_stamp, verify_build
 
 
-def build_wheel(out: Path, build: int) -> dict:
+def build_wheel(out: Path, build: int = release_stamp()) -> dict:
     stamp = build_stamp(build)
     with tempfile.TemporaryDirectory(prefix="operon-wheel-") as temporary:
         stage = Path(temporary).resolve()
@@ -40,7 +41,7 @@ def build_wheel(out: Path, build: int) -> dict:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build", type=int, required=True, help="positive build shared by all targets")
+    parser.add_argument("--build", type=int, default=release_stamp(), help="override the version stamp for historical packages")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--out", type=Path, help="output directory for the application wheel")
     action.add_argument("--check", type=Path, nargs="+", help="read build identity from each wheel, ZIP or tar.gz")

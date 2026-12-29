@@ -166,3 +166,20 @@ def test_unavailable_check_still_offers_the_public_release_page(tmp_path, reason
     result = updates.check(identity=_identity(tmp_path, "windows", 2026122803), client=Unreachable())
     assert result["state"] == "offline" and result["release_url"] == ROOT + "/latest"
     assert result["release_url"] in result["message"] and "asset" not in result
+
+
+@pytest.mark.parametrize("platform,asset", [("windows", WINDOWS), ("linux", LINUX)])
+@pytest.mark.parametrize("local", ["1.0.0", "1.0.1", "1.0.2"])
+def test_version_only_studio_update(tmp_path, platform, asset, local):
+    tag = "studio-v1.0.1"
+    client = Published(tag, tuple(name.replace("1.0.0", "1.0.1") for name in FILES))
+    installed = replace(_identity(tmp_path, platform, 2026122805), version=local)
+    result = updates.check(identity=installed, client=client)
+    assert result["latest_version"] == "1.0.1" and "latest_build" not in result
+    assert result["asset"]["name"] == asset.replace("1.0.0", "1.0.1")
+    assert result["installation"] == "manual" and "build" not in result["message"]
+    assert result["state"] == ("update_available" if local == "1.0.0" else "up_to_date")
+    if local == "1.0.0":
+        saved = updates.prepare(identity=installed, client=client)["download"]
+        assert saved["release_tag"] == tag and saved["installation"] == "manual"
+        assert saved["sha256"] == result["asset"]["sha256"]

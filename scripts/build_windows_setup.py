@@ -88,9 +88,9 @@ def _compile(staging: Path, source: str, target: Path, *options: str) -> None:
 
 
 def build(release_zip: Path, out_dir: Path, build: int) -> Path:
-    if release_zip.name != f"operon-1.0.0-{build}.zip":
+    if release_zip.name != f"operon-1.0.1-{build}.zip":
         raise ValueError("expected the release archive for this build")
-    studio = release_zip.with_name(release_zip.name.replace("operon-1.0.0-", "studio-1.0.0-"))
+    studio = release_zip.with_name(release_zip.name.replace("operon-1.0.1-", "studio-1.0.1-"))
     runtime = ROOT / "build/python-runtime"
     desktop = ROOT / "build/desktop/Operon Studio.exe"
     wheel = release_zip.parent / "packages" / TABLE_WHEEL
@@ -107,7 +107,7 @@ def build(release_zip: Path, out_dir: Path, build: int) -> Path:
     _require_file(runtime / "python.exe")
     _require_file(desktop)
     _require_file(CSC)
-    target = out_dir / f"operon-1.0.0-{build}-windows-x64-setup.exe"
+    target = out_dir / f"operon-1.0.1-{build}-windows-x64-setup.exe"
     packages = out_dir / "packages"
     same_dir = out_dir.resolve() == release_zip.parent.resolve()
     if out_dir.is_dir() and any(item.name.lower().endswith((".opslot", ".whl")) for item in out_dir.iterdir()):

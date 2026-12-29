@@ -285,10 +285,10 @@ def test_login_visible_after_scrolled_sign_out(live_studio, record_property):
     assert {s['lang'] for s in seen['screens']} == {'zh-CN', 'en'}
     if seen['page'] == 'canvas':
         assert seen['navigation'] == [
-            dict(action=action, hash=page, title='Sign in · Operon 1.0.0', cleared=True, requests=[])
+            dict(action=action, hash=page, title='Sign in · Operon 1.0.1', cleared=True, requests=[])
             for action, page in (('back', '#/analysis'), ('forward', '#/canvas'))
         ]
-        assert seen['reopened'] == dict(account='bob', page='#/canvas', title='Canvas · Operon 1.0.0',
+        assert seen['reopened'] == dict(account='bob', page='#/canvas', title='Canvas · Operon 1.0.1',
                                         administrator=False)
 
 
@@ -1827,7 +1827,7 @@ async function exercise() {
       q('#login-account').value = 'bob';
       q('#login-password').value = 'Bob-Test-12345';
       q('#login-form').requestSubmit();
-      await wait('reopen canvas', () => ready() && doc.title === 'Canvas · Operon 1.0.0');
+      await wait('reopen canvas', () => ready() && doc.title === 'Canvas · Operon 1.0.1');
       const restricted = ['root-audit-panel','library-installer','library-actions','topbar-accounts','menu-accounts'];
       reopened = {account:q('#whoami').textContent, page:win.location.hash, title:doc.title,
         administrator:restricted.some(id => q('#' + id)?.hidden !== true)};

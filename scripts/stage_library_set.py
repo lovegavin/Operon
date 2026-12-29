@@ -18,6 +18,7 @@ from operon import table_wheel
 from operon.capsules import documentation, interpreter, validation
 from operon.libraries.manifest import operator_declaration, operator_entries
 from operon.libraries.package import build_library_wheel, file_sha256, read_library_wheel, wheel_filename
+from scripts import check_docs
 from scripts.build_studio_libraries import BUILDERS
 from scripts.build_windows_setup import TABLE_WHEEL
 
@@ -31,6 +32,22 @@ GROUPS = {
     "operon-modeling": ("calibration", "diagnostics", "forecast", "glm"),
 }
 CANDIDATE = "1.0.0-rc.1"
+KEYWORDS = "form-info.json"
+
+
+def keyword_snapshot():
+    """Project docs/protocol/form-info.md for inspection alongside a cumulative set."""
+    path = check_docs.ROOT / "docs/protocol/form-info.md"
+    raw = path.read_bytes()
+    digest = sha256(raw).hexdigest()
+    text = raw.decode("utf-8")
+    if (digest != check_docs.PROTOCOL[path.name] or
+            check_docs.form_info_projection(text) != check_docs.INFO_MODULE.read_bytes()):
+        raise ValueError("Unconfirmed Form info table or stale generated catalog")
+    active, retired = {}, {}
+    for key, (axis, en, zh, inactive) in check_docs._form_info_rows(text).items():
+        (retired if inactive else active)[key] = dict(axis=axis, en=en, zh=zh)
+    return dict(source="docs/protocol/form-info.md", sha256=digest, active=active, retired=retired)
 
 
 def _wheel(module):
@@ -42,16 +59,26 @@ def _prior(folder, pin):
     if sha256(raw).hexdigest() != pin:
         raise ValueError("Previous release checksum list differs from the supplied digest")
     wheels = {}
+    seen = set()
     for line in raw.decode("ascii").splitlines():
         match = re.fullmatch(r"([0-9a-f]{64})  ([a-zA-Z0-9][a-zA-Z0-9_+.-]*)", line)
         if not match:
             raise ValueError("Invalid previous release checksum")
         digest, name = match.groups()
+        if name in seen:
+            raise ValueError(f"Duplicate previous release file {name}")
+        seen.add(name)
+        if name == KEYWORDS and ((folder / name).is_symlink() or not (folder / name).is_file()
+                                 or file_sha256(folder / name) != digest):
+            raise ValueError("Changed previous Form info snapshot")
         if not name.endswith(".whl"):
             continue
-        if name in wheels or (folder / name).is_symlink() or file_sha256(folder / name) != digest:
+        if (folder / name).is_symlink() or file_sha256(folder / name) != digest:
             raise ValueError(f"Duplicate or changed previous wheel {name}")
         wheels[name] = digest
+    if KEYWORDS not in seen and ((folder / KEYWORDS).exists() or any(
+            wheel_filename(name, CANDIDATE) in wheels for name in GROUPS)):
+        raise ValueError("Missing previous Form info checksum")
     return wheels
 
 
@@ -164,12 +191,16 @@ def stage(released, pin, out, *, add=None):
         sums = {p.name: file_sha256(p) for p in sorted(preview.glob("*.whl"))}
         if sums.keys() != previous.keys() | staged.keys():
             raise ValueError("Missing or unexpected wheel")
-        report = dict(previous_manifest_sha256=pin, retained=previous, regrouped=staged, wheels=sums,
+        snapshot = keyword_snapshot()
+        (preview / KEYWORDS).write_bytes(validation.canonical(snapshot))
+        info = dict(file=KEYWORDS, sha256=file_sha256(preview / KEYWORDS),
+                    source_sha256=snapshot["sha256"], active=len(snapshot["active"]), retired=len(snapshot["retired"]))
+        report = dict(form_info=info, previous_manifest_sha256=pin, retained=previous, regrouped=staged, wheels=sums,
                       deferred=sorted(available - selected), published=False, release_ready=False,
                       acceptance=False, make_latest=False,
                       scope="Package review only. New identities need target application approval and run evidence.")
         (preview / "inventory.json").write_bytes(validation.canonical(report))
-        checked = dict(sums, **{"inventory.json": file_sha256(preview / "inventory.json")})
+        checked = {**sums, KEYWORDS: info["sha256"], "inventory.json": file_sha256(preview / "inventory.json")}
         (preview / "SHA256SUMS.txt").write_bytes("".join(f"{v}  {k}\n" for k, v in checked.items()).encode())
         preview.rename(out)
     return report

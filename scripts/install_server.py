@@ -1,4 +1,4 @@
-"""Install, update and uninstall an Operon 1.0.0 release.
+"""Install, update and uninstall an Operon 1.0.1 release.
 
 ``install --source ZIP --install-root PATH`` unpacks the deterministic release
 archive into ``<install>/releases/<build>/``, writes ``current.json``, prepares
@@ -35,7 +35,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-PRODUCT = "1.0.0"
+PRODUCT = "1.0.1"
 INSTALL_SCHEMA = "installation/1"
 DATA_SCHEMA = "data/1"
 UPDATE_STATE_SCHEMA = "operon-update-state/1"
@@ -621,7 +621,7 @@ def _studio_build(zip_path: Path) -> int:
 def install_studio(install_root: Path, studio_zip: Path) -> dict:
     """Install the Studios static product under ``<install>/studio``.
 
-    The bundle is the deterministic ``studio-1.0.0-<build>.zip`` produced by
+    The bundle is the deterministic ``studio-1.0.1-<build>.zip`` produced by
     ``scripts/package_studio.py``: exactly ``index.html``, ``app.js`` and
     ``style.css`` at the archive root. The installer validates the bundle,
     records ``studio.json`` and never touches the root data directory.
@@ -1185,7 +1185,7 @@ def list_installation(install_root: Path) -> dict:
 
 
 def prune_versions(root, kept) -> list[str]:
-    """Legacy shim: 1.0.0 never deletes an installed tree implicitly."""
+    """Legacy shim: 1.0.1 never deletes an installed tree implicitly."""
     return []
 
 
@@ -1193,7 +1193,7 @@ def prune_versions(root, kept) -> list[str]:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="install_server.py", description="Operon 1.0.0 installer")
+    parser = argparse.ArgumentParser(prog="install_server.py", description="Operon 1.0.1 installer")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def common(command, **extra):
