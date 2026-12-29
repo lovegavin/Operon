@@ -15,12 +15,12 @@ import pandas as pd
 import pytest
 
 from field_observations import ID, MASS, SOURCES, observations
-from field_reference import Case, conformal, declared, hourly, traits
+from field_reference import Case, conformal, declared, hourly, iris_regression, traits
 from operon import analysis
 from operon.capsules import exchange, frozen, interpreter
 from operon.libraries import install_library
 from runtime_assets import install
-from scripts import build_alignment_library, build_forecast_library
+from scripts import build_alignment_library, build_diagnostics_library, build_forecast_library, build_influence_library
 from scripts.build_operator_runtime import SHA256
 from test_forecast_evidence import DISCRETE
 from test_official_form_formats import _node, official, workspace
@@ -37,8 +37,10 @@ def _prepare(case, workspace, tmp_path):
     if parent := os.getenv("OPERON_FIELD_OUT"):
         path = Path(parent) / case.graph["graph_id"]
         path.mkdir(parents=True)
-    for library in (build_alignment_library, build_forecast_library):
-        install_library(workspace.data, library.build(tmp_path / "wheels"))
+    libraries = {node["operator"]["library_id"] for node in case.graph["nodes"]}
+    for library in (build_alignment_library, build_forecast_library, build_diagnostics_library, build_influence_library):
+        if library.LIBRARY["name"] in libraries:
+            install_library(workspace.data, library.build(tmp_path / "wheels"))
     install(workspace.data)
     versions = {name: version(name) for name in ("numpy", "pandas", "scipy", "scikit-learn", "statsmodels",
                                                 "crepes", "ruptures", "hmmlearn")}
@@ -104,7 +106,8 @@ def _compare(expected, observed):
             field = fields[i if ref["dims"][0] == "feature" else j]
             # read_table projects numeric CSV fields to binary64, including input symbols.
             # Integer output types are checked separately from exact input equality.
-            integer = field in DISCRETE | {"n_valid", "n_missing"} and expected["summary"] is not None
+            integer = field in DISCRETE | {"n_valid", "n_missing", "df_num", "df_denom", "n", "p"}
+            integer = integer and expected["summary"] is not None
             check(f"{i}/{j}", x, y, integer)
     if expected["summary"] is None:
         assert observed.keys() == {"form"}
@@ -160,7 +163,7 @@ def audit(case, record):
     return result
 
 
-@pytest.mark.parametrize("case_fn", [traits, conformal, hourly])
+@pytest.mark.parametrize("case_fn", [traits, conformal, hourly, iris_regression])
 def test_field_comparisons(case_fn, workspace, tmp_path, record_property):
     case = case_fn()
     cap, path, ops = _prepare(case, workspace, tmp_path)

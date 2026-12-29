@@ -248,3 +248,69 @@ def hourly():
                       dict(form="samples.form", transition="transition.form", emission="emission.form"))
     _rejoin(case, "viterbi", steps, table, fields, annotations, "exact")
     return case
+
+
+def iris_regression():
+    from hashlib import sha256
+    from io import BytesIO
+    import json
+
+    import influence_reference
+    from field_observations import BASE
+    from test_diagnostics_evidence import ATOL, reference
+
+    case = Case("iris_regression")
+    source = json.loads((BASE / "expected.json").read_bytes())["iris"]
+    raw = (BASE / source["file"]).read_bytes()
+    assert sha256(raw).hexdigest() == source["sha256"]
+    fields = source["fields"][:4]
+    data = pd.read_csv(BytesIO(raw), names=source["fields"], header=None)
+    data[ID] = (data.index + 1).astype(str)
+    assert len(data) == 150 and data.species.value_counts().tolist() == [50, 50, 50]
+    case.details = dict(source=source, key="Generated one-based file row number", annotations=["species"],
+                        limitation="File order is not time. Computational diagnostic checks only.")
+    case.read("iris", data, fields, [ID, "species"])
+    indices, x, y = influence_reference.complete(fields, data[fields].to_numpy().tolist())
+    assert indices == list(range(len(data)))
+    params = dict(response=fields[1], sample_key=ID)
+    predictors = fields[:1] + fields[2:]
+    ids = data[ID].tolist()
+    headers = dict(standardized_residuals=["standardized_residual"], studentized_residuals=["studentized_residual"],
+                   dfbetas=["intercept", *["slope." + s for s in predictors]], press=["press", "press_rmse", "n", "p"])
+    result = influence_reference.refits(x, y)
+    for name, rows in result.items():
+        labels = headers.get(name, [name])
+        values = pd.DataFrame(rows, columns=labels)
+        if name == "press":
+            values.index = ["fit"]
+            expected = form(values, labels, [])
+        else:
+            values[ID] = ids
+            expected = form(values, labels, [ID])
+        summary = dict(n=len(ids), p=len(fields), response=fields[1], predictors=predictors,
+                       missing_excluded=0, excluded_ids=[])
+        case.add(name, declared("influence." + name, dict(form="iris.form"), **params),
+                 "scipy.linalg.lstsq gelsd, pinv and det, one refit per deleted row",
+                 expected, summary, atol=influence_reference.ATOL)
+    for name, arguments in [("breusch_pagan", {}), ("white_test", {}),
+                            ("breusch_godfrey", dict(lags=1)), ("reset_test", dict(power=2))]:
+        options = dict(params, **arguments)
+        method, row = reference(name, y, x, options)
+        columns = ["f_statistic", "f_p", "df_num", "df_denom", "n"]
+        if name != "reset_test":
+            columns += ["lm_statistic", "lm_p"]
+        values = pd.DataFrame([row], columns=columns, index=["fit"])
+        case.add(name, declared("diagnostics." + name, dict(form="iris.form"), **options),
+                 "statsmodels.stats.diagnostic." + method, form(values, columns, []),
+                 dict(n=len(ids), parameters=options, predictors=predictors, included_ids=ids, excluded_ids=[]),
+                 atol=ATOL)
+    case.write("leverage")
+    joined = pd.DataFrame(result["leverage"], columns=["leverage"]).assign(**{ID: ids}).merge(
+        data, on=ID, validate="one_to_one")
+    case.add("annotated", declared("alignment.join", dict(left="leverage.form", right="iris.form"),
+                                   left_key=ID, right_key=ID, how="exact"),
+             "pandas.merge by original row ID", form(joined, ["leverage", *fields], [ID, "species"]),
+             dict(how="exact", matched=len(data), left_only=0, right_only=0, rows=len(data), features=5),
+             atol=influence_reference.ATOL)
+    case.write("annotated")
+    return case
