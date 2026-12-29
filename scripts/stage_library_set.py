@@ -55,7 +55,10 @@ def _wheel(module):
 
 
 def _prior(folder, pin):
-    raw = (folder / "SHA256SUMS.txt").read_bytes()
+    manifest = folder / "SHA256SUMS.txt"
+    if manifest.is_symlink() or not manifest.is_file():
+        raise ValueError("Missing previous release checksum list")
+    raw = manifest.read_bytes()
     if sha256(raw).hexdigest() != pin:
         raise ValueError("Previous release checksum list differs from the supplied digest")
     wheels = {}
@@ -68,18 +71,44 @@ def _prior(folder, pin):
         if name in seen:
             raise ValueError(f"Duplicate previous release file {name}")
         seen.add(name)
-        if name == KEYWORDS and ((folder / name).is_symlink() or not (folder / name).is_file()
-                                 or file_sha256(folder / name) != digest):
-            raise ValueError("Changed previous Form info snapshot")
+        if name in (KEYWORDS, "inventory.json"):
+            file = folder / name
+            if file.is_symlink() or not file.is_file() or file_sha256(file) != digest:
+                label = "Form info snapshot" if name == KEYWORDS else "inventory"
+                raise ValueError(f"Changed previous {label}")
         if not name.endswith(".whl"):
             continue
-        if (folder / name).is_symlink() or file_sha256(folder / name) != digest:
+        file = folder / name
+        if file.is_symlink() or not file.is_file() or file_sha256(file) != digest:
             raise ValueError(f"Duplicate or changed previous wheel {name}")
         wheels[name] = digest
-    if KEYWORDS not in seen and ((folder / KEYWORDS).exists() or any(
+    if KEYWORDS not in seen and ("inventory.json" in seen or (folder / KEYWORDS).exists() or any(
             wheel_filename(name, CANDIDATE) in wheels for name in GROUPS)):
         raise ValueError("Missing previous Form info checksum")
+    if (KEYWORDS in seen or (folder / "inventory.json").exists()) and "inventory.json" not in seen:
+        raise ValueError("Missing previous inventory checksum")
+    if "inventory.json" in seen:
+        if seen != wheels.keys() | {KEYWORDS, "inventory.json"}:
+            raise ValueError("Unexpected previous library checksum")
+        report = json.loads((folder / "inventory.json").read_bytes())
+        path = folder / KEYWORDS
+        old = json.loads(path.read_bytes())
+        expected = dict(file=KEYWORDS, sha256=file_sha256(path), source_sha256=old["sha256"],
+                        active=len(old["active"]), retired=len(old["retired"]))
+        if report["wheels"] != wheels or report["form_info"] != expected:
+            raise ValueError("Previous inventory differs from wheel or keyword checksums")
+        check_docs._check_history(_entries(keyword_snapshot()), _entries(old))
     return wheels
+
+
+def _entries(snapshot):
+    result = {}
+    for section in ("active", "retired"):
+        for key, row in snapshot[section].items():
+            if key in result:
+                raise ValueError(f"Duplicate Form info key {key}")
+            result[key] = (row["axis"], row["en"], row["zh"], section == "retired")
+    return result
 
 
 def _plan(previous):
@@ -177,7 +206,9 @@ def stage(released, pin, out, *, add=None):
             if name == TABLE_WHEEL:
                 table_wheel.release_bytes(wheel, require_region=True)
             else:
-                read_library_wheel(wheel)
+                package = read_library_wheel(wheel)
+                if name != wheel_filename(package["name"], package["version"]):
+                    raise ValueError(f"Previous wheel name differs from library identity: {name}")
         staged = {}
         for name, modules in groups.items():
             if name in existing:
