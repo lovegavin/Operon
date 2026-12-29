@@ -7,14 +7,13 @@ import time
 
 import pytest
 
-from operon.analysis import Workspace, _graph_catalog
-from operon.capsules import interpreter
+from operon.accounts import Accounts
+from operon.analysis import Workspace, _graph_catalog, _publish
 from operon.capsules.exchange import unpack
-from operon.graphs.bindings import reference_key
-from historical_capsule import historical_plan
+from historical_capsule import seed_250_plan
 from test_official_form_formats import _node
 from test_studio_analysis_live import live_studio, studio_chrome
-from test_studio_canvas_capsule_live import BUILD, CHART, SETUP, _digest
+from test_studio_canvas_capsule_live import BUILD, CHART, SETUP, _digest, runtime
 from test_studio_canvas_validation_live import DRIVER as CANVAS
 from test_studio_catalog_geometry_live import _studio_source
 from test_studio_operator_catalog_live import official_library, tables
@@ -158,26 +157,33 @@ PACKAGED_NOTES = CANVAS + r"""
   await workspacePage('profile');
   edit(q('#lang'), 'en', 'change');
   await workspacePage('canvas');
-  async function inspect(content, name) {
+  async function inspect(content, name, readOnly = false) {
     c('open-capsule').click();
     selectFile(content, name);
     c('read-file').click();
-    await wait('inspect ' + name, () => view('inspect') && enabled(c('import-plan')));
+    await wait('inspect ' + name, () => view('inspect') && (readOnly || enabled(c('import-plan'))));
+    if (readOnly) {
+      check(!c('import-plan') && !c('confirm-submit') && dialog.innerText.includes('lacks Python runtime declarations') &&
+        c('review-note').innerText.includes('Import and execution are unavailable'), 'historical file is read-only');
+    }
   }
   await inspect(archive, 'snapshot.opcapsule');
   await snapshot('archive', dialog, plan);
   c('close-review').click();
 
-  const changed = {files:structuredClone(historical.files),manifest:{}};
-  const legacy = structuredClone(changed), [path] = paths(changed);
-  const lines = changed.files[path].split('\n');
-  lines[4] = '说明 <em>原文</em> & ![图](./image.png) [更多](./more)';
-  changed.files[path] = lines.join('\n');
-  for (const key of paths(legacy)) delete legacy.files[key];
-  for (const incoming of [changed, legacy]) {
+  await inspect(JSON.stringify(historical), 'legacy.json', true);
+  await snapshot('legacy-inspect', dialog, historical);
+  c('close-review').click();
+  const entries = [plan, historical];
+  for (const path of paths(plan)) {
+    const incoming = {files:structuredClone(plan.files), manifest:{}};
+    const lines = incoming.files[path].split('\n');
+    lines[4] = '说明 <em>原文</em> & ![图](./image.png) [更多](./more)';
+    incoming.files[path] = lines.join('\n');
     for (const key of Object.keys(incoming.files).sort()) incoming.manifest[key] = await digest(incoming.files[key]);
     incoming.capsule_id = 'cap_' + await digest(JSON.stringify(incoming.manifest));
-    const kind = incoming === changed ? 'edited' : 'legacy';
+    entries.push(incoming);
+    const kind = JSON.parse(incoming.files[path.replace(/\.md$/, '.json')]).operator_id;
     await inspect(JSON.stringify(incoming), kind + '.json');
     await snapshot(kind + '-inspect', dialog, incoming);
     c('import-plan').click();
@@ -189,7 +195,7 @@ PACKAGED_NOTES = CANVAS + r"""
   edit(q('#lang'), 'zh', 'change');
   await workspacePage('capsules');
   const detail = q('#capsule-detail');
-  for (const entry of [plan, changed, legacy]) {
+  for (const entry of entries) {
     const row = () => q('#capsule-rows [data-capsule="' + entry.capsule_id + '"]');
     await wait('listed', row);
     row().click();
@@ -205,14 +211,12 @@ def _packaged_notes(request):
     graph = dict(graph_id='previous_csv', inputs={'csv1': {'type': 'text', 'file': 'spots.csv'}},
                  nodes=[reader, _node('to_csv', 'read_table.form'), dict(reader, id='second')],
                  outputs={'table': 'to_csv.csv'})
-    catalog = _graph_catalog(graph, data=request.getfixturevalue('tmp_path') / 'data')
-    operators = {}
-    for node in graph['nodes']:
-        declaration, source = catalog[reference_key(node['operator'])]
-        node['operator'] = dict(node['operator'], library_version='2.5.0')
-        operators[reference_key(node['operator'])] = dict(declaration, library_version='2.5.0'), source
-    interpreter.check_trusted(operators)
-    previous = historical_plan(graph, {'csv1': 'spot,value\n001,7\n'}, operators)
+    root = request.getfixturevalue('tmp_path')
+    catalog = _graph_catalog(graph, data=root / 'data')
+    previous = seed_250_plan(graph, {'csv1': 'spot,value\n001,7\n'}, catalog)
+    alice, = Accounts(root / 'data', root / 'secrets').list(only='alice')
+    workspace = Workspace(root / 'data', alice)
+    _publish(workspace.capsules / previous['capsule_id'] / 'plan.json', previous)
     return 'const historical = ' + json.dumps(previous).replace('<', r'\u003c') + ';\n' + PACKAGED_NOTES
 
 
@@ -222,16 +226,32 @@ def test_studio_shows_only_packaged_operator_notes(official_library, live_studio
     assert 'snapshots' in seen, seen
     paths = (tmp_path / 'data/analysis').glob('*/capsules/*/plan.json')
     entries = {p.parent.name: json.loads(p.read_bytes()) for p in paths}
-    assert len(entries) == 3 and not list((tmp_path / 'data/analysis').glob('*/capsules/*/runs/*.json'))
+    assert len(entries) == 4 and not list((tmp_path / 'data/analysis').glob('*/capsules/*/runs/*.json'))
     assert seen['commands'].count('analysis.import-capsule') == 2
     assert not {'analysis.submit', 'analysis.delegate', 'analysis.run'}.intersection(seen['commands'])
-    assert [row['stage'] for row in seen['snapshots']] == [
-        'local', 'archive', 'edited-inspect', 'edited-imported', 'legacy-inspect', 'legacy-imported', *['saved'] * 3]
+    stages = [row['stage'] for row in seen['snapshots']]
+    assert stages[:3] == ['local', 'archive', 'legacy-inspect'] and stages[7:] == ['saved'] * 4
+    assert {row['capsule'] for row in seen['snapshots'][7:]} == entries.keys()
+    legacy = seen['snapshots'][2]['capsule']
+    original = entries[seen['capsule']]['files']
+    assert legacy != seen['capsule']
+    edited = set()
+    for before, after in ((3, 4), (5, 6)):
+        incoming = seen['snapshots'][before]['capsule']
+        assert incoming == seen['snapshots'][after]['capsule'] != legacy
+        files = entries[incoming]['files']
+        assert files.keys() == original.keys()
+        path, = [k for k, text in files.items() if text != original[k]]
+        assert path.endswith('/operator.md') and '<em>原文</em>' in files[path]
+        name = json.loads(files[path.removesuffix('.md') + '.json'])['operator_id']
+        assert stages[before:after + 1] == [name + '-inspect', name + '-imported']
+        edited.add(name)
+    assert edited == {'operon-seed.read_table', 'operon-seed.to_csv'}
     for row in seen['snapshots']:
         plan = entries[row['capsule']]
         assert 'cap_' + _digest(plan['manifest']) == plan['capsule_id'] == row['capsule']
         assert [s['width'] for s in row['sizes']] == [320, 1280] and max(s['overflow'] for s in row['sizes']) <= 1, row
-        current = row['capsule'] == seen['capsule']
+        current = row['capsule'] != legacy
         evidence = {path: text for path, text in plan['files'].items() if path.endswith('/validation.json')}
         assert len(evidence) == (2 if current else 0) and evidence.keys() == row['evidence'].keys()
         for path, text in evidence.items():
@@ -239,12 +259,12 @@ def test_studio_shows_only_packaged_operator_notes(official_library, live_studio
             assert row['evidence'][path] == dict(bytes=len(raw), sha256=sha256(raw).hexdigest(),
                                                 cases=len(json.loads(raw)['cases']))
         nodes = json.loads(plan['files']['graph.json'])['nodes']
-        assert {n['operator']['library_version'] for n in nodes} == {'2.6.0' if current else '2.5.0'}
+        assert {n['operator']['library_version'] for n in nodes} == {official_library[1]['version'] if current else '2.5.0'}
         names = {path for path in plan['files'] if path.endswith('/operator.md')}
-        assert row['notes'].keys() == names
+        assert row['notes'].keys() == names and len(names) == (2 if current else 0)
         if not names:
             continue
-        assert len(names) == 2 and len(nodes) == 3
+        assert len(nodes) == 3
         readers = [n for n in nodes if n['operator']['operator_id'] == 'operon-seed.read_table']
         assert [n['params']['info_columns'] for n in readers] == ['spot', 'spot']
         for path, entry in row['notes'].items():
@@ -613,7 +633,7 @@ def test_canvas_browse_serializes_file_and_saved_plans(live_studio, tmp_path, re
 
 
 @pytest.mark.parametrize("live_studio", [EXCHANGE], indirect=True, ids=["alice-to-bob"])
-def test_canvas_offline_exchange_preserves_draft_and_compares_steps(live_studio, tmp_path, record_property):
+def test_canvas_offline_exchange_preserves_draft_and_compares_steps(runtime, live_studio, tmp_path, record_property):
     observed, resume, accounts, _ = live_studio
 
     def workspace(username):

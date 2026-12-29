@@ -6,6 +6,7 @@ import pytest
 
 from operon import analysis
 from operon.graphs import exchange
+from runtime_assets import install
 from test_analysis_surfaces import analysts
 
 
@@ -13,6 +14,12 @@ def graph():
     value = analysis._group_graph("treatment", "measurement")
     value["inputs"]["csv"]["file"] = "private-local-name.csv"
     return value
+
+
+def _add_writers(source, count):
+    writer = source["nodes"][-1]
+    extra = count - len(source["nodes"])
+    source["nodes"].extend({**writer, "id": f"writer{i:02d}"} for i in range(extra))
 
 
 def test_opgraph_roundtrip_exports_only_logical_input_names(tmp_path):
@@ -31,8 +38,18 @@ def test_opgraph_roundtrip_exports_only_logical_input_names(tmp_path):
     assert saved["graph"]["outputs"] == original["outputs"]
     workspace = analysis.Workspace(tmp_path / "data", {"username": "reader", "created_at": "fixture"})
     capsule = workspace.build(saved["revision"], json.dumps({"csv": "treatment,measurement\na,3\n"}))
+    with pytest.raises(analysis.AnalysisError) as missing:
+        workspace.run(capsule["capsule_id"])
+    assert missing.value.code == "environment_failed"
+    failed_id = missing.value.details["run_id"]
+    failed = workspace.result(capsule["capsule_id"], failed_id, include_failed=True)["record"]
+    assert failed["error"]["reason"] == "asset_not_found"
+    assert failed["steps"] == [] and "result" not in failed
+    install(workspace.data)
     result = workspace.run(capsule["capsule_id"])
     assert result["status"] == "succeeded"
+    assert result["run_id"] != failed_id
+    assert workspace.result(capsule["capsule_id"], failed_id, include_failed=True)["record"] == failed
 
 
 @pytest.mark.parametrize("raw", [
@@ -143,7 +160,7 @@ def test_opgraph_import_export_and_save_enforce_same_bindings(tmp_path, issue):
     elif issue == "missing_port":
         del writer["inputs"]["groups"]
     elif issue == "extra_nodes":
-        source["nodes"].extend({**writer, "id": f"writer{index}"} for index in range(14))
+        _add_writers(source, analysis.MAX_ANALYSIS_NODES + 1)
     local = json.dumps(source)
     for item in source["inputs"].values():
         del item["file"]
@@ -152,7 +169,21 @@ def test_opgraph_import_export_and_save_enforce_same_bindings(tmp_path, issue):
         with pytest.raises(analysis.AnalysisError) as caught:
             action(text)
         assert caught.value.code == "invalid_graph"
+        if issue == "extra_nodes":
+            assert f"At most {analysis.MAX_ANALYSIS_NODES} nodes" in str(caught.value)
     assert not workspace.graphs.exists() and not workspace.capsules.exists()
+
+
+@pytest.mark.parametrize("count", [17, analysis.MAX_ANALYSIS_NODES])
+def test_opgraph_accepts_writer_fanout_up_to_the_node_limit(tmp_path, count):
+    workspace = analysis.Workspace(tmp_path / "data", {"username": "reader", "created_at": "fixture"})
+    source = graph()
+    _add_writers(source, count)
+    assert len(source["nodes"]) == count
+    document = workspace.export_graph(json.dumps(source))["document"]
+    imported = workspace.import_graph(document)
+    assert imported["graph"]["nodes"] == source["nodes"] and imported["inputs"] == {}
+    assert workspace.save(json.dumps(imported["graph"]))["graph"]["nodes"] == source["nodes"]
 
 
 @pytest.mark.parametrize("graph_id", ["CON", "lpt1", "a" * 180, "b" * 260])

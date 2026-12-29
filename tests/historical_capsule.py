@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from operon import analysis
-from operon.capsules import documentation, frozen, validation
+from operon.capsules import documentation, frozen, interpreter, validation
+from operon.graphs.bindings import reference_key
 
 
 def historical_plan(graph, inputs, operators, *, sources=None):
@@ -21,6 +22,28 @@ def historical_plan(graph, inputs, operators, *, sources=None):
     manifest = frozen._manifest(files)
     plan = {"files": files, "manifest": manifest, "capsule_id": frozen._identity(manifest)}
     frozen.verify(plan)
+    return plan
+
+
+def seed_250_plan(graph, inputs, catalog):
+    """Check the read-only pre-runtime fixture against both approved digests (docs/protocol/capsule.md)."""
+    graph = deepcopy(graph)
+    previous = {}
+    for node in graph["nodes"]:
+        key = reference_key(node["operator"])
+        assert key[0] == "operon-seed"
+        metadata, source = catalog[key]
+        original = dict(metadata, library_version="2.5.0", environment=[], assets=[])
+        del original["python_runtime"]
+        node["operator"] = dict(node["operator"], library_version="2.5.0")
+        previous[reference_key(node["operator"])] = original, source
+    interpreter.check_trusted(previous, history=True)
+    graph, files, selected = frozen._graph_files(graph, previous, history=True)
+    files.update(frozen._input_files(graph, inputs))
+    files[frozen.ASSET_PLAN] = frozen._asset_file(selected, None)
+    manifest = frozen._manifest(files)
+    plan = {"files": files, "manifest": manifest, "capsule_id": frozen._identity(manifest)}
+    frozen.inspect_history(plan)
     return plan
 
 

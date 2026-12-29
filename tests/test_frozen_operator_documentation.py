@@ -6,7 +6,8 @@ from pathlib import Path
 import re
 
 import pytest
-from historical_capsule import historical_plan
+from historical_capsule import seed_250_plan
+from runtime_assets import install
 
 from operon import _form_info, analysis, operator_help
 from operon.capsules import documentation, exchange, frozen, interpreter
@@ -16,7 +17,7 @@ from test_frozen import repack
 from test_official_form_formats import _node, official, workspace
 
 
-def _build(workspace):
+def _build(workspace, graph_id="notes"):
     nodes = [_node("read_table", "input.a", format="csv_no_header", column_names="id,x,n",
                    info_columns="id,x", columns="n"),
              dict(_node("read_table", "input.b", format="csv_header", info_columns='"spot","batch,name"'),
@@ -24,7 +25,7 @@ def _build(workspace):
              _node("rank_transform", "read_table.form", method="dense"),
              _node("to_csv", "rank_transform.form"),
              _node("describe", "other.form")]
-    graph = dict(graph_id="notes", nodes=nodes,
+    graph = dict(graph_id=graph_id, nodes=nodes,
                  inputs={k: dict(type="text", file=k + ".csv") for k in "ab"},
                  outputs={"csv": "to_csv.csv"})
     raw = {"a": "001,3,8\n002,4,6\n", "b": 'spot,"batch,name",n\nprivate-spot,A,3\n'}
@@ -81,7 +82,9 @@ def test_frozen_markdown_matches_reviewed_help_and_data_flow(workspace, record_p
 
 
 def test_changed_dictionary_affects_new_build_only(workspace, monkeypatch, record_property):
+    install(workspace.data)
     plan = _build(workspace)
+    renamed = _build(workspace, graph_id="renamed")
     catalog = _form_info.catalog()
     catalog["spot"]["zh"] = "无关领域定义，测试专用。"
     monkeypatch.setattr(_form_info, "catalog", lambda: catalog)
@@ -92,15 +95,7 @@ def test_changed_dictionary_affects_new_build_only(workspace, monkeypatch, recor
     changed = {k for k, v in updated["manifest"].items() if v != plan["manifest"][k]}
     notes = _snapshots(plan)
     assert changed == {notes[name]["path"] for name in ("rank_transform", "to_csv")}
-    # Generate the earlier identity with its exact approved source, declaration and file set.
-    graph, raw, operators = frozen.verify(plan)
-    prior = {(name, "2.5.0", op): (dict(meta, library_version="2.5.0"), code)
-             for (name, _, op), (meta, code) in operators.items()}
-    interpreter.check_trusted(prior)
-    for node in graph["nodes"]:
-        node["operator"]["library_version"] = "2.5.0"
-    previous = historical_plan(graph, raw, prior)
-    old = repack({k: v for k, v in previous["files"].items() if not k.endswith("/operator.md")})
+    old = seed_250_plan(*frozen.verify(plan))
     uninstall_library(workspace.data, LIBRARY["name"], LIBRARY["version"])
 
     def forbidden(*args, **kwargs):
@@ -110,19 +105,35 @@ def test_changed_dictionary_affects_new_build_only(workspace, monkeypatch, recor
     monkeypatch.setattr(operator_help, "reviewed", forbidden)
     monkeypatch.setattr(documentation, "build", forbidden)
     monkeypatch.setattr(analysis, "_catalog", forbidden)
+    # A pre-runtime plan remains inspectable but may not be imported or executed.
+    old_id = old["capsule_id"]
+    original = analysis._encode(old)
+    archived = exchange.pack(original)
+    preview = workspace.inspect_capsule(archived)
+    assert preview["run_supported"] is False and len(preview["missing_python_runtime"]) == 4
+    assert all("documentation" not in op and "validation" not in op for op in preview["operators"])
+    with pytest.raises(analysis.AnalysisError) as denied:
+        workspace.import_capsule(archived, old_id)
+    assert denied.value.code == "invalid_plan" and not (workspace.capsules / old_id).exists()
+    path = workspace.capsules / old_id / "plan.json"
+    analysis._publish(path, old)
+    assert workspace.preview(old_id, expanded=True) == preview
+    assert "operator_documentation" not in workspace.preview(old_id)["includes"]
+    assert workspace.export_capsule(old_id)["files"]["plan.json"]["content"].encode() == original
+    with pytest.raises(analysis.AnalysisError) as denied:
+        workspace.run(old_id)
+    assert denied.value.code == "invalid_plan" and not (path.parent / "runs").exists()
+    assert path.read_bytes() == original and workspace.preview(old_id, expanded=True) == preview
     proofs = []
-    for item in (plan, updated, old):
+    for item in (plan, updated, renamed):
         cap = item["capsule_id"]
         data = analysis._encode(item)
         package = exchange.pack(data)
         inspected = workspace.inspect_capsule(package)
-        if item is old:
-            assert all("documentation" not in op for op in inspected["operators"])
-        else:
-            docs = [op["documentation"]["markdown"] for op in inspected["operators"]]
-            assert sum("后续说明" in text for text in docs) == (2 if item is updated else 0)
+        docs = [op["documentation"]["markdown"] for op in inspected["operators"]]
+        assert sum("后续说明" in text for text in docs) == (2 if item is updated else 0)
         workspace.import_capsule(package, cap)
-        assert ("operator_documentation" in workspace.preview(cap)["includes"]) is (item is not old)
+        assert "operator_documentation" in workspace.preview(cap)["includes"]
         assert workspace.preview(cap, expanded=True) == inspected
         run = workspace.run(cap)
         assert run["status"] == "succeeded" and "001" in run["result"]["csv"]
@@ -207,6 +218,7 @@ def test_original_annotations_round_trip_without_becoming_keywords(workspace, re
     assert not _form_info.catalog().keys() & {"处理组", "采集地点", "标识"}
     for note in notes.values():
         assert not any(field in note["markdown"] for field in ("处理组", "采集地点", "广州", "未统计", "`total`"))
+    install(workspace.data)
     run = workspace.run(cap, retain_forms=True)
     reread = dict(graph_id="reread", nodes=[_node("read_table", "input.raw", format="csv_header", info_columns=fields)],
                   inputs=graph["inputs"], outputs={})
@@ -245,6 +257,7 @@ def test_frozen_writers_disclose_display_loss_and_count_type(tmp_path, record_pr
     ws = analysis.Workspace(tmp_path / "data", {"username": "alice", "created_at": "test"})
     label = "long sample label"
     raw = f"group,value\nA,1.0000000000004\nB,1.0000000000003\n{label},1e-12\n"
+    install(ws.data)
     run = ws.group(raw, "group", "value")
     notes = _snapshots(json.loads((ws.capsules / run["capsule_id"] / "plan.json").read_bytes()))
     groups = run["steps"][0]["outputs"]["groups"]
@@ -283,6 +296,7 @@ def test_reference_reader_freezes_csv_layout_and_label_limits(workspace, tmp_pat
     notes = _snapshots(json.loads((workspace.capsules / cap / "plan.json").read_bytes()))
     text = notes["spatial.read_reference"]["markdown"]
     assert all(word in text for word in ("spot,label", "表头", "header", "10,000", "1 to 10"))
+    install(workspace.data)
     actual = workspace.run(cap, retain_forms=True)["steps"][0]["outputs"]["form"]
     assert actual["info"]["spot"] == ["001", "1"] and actual["data"] == [[0], [None]]
     wrong = workspace.build(revision, json.dumps({"raw": "id,label\n001,A\n1,\n"}))["capsule_id"]

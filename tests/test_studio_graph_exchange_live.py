@@ -9,7 +9,9 @@ import pytest
 from operon.analysis import Workspace
 from operon.capsules import frozen
 from operon.capsules.exchange import unpack
+from runtime_assets import install
 from test_studio_analysis_live import live_studio, studio_chrome
+from test_studio_canvas_capsule_live import runtime
 from test_studio_canvas_validation_live import DRIVER, numeric_library
 from test_studio_operator_catalog_live import official_library, tables
 
@@ -193,7 +195,8 @@ EXCHANGE = FILE_DRIVER + r"""
 
 
 @pytest.mark.parametrize("live_studio", [EXCHANGE], indirect=True, ids=["draft-to-replay"])
-def test_studio_graph_rebind_capsule_and_independent_replay(official_library, live_studio, tmp_path, record_property):
+def test_studio_graph_rebind_capsule_and_independent_replay(
+        official_library, runtime, live_studio, tmp_path, record_property):
     observations, _, accounts, _ = live_studio
     seen = observations.get(timeout=55)
     assert "run" in seen, seen
@@ -223,6 +226,7 @@ def test_studio_graph_rebind_capsule_and_independent_replay(official_library, li
     assert peer.inspect_capsule(data)["capsule_id"] == cap
     assert peer.list() == {"graphs": [], "capsules": []}
     peer.import_capsule(data, cap)
+    install(peer.data)
     fresh = peer.run(cap)
     assert fresh["run_id"] != run and fresh["result"] == first["result"]
     assert fresh["result_sha256"] == first["result_sha256"]
