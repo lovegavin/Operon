@@ -21,6 +21,22 @@ from ..graphs.bindings import (OperatorKey, _identity, inspect_form_graph, norma
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-glm", "1.0.0", "glm.gamma"): (
+        "6e35e967abdf5ace6b9959e1086ea0bab49ead637548f78ffb3e870f68a10778",
+        "67c81b9cce730446d0380339f41f0876762955b3c9a54c32b8a7aa4b81810099",
+    ),
+    ("operon-glm", "1.0.0", "glm.inverse_gaussian"): (
+        "716fcb02760ca67edfb75d6da6dc623116eea0e5fee54af96cfd558a205f28b3",
+        "52feff2cf5e46def0483123f630508a3dd667e9fbc31a9248f1946caf2f2a230",
+    ),
+    ("operon-glm", "1.0.0", "glm.negative_binomial"): (
+        "ccb46506c1d9be6681832342538d807fff576d2780dc8fbf1b3e721de67096c7",
+        "a512ffea5b3073a5c25c3db9ce7d6de658442a30a7fa246709cf20ebcf678344",
+    ),
+    ("operon-glm", "1.0.0", "glm.poisson"): (
+        "eaccd0723b4b3a5136540bcda8656dde5894eb404d835385ae43fedafdb8fa97",
+        "3e24fb838a1e3ac4300af3efcd7f0d3daa705e6e0d3bb9c85dd175e2de0b695a",
+    ),
     ("operon-annotation", "1.0.0", "annotation.expand"): (
         "91e593a0c9405fb88af13e0f9b2268b2290e70935d69866b70433f9432cc7491",
         "62b015c2c096718db459453fab0be2eaebad91ef301f179de5a7cc8a4550d83d",

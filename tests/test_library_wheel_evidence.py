@@ -132,6 +132,7 @@ def test_historical_wheel_is_readable_but_new_build_requires_evidence(tmp_path):
     ("operon-calibration", "1.0.0"), ("operon-grayscale", "1.0.0"), ("operon-similarity", "1.0.0"),
     ("operon-partial", "1.0.0"), ("operon-probability", "1.0.0"), ("operon-posthoc", "1.0.0"),
     ("operon-binomial", "1.0.0"), ("operon-alignment", "1.0.0"), ("operon-annotation", "1.0.0"),
+    ("operon-glm", "1.0.0"),
     ("operon-agreement", "1.0.0"), ("operon-association", "1.0.0"), ("operon-diagnostics", "1.0.0"),
 ])
 def test_new_official_release_cannot_strip_all_companions(tmp_path, library, release):

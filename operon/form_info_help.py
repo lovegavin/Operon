@@ -289,6 +289,26 @@ def description(binding):
                 "info.upper, info.alphabet or info.ploidy. Bind column names in order to output_key on the new "
                 f"sample axis. Write {name}_p with info.representation=pvalue. Drop original annotations, encodings "
                 "and units. Log statistics in column order. Stop on an invalid approximation or probability underflow.")
+    elif library == "operon-glm" and version == "1.0.0":
+        from .operator_help import _GLM
+
+        if operator not in _GLM:
+            return None
+        pair = ("允许 sample 和 feature 互换，要求 info.missing_code=null。拒绝用 info.encoders 编码的数值列或编号，"
+                "以及带有 info.representation、info.transform、info.method、info.normal_score、info.lower、"
+                "info.upper、info.alphabet 或 info.ploidy 的表。先核对所有非空响应。剔除缺失行后才确定分类水平并检验秩。"
+                "使用含截距、无权重且无偏置项的满秩模型。最多 64 项，完整行数须比项数至少多 2。"
+                "按项输出系数、标准误、z、双侧 p、自然对数 log_p、置信区间及指数系数。p 下溢时留空并在日志列明，保留 log_p。"
+                "移除输入注释和编码。写入缺失标记和新样本轴上的 output_key 文本，CSV 保留该列和数值。",
+                "Use sample and feature in either order with info.missing_code=null. Reject info.encoders on IDs "
+                "or measurements and tables with info.representation, info.transform, info.method, info.normal_score, "
+                "info.lower, info.upper, info.alphabet or info.ploidy. Check every nonmissing response. Drop incomplete "
+                "rows before determining levels and rank. Fit a full-rank model with intercept, no weights or offsets. "
+                "Allow up to 64 terms and require at least two more complete rows than terms. Report coefficients, "
+                "standard errors, z, two-sided p, natural log_p, confidence bounds and exponentiated coefficients. "
+                "On underflow leave p blank, identify the term in the log and keep log_p. Drop original annotations "
+                "and encodings. Write the missing marker and bind output_key to the new sample axis. CSV retains "
+                "that annotation and the numbers.")
     elif (library, version, operator) == ("operon-annotation", "1.0.0", "annotation.expand"):
         pair = ("按原轴序拆分 sample 或 feature 的文本注释，逐项复制对应数值和其他注释，保留整表属性。"
                 "原标签用于首个保留项，后续追加 #2、#3 等，跳过已有标签和注释名。日志的 source_index 和 item_index 均从零开始。"
@@ -612,7 +632,7 @@ def usage(binding):
             if writes:
                 writes.add("missing_code")
     elif library in ("operon-partition", "operon-classification", "operon-influence", "operon-diagnostics",
-                     "operon-calibration"):
+                     "operon-calibration", "operon-glm"):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
         removes.add("encoders")

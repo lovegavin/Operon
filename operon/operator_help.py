@@ -916,6 +916,62 @@ _PARAMETER_HELP['operon-annotation', '1.0.0', 'annotation.expand'] = {
 }
 
 
+_GLM = {
+    'glm.poisson': (
+        '泊松回归。对独立、等暴露量的计数拟合对数均值。假设方差等于均值，离散参数固定为 1。',
+        'Poisson regression for independent counts with equal exposure. Model the log mean with variance equal '
+        'to the mean and dispersion fixed at 1.'),
+    'glm.negative_binomial': (
+        '负二项回归。用于独立、等暴露量且过度离散的计数。按 NB2 极大似然估计系数和离散参数 α，方差为 μ + αμ²。'
+        '要求 1/α 严格介于 1e-7 和 1e6 之间，使用联合观测信息矩阵计算标准误。',
+        'Negative binomial regression for independent overdispersed counts with equal exposure. Fit the log mean '
+        'and dispersion alpha by NB2 maximum likelihood. Variance is mu + alpha times mu squared. Require '
+        '1/alpha strictly between 1e-7 and 1e6. Standard errors use joint observed information.'),
+    'glm.gamma': (
+        '伽马回归。为独立的严格正值拟合对数均值。假设方差与均值的平方成正比，按 Pearson 残差估计离散参数。',
+        'Gamma regression for independent positive values. Model the log mean with variance proportional to the '
+        'squared mean. Estimate dispersion from Pearson residuals.'),
+    'glm.inverse_gaussian': (
+        '逆高斯回归。为独立的严格正值拟合对数均值。假设方差与均值的立方成正比，按 Pearson 残差估计离散参数。',
+        'Inverse Gaussian regression for independent positive values. Model the log mean with variance '
+        'proportional to the cubed mean. Estimate dispersion from Pearson residuals.'),
+}
+for _name in _GLM:
+    _counts = _name in ('glm.poisson', 'glm.negative_binomial')
+    _PARAMETER_HELP['operon-glm', '1.0.0', _name] = {
+        'sample_key': {
+            'zh': '用读表的 info_columns 把 sid 等唯一编号列选为文本注释，在这里填列名。日志列出保留和剔除的编号。',
+            'en': 'Use info_columns in the reader to keep unique IDs such as sid as text. Enter that column name. '
+                  'The log lists included and excluded IDs.',
+        },
+        'response': {
+            'zh': ('填写原始非负整数计数列名，值须小于 2^53。' if _counts else '填写严格正值的响应列名。')
+                  + '其他数值列都作预测变量。读表时仅选择建模需要的列。',
+            'en': ('Name a raw nonnegative integer count column below 2^53. ' if _counts else
+                   'Name a strictly positive response column. ')
+                  + 'All other numeric columns are predictors. Select only the model columns when reading.',
+        },
+        'categorical': {
+            'zh': '可选。指定一个整数分类列，完整行中最小的编码作参照。留空时所有预测变量均按连续数值处理。',
+            'en': 'Optional integer factor column. The lowest code among complete rows is the reference. '
+                  'Leave blank to treat all predictors as continuous.',
+        },
+        'confidence': {
+            'zh': 'Wald 置信水平，填 0 到 1 之间的小数，默认 0.95。区间两端使用系数的原始尺度。',
+            'en': 'Wald confidence level strictly between 0 and 1. The default is 0.95. Limits are on the coefficient scale.',
+        },
+        'max_iter': {
+            'zh': '正整数，默认 200。未收敛时停止，不输出系数表。请检查共线性、稀疏分组和模型假设。',
+            'en': 'Positive iteration limit. The default is 200. An unconverged fit stops before writing coefficients. '
+                  'Check collinearity, sparse groups and model assumptions.',
+        },
+        'output_key': {
+            'zh': '填写结果中存放回归项名称的注释列名，如 term。导出 CSV 时会同时保存此列。',
+            'en': 'Name the output annotation for term labels, for example term. The CSV writer includes this column.',
+        },
+    }
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     # The runtime-only releases retain the reviewed usage and Form annotations.
@@ -937,6 +993,8 @@ def reviewed(key):
             labels = _TWO_SAMPLE.get(name)
         elif library == 'operon-diagnostics' and version == '1.0.0':
             labels = _DIAGNOSTICS.get(name)
+        elif library == 'operon-glm' and version == '1.0.0':
+            labels = _GLM.get(name)
         elif key == ('operon-annotation', '1.0.0', 'annotation.expand'):
             labels = ('拆分多值注释。读表时将编号和多值列选为文本注释。例如将红|蓝拆成两行，原始测量值随行重复。'
                       '请勿将重复行当作独立观测。日志可查每项的来源位置。',

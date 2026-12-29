@@ -25,6 +25,7 @@ from scripts import build_posthoc_library as posthoc
 from scripts import build_binomial_library as binomial
 from scripts import build_alignment_library as alignment
 from scripts import build_annotation_library as annotation
+from scripts import build_glm_library as glm
 from scripts import build_association_library as association
 from scripts import build_diagnostics_library as diagnostics
 from scripts import build_twosample_library as twosample
@@ -184,6 +185,7 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
     install_library(workspace.data, binomial.build(tmp_path / "dist"))
     install_library(workspace.data, alignment.build(tmp_path / "dist"))
     install_library(workspace.data, annotation.build(tmp_path / "dist"))
+    install_library(workspace.data, glm.build(tmp_path / "dist"))
     install_library(workspace.data, diagnostics.build(tmp_path / "dist"))
     install_library(workspace.data, twosample.build(tmp_path / "dist"))
     install_library(workspace.data, partition.build(tmp_path / "dist"))
@@ -208,7 +210,7 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
         keys = [set(re.findall(r"(?<![A-Za-z_])info\.([a-z_]+)", text)) for text in help_info.values()]
         assert keys[0] == keys[1] and "missing_code" in keys[0] and keys[0] <= terms.keys()
         coverage[name] = dict(library=library, version=release, keys=sorted(keys[0]))
-    assert len(coverage) == len(listing["operators"]) == 108
+    assert len(coverage) == len(listing["operators"]) == 112
     assert set().union(*(row["keys"] for row in coverage.values())) == terms.keys()
     for word in ("total", "spot", "transform", "normal_score"):
         hits = analysis.discover(data=workspace.data, query="info." + word)
@@ -220,11 +222,15 @@ def test_every_current_form_port_has_reviewed_searchable_help(workspace, tmp_pat
 def test_official_uses_are_exactly_the_current_table(record_property):
     result = official_review()
     forward, reverse = result["by_operator"], result["by_keyword"]
-    assert len(forward) == 99 and all(any(entry.values()) for entry in forward.values())
+    assert len(forward) == 103 and all(any(entry.values()) for entry in forward.values())
     for name in diagnostics.METHODS:
         changes = forward["operon-diagnostics@1.0.0:diagnostics." + name]
         assert changes["writes"] == ["missing_code"]
         assert changes["updates"] == [] and changes["removes"] == ["encoders"]
+    for name in glm.METHODS:
+        changes = forward["operon-glm@1.0.0:glm." + name]
+        assert changes["writes"] == ["missing_code"] and changes["removes"] == ["encoders"]
+        assert {"missing_code", "encoders", "representation", "transform"} <= set(changes["depends"])
     expand = forward["operon-annotation@1.0.0:annotation.expand"]
     assert expand["updates"] == expand["removes"] == ["encoders"]
     assert {"spot", "row", "col", "x", "y", "total", "missing_code", "encoders"} <= set(expand["depends"])

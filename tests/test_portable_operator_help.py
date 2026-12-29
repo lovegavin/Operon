@@ -27,6 +27,7 @@ from scripts import build_posthoc_library as posthoc
 from scripts import build_binomial_library as binomial
 from scripts import build_alignment_library as alignment
 from scripts import build_annotation_library as annotation
+from scripts import build_glm_library as glm
 from scripts import build_association_library as association
 from scripts import build_diagnostics_library as diagnostics
 from scripts import build_twosample_library as twosample
@@ -55,7 +56,7 @@ def _install(app):
                             (diagnostics.LIBRARY, 4), (agreement.LIBRARY, 5), (calibration.LIBRARY, 3),
                             (grayscale.LIBRARY, 1), (similarity.LIBRARY, 1), (partial.LIBRARY, 1),
                             (probability.LIBRARY, 3), (posthoc.LIBRARY, 2), (binomial.LIBRARY, 1),
-                            (alignment.LIBRARY, 1), (annotation.LIBRARY, 1), *versions]:
+                            (alignment.LIBRARY, 1), (annotation.LIBRARY, 1), (glm.LIBRARY, 4), *versions]:
         wheel = wheel_filename(library["name"], library["version"])
         if wheel in sums or (folder / wheel).exists():
             assert library["name"] not in counts

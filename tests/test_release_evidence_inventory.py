@@ -29,6 +29,7 @@ from scripts import build_posthoc_library as posthoc
 from scripts import build_binomial_library as binomial
 from scripts import build_alignment_library as alignment
 from scripts import build_annotation_library as annotation
+from scripts import build_glm_library as glm
 from scripts import build_association_library as association
 from scripts import build_diagnostics_library as diagnostics
 from scripts import build_twosample_library as twosample
@@ -262,7 +263,7 @@ def test_all_exact_releases_and_original_entries(tmp_path, monkeypatch, record_p
               similarity.build(tmp_path / "similarity"), partial.build(tmp_path / "partial"),
               probability.build(tmp_path / "probability"), posthoc.build(tmp_path / "posthoc"),
               binomial.build(tmp_path / "binomial"), alignment.build(tmp_path / "alignment"),
-              annotation.build(tmp_path / "annotation")]
+              annotation.build(tmp_path / "annotation"), glm.build(tmp_path / "glm")]
     pairs = {pair for pair, path in paths.items() if path.name in {w.name for w in wheels}}
     assert len(pairs) == len(wheels)
     rows = {}
@@ -276,7 +277,7 @@ def test_all_exact_releases_and_original_entries(tmp_path, monkeypatch, record_p
     for key, row in current.items():
         assert all(rows[key][name] == value for name, value in row.items())
     summary = _validate(rows, originals, current.keys())
-    assert len(paths) == 54 and len(rows) == 430 and len(current) == 108
+    assert len(paths) == 55 and len(rows) == 434 and len(current) == 112
     # Older components have no declared runtime. Inspect their frozen comparisons without rebuilding them.
     for library, versions in {
         "operon-statistics": {"1.0.0": (4, 10), "1.1.0": (7, 17), "1.2.0": (18, 42),
@@ -291,17 +292,17 @@ def test_all_exact_releases_and_original_entries(tmp_path, monkeypatch, record_p
             if library == "operon-statistics":
                 assert {k[2] for k in entries} == {"statistics." + n for n in statistics.MEMBERS[version]}
     assert summary["archived_missing_runtime"] == 322 and summary["archived_with_validation"] == 117
-    assert summary["archived_comparisons"] == 236 and summary["active_calls"] == 702
+    assert summary["archived_comparisons"] == 236 and summary["active_calls"] == 750
     assert summary["original_entries"] == 1190 and summary["source_files"] == 1189
-    assert summary["registered_source_digests"] == 149 and summary["registered_without_validation"] == 205
+    assert summary["registered_source_digests"] == 153 and summary["registered_without_validation"] == 205
     assert len(summary["same_local_name_only"]) == 80
     assert ("operon-alignment", "1.0.0", "alignment.join") in summary["same_local_name_only"]
     counts = summary["registered_counts"]
-    assert {k: v["listed"] for k, v in counts.items()} == dict(reader=26, computation=349, writer=23, unresolved=32)
-    assert {k: v["checked"] for k, v in counts.items()} == dict(reader=5, computation=99, writer=4, unresolved=0)
+    assert {k: v["listed"] for k, v in counts.items()} == dict(reader=26, computation=353, writer=23, unresolved=32)
+    assert {k: v["checked"] for k, v in counts.items()} == dict(reader=5, computation=103, writer=4, unresolved=0)
     assert all(v["checked"] == v["passed"] for v in counts.values())
-    assert sum(v["comparisons"] for v in counts.values()) == 704
-    assert sum(v["comparisons"] for v in summary["active_counts"].values()) == 704
+    assert sum(v["comparisons"] for v in counts.values()) == 752
+    assert sum(v["comparisons"] for v in summary["active_counts"].values()) == 752
     report = dict(summary, platform=sys.platform, wheel_list_sha256=digest, original=originals,
                   registered=[dict(rows[k], active=k in current) for k in sorted(rows)])
     raw = validation.canonical(report)
