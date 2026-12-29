@@ -289,6 +289,22 @@ def description(binding):
                 "info.upper, info.alphabet or info.ploidy. Bind column names in order to output_key on the new "
                 f"sample axis. Write {name}_p with info.representation=pvalue. Drop original annotations, encodings "
                 "and units. Log statistics in column order. Stop on an invalid approximation or probability underflow.")
+    elif (library, version, operator) == ("operon-annotation", "1.0.0", "annotation.expand"):
+        pair = ("按原轴序拆分 sample 或 feature 的文本注释，逐项复制对应数值和其他注释，保留整表属性。"
+                "原标签用于首个保留项，后续追加 #2、#3 等，跳过已有标签和注释名。日志的 source_index 和 item_index 均从零开始。"
+                "同步复制 info.encoders 的标签编码，保留其他有效编码，移除失效目标。拒绝歧义编码、已编码的目标列及空输出。"
+                "不得拆分样本轴的 spot、row、col、x、y 或 total，也不得产生重复 spot。"
+                "输出数值和两轴注释各限 20 万格，复制的标签、编码和其他注释合计限 800 万个 JSON 转义字符。"
+                "CSV 只写样本行、特征列形式的数值和样本注释。特征注释、样本标签和编码会丢失，空文本与空值均写为空单元格。",
+                "Split sample or feature text in axis order. Repeat corresponding measurements and annotations, "
+                "retaining table properties. Keep the original label for the first retained item. Append #2, #3 etc. "
+                "to later labels, skipping existing labels and annotation names. The log uses zero-based source_index "
+                "and item_index. Copy label encodings in info.encoders and keep other valid targets. Drop stale ones. "
+                "Reject ambiguous encodings, encoded targets and empty results. Never split sample spot, row, col, x, y "
+                "or total, or duplicate a spot. Limit measurements and each axis of annotations to 200,000 cells each "
+                "and repeated labels, encodings and annotations to 8 million JSON-escaped characters. CSV requires "
+                "sample rows and feature columns. It keeps measurements and sample annotations, losing sample labels, "
+                "feature annotations and encodings. Both empty text and null write as empty cells.")
     elif (library, version, operator) == ("operon-alignment", "1.0.0", "alignment.join"):
         pair = ("输入需要 sample 和 feature 两轴，顺序不限，info.missing_code=null。以未编码的唯一文本注释匹配行。"
                 "输出按左表顺序保留样本标签、编号及注释，追加右表数值列和编号以外的样本注释。"
@@ -599,6 +615,10 @@ def usage(binding):
                      "operon-calibration"):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
+        removes.add("encoders")
+    elif library == "operon-annotation":
+        depends.update(_CLEARED | {"missing_code", "encoders", "spot", "row", "col", "x", "y", "total"})
+        updates.add("encoders")
         removes.add("encoders")
     elif library == "operon-alignment":
         depends.update(_CLEARED | {"missing_code", "encoders"})

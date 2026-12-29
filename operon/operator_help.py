@@ -883,6 +883,39 @@ _PARAMETER_HELP['operon-alignment', '1.0.0', 'alignment.join'] = {
 }
 
 
+_PARAMETER_HELP['operon-annotation', '1.0.0', 'annotation.expand'] = {
+    'axis': {
+        'zh': '读表时选作文本注释的列属于样本轴。拆分样本会重复行，拆分特征会重复列。转置后仍按轴名选择。',
+        'en': 'Text annotations from the table reader belong to samples. Split samples to repeat rows or '
+              'features to repeat columns. Use the same axis name after transposing.',
+        'choices': [
+            {'value': 'sample', 'zh': '样本', 'en': 'Samples'},
+            {'value': 'feature', 'zh': '特征', 'en': 'Features'},
+        ],
+    },
+    'field': {
+        'zh': '填写未编码的文本注释列名，如 tags。每个拆分项留在原列。建议另选 sid 等编号列作为注释，便于在 CSV 中追溯来源。',
+        'en': 'Enter an unencoded text annotation such as tags. Each item stays in that column. '
+              'Include a separate ID annotation such as sid to track the source in CSV.',
+    },
+    'separator': {
+        'zh': '填写非空分隔符，如 | 或两个连续的竖线 ||。按原文拆分，保留顺序、重复值、空格和前导零。'
+              '字段内部的引号不会阻止拆分。',
+        'en': 'Enter a literal separator such as | or two bars ||. Order, duplicates, spaces and leading zeros '
+              'are preserved. Quotes inside the field do not escape the separator.',
+    },
+    'empty': {
+        'zh': '例如 A||B 按 | 拆分，保留空项得到三项，跳过空项得到两项。跳过时也会去掉缺失值。只含空格的项始终保留。',
+        'en': 'Splitting A||B on | gives three items if you keep empty items and two if you drop them. '
+              'Dropping also skips nulls. Items containing only spaces always remain.',
+        'choices': [
+            {'value': 'keep', 'zh': '保留空项', 'en': 'Keep empty items'},
+            {'value': 'drop', 'zh': '跳过空项', 'en': 'Drop empty items'},
+        ],
+    },
+}
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     # The runtime-only releases retain the reviewed usage and Form annotations.
@@ -904,6 +937,12 @@ def reviewed(key):
             labels = _TWO_SAMPLE.get(name)
         elif library == 'operon-diagnostics' and version == '1.0.0':
             labels = _DIAGNOSTICS.get(name)
+        elif key == ('operon-annotation', '1.0.0', 'annotation.expand'):
+            labels = ('拆分多值注释。读表时将编号和多值列选为文本注释。例如将红|蓝拆成两行，原始测量值随行重复。'
+                      '请勿将重复行当作独立观测。日志可查每项的来源位置。',
+                      'Split a multi-value annotation. Read IDs and lists as text annotations. '
+                      'For example, split red|blue into two rows with the same measurements. '
+                      'Repeated rows are not independent observations. The log records the source positions.')
         elif key == ('operon-alignment', '1.0.0', 'alignment.join'):
             labels = ('按编号连接两张表。把两次读表的结果分别接到 left 和 right，将两边的编号列都选为文本注释。'
                       '保留左表行序，把右表数值列接在后面。重复或空白编号会中止连接。',
