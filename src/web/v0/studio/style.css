@@ -2608,6 +2608,19 @@ input[type="file"]:hover::file-selector-button { background: #e8eeff; border-col
 #canvas-output-view th { background: #f4f7fb; }
 #canvas-output-view :is(th,td):first-child { text-align: left; }
 .canvas-output-file { font: 600 14px/1.5 Consolas, monospace; margin-top: 6px; }
+.canvas-review-dialog:has([data-csv-axis="columns"]) { width: min(1050px, calc(100vw - 32px)); }
+#canvas-output-view .csv-pages, #canvas-output-view .csv-pages > div {
+  display: flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums;
+}
+#canvas-output-view .csv-pages { flex-wrap: wrap; gap: 8px 20px; margin: 0 0 10px; color: #425477; }
+#canvas-output-view .csv-pages :is(button,input) {
+  margin: 0; height: 30px; min-width: 0; border: 1px solid #d5def4; border-radius: 6px;
+  color: #354c9f; background: #fff; text-align: center; font: inherit;
+}
+#canvas-output-view .csv-pages button { width: 32px; padding: 0; font-size: 20px; line-height: 1; }
+#canvas-output-view .csv-pages button:enabled:hover { background: #eef2ff; border-color: #a3b5ef; }
+#canvas-output-view .csv-pages button:disabled { opacity: .42; cursor: default; }
+#canvas-output-view .csv-pages input { width: 76px; padding: 3px 4px; }
 #canvas-output-view .csv-preview { max-height: min(38dvh, 370px); overflow: auto; border: 1px solid #e2e8f2; border-radius: 8px; }
 #canvas-output-view .csv-preview caption { text-align: left; padding: 9px; color: #425477; font-weight: 600; }
 #canvas-output-view .csv-preview th { position: sticky; top: 0; text-transform: none; }

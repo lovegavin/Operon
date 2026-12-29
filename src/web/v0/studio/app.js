@@ -6709,12 +6709,10 @@ const canvasRuns = (() => {
     box.append(link, info);
   }
 
-  function renderCsvPreview(host, text) {
-    // Only for the known writer's header and CRLF dialect. Keep cells as literal strings.
-    const maxRows = 50, maxColumns = 12, limit = Math.min(text.length, 262144);
-    const rows = [];
-    let start = 0, row = [], columns = 0, width = 0, quoted = false, closed = false;
-    for (let i = 0; i < limit && rows.length <= maxRows; i++) {
+  // Scan the CRLF dialect of operon-seed.to_csv. Quoted line breaks belong to the cell.
+  function scanWriterCsv(text, start, end, visit) {
+    let column = 0, quoted = false, closed = false;
+    for (let i = start; i < end; i++) {
       const c = text[i];
       if (quoted) {
         if (c === '"' && text[i+1] === '"') i++;
@@ -6723,43 +6721,126 @@ const canvasRuns = (() => {
       }
       if (c === '"' && i === start) { quoted = true; continue; }
       if (c !== "," && c !== "\r") {
-        if (closed || c === '"' || c === "\n") return;
+        if (closed || c === '"' || c === "\n") return false;
         continue;
       }
-      if (++columns <= maxColumns)
-        row.push(closed ? text.slice(start+1, i-1).replaceAll('""', '"') : text.slice(start, i));
-      if (c === "\r") {
-        if (text[++i] !== "\n" || (width && columns !== width)) return;
-        width = columns;
-        rows.push(row);
-        row = [];
-        columns = 0;
-      }
+      const last = c === "\r";
+      if (last && text[i+1] !== "\n") return false;
+      if (visit(column, start, i, closed, last) === false) return false;
+      column = last ? 0 : column + 1;
+      if (last) i++;
       closed = false;
-      start = i+1;
+      start = i + 1;
     }
-    if (rows.length < 2) return;
-    const table = document.createElement("table");
-    const n = rows.length - 1, m = rows[0].length;
-    const rowLabel = start < text.length ? L(`前 ${n} 行`, `First ${n} rows`) : L(`${n} 行`, `${n} rows`);
-    const colLabel = width > m ? L(`前 ${m} 列，共 ${width} 列`, `First ${m} of ${width} columns`) :
-      L(`${m} 列`, `${m} columns`);
-    table.createCaption().textContent = [L("CSV 预览","CSV preview"), rowLabel, colLabel].join(" · ");
-    const head = table.createTHead(), body = table.createTBody();
-    for (const [index, values] of rows.entries()) {
-      const tr = (index ? body : head).insertRow();
-      for (const value of values) {
-        const cell = document.createElement(index ? "td" : "th");
-        if (!index) cell.scope = "col";
-        cell.textContent = value;
-        tr.append(cell);
+    return start === end && !column && !quoted;
+  }
+
+  function csvPageControl(host, axis, total, change) {
+    if (total <= 1) return;
+    const rows = axis === "rows";
+    const group = document.createElement("div");
+    group.dataset.csvAxis = axis;
+    const label = rows ? L("行", "Rows") : L("列", "Columns");
+    const name = rows ? L("行页码", "Row page") : L("列页码", "Column page");
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "1";
+    input.max = String(total);
+    input.setAttribute("aria-label", name);
+    const button = (direction, title) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = direction < 0 ? "‹" : "›";
+      b.title = title;
+      b.setAttribute("aria-label", title);
+      b.onclick = () => go(page + direction);
+      return b;
+    };
+    let page = 1;
+    const prev = button(-1, rows ? L("查看前一页数据行", "Previous rows") : L("查看前一页数据列", "Previous columns"));
+    const next = button(1, rows ? L("查看下一页数据行", "Next rows") : L("查看下一页数据列", "Next columns"));
+    function go(value) {
+      const valid = Number.isInteger(value) && value >= 1 && value <= total;
+      input.value = String(valid ? value : page);
+      if (!valid || value === page) return;
+      page = value;
+      prev.disabled = page === 1;
+      next.disabled = page === total;
+      change(page - 1);
+    }
+    input.value = "1";
+    prev.disabled = true;
+    input.onchange = () => go(input.valueAsNumber);
+    input.onkeydown = event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        go(input.valueAsNumber);
       }
-    }
+    };
+    group.append(label, prev, input, " / " + total, next);
+    host.append(group);
+  }
+
+  function renderCsvPreview(host, text) {
+    // Index page boundaries only. Decode visible cells locally, never modify the writer file.
+    const maxRows = 50, maxColumns = 12, offsets = [];
+    let height = 0, width = 0;
+    const valid = scanWriterCsv(text, 0, text.length, (column, start, end, quoted, last) => {
+      if (!last) return;
+      if (width && column + 1 !== width) return false;
+      width = column + 1;
+      // The header and every full data page end at the next page start.
+      if (height % maxRows === 0) offsets.push(end + 2);
+      height++;
+    });
+    if (!valid || height < 2) return;
+    const count = height - 1;
+    const controls = document.createElement("div");
+    controls.className = "csv-pages";
     const panel = document.createElement("div");
     panel.className = "csv-preview";
     panel.tabIndex = 0;
+    const table = document.createElement("table");
+    const caption = table.createCaption();
+    caption.setAttribute("aria-live", "polite");
     panel.append(table);
+    let rowPage = 0, columnPage = 0;
+
+    function draw() {
+      const rowStart = rowPage * maxRows, colStart = columnPage * maxColumns;
+      const rowEnd = Math.min(count, rowStart + maxRows), colEnd = Math.min(width, colStart + maxColumns);
+      const rowLabel = count === 1 ? L("1 行", "1 row") : count <= maxRows ? L(`${count} 行`, `${count} rows`) : !rowStart ?
+        L(`前 ${rowEnd} 行，共 ${count} 行`, `First ${rowEnd} of ${count} rows`) :
+        rowStart + 1 === rowEnd ? L(`第 ${rowEnd} 行，共 ${count} 行`, `Row ${rowEnd} of ${count}`) :
+        L(`第 ${rowStart + 1}–${rowEnd} 行，共 ${count} 行`, `Rows ${rowStart + 1}–${rowEnd} of ${count}`);
+      const colLabel = width === 1 ? L("1 列", "1 column") : width <= maxColumns ? L(`${width} 列`, `${width} columns`) : !colStart ?
+        L(`前 ${colEnd} 列，共 ${width} 列`, `First ${colEnd} of ${width} columns`) :
+        colStart + 1 === colEnd ? L(`第 ${colEnd} 列，共 ${width} 列`, `Column ${colEnd} of ${width}`) :
+        L(`第 ${colStart + 1}–${colEnd} 列，共 ${width} 列`, `Columns ${colStart + 1}–${colEnd} of ${width}`);
+      caption.textContent = [L("CSV 预览", "CSV preview"), rowLabel, colLabel].join(" · ");
+      function fill(section, first, end, header) {
+        let row;
+        scanWriterCsv(text, first, end, (column, start, stop, quoted) => {
+          if (column < colStart || column >= colEnd) return;
+          if (column === colStart) row = section.insertRow();
+          const cell = document.createElement(header ? "th" : "td");
+          if (header) cell.scope = "col";
+          cell.textContent = quoted ? text.slice(start + 1, stop - 1).replaceAll('""', '"') : text.slice(start, stop);
+          row.append(cell);
+        });
+      }
+      table.tHead?.remove();
+      table.tBodies[0]?.remove();
+      fill(table.createTHead(), 0, offsets[0], true);
+      fill(table.createTBody(), offsets[rowPage], offsets[rowPage + 1] ?? text.length, false);
+      panel.scrollTop = panel.scrollLeft = 0;
+    }
+
+    csvPageControl(controls, "rows", Math.ceil(count / maxRows), page => { rowPage = page; draw(); });
+    csvPageControl(controls, "columns", Math.ceil(width / maxColumns), page => { columnPage = page; draw(); });
+    if (controls.childElementCount) host.append(controls);
     host.append(panel);
+    draw();
   }
 
   const writerFiles = new Map([
