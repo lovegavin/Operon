@@ -6759,14 +6759,14 @@ const canvasRuns = (() => {
     let page = 1;
     const prev = button(-1, rows ? L("查看前一页数据行", "Previous rows") : L("查看前一页数据列", "Previous columns"));
     const next = button(1, rows ? L("查看下一页数据行", "Next rows") : L("查看下一页数据列", "Next columns"));
-    function go(value) {
+    function go(value, notify = true) {
       const valid = Number.isInteger(value) && value >= 1 && value <= total;
       input.value = String(valid ? value : page);
       if (!valid || value === page) return;
       page = value;
       prev.disabled = page === 1;
       next.disabled = page === total;
-      change(page - 1);
+      if (notify) change(page - 1);
     }
     input.value = "1";
     prev.disabled = true;
@@ -6779,6 +6779,89 @@ const canvasRuns = (() => {
     };
     group.append(label, prev, input, " / " + total, next);
     host.append(group);
+    return pageIndex => go(pageIndex + 1, false);
+  }
+
+  function csvCellText(text, start, end, quoted) {
+    return quoted ? text.slice(start + 1, end - 1).replaceAll('""', '"') : text.slice(start, end);
+  }
+
+  function csvFind(host, text, table, reveal) {
+    const bar = document.createElement("div");
+    bar.className = "csv-find";
+    bar.setAttribute("role", "search");
+    const query = document.createElement("input");
+    query.type = "search";
+    query.placeholder = L("查找列名或值", "Find a column or value");
+    query.setAttribute("aria-label", query.placeholder);
+    query.autocomplete = "off";
+    query.spellcheck = false;
+    const exact = document.createElement("input");
+    exact.type = "checkbox";
+    const label = document.createElement("label");
+    label.append(exact, L("整格匹配", "Whole cell"));
+    const status = document.createElement("span");
+    status.setAttribute("role", "status");
+    function button(text, title, direction) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = text;
+      b.title = title;
+      b.setAttribute("aria-label", title);
+      b.onclick = () => find(direction);
+      return b;
+    }
+    const prev = button("↑", L("上一个匹配项", "Previous match"), -1);
+    const next = button("↓", L("下一个匹配项", "Next match"), 1);
+    bar.append(query, prev, next, label, status);
+    host.append(bar);
+    let current = 0;
+    function reset() {
+      current = 0;
+      table.querySelector("[aria-current]")?.removeAttribute("aria-current");
+      prev.disabled = next.disabled = !query.value;
+      status.textContent = "";
+    }
+    function find(direction) {
+      const term = query.value, whole = exact.checked;
+      if (!term) return reset();
+      // One pass per explicit search. Keep only the requested position and wraparound candidates.
+      let row = 0, total = 0, first, last, match;
+      const target = current + direction;
+      scanWriterCsv(text, 0, text.length, (column, start, end, quoted, final) => {
+        const value = csvCellText(text, start, end, quoted);
+        if (whole ? value === term : value.includes(term)) {
+          last = {row, column, index: ++total};
+          first ??= last;
+          if (total === target) match = last;
+        }
+        if (final) row++;
+      });
+      if (!total) {
+        reset();
+        status.textContent = L("未找到匹配项", "No matches");
+        return;
+      }
+      match ??= direction > 0 ? first : last;
+      current = match.index;
+      const r = match.row, c = match.column + 1;
+      const where = r ? L(`第 ${r} 行，第 ${c} 列`, `Row ${r}, column ${c}`) :
+        L(`表头，第 ${c} 列`, `Header, column ${c}`);
+      status.textContent = `${current} / ${total} · ${where}`;
+      const cell = reveal(r, match.column);
+      cell.setAttribute("aria-current", "true");
+      cell.scrollIntoView({block:"nearest", inline:"nearest"});
+    }
+    query.oninput = reset;
+    exact.onchange = reset;
+    query.onkeydown = event => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        find(event.shiftKey ? -1 : 1);
+      }
+    };
+    reset();
+    return reset;
   }
 
   function renderCsvPreview(host, text) {
@@ -6825,7 +6908,7 @@ const canvasRuns = (() => {
           if (column === colStart) row = section.insertRow();
           const cell = document.createElement(header ? "th" : "td");
           if (header) cell.scope = "col";
-          cell.textContent = quoted ? text.slice(start + 1, stop - 1).replaceAll('""', '"') : text.slice(start, stop);
+          cell.textContent = csvCellText(text, start, stop, quoted);
           row.append(cell);
         });
       }
@@ -6836,9 +6919,28 @@ const canvasRuns = (() => {
       panel.scrollTop = panel.scrollLeft = 0;
     }
 
-    csvPageControl(controls, "rows", Math.ceil(count / maxRows), page => { rowPage = page; draw(); });
-    csvPageControl(controls, "columns", Math.ceil(width / maxColumns), page => { columnPage = page; draw(); });
-    if (controls.childElementCount) host.append(controls);
+    let clearSearch;
+    const setRows = csvPageControl(controls, "rows", Math.ceil(count / maxRows), page => {
+      clearSearch();
+      rowPage = page;
+      draw();
+    });
+    const setColumns = csvPageControl(controls, "columns", Math.ceil(width / maxColumns), page => {
+      clearSearch();
+      columnPage = page;
+      draw();
+    });
+    if (controls.childElementCount) {
+      host.append(controls);
+      clearSearch = csvFind(controls, text, table, (row, column) => {
+        rowPage = row ? Math.floor((row - 1) / maxRows) : 0;
+        columnPage = Math.floor(column / maxColumns);
+        setRows?.(rowPage);
+        setColumns?.(columnPage);
+        draw();
+        return table.rows[row - rowPage * maxRows].cells[column % maxColumns];
+      });
+    }
     host.append(panel);
     draw();
   }

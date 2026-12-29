@@ -137,8 +137,72 @@ def _scenario(n, m, language):
     controls(key, total, total);
     jump(key, 1);
   }
+  const lookup = [];
+  const bar = q('#canvas-output-view .csv-find');
+  if (nr + nc === 2) check(!bar, 'compact preview');
   if (nr + nc > 2) {
     check(panel.querySelector('caption').textContent === pages[0].caption, 'first page restored');
+    const find = bar.querySelector('input[type=search]'), exact = bar.querySelector('input[type=checkbox]');
+    const [prev, next] = bar.querySelectorAll('button');
+    const status = bar.querySelector('[role=status]');
+    const marked = () => panel.querySelector('[aria-current=true]');
+    check(prev.disabled && next.disabled && !exact.checked, 'empty search disabled');
+    for (const el of [find, prev, next]) {
+      const label = el.getAttribute('aria-label');
+      check(label && /[一-龥]/.test(label) === (sample.language === 'zh'), 'localized search');
+    }
+    function enter(shiftKey=false, isComposing=false) {
+      find.dispatchEvent(new win.KeyboardEvent('keydown', {key:'Enter', shiftKey, isComposing, bubbles:true}));
+    }
+    function capture(direction) {
+      if (direction === 'prev') prev.click();
+      if (direction === 'next') next.click();
+      if (direction === 'enter' || direction === 'shift') enter(direction === 'shift');
+      const cell = marked();
+      check(cell && panel.querySelectorAll('[aria-current=true]').length === 1, 'one highlighted match');
+      const i = nr > 1 ? fieldFor('rows').valueAsNumber : 1;
+      const j = nc > 1 ? fieldFor('columns').valueAsNumber : 1;
+      controls('rows', i, nr);
+      controls('columns', j, nc);
+      const row = cell.parentElement.rowIndex;
+      const col = cell.cellIndex;
+      const a = cell.getBoundingClientRect(), b = panel.getBoundingClientRect();
+      check(a.top < b.bottom && a.bottom > b.top && a.left < b.right && a.right > b.left, 'match visible');
+      lookup.push({query:find.value, whole:exact.checked, direction, i, j, row, col,
+                   value:cell.textContent, status:status.textContent});
+    }
+    edit(find, 'note');
+    enter(false, true);
+    check(!marked(), 'IME composition');
+    capture('enter');
+    exact.click();
+    check(!marked() && !status.textContent, 'clear stale match');
+    edit(find, '001');
+    capture('next');
+    edit(find, '1');
+    capture('prev');
+    if (sample.n >= 51) {
+      edit(find, '9007199254740993');
+      for (const mode of ['enter', 'next', 'prev', 'shift', 'next']) capture(mode);
+    }
+    edit(find, 'not-in-this-table');
+    next.click();
+    check(!marked() && status.textContent === (sample.language === 'zh' ? '未找到匹配项' : 'No matches'), 'no match');
+    exact.click();
+    edit(find, '"quoted"');
+    capture('enter');
+    edit(find, '<b>literal</b>');
+    capture('prev');
+    check(!marked().querySelector('b'), 'search preserves literal markup');
+    if (sample.n === 101) {
+      edit(find, '末,"1"');
+      capture('enter');
+    }
+    const key = nc > 1 ? 'columns' : 'rows';
+    jump(key, fieldFor(key).valueAsNumber === 1 ? 2 : 1);
+    check(!marked() && !status.textContent, 'paging clears search position');
+    edit(find, '');
+    check(prev.disabled && next.disabled, 'clear search');
     const frame = document.querySelector('iframe');
     frame.width = 385;
     await new Promise(resolve => setTimeout(resolve, 80));
@@ -149,8 +213,34 @@ def _scenario(n, m, language):
     'local browsing without new requests');
   const csv = await (await prior.call(win, url)).text();
   check(q('#canvas-output-view pre').textContent === csv, 'complete source available');
-  await observe({saved, capsule, run:c('receipt').dataset.run, pages, csv});
+  await observe({saved, capsule, run:c('receipt').dataset.run, pages, csv, lookup});
 """
+
+
+def _check_lookup(cells, language, steps):
+    n, m = len(cells) - 1, len(cells[0])
+    paged = n > 50 or m > 12
+    assert len(steps) == (5 + 5 * (n >= 51) + (n == 101) if paged else 0)
+    previous, pos = None, None
+    for step in steps:
+        query, whole = step["query"], step["whole"]
+        hits = [(i, j, v) for i, row in enumerate(cells) for j, v in enumerate(row)
+                if (v == query if whole else query in v)]
+        delta = -1 if step["direction"] in ("prev", "shift") else 1
+        if previous != (query, whole):
+            pos = -1 if delta > 0 else 0
+        previous = query, whole
+        pos = (pos + delta) % len(hits)
+        r, c, value = hits[pos]
+        assert step["value"] == value
+        assert step["i"] == ((r - 1) // 50 + 1 if r else 1)
+        assert step["j"] == c // 12 + 1
+        assert step["row"] == ((r - 1) % 50 + 1 if r else 0) and step["col"] == c % 12
+        if language == "zh":
+            where = (f"第 {r} 行" if r else "表头") + f"，第 {c + 1} 列"
+        else:
+            where = (f"Row {r}" if r else "Header") + f", column {c + 1}"
+        assert step["status"] == f"{pos + 1} / {len(hits)} · {where}"
 
 
 @pytest.mark.parametrize("live_studio,n,m,language", [(_scenario(*p), *p) for p in LAYOUTS],
@@ -177,6 +267,7 @@ def test_csv_result_pages(runtime, official_library, live_studio, n, m, language
     for original, line in zip(rows, actual, strict=True):
         assert line[-2:] == original[-2:]
         assert [None if not v else int(v) if "." not in v else float(v) for v in line[:-2]] == original[:-2]
+    _check_lookup([header, *actual], language, seen["lookup"])
     pages = seen["pages"]
     assert [(p["i"], p["j"]) for p in pages] == [
         (i + 1, j + 1) for i in range((n + 49) // 50) for j in range((m + 11) // 12)]
@@ -189,7 +280,8 @@ def test_csv_result_pages(runtime, official_library, live_studio, n, m, language
         assert "第 101 行" in pages[-1]["caption"] and "第 25 列" in pages[-1]["caption"]
     if n == 51:
         assert "Row 51 of 51" in pages[-1]["caption"]
-    proof = dict(acceptance=False, language=language, wheel_sha256=official_library[1]["sha256"],
+    proof = dict(acceptance=False, language=language, lookup=seen["lookup"],
+                 wheel_sha256=official_library[1]["sha256"],
                  run=record["run_id"], capsule=record["capsule_id"], shape=[n, m], checked_cells=n * m,
                  captions=[p["caption"] for p in pages], input_sha256=sha256(source.encode()).hexdigest(),
                  file_sha256=record["file_sha256"]["written"], pages_sha256=sha256(validation.canonical(pages)).hexdigest())

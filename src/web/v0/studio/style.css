@@ -2621,6 +2621,18 @@ input[type="file"]:hover::file-selector-button { background: #e8eeff; border-col
 #canvas-output-view .csv-pages button:enabled:hover { background: #eef2ff; border-color: #a3b5ef; }
 #canvas-output-view .csv-pages button:disabled { opacity: .42; cursor: default; }
 #canvas-output-view .csv-pages input { width: 76px; padding: 3px 4px; }
+#canvas-output-view .csv-pages .csv-find { flex-wrap: wrap; flex: 1 1 360px; min-width: 0; }
+#canvas-output-view .csv-find input[type="search"] {
+  width: 175px; max-width: calc(100% - 82px); padding: 4px 8px; text-align: left; color: #243650;
+}
+#canvas-output-view .csv-find label {
+  display: flex; align-items: center; gap: 5px; margin: 0; font: inherit; cursor: pointer; white-space: nowrap;
+}
+#canvas-output-view .csv-find input[type="checkbox"] { width: 16px; height: 16px; accent-color: #354c9f; }
+#canvas-output-view .csv-find [role="status"] { font-size: 13px; color: #354c9f; }
+#canvas-output-view .csv-preview [aria-current="true"] {
+  outline: 2px solid #b76b09; outline-offset: -2px; background: #ffedba; color: #4d2c03;
+}
 #canvas-output-view .csv-preview { max-height: min(38dvh, 370px); overflow: auto; border: 1px solid #e2e8f2; border-radius: 8px; }
 #canvas-output-view .csv-preview caption { text-align: left; padding: 9px; color: #425477; font-weight: 600; }
 #canvas-output-view .csv-preview th { position: sticky; top: 0; text-transform: none; }
