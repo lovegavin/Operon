@@ -28,6 +28,7 @@ LEGACY_BUILD = 2026122614
 IRIS_RESULTS = {
     "1.0.2": "3fcc976d48928d99de6131e25307996ffe378f3e466908e34652aa7cc614090f",
     "1.3.0": "5c8e3c482b93e1f5a9759fa49de3d5e7c609eb2a0b4877698d7f94262c82704f",
+    "1.4.1": "5c8e3c482b93e1f5a9759fa49de3d5e7c609eb2a0b4877698d7f94262c82704f",
     "1.4.0": "5c8e3c482b93e1f5a9759fa49de3d5e7c609eb2a0b4877698d7f94262c82704f",
 }
 
@@ -154,7 +155,9 @@ def _studio_wheel(release, build):
         digest = "555a5e6ba5b668ece07983acc2b48775fa2e817a040a72413df60b5dfc1ba314"
     else:
         from test_iris_table_capsule import PREVIOUS_RELEASE, TABLE_RELEASE
-        version = TABLE_RELEASE if build >= 2026122802 else PREVIOUS_RELEASE
+        from operon.version import release_stamp
+        version = (TABLE_RELEASE if build == release_stamp() else
+                   "1.4.0" if build >= 2026122802 or build == release_stamp("1.0.1") else PREVIOUS_RELEASE)
         digest = os.environ["OPERON_TEST_STUDIO_TABLE_SHA256"]
     wheel = release / f"operon_table_library-{version}-py3-none-any.whl"
     assert _digest(wheel) == digest
@@ -163,6 +166,36 @@ def _studio_wheel(release, build):
 
 def _iris(root, wheel, release, options):
     python = [root / "python/python.exe", "-IB", "-X", "utf8"]
+    if release == "1.4.1":
+        assert not (root / "tables.py").exists() and not (root / "tables.cmd").exists()
+        assert not list(root.rglob("*.whl"))
+        probe = """
+import json, runpy, sys
+from pathlib import Path
+from operon import analysis
+from operon.libraries import install_library
+from operon.operator_runtime_asset import FILENAME
+workspace, wheel = map(Path, sys.argv[2:4])
+assert Path(analysis.__file__).resolve().is_relative_to(workspace.parent / 'python')
+assert not analysis.TABLES.exists()
+receipt = install_library(workspace / "data", wheel)
+installed = Path(receipt["path"]) / "operon_library" / "tables"
+proof = {}
+runpy.run_path(sys.argv[1])["_verify"](
+    workspace, proof, runtime=Path(sys.argv[4]), installed=installed)
+print(json.dumps(dict(steps=len(proof["checks"]), result_sha256=proof["export_sha256"],
+    capsule_id=proof["capsule_id"], plan_sha256=proof["plan_sha256"], observations=sum(proof["source"]["counts"]),
+    cache_empty=proof["cache_empty"], missing_runtime=proof["missing_runtime"], runtime_sha256=proof["runtime_sha256"])))
+"""
+        check = Path(__file__).with_name("test_iris_table_capsule.py").resolve()
+        result = subprocess.run([*python, "-c", probe, check, root / "workspace", wheel,
+                                 os.environ["OPERON_TEST_OPERATOR_RUNTIME"]], timeout=180,
+                                **{**options, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE})
+        assert not result.returncode, result.stderr.decode("utf-8", "replace")
+        evidence = json.loads(result.stdout)
+        assert evidence["steps"] == 12 and evidence["observations"] == 150
+        assert evidence["result_sha256"] == IRIS_RESULTS[release]
+        return {"library_version": release, "wheel_sha256": _digest(wheel), **evidence}
     tables = [*python, root / "tables.py"]
     subprocess.run([*tables, "install", wheel], check=True, timeout=60, **options)
     try:
@@ -207,7 +240,7 @@ def test_studio_setup(tmp_path, record_property):
     archive = Path(os.environ["OPERON_TEST_STUDIO_ZIP"]).resolve(strict=True)
     assert setup.suffix.lower() == ".exe" and archive.suffix.lower() == ".zip"
     build = int(os.getenv("OPERON_TEST_STUDIO_BUILD", LEGACY_BUILD))
-    wheel, release = _studio_wheel(archive.parent, build)
+    wheel, release = _studio_wheel(Path(os.getenv("OPERON_TEST_LIBRARY_DIR", archive.parent)), build)
     env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR", "COMSPEC", "PATHEXT")}
     env["PATH"] = str(Path(env["SystemRoot"]) / "System32")
     for key in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP"):

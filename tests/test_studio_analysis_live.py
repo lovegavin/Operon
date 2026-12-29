@@ -55,6 +55,12 @@ def offline_service():
 
 
 @pytest.fixture
+def operator_runtime(tmp_path):
+    from runtime_assets import install
+    return install(tmp_path / 'data')
+
+
+@pytest.fixture
 def first_password():
     return queue.Queue()
 
@@ -158,6 +164,8 @@ def live_studio(tmp_path, monkeypatch, request, studio_chrome):
             accounts.create('curator', 'admin', password='Curator-Test-12345')
         source = tmp_path / 'data/workspaces' / actor / '基础数据'
         source.mkdir(parents=True)
+        from runtime_assets import runtime_path
+        shutil.copyfile(runtime_path(), source / '运行时.zip')
         (source / '错误.csv').write_bytes(b'incorrect')
         shutil.copyfile(Path(__file__).parents[1] / 'assets/tables/m49-regions.csv', source / '大区.csv')
     if request.param in ('await checkPeer()', 'await reviewPeer()'):
@@ -285,15 +293,15 @@ def test_login_visible_after_scrolled_sign_out(live_studio, record_property):
     assert {s['lang'] for s in seen['screens']} == {'zh-CN', 'en'}
     if seen['page'] == 'canvas':
         assert seen['navigation'] == [
-            dict(action=action, hash=page, title='Sign in · Operon 1.0.1', cleared=True, requests=[])
+            dict(action=action, hash=page, title='Sign in · Operon 1.0.2', cleared=True, requests=[])
             for action, page in (('back', '#/analysis'), ('forward', '#/canvas'))
         ]
-        assert seen['reopened'] == dict(account='bob', page='#/canvas', title='Canvas · Operon 1.0.1',
+        assert seen['reopened'] == dict(account='bob', page='#/canvas', title='Canvas · Operon 1.0.2',
                                         administrator=False)
 
 
 @pytest.mark.parametrize('live_studio', ['await handoff()'], indirect=True, ids=['cli'])
-def test_studio_save_cli_run_studio_lookup(live_studio, tmp_path, record_property):
+def test_studio_save_cli_run_studio_lookup(operator_runtime, live_studio, tmp_path, record_property):
     observations, resume, _, _ = live_studio
 
     def cli(*args, stdin=None):
@@ -373,7 +381,7 @@ def wait_for_downloads(tmp_path, names=('chart.svg', 'report.txt')):
 
 
 @pytest.mark.parametrize('live_studio', ['await roundTrip()'], indirect=True, ids=['ui'])
-def test_studio_revise_recover_download_switch_and_rerun(live_studio, tmp_path):
+def test_studio_revise_recover_download_switch_and_rerun(operator_runtime, live_studio, tmp_path):
     observations, resume, accounts, url = live_studio
     download = observations.get(timeout=60)
     assert download == {'downloading': True}, download
@@ -464,7 +472,7 @@ def verify_exports(root, accounts, url, observed, files, *, account='alice', ver
 
 @pytest.mark.parametrize(('live_studio', 'actor'), [('await region()', 'curator'), ('await region(true)', 'owner')],
                          indirect=['live_studio'], ids=['m49-library-admin', 'm49-capsule-owner'])
-def test_studio_m49_search_shared_file_recovery_and_export(live_studio, actor, tmp_path, record_property):
+def test_studio_m49_search_shared_file_recovery_and_export(operator_runtime, live_studio, actor, tmp_path, record_property):
     from operon.assets import plan
     observations, resume, accounts, url = live_studio
     download = observations.get(timeout=90)
@@ -475,9 +483,11 @@ def test_studio_m49_search_shared_file_recovery_and_export(live_studio, actor, t
     saved, = plan.list_plans(tmp_path / 'data')
     assert saved['plan_id'] == download['planID'] and saved['created_by']['username'] == 'alice'
     assert saved['capsule_id'] == download['capsule'] and saved['source']['type'] == 'capsule'
-    entry, = saved['entries']
-    assert entry['sha256'] == digest and entry['sources'] == [
-        {'kind': 'local', 'mode': 'hardlink', 'path': 'm49-regions.csv'}]
+    from operon.assets import official
+    from operon.operator_runtime_asset import SHA256
+    assert {entry['sha256'] for entry in saved['entries']} == {digest, SHA256}
+    for entry in saved['entries']:
+        assert entry['sources'] == official.sources(entry['sha256'], entry['size'])
     assert download['confirmed_requests'] == [{'capsule': saved['capsule_id'], 'save': True}]
     record_property('capsule_handoff', json.dumps({
         'actor': actor, 'capsule': saved['capsule_id'], 'plan': saved['plan_id'], 'sha256': digest,
@@ -500,7 +510,7 @@ def test_studio_m49_search_shared_file_recovery_and_export(live_studio, actor, t
 
 
 @pytest.mark.parametrize('live_studio', ['await importFile()'], indirect=True, ids=['file'])
-def test_local_file_import_and_cli_identity(live_studio, tmp_path, record_property):
+def test_local_file_import_and_cli_identity(operator_runtime, live_studio, tmp_path, record_property):
     observations, _, _, _ = live_studio
     observed = observations.get(timeout=45)
     assert 'error' not in observed, observed
@@ -530,7 +540,7 @@ def test_local_file_import_and_cli_identity(live_studio, tmp_path, record_proper
 
 
 @pytest.mark.parametrize('live_studio', ['await dropFile()'], indirect=True, ids=['drop'])
-def test_studio_csv_drop_validation_size_and_session_isolation(live_studio):
+def test_studio_csv_drop_validation_size_and_session_isolation(operator_runtime, live_studio):
     observations, _, _, _ = live_studio
     assert observations.get(timeout=45) == {'account': 'bob', 'rows': [['新店', '1', '42', '42']]}
 
@@ -540,7 +550,9 @@ def test_studio_csv_real_file_picker_and_browser_drag(studio_chrome, tmp_path):
     node = shutil.which('node') or Path.home() / '.local/node/bin/node'
     if not Path(node).is_file() or subprocess.run([node, '-e', 'process.exit(typeof WebSocket === "function" ? 0 : 1)']).returncode:
         pytest.skip('Node with built-in WebSocket required for Chromium file transfer')
+    from runtime_assets import install
     root = tmp_path / 'workspace'
+    install(root / 'data')
     Accounts(root / 'data', root / 'secrets').create('alice', 'agent', password='Alice-Test-12345')
     folder = tmp_path / '本地 12月 #1'
     directory = folder / '目录.csv'
@@ -569,7 +581,7 @@ def test_studio_csv_real_file_picker_and_browser_drag(studio_chrome, tmp_path):
 @pytest.mark.parametrize(('live_studio', 'verb'), [
     ('await recoverReply("quick")', 'group'), ('await recoverReply("run")', 'run')
 ], indirect=['live_studio'], ids=['group', 'run'])
-def test_studio_recovers_committed_runs_after_lost_responses(live_studio, verb, record_property):
+def test_studio_recovers_committed_runs_after_lost_responses(operator_runtime, live_studio, verb, record_property):
     observations, _, _, _ = live_studio
     attempts = []
     for _ in range(6):
@@ -595,7 +607,7 @@ def test_studio_recovers_committed_runs_after_lost_responses(live_studio, verb, 
 
 
 @pytest.mark.parametrize('live_studio', ['await unavailableReply()'], indirect=True, ids=['active-and-revoked'])
-def test_studio_unfinished_request_does_not_survive_revocation(live_studio, tmp_path):
+def test_studio_unfinished_request_does_not_survive_revocation(operator_runtime, live_studio, tmp_path):
     from operon.analysis import Workspace, _digest, _worker_lease
 
     observations, resume, accounts, _ = live_studio
@@ -664,7 +676,7 @@ def test_studio_unfinished_request_does_not_survive_revocation(live_studio, tmp_
         await fetch(next).then(() => false, () => true), 'clear preview and revoke download on logout');
   await observe({...original, messages});
 """], indirect=True, ids=['grouped-chart'])
-def test_grouped_chart_error_preserves_verified_export(live_studio, tmp_path, record_property):
+def test_grouped_chart_error_preserves_verified_export(operator_runtime, live_studio, tmp_path, record_property):
     observations, resume, accounts, url = live_studio
     download = observations.get(timeout=45)
     assert download == {'downloading': True}, download
@@ -683,7 +695,7 @@ def test_grouped_chart_error_preserves_verified_export(live_studio, tmp_path, re
 
 
 @pytest.mark.parametrize('live_studio', ['await quick()'], indirect=True, ids=['quick'])
-def test_one_click_group_and_recover(live_studio):
+def test_one_click_group_and_recover(operator_runtime, live_studio):
     observations, _, _, _ = live_studio
     observed = observations.get(timeout=45)
     assert 'error' not in observed, observed
@@ -693,7 +705,7 @@ def test_one_click_group_and_recover(live_studio):
 
 
 @pytest.mark.parametrize('live_studio', ['await assistant()'], indirect=True, ids=['assistant'])
-def test_studio_assistant_config_group_revoke_and_recover(live_studio):
+def test_studio_assistant_config_group_revoke_and_recover(operator_runtime, live_studio):
     observations, resume, accounts, url = live_studio
     issued = observations.get(timeout=45)
     assert 'config' in issued, issued.get('error')
@@ -762,7 +774,7 @@ def test_studio_assistant_config_group_revoke_and_recover(live_studio):
 
 
 @pytest.mark.parametrize('live_studio', ['await allocation()'], indirect=True, ids=['compute-limits'])
-def test_studio_confirm_limits_then_view_real_reservations(live_studio, tmp_path):
+def test_studio_confirm_limits_then_view_real_reservations(operator_runtime, live_studio, tmp_path):
     from operon import analysis
     from operon.analysis_delegation import Inbox, Outbox
     from operon.root_state import root_fingerprint
@@ -860,7 +872,7 @@ def test_check_access_across_studio_and_scoped_stdio(live_studio, tmp_path):
 
 
 @pytest.mark.parametrize('live_studio', ['await reviewPeer()'], indirect=True, ids=['review'])
-def test_review_plan_across_studio_and_scoped_stdio(live_studio, tmp_path):
+def test_review_plan_across_studio_and_scoped_stdio(operator_runtime, live_studio, tmp_path):
     from operon.root_remote import RemoteAdapter
     from operon.root_state import root_fingerprint
 
@@ -993,7 +1005,7 @@ async function exercise() {
       // Exercise the old CSV bookmark explicitly; it is not a workspace action.
       doc.defaultView.location.hash = '#/analysis';
     }
-    await wait('analysis', () => !doc.querySelector('#page-analysis').hidden && !field('save').disabled);
+    await wait('analysis', () => !doc.querySelector('#page-analysis').hidden && !field('mode').disabled);
   }
   async function logout() {
     doc.querySelector('#profile-menu-toggle').click();
@@ -1081,7 +1093,7 @@ async function exercise() {
     remote('name').value = 'draft';
     remote('url').value = 'https://draft.invalid';
     doc.querySelector('a[href="#/analysis"]').click();
-    await wait('analysis', () => !doc.querySelector('#page-analysis').hidden && !field('save').disabled);
+    await wait('analysis', () => !doc.querySelector('#page-analysis').hidden && !field('mode').disabled);
     await logout();
     await login('Alice');
     locations();
@@ -1116,6 +1128,7 @@ async function exercise() {
     await observe({expired:true});
   }
   async function reviewPeer() {
+    input('group','group'); input('value','value');
     const lang = doc.querySelector('#lang');
     lang.value = 'en'; lang.dispatchEvent(new Event('change', {bubbles:true}));
     input('csv', 'group,value\nlocal-only,42\n');
@@ -1174,10 +1187,8 @@ async function exercise() {
       const activate = el('token-activate'), text = el('token-client-config-text');
       await wait('issue', () => !activate.hidden && text.textContent);
       const config = JSON.parse(text.textContent), id = activate.dataset.keyId;
-      check(el('token-example').hidden === (selected !== 'analysis') &&
-            el('token-results-example').hidden === (selected !== 'results') &&
-            el('token-draft-example').hidden === (selected !== 'draft') &&
-            !el('token-copy-config').disabled, 'assistant instructions');
+      check(!doc.querySelector('#token-example,#token-results-example,#token-draft-example') &&
+            !el('token-copy-config').disabled, 'copy configuration without tutorial prompts');
       activate.click();
       await wait('enable', () => activate.hidden && el('mcp-service-state').textContent.includes(id));
       check(text.textContent && !el('token-client-config').hidden, 'still copyable');
@@ -1320,12 +1331,12 @@ async function exercise() {
     const plain = await result();
     check(plain.rows[0][0] === '002', 'raw codes');
     await click('capsule-files');
-    check(field('file-list').textContent.includes('无需额外文件') && field('link-controls').hidden, 'no files in plain plan');
+    check(field('file-list').textContent.includes('cpython') && field('link-controls').hidden, 'verified runtime in plain plan');
     field('library').open = true;
     input('query', '地区代码'); input('library_id', 'tables'); input('operator_id', 'table.m49_region'); input('library_version', '2.0.0');
     await click('search');
     check(!options('operator').length && !field('operator-meta').textContent, 'no exact match');
-    input('library_version', '1.3.0'); await click('search');
+    input('library_version', '1.4.1'); await click('search');
     check(options('operator').length === 1 && field('description').textContent.includes('地区代码') &&
           field('operator-meta').textContent.includes('m49-regions.csv'), 'operator details');
     const lang = doc.querySelector('#lang');
@@ -1408,7 +1419,8 @@ async function exercise() {
       check(field('link-controls').hidden && field('file-list').hidden && field('status').textContent.includes('No such'),
             'owner cannot inspect another account’s capsule');
       await choose('mode','m49');
-      await click('example');
+      input('group','region'); input('value','value');
+      input('csv','region,value\n002,1\n142,4\n002,3\n');
       await save();
       await click('build');
       await click('capsule-files');
@@ -1418,7 +1430,11 @@ async function exercise() {
       await click('library-files');
     }
     check(!field('link-controls').hidden && field('link').disabled, 'administrator link action');
-    const source = field('sources').querySelector('input');
+    const source = field('sources').querySelector('input[placeholder="m49-regions.csv"]');
+    const runtime = field('sources').querySelector('input[placeholder^="cpython-"]');
+    check(source && runtime && !source.value && !runtime.value, 'explicit workspace paths');
+    runtime.value = '基础数据/运行时.zip';
+    runtime.dispatchEvent(new Event('input', {bubbles:true}));
     const win = doc.defaultView, send = win.fetch;
     for (const text of ['基础数据/错误.csv','基础数据/大区.csv']) {
       source.value = text;
@@ -1468,8 +1484,7 @@ async function exercise() {
     check(!field('quick').disabled && field('csv').value === newCSV && !field('file-list').textContent, 'back to standard');
     await choose('saved', revision); await click('open');
     check(field('mode').value === 'm49' && field('quick').disabled && field('csv').value === newCSV, 'reopen saved M49');
-    await click('example');
-    check(field('csv').value.startsWith('region,value') && field('group').value === 'region', 'explicit region example');
+    check(!field('example') && field('csv').value === newCSV, 'no example replaces local data');
     await observe(success);
   }
   async function importFile() {
@@ -1487,7 +1502,7 @@ async function exercise() {
     let requests = 0;
     win.fetch = (...args) => { requests++; return fetch.apply(win, args); };
     for (const data of ['', new Uint8Array([255]), 'a\0b', 'a'.repeat(1048577), '"'.repeat(530000)]) {
-      await click('example');
+      input('csv','group,value\nA,4\n');
       await choose(data);
       check(!picker.value && !field('csv').value && field('quick').disabled && field('build').disabled &&
         field('status').textContent, 'rejected file clears sample');
@@ -1536,6 +1551,7 @@ async function exercise() {
         !field('capsule').value && !field('run-id').value && field('result').hidden && field('scope').hidden &&
         !field('download-chart').hasAttribute('href') && field('status').textContent, 'clear invalid replacement');
     }
+    input('csv',csv); input('group','店名'); input('value','销售额');
     await click('quick'); await click('preview');
     check(!field('scope').hidden && !field('result').hidden, 'initial result');
     const originalFetch = win.fetch;
@@ -1595,7 +1611,7 @@ async function exercise() {
     await login('Bob');
     const sample = field('csv').value;
     await releaseSecond();
-    check(!picker.value && sample && field('csv').value === sample && !options('saved').length, 'discard previous session read');
+    check(!picker.value && !sample && !field('csv').value && !options('saved').length, 'discard previous session read');
     drop(file(next));
     await wait('read after login', () => true);
     input('group','店名'); input('value','销售额');
@@ -1603,6 +1619,7 @@ async function exercise() {
     await observe({account:doc.querySelector('#whoami').textContent, rows:(await result()).rows});
   }
   async function unavailableReply() {
+    input('group','group'); input('value','value');
     const win = doc.defaultView, send = win.fetch;
     const lang = doc.getElementById('lang');
     lang.value = 'en'; lang.dispatchEvent(new Event('change', {bubbles:true}));
@@ -1630,6 +1647,7 @@ async function exercise() {
     await observe({revoked:true});
   }
   async function recoverReply(button) {
+    input('group','group'); input('value','value');
     const win = doc.defaultView;
     const csv = '\ufeffgroup,value\r\nEast-only,7\r\n';
     const transfer = new win.DataTransfer();
@@ -1827,7 +1845,7 @@ async function exercise() {
       q('#login-account').value = 'bob';
       q('#login-password').value = 'Bob-Test-12345';
       q('#login-form').requestSubmit();
-      await wait('reopen canvas', () => ready() && doc.title === 'Canvas · Operon 1.0.1');
+      await wait('reopen canvas', () => ready() && doc.title === 'Canvas · Operon 1.0.2');
       const restricted = ['root-audit-panel','library-installer','library-actions','topbar-accounts','menu-accounts'];
       reopened = {account:q('#whoami').textContent, page:win.location.hash, title:doc.title,
         administrator:restricted.some(id => q('#' + id)?.hidden !== true)};
@@ -1958,6 +1976,7 @@ window.onload = () => exercise().catch(error => observe({error:String(error), st
     }
     return send.call(win, url, init);
   };
+  input('group','group'); input('value','value');
   const seed = await save(), current = () => q('#canvas-revision').textContent;
   q('#nav a[href="#/canvas"]').click();
   const load = () => q('[data-canvas-graph-load="' + seed + '"]');
@@ -2002,7 +2021,7 @@ window.onload = () => exercise().catch(error => observe({error:String(error), st
   const matches = options('matches'), reopened = [await reopen(first), await reopen(second)];
   await observe({csv,inspector,writes,first,second,before,after,fast,matches,reopened});
 """], indirect=True, ids=['quoted-headers'])
-def test_studio_edit_one_column_keeps_the_other_quoted_header(live_studio, tmp_path, record_property):
+def test_studio_edit_one_column_keeps_the_other_quoted_header(operator_runtime, live_studio, tmp_path, record_property):
     seen = live_studio[0].get(timeout=60)
     assert 'error' not in seen, seen
     before, after, fast = (seen[k] for k in ('before', 'after', 'fast'))
@@ -2026,6 +2045,7 @@ def test_studio_edit_one_column_keeps_the_other_quoted_header(live_studio, tmp_p
 
 @pytest.mark.parametrize('live_studio', [r"""
   const q = s => doc.querySelector(s), win = doc.defaultView;
+  input('group','group'); input('value','value');
   const seed = await save(), current = () => q('#canvas-revision').textContent;
   q('#nav a[href="#/canvas"]').click();
   const load = () => q('[data-canvas-graph-load="' + seed + '"]');
@@ -2096,7 +2116,7 @@ def test_studio_edit_one_column_keeps_the_other_quoted_header(live_studio, tmp_p
   }
   await observe({typed,hints,views,csv,capsule,run,rows,graph,regional});
 """], indirect=True, ids=['quoted-group'])
-def test_studio_string_parameters_and_exact_group_across_templates(live_studio, tmp_path, record_property):
+def test_studio_string_parameters_and_exact_group_across_templates(operator_runtime, live_studio, tmp_path, record_property):
     seen = live_studio[0].get(timeout=60)
     assert 'error' not in seen, seen
     path, = (tmp_path / 'data/analysis').glob('*/capsules/*/runs/*.json')
@@ -2125,6 +2145,7 @@ def test_studio_string_parameters_and_exact_group_across_templates(live_studio, 
     check(visible(el), 'column field');
     return [el.value, visible(hint), hint.textContent];
   }
+  input('group','group'); input('value','value');
   const seed = await save(), current = () => q('#canvas-revision').textContent;
   q('#nav a[href="#/canvas"]').click();
   const load = () => q('[data-canvas-graph-load="' + seed + '"]');
@@ -2191,7 +2212,7 @@ def test_studio_string_parameters_and_exact_group_across_templates(live_studio, 
   const byLiteral = await find();
   await observe({csv,saved,hints,original,fast,plain,escaped,edited,reverse,regional,first,matches,byGroup,byPlain,byLiteral});
 """], indirect=True, ids=['interior-feff'])
-def test_studio_exact_column_after_csv_bom(live_studio, tmp_path, record_property):
+def test_studio_exact_column_after_csv_bom(operator_runtime, live_studio, tmp_path, record_property):
     observations, resume, _, _ = live_studio
     download = observations.get(timeout=60)
     assert download == {'downloading': True}, download

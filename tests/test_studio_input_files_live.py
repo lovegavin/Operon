@@ -10,7 +10,7 @@ import pytest
 from operon import analysis, analysis_files
 from operon.serve import create_gateway
 from test_codex_mcp_live import _codex, _payload, native_client
-from test_studio_analysis_live import _serve_studio, live_studio, studio_chrome
+from test_studio_analysis_live import _serve_studio, live_studio, operator_runtime, studio_chrome
 
 
 PATH = "月报/12 月/销售.CSV"
@@ -144,7 +144,7 @@ SUCCESS = DRIVER + r"""
 
 
 @pytest.mark.parametrize("live_studio", [SUCCESS], indirect=True, ids=["copy-browse-build-run"])
-def test_saved_input_survives_signout_and_capsule_outlives_source(live_studio):
+def test_saved_input_survives_signout_and_capsule_outlives_source(operator_runtime, live_studio):
     observations, resume, accounts, _ = live_studio
     workspace = _workspace(accounts)
     event = observations.get(timeout=45)
@@ -215,7 +215,7 @@ RETRY = DRIVER + r"""
 
 
 @pytest.mark.parametrize("live_studio", [RETRY], indirect=True, ids=["conflict-retry-recheck"])
-def test_lost_or_altered_reply_never_admits_an_unconfirmed_input(live_studio):
+def test_lost_or_altered_reply_never_admits_an_unconfirmed_input(operator_runtime, live_studio):
     observations, resume, accounts, _ = live_studio
     workspace = _workspace(accounts)
     assert observations.get(timeout=45) == {"probe": "replace"}
@@ -285,11 +285,7 @@ def test_in_flight_replies_belong_to_the_initiating_account(live_studio, operati
 LIBRARY = DRIVER + r"""
   await observe({probe:'uninstall'});
   await click('refresh');
-  const hint = field('install');
-  const commands = action => ['./bin/tables', '.\\bin\\tables.cmd'].every(cmd =>
-    hint.innerText.includes(cmd + ' ' + action + ' "operon_table_library-1.3.0-py3-none-any.whl"'));
-  check(!hint.hidden && hint.innerText.includes('安装目录') && hint.innerText.includes('同一软件包目录') &&
-    commands('install'), 'installation commands');
+  check(!field('install') && !field('example'), 'no dedicated installation or tutorial prompt');
   input('csv', '门店,净额\n北,11\n');
   input('copy-path', path);
   field('copy').open = true;
@@ -302,11 +298,10 @@ LIBRARY = DRIVER + r"""
   await observe({probe:'damage'});
   await click('refresh');
   lang('en');
-  check(hint.innerText.includes('installation folder') && hint.innerText.includes('same package directory') &&
-    commands('repair'), 'repair commands');
+  check(!field('install') && field('build').disabled, 'invalid library blocks building');
   await observe({probe:'restore'});
   await click('refresh');
-  check(hint.hidden && metadata().includes(path), 'verified file survived repair');
+  check(!field('install') && metadata().includes(path), 'verified file survived repair');
   input('group', '门店');
   input('value', '净额');
   await save();
@@ -319,7 +314,7 @@ LIBRARY = DRIVER + r"""
 
 
 @pytest.mark.parametrize("live_studio", [LIBRARY], indirect=True, ids=["ordinary-install"])
-def test_saved_inputs_do_not_depend_on_an_installed_library(monkeypatch, tmp_path, live_studio):
+def test_saved_inputs_do_not_depend_on_an_installed_library(operator_runtime, monkeypatch, tmp_path, live_studio):
     observations, resume, _, _ = live_studio
     assert observations.get(timeout=45) == {"probe": "uninstall"}
     original = analysis.TABLES
@@ -384,7 +379,7 @@ NAMED_CSV = DRIVER + r"""
 
 @pytest.mark.parametrize("live_studio", [NAMED_CSV], indirect=True, ids=["named-csv"])
 @pytest.mark.parametrize("key, regional", [("orders", False), ("csv1", True)])
-def test_open_named_csv_and_rebuild_from_browser_and_saved_file(live_studio, tmp_path, record_property, key, regional):
+def test_open_named_csv_and_rebuild_from_browser_and_saved_file(operator_runtime, live_studio, tmp_path, record_property, key, regional):
     from test_analysis_named_outputs import _supply
     from test_studio_analysis_live import _studio_cli, verify_exports, wait_for_downloads
 
@@ -400,7 +395,7 @@ def test_open_named_csv_and_rebuild_from_browser_and_saved_file(live_studio, tmp
     first = cli("analysis", "build", "--revision", revision, "--inputs-stdin", stdin=json.dumps(inputs))["capsule_id"]
     assert ws._verified(first)[:2] == (graph, inputs)
     if regional:
-        asset, = ws.assets(first)["files"]
+        asset, = [row for row in ws.assets(first)["files"] if not row["verified"]]
         owner = analysis.Workspace(accounts.data_root, accounts.list(only="owner")[0])
         owner.link(_supply(tmp_path, "owner", asset))
     prior = cli("analysis", "run", "--capsule", first)
@@ -489,14 +484,13 @@ NAMED_LIMIT = DRIVER + r"""
   const quickResult = await result();
   check(requests('group').length === 1 && requests('group')[0].csv === edited, 'default quick command');
   await reopen('orders');
-  await click('example');
-  check(sample && field('csv').value === sample && !field('file').value, 'example restores the default CSV');
+  check(!sample && !field('example') && field('csv').value === edited, 'preserve the selected CSV');
   await observe({capsule, quick:quickResult.capsule, rows:quickResult.rows, builds:requests('build').length});
 """
 
 
 @pytest.mark.parametrize("live_studio", [NAMED_LIMIT], indirect=True, ids=["switch-input-limit"])
-def test_csv_json_size_uses_the_opened_input_and_quick_uses_csv(live_studio):
+def test_csv_json_size_uses_the_opened_input_and_quick_uses_csv(operator_runtime, live_studio):
     from test_analysis_named_outputs import _graph
 
     observations, resume, accounts, _ = live_studio
@@ -541,7 +535,7 @@ HANDOFF = DRIVER + r"""
 
 @native_client
 @pytest.mark.parametrize("live_studio", [HANDOFF], indirect=True, ids=["studio-codex-reconnect"])
-def test_codex_runs_saved_studio_file_and_reads_back_a_browser_rerun(live_studio, tmp_path, tmp_path_factory):
+def test_codex_runs_saved_studio_file_and_reads_back_a_browser_rerun(operator_runtime, live_studio, tmp_path, tmp_path_factory):
     observations, resume, accounts, _ = live_studio
     initial = observations.get(timeout=45)
     assert "revision" in initial, initial

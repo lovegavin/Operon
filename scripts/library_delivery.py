@@ -17,6 +17,7 @@ if __name__ == "__main__":
 from operon.capsules import interpreter
 from operon.libraries.manifest import operator_entries
 from operon.libraries.package import file_sha256, read_library_wheel
+from scripts import library_channel as channel
 from scripts import stage_library_set as staging
 
 VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
@@ -29,6 +30,12 @@ ANCHOR_PIN = staging.ANCHOR_PIN
 
 
 def _assets(release):
+    if release["tag_name"] == channel.TAG:
+        pin, assets = channel.current(release)
+        wheels = {k: a["digest"] for k, a in assets.items() if k.endswith(".whl")}
+        if not wheels or any(not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_+.-]*", k) for k in wheels):
+            raise ValueError("Invalid library channel attachment")
+        return wheels, pin
     assets = {a["name"]: a for a in release["assets"]}
     wheels = {k: a["digest"] for k, a in assets.items() if k.endswith(".whl")}
     if not wheels or SUMS not in assets or len(assets) != len(release["assets"]):
@@ -54,11 +61,13 @@ def predecessor(releases, latest, tag=None):
     names = {r["tag_name"] for r in releases}
     if len(names) != len(releases):
         raise ValueError("Ambiguous release listing")
-    if tag is not None and (not LIBRARY_TAG.fullmatch(tag) or tag in names):
-        raise ValueError("Expected a new library release tag")
+    if tag is not None and tag != channel.TAG:
+        raise ValueError("Only the fixed library release tag is supported")
     public = {r["tag_name"]: r for r in releases if not r["draft"] and not r["prerelease"]}
     if ANCHOR not in public or latest not in public:
         raise ValueError("Missing original or Latest application")
+    if channel.TAG in names and channel.TAG not in public:
+        raise ValueError("Library channel is not public")
     apps = [r for name, r in public.items() if APP_TAG.fullmatch(name)]
     if public[latest]["published_at"] != max(app["published_at"] for app in apps):
         raise ValueError("Latest does not point to the newest Studio release")
@@ -71,12 +80,17 @@ def predecessor(releases, latest, tag=None):
         name = release["tag_name"]
         if release["published_at"] < anchor["published_at"] or APP_TAG.fullmatch(name):
             continue
-        if not LIBRARY_TAG.fullmatch(name):
+        if name != channel.TAG and not LIBRARY_TAG.fullmatch(name):
             if name.startswith("library-") or any(a["name"] == "inventory.json" for a in release["assets"]):
                 raise ValueError("Unexpected cumulative release tag")
             continue
         current, pin = _assets(release)
-        if previous is anchor and wheels.keys() == staging.SOURCE_UPGRADES.keys():
+        if previous["tag_name"] == channel.TAG:
+            raise ValueError("Independent tag published after fixed library channel")
+        if name == channel.TAG and previous is anchor:
+            if wheels.keys() != staging.SOURCE_UPGRADES.keys() or not set(staging.SOURCE_UPGRADES.values()) <= current.keys():
+                raise ValueError("Missing upgraded library")
+        elif previous is anchor and wheels.keys() == staging.SOURCE_UPGRADES.keys():
             replacements = set(staging.SOURCE_UPGRADES.values())
             if (not replacements < current.keys() or len(current) != len(replacements) + 1
                     or wheels.keys() & current.keys()):
@@ -107,7 +121,8 @@ def download(out, *, tag=None, expected=None):
     label = previous["tag_name"]
     if expected is not None and label != expected:
         raise ValueError("Public cumulative release does not match the requested tag")
-    assets = {a["name"]: a for a in previous["assets"]}
+    assets = (channel.current(previous)[1] if label == channel.TAG
+              else {a["name"]: a for a in previous["assets"]})
     wheels, _ = _assets(previous)
     names = set(wheels) | {SUMS}
     if label != ANCHOR:
@@ -119,9 +134,12 @@ def download(out, *, tag=None, expected=None):
         stage = Path(tmp) / "previous"
         stage.mkdir()
         for name in sorted(names):
-            data = _get(f"https://github.com/{REPOSITORY}/releases/download/{label}/{name}")
+            remote = assets[name]["name"]
+            data = _get(f"https://github.com/{REPOSITORY}/releases/download/{label}/{remote}")
             if "sha256:" + sha256(data).hexdigest() != assets[name]["digest"]:
                 raise ValueError(f"Release digest mismatch for {name}")
+            if label == channel.TAG and name == SUMS:
+                data = channel.checksums(data, pin, restore=True)
             with (stage / name).open("xb") as stream:
                 stream.write(data)
         if staging._prior(stage, pin).keys() != wheels.keys():
@@ -135,8 +153,22 @@ def download(out, *, tag=None, expected=None):
 
 def check_ready(report, folder):
     if (report["make_latest"] is not False or report["published"] is not False
-            or report["release_ready"] is not True or not report["regrouped"]):
+            or report["release_ready"] is not True or report["acceptance"] is not False):
         raise ValueError("Package review only, no publishable library set")
+    if "maintenance" in report:
+        if (report["previous_manifest_sha256"] != ANCHOR_PIN or report["regrouped"] or report["retained"]
+                or report["wheels"].keys() != set(staging.SOURCE_UPGRADES.values())
+                or report["superseded"].keys() != staging.SOURCE_UPGRADES.keys()
+                or report["maintenance"]["tested_studio"] != "1.0.2"
+                or report["maintenance"]["systems"].keys() != {"linux", "win32"}):
+            raise ValueError("Invalid maintenance set")
+        for old, value in report["superseded"].items():
+            if (value["replacement"] != staging.SOURCE_UPGRADES[old]
+                    or not value["comparisons"] or not all(c["fresh_execution"] is True for c in value["comparisons"])):
+                raise ValueError("Missing maintenance execution evidence")
+        return
+    if not report["regrouped"]:
+        raise ValueError("Missing new library")
     for name, rows in report["regrouped"].items():
         package = read_library_wheel(folder / name)
         if not re.fullmatch(VERSION, package["version"]):
@@ -149,13 +181,13 @@ def check_ready(report, folder):
             interpreter.check_trusted({key: (meta, files[entry].decode("utf-8"))})
 
 
-def verify(released, pin, folders, *, add=None, publish=False):
+def verify(released, pin, folders, *, add=None, publish=False, maintenance_proofs=None):
     """Compare every asset, including the keyword snapshot, to a clean rebuild."""
     if not folders:
         raise ValueError("Missing library artifacts")
     with tempfile.TemporaryDirectory() as tmp:
         baseline = Path(tmp) / "rebuilt"
-        report = staging.stage(released, pin, baseline, add=add)
+        report = staging.stage(released, pin, baseline, add=add, maintenance_proofs=maintenance_proofs)
         expected = {p.name: file_sha256(p) for p in baseline.iterdir()}
         if set(expected) != report["wheels"].keys() | {staging.KEYWORDS, "inventory.json", SUMS}:
             raise ValueError("Unexpected files in the cumulative set")
@@ -165,7 +197,10 @@ def verify(released, pin, folders, *, add=None, publish=False):
                            or file_sha256(folder / k) != v for k, v in expected.items())):
                 raise ValueError(f"Missing, unexpected or modified release asset in {folder}")
         if publish:
-            if add is None or len(report["regrouped"]) != 1:
+            if maintenance_proofs is not None:
+                if len({folder.resolve() for folder in folders}) != 2:
+                    raise ValueError("Supply both independent maintenance builds")
+            elif add is None or len(report["regrouped"]) != 1:
                 raise ValueError("Select a single new library for publication")
             check_ready(report, baseline)
         return expected
@@ -177,17 +212,27 @@ if __name__ == "__main__":
     select = commands.add_parser("download")
     select.add_argument("out", type=Path)
     tags = select.add_mutually_exclusive_group()
-    tags.add_argument("--tag", help="Reject an existing tag before publishing")
+    tags.add_argument("--tag", choices=[channel.TAG], help="Check the fixed channel")
     tags.add_argument("--expected", help="Require this public set after publishing")
     check = commands.add_parser("verify")
     check.add_argument("--released", type=Path, required=True)
     check.add_argument("--manifest-sha256", required=True)
     check.add_argument("--add", choices=sorted(staging.GROUPS))
     check.add_argument("--require-ready", action="store_true")
+    check.add_argument("--maintenance-proofs", type=Path)
+    check.add_argument("--publish-commit", help="Append both verified builds to the fixed library release")
+    check.add_argument("--latest", help="Pin the public Studio tag during publication")
     check.add_argument("folders", nargs="+", type=Path)
     args = parser.parse_args()
     if args.command == "download":
         download(args.out, tag=args.tag, expected=args.expected)
     else:
-        print(json.dumps(verify(args.released, args.manifest_sha256, args.folders, add=args.add,
-                                publish=args.require_ready), sort_keys=True))
+        result = verify(args.released, args.manifest_sha256, args.folders, add=args.add,
+                        publish=args.require_ready or bool(args.publish_commit), maintenance_proofs=args.maintenance_proofs)
+        if args.publish_commit:
+            from scripts.release_proxy.publish_release import Client, read_token
+            if len({f.resolve() for f in args.folders}) != 2 or not args.latest:
+                parser.error("Publication requires both platform builds and a Studio Latest pin")
+            result = channel.publish(Client(read_token(None), None, REPOSITORY), args.folders[0],
+                                     args.publish_commit, previous_pin=args.manifest_sha256, latest=args.latest)
+        print(json.dumps(result, sort_keys=True))

@@ -469,21 +469,9 @@ def test_route_collection_imports_and_reimports_once(tmp_path, studio):
     assert len(registered) == 1
 
 
-_STALE_PIN = pytest.mark.xfail(
-    reason="Route pins became provenance in 5.4.8 (operon/library_install.py::_verify_pins returns early); "
-           "imports resolve operators against the installed library instead of rejecting stale pins.",
-    strict=True,
-)
-
-
 @pytest.mark.parametrize('damage', [
-    pytest.param('version', marks=_STALE_PIN),
-    pytest.param('code', marks=_STALE_PIN),
-    pytest.param('unknown', marks=_STALE_PIN),
-    pytest.param('missing-artifact-identity', marks=_STALE_PIN),
-    pytest.param('wheel-without-execution-identity', marks=_STALE_PIN),
-    pytest.param('execution', marks=_STALE_PIN),
-    'malformed',
+    'version', 'code', 'unknown', 'missing-artifact-identity',
+    'wheel-without-execution-identity', 'execution', 'malformed',
 ])
 def test_invalid_route_pin_rejects_import_without_overwriting_saved_draft(tmp_path, studio, damage):
     workflows = studio.application.workflows

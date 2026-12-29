@@ -35,6 +35,8 @@ class FakeElement {
     this.listeners = new Map();
     this.children = [];
     if (selector === "#analysis-group" || selector === "#analysis-value") this.nextElementSibling = new FakeElement("code");
+    if (selector === "#analysis-retain-forms") this.nextElementSibling = new FakeElement("span");
+    if (selector === "#analysis-log-json") this.previousElementSibling = new FakeElement("summary");
     this.files = [];
     this.firstElementChild = {textContent: ""};
     this.previousSibling = {};
@@ -60,7 +62,7 @@ class FakeElement {
     return ["input",".canvas-file-status"].includes(selector) ? new FakeElement(selector) : null;
   }
   querySelectorAll() { return []; }
-  closest(selector) { return ["label",".canvas-file-control"].includes(selector) ? this : null; }
+  closest(selector) { return ["label",".canvas-file-control",".section-heading","details"].includes(selector) ? this : null; }
   contains(node) { return this === node || this.children.some(child => child === node || child.contains?.(node)); }
   appendChild(child) { this.children.push(child); return child; }
   replaceChildren(...children) { this.children = children; }

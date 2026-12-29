@@ -602,7 +602,7 @@ COMMAND_TREE = """Operon root commands:
   library-installer fetch-status [--library L] [--version V] [--plan F] [--dest D]
   library-installer search [--name N] [--query TEXT] [--id ID] [--registries P] [--limit N]
   library-installer uninstall NAME VERSION
-  library-installer list
+  library-installer list [--official]
   operator list [--library NAME [--library-version VERSION]]
   operator show --library NAME --library-version VERSION --operator-id ID
   remote add --name NAME [--channel https] --target HTTPS_ORIGIN  (save compute service address only)
@@ -1123,7 +1123,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     library_installer_install = library_installer_sub.add_parser(
         "install", help="install a library wheel (admin ticket)"
     )
-    library_installer_install.add_argument("--file", required=True)
+    library_installer_install.add_argument("--file", required=True, help="local wheel or pinned install link from list --official")
     library_installer_install.add_argument("--replace", action="store_true")
     library_installer_deploy = library_installer_sub.add_parser(
         "deploy-assets", help="materialise one library's asset plan (admin ticket)"
@@ -1187,7 +1187,10 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     )
     library_installer_uninstall.add_argument("name")
     library_installer_uninstall.add_argument("version")
-    library_installer_sub.add_parser("list", help="list installed libraries")
+    library_installer_list = library_installer_sub.add_parser(
+        "list", help="list installed libraries and the official release page"
+    )
+    library_installer_list.add_argument("--official", action="store_true", help="include the official file tree")
     library_installer_search = library_installer_sub.add_parser(
         "search", help="search configured asset registries"
     )
@@ -3078,12 +3081,15 @@ class RootApp:
         return EXIT_OK
 
     def cmd_library_installer_install(self, args):
-        from .libraries import LibraryError, install_library
+        from .libraries import LibraryError, install_library, official
 
         try:
-            result = install_library(
-                Path(self.data), Path(args.file), replace=bool(args.replace)
-            )
+            if args.file.startswith(("https://", "http://")):
+                if args.replace or not args.file.startswith(official.DOWNLOAD):
+                    raise LibraryError("library_selection_invalid", "Use a pinned official file without --replace")
+                result = official.install(Path(self.data), args.file)
+            else:
+                result = install_library(Path(self.data), Path(args.file), replace=bool(args.replace))
         except LibraryError as error:
             raise CLIError(error.code, str(error), EXIT_TARGET) from error
         except OSError as error:
@@ -3354,10 +3360,11 @@ class RootApp:
 
     def cmd_library_installer_list(self, args):
         from .analysis import table_library
-        from .libraries import LibraryError, list_libraries
+        from .libraries import LibraryError, list_libraries, official
 
         try:
             rows = list_libraries(Path(self.data))
+            tree = official.catalog() if args.official else None
         except LibraryError as error:
             raise CLIError(error.code, str(error), EXIT_TARGET) from error
         except OSError as error:
@@ -3375,11 +3382,19 @@ class RootApp:
             ],
         )
         tables = table_library()
-        summary = "Standalone CSV library (read only): %s, %d verified operators" % (
-            tables["state"], len(tables["operators"])
-        )
-        self.emit({"action": "library_list", "libraries": rows, "table_library": tables},
-                  summary + "\nWorkspace libraries\n" + table)
+        result = dict(action="library_list", libraries=rows, table_library=tables, release_url=official.PAGE)
+        lines = [official.PAGE, table]
+        if tree:
+            result["official"] = tree
+            for group in tree["groups"]:
+                lines.append(group["title"]["en"])
+                for library in group["libraries"]:
+                    lines.append("  " + library["id"])
+                    for version in library["versions"]:
+                        for item in version["files"]:
+                            link = item.get("install") or "archive " + item["url"]
+                            lines.append(f"    {version['version']}  {link}")
+        self.emit(result, "\n".join(lines))
         return EXIT_OK
 
     def _public_remote(self, profile):
@@ -3849,9 +3864,9 @@ class RootApp:
             else:
                 lines.append(
                     "local: this workspace (%s); account: %s; %d workspace libraries, %s historical capsules; "
-                    "CSV library: %s; analysis history: %s; next: %s"
+                    "analysis history: %s; next: %s"
                     % (row["state"], row["account"] or "-", len(row.get("libraries") or []),
-                       len(row["capsules"]) if "capsules" in row else "-", row.get("table_library", {}).get("state", "-"),
+                       len(row["capsules"]) if "capsules" in row else "-",
                        row.get("analysis_history", "-"), row["next_action"] or "-")
                 )
         self.emit(payload, "\n".join(lines))

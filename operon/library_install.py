@@ -706,13 +706,6 @@ def library_pins_match(state, graph) -> bool:
     return pinned
 
 
-def _installed_descriptor(state: dict, operator: str) -> dict | None:
-    for descriptor in state.get("descriptors", []):
-        if descriptor.get("id") == operator:
-            return descriptor
-    return None
-
-
 def _wheels_present(manager, state: dict, packages: list[dict]) -> bool:
     records = {canonicalize_name(record["name"]): record for record in state.get("packages", [])}
     for package in packages:
@@ -1361,35 +1354,12 @@ def _route_graph(entries: dict[str, bytes], route: dict):
 
 
 def _verify_pins(state: dict, graph) -> None:
-    # 5.0 canvas graphs are not bound to pins; the installed library resolves ids.
-    return
-    for operator, pin in (graph.plugin_lock or {}).items():
-        if not isinstance(pin, dict):
-            raise RoutePinMismatch(f"Route operator {operator!r} has an invalid pin")
-        package = pin.get("package")
-        version = pin.get("version")
-        code_sha = pin.get("code_sha")
-        if not isinstance(package, str) or not isinstance(version, str) or not isinstance(code_sha, str):
-            raise RoutePinMismatch(f"Route operator {operator!r} has an incomplete pin: {pin!r}")
-        expected = {"package": package, "version": version, "code_sha": code_sha}
-        descriptor = _installed_descriptor(state, operator)
-        actual = (
-            {
-                "package": descriptor["distribution"],
-                "version": descriptor["package_version"],
-                "code_sha": descriptor["code_sha"],
-            }
-            if descriptor is not None
-            else None
-        )
-        if (descriptor is None
-                or canonicalize_name(descriptor["distribution"]) != canonicalize_name(package)
-                or descriptor["package_version"] != version
-                or descriptor["code_sha"] != code_sha):
-            raise RoutePinMismatch(
-                f"Route operator {operator!r} pin mismatch: expected {expected}, installed {actual}. "
-                "Install the matching operon-library bundle first."
-            )
+    """Check incoming identities before replacing a saved namesake (docs/protocol/graph.md)."""
+    from operon.pins import matches, requirements
+
+    required = requirements(graph, state=state)
+    if required and not matches(state, required):
+        raise RoutePinMismatch("Required plugin versions are unavailable for the saved workflow")
 
 
 def install_routes_collection(service, path) -> dict:
@@ -1406,16 +1376,17 @@ def install_routes_collection(service, path) -> dict:
     from operon.pins import strip_pins
 
     state = service.plugins.state()
+    workflows = application.workflows
+    existing = {item["name"]: item for item in workflows.list()}
     planned = []
     for route in routes:
         graph = _route_graph(entries, route)
-        _verify_pins(state, graph)
-        pins = strip_pins(graph)
         name = route.get("name") or graph.name or route["key"]
+        if name in existing:
+            _verify_pins(state, graph)
+        pins = strip_pins(graph)
         graph.name = name
         planned.append({"key": route["key"], "name": name, "graph": graph, "pins": pins})
-    workflows = application.workflows
-    existing = {item["name"]: item for item in workflows.list()}
     saved = []
     for item in planned:
         previous = existing.get(item["name"])

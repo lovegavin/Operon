@@ -37,6 +37,8 @@ class FakeElement {
     this.listeners = new Map();
     this.children = [];
     if (selector === "#analysis-group" || selector === "#analysis-value") this.nextElementSibling = new FakeElement("code");
+    if (selector === "#analysis-retain-forms") this.nextElementSibling = new FakeElement("span");
+    if (selector === "#analysis-log-json") this.previousElementSibling = new FakeElement("summary");
     this.files = [];
     this.firstElementChild = {textContent: ""};
     this.previousSibling = {};
@@ -62,7 +64,7 @@ class FakeElement {
     return ["input",".canvas-file-status"].includes(selector) ? new FakeElement(selector) : null;
   }
   querySelectorAll() { return []; }
-  closest(selector) { return ["label",".canvas-file-control"].includes(selector) ? this : null; }
+  closest(selector) { return ["label",".canvas-file-control",".section-heading","details"].includes(selector) ? this : null; }
   contains(node) { return this === node || this.children.some(child => child === node || child.contains?.(node)); }
   appendChild(child) { this.children.push(child); return child; }
   replaceChildren(...children) { this.children = children; }
@@ -761,9 +763,9 @@ assertNoPending();
   const assertBrand = (lang, where) => {
     const en = lang === "en";
     assert.equal(el(".brand strong .muted").textContent,
-      en ? "0.0.0 · build 113" : "0.0.0 · 构建 113", `${where}: brand build`);
+      "0.0.0", `${where}: brand build`);
     assert.equal(el("#connection-state").title,
-      en ? "Product 0.0.0 · build 113" : "产品 0.0.0 · 构建 113", `${where}: badge title`);
+      en ? "Product 0.0.0" : "产品 0.0.0", `${where}: badge title`);
   };
   const assertPrimaryStatus = (lang, accounts, where) => {
     const en = lang === "en";
@@ -832,7 +834,7 @@ assertNoPending();
     assert.equal(el("#overview-live").textContent, "正在读取本根状态…", "reset idle overview is localized");
     assert.equal(el("#overview-warnings").hidden, true, "reset hides stale warnings");
     assert.equal(el("#overview-cards").innerHTML, "", "reset clears stale status cards");
-    assert.equal(el(".brand strong .muted").textContent, "1.0.0", "reset clears the stale build identity");
+    assert.equal(el(".brand strong .muted").textContent, "1.0.2", "reset clears the stale build identity");
     assert.equal(el("#connection-state").title, "", "reset clears the stale badge title");
 
     vm.runInContext("b80LastReceiptsAt = new Date(2026, 11, 20, 12, 34, 56); b80ReceiptsRender();", context);
@@ -902,7 +904,7 @@ assertNoPending();
     assert.equal(state.statusOutcome.kind, "idle", "the final reset restores the idle outcome");
     assert.equal(el("#connection").textContent, "Connecting…", "English reset idle connection");
     assert.equal(el("#overview-live").textContent, "Reading root status…", "English reset idle overview");
-    assert.equal(el(".brand strong .muted").textContent, "1.0.0", "English reset clears the build identity");
+    assert.equal(el(".brand strong .muted").textContent, "1.0.2", "English reset clears the build identity");
   } finally {
     sandbox.api = originalStatusApi;
     for (const pendingStatus of statusRequests.splice(0)) pendingStatus.reject(new Error("status test cleanup"));

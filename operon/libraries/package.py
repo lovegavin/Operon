@@ -292,15 +292,6 @@ def read_library_wheel(wheel: str | Path) -> dict:
     digest = file_sha256(path)
     try:
         with zipfile.ZipFile(path) as archive:
-            if any(item.filename.startswith("library/tables/") for item in archive.infolist()):
-                raise LibraryError(
-                    "standalone_table_library",
-                    "Manage the standalone CSV wheel on the Studio host. "
-                    r"From the unpacked Operon folder, use .\tables.cmd on Windows or ./tables on Linux and macOS. "
-                    r"For a standard installation, use .\bin\tables.cmd on Windows or ./bin/tables on Linux. "
-                    'Run the launcher with install "path-to-wheel". For pip, use the same Python environment as Studio.',
-                    "wheel",
-                )
             members: dict[str, bytes] = {}
             for info in archive.infolist():
                 if info.is_dir():

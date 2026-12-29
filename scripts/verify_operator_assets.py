@@ -24,7 +24,6 @@ from operon.capsules import validation
 from operon.libraries import deploy_assets, install_library
 from operon.libraries.manifest import operator_entries
 from operon.libraries.package import file_sha256, read_library_wheel
-from scripts import portable_tables
 
 
 def operators(wheel):
@@ -79,10 +78,7 @@ def _installation(folder, wheels):
         try:
             analysis.TABLES = root / "library/tables"
             for name in sorted(wheels):
-                if name.startswith("operon_table_library-"):
-                    portable_tables.install(folder / name, analysis.TABLES)
-                else:
-                    install_library(data, folder / name)
+                install_library(data, folder / name)
             if blob_store.list_assets(data):
                 raise ValueError("Expected an empty asset library")
             yield root, data, owner, saved.PlanAccess(accounts, owner, saved.local_identity(root, data))

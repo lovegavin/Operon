@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build reproducible Operon 1.0.1 release artifacts (candidate or final).
+# Build reproducible Operon 1.0.2 release artifacts (candidate or final).
 #
 # Usage (from the WSL checkout):
 #   bash scripts/build_release.sh [legacy-build-number] <new-output-dir-inside-repo> [log-dir]
@@ -117,7 +117,7 @@ PYTHON
 
 echo "=== package_release (root zip) ==="
 python3 scripts/package_release.py --build "$BUILD" --output-dir "$OUT"
-python3 scripts/package_release.py --check "$OUT/operon-1.0.1-$BUILD.zip"
+python3 scripts/package_release.py --check "$OUT/operon-1.0.2-$BUILD.zip"
 
 echo "=== package_studio (Studio zip + studio-$BUILD.json) ==="
 python3 scripts/package_studio.py --build "$BUILD" --output-dir "$OUT"
@@ -125,12 +125,12 @@ python3 scripts/package_studio.py --build "$BUILD" --output-dir "$OUT"
 echo "=== build_platform_packages (Linux tar + Windows payload zip) ==="
 python3 scripts/build_platform_packages.py --build "$BUILD" --release-dir "$OUT" \
   --linux-runtime build/python-runtime-linux --docs "" \
-  --studio "$OUT/studio-1.0.1-$BUILD.zip"
+  --studio "$OUT/studio-1.0.2-$BUILD.zip"
 
 echo "=== build_windows_setup (Windows Python via WSL interop) ==="
 # Pass paths relative to the UNC working directory for Windows Python.
 python.exe scripts/build_windows_setup.py \
-  --release "$REL_OUT/operon-1.0.1-$BUILD.zip" --build "$BUILD" --out "$REL_OUT"
+  --release "$REL_OUT/operon-1.0.2-$BUILD.zip" --build "$BUILD" --out "$REL_OUT"
 
 echo "=== checked independent table downloads ==="
 python3 - "$OUT" <<'PYTHON'
@@ -147,15 +147,15 @@ echo "=== SHA256SUMS ==="
 (
   cd "$OUT"
   sha256sum \
-    "operon-1.0.1-$BUILD-linux-x86_64.tar.gz" \
-    "operon-1.0.1-$BUILD-windows-x64-setup.exe" \
-    "operon-1.0.1-$BUILD-windows-x86_64.zip" \
-    "operon-1.0.1-$BUILD.zip" \
+    "operon-1.0.2-$BUILD-linux-x86_64.tar.gz" \
+    "operon-1.0.2-$BUILD-windows-x64-setup.exe" \
+    "operon-1.0.2-$BUILD-windows-x86_64.zip" \
+    "operon-1.0.2-$BUILD.zip" \
     packages/operon_table_library-1.4.1-py3-none-any.whl \
     operon_table_library-1.4.1-py3-none-any.whl \
     m49-regions.csv \
     "$RUNTIME_FILE" \
-    "studio-1.0.1-$BUILD.zip" > SHA256SUMS
+    "studio-1.0.2-$BUILD.zip" > SHA256SUMS
   sha256sum -c SHA256SUMS
 ) | tee "$LOG_DIR/sha256sum-check.log"
 

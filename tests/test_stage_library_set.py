@@ -11,6 +11,7 @@ import pytest
 from operon.capsules import interpreter, validation
 from operon.libraries.manifest import operator_entries
 from operon.libraries.package import file_sha256, read_library_wheel
+from scripts import library_channel as channel
 from scripts import library_delivery as delivery
 from scripts import stage_library_set as release
 from scripts.build_windows_setup import build_table_wheel
@@ -221,12 +222,12 @@ def test_select_previous_public_set_and_protect_latest(chain):
     preview = _release("library-v2.0.2", 15, prerelease=True)
     assert delivery.predecessor([anchor, old], delivery.ANCHOR) == (anchor, delivery.ANCHOR_PIN)
     rows = [app, last, old, preview, first, draft, anchor]
-    assert delivery.predecessor(rows, app["tag_name"], "library-v2.0.4") == (last, "d" * 64)
+    assert delivery.predecessor(rows, app["tag_name"], channel.TAG) == (last, "d" * 64)
     with pytest.raises(ValueError, match="newest Studio"):
         delivery.predecessor(rows, delivery.ANCHOR)
     for tag in (old["tag_name"], last["tag_name"], draft["tag_name"], preview["tag_name"],
-                delivery.ANCHOR, "library-v2.00.4", "library-v2.0.4-rc.1", ""):
-        with pytest.raises(ValueError, match="new library release tag"):
+                delivery.ANCHOR, "library-v2.0.4", "library-v2.00.4", "library-v2.0.4-rc.1", ""):
+        with pytest.raises(ValueError, match="fixed library release tag"):
             delivery.predecessor(rows, delivery.ANCHOR, tag)
     for latest in (last["tag_name"], "studio-v4.0.0", "", "v1.0.0"):
         with pytest.raises(ValueError, match="Latest"):
@@ -291,7 +292,7 @@ def test_download_visits_pages_after_anchor_and_never_keeps_a_partial_set(baseli
 
     monkeypatch.setattr(delivery, "_get", get)
     target = tmp_path / "previous"
-    with pytest.raises(ValueError, match="new library release tag"):
+    with pytest.raises(ValueError, match="fixed library release tag"):
         delivery.download(target, tag=older["tag_name"])
     with pytest.raises(ValueError, match="does not match the requested tag"):
         delivery.download(target, expected="library-v3.0.0")
@@ -370,14 +371,12 @@ def test_publication_only_appends_one_explicit_library_and_keeps_studio_latest()
     workflow = (release.check_docs.ROOT / ".github/workflows/library-release.yml").read_text(encoding="utf-8")
     for token in ("gh release delete", "--clobber", "git push", "release edit"):
         assert token not in workflow
-    assert workflow.count("gh release create") == 1
+    assert "gh release create" not in workflow and "library-v" not in workflow
     assert "python scripts/verify_operator_assets.py artifacts" in workflow.split("\n  publish:\n")[0]
     publish = workflow.split("\n  publish:\n")[1]
     assert "needs: verify" in publish and "inputs.add != 'all'" in publish
-    assert "startsWith(github.ref, 'refs/tags/library-v')" in publish
+    assert "github.ref == 'refs/heads/main'" in publish
     assert '--add "$ADD" --require-ready verified/libraries-ubuntu-latest verified/libraries-windows-latest' in publish
-    assert "--verify-tag --latest=false" in publish and "form-info.json inventory.json SHA256SUMS.txt" in publish
-    before, after = publish.split("gh release create")
-    assert "previous.latest" in before and "previous.latest" in after
-    assert 'download published --expected "$GITHUB_REF_NAME"' in after
-    assert "diff -qr verified/libraries-ubuntu-latest published" in after
+    assert '--publish-commit "$GITHUB_SHA" --latest "$(cat previous.latest)"' in publish
+    assert 'download published --expected operator-libraries' in publish
+    assert "diff -qr verified/libraries-ubuntu-latest published" in publish and "cmp previous.latest published.latest" in publish

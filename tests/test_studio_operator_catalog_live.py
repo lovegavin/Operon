@@ -83,7 +83,7 @@ DRIVER = r"""
 
 DETAILS = DRIVER + r"""
   check(Array.from(versions.options, o => o.value).sort().join() === ',tables@1.4.1' && versions.value === '' &&
-    el('prev').disabled && el('next').disabled && health.hidden, 'installed version and pagination');
+    el('prev').disabled && el('next').disabled && !health, 'installed version and pagination');
   const catalog = {};
   for (const name of names()) {
     const item = row(name);
@@ -218,30 +218,27 @@ CHANGES = DRIVER + r"""
   await inspect('chart.bar');
   await observe({lease:'damage'});
   row('table.m49_region').click();
-  await wait('catalog changed after selection', () => !health.hidden && health.innerText.includes('未通过核验') &&
-    names().join() === 'table.group,report.summary');
-  check(clear() && health.innerText.includes('chart.bar') && health.innerText.includes('table.m49_region'),
-    'hide stale operator and report missing files');
+  await wait('catalog changed after selection', () => names().join() === 'table.group,report.summary');
+  check(clear() && !health && !row('chart.bar') && !row('table.m49_region'), 'hide stale operators');
   language('en');
-  check(health.innerText.includes('Invalid table.m49_region') && health.innerText.includes('Missing chart.bar'),
-    'translated health');
+  check(!el('install') && names().join() === 'table.group,report.summary', 'no installation guide');
   await inspect('table.group');
   await observe({lease:'incomplete'});
   refresh();
-  await wait('partially restored', () => names().length === 3 && health.innerText.includes('files missing'));
+  await wait('partially restored', () => names().length === 3 && !health);
   check(!row('chart.bar') && row('table.m49_region') && clear(), 'only verified operators');
   await observe({lease:'absent'});
   refresh();
-  await wait('uninstalled', () => !rows().length && health.innerText.includes('not installed'));
+  await wait('uninstalled', () => !rows().length && !health);
   check(versions.disabled && el('prev').disabled && el('next').disabled && clear(), 'no selectable version');
   await observe({lease:'restore'});
   refresh();
-  await wait('recovered', () => rows().length === 4 && health.hidden && !versions.disabled);
+  await wait('recovered', () => rows().length === 4 && !health && !versions.disabled);
   await inspect('table.m49_region');
   truncate = true;
   refresh();
   await wait('incomplete reply', () => !rows().length && el('status').innerText.includes('Could not'));
-  check(clear() && health.hidden && versions.disabled, 'do not show a stale or missing catalog on error');
+  check(clear() && !health && versions.disabled, 'do not show a stale or missing catalog on error');
   refresh();
   await wait('retry after transport failure', () => rows().length === 4);
   await observe({calls});
@@ -283,19 +280,19 @@ LATE = DRIVER + r"""
   else row('table.m49_region').click();
   await wait('hold successful request', () => release);
   await logout();
-  check(!rows().length && !search.value && !versions.value && clear() && health.hidden &&
+  check(!rows().length && !search.value && !versions.value && clear() && !health &&
     !el('status').textContent && !el('page-info').textContent, 'discard account view');
   await observe({lease:'change'});
   q('#login-account').value = 'bob';
   q('#login-password').value = 'Bob-Test-12345';
   q('#login-form').requestSubmit();
   await wait('new account catalog', () => q('#whoami').textContent === 'bob' && rows().length === 3 &&
-    !health.hidden && !row('table.m49_region'));
+    !health && !row('table.m49_region'));
   await inspect('table.group');
   release();
   await new Promise(done => setTimeout(done, 0));
   language('en');
-  check(rows().length === 3 && !row('table.m49_region') && health.innerText.includes('files missing') &&
+  check(rows().length === 3 && !row('table.m49_region') && !health &&
     JSON.parse(raw().textContent).operator_id === 'table.group' && !search.value && !versions.value,
     'old reply cannot change the new account');
   await observe({calls});
@@ -325,7 +322,7 @@ RACE = DRIVER + r"""
 
   await observe({lease:'remove'});
   await inspect('table.group');
-  check(!health.hidden && rows().length === 3 && !row('table.m49_region'),
+  check(!health && rows().length === 3 && !row('table.m49_region'),
     'refresh changed inventory while reading another operator');
   hold = true;
   release = null;
@@ -333,11 +330,11 @@ RACE = DRIVER + r"""
   await wait('list in flight', () => release);
   await observe({lease:'repair'});
   refresh();
-  await wait('newer catalog', () => rows().length === 4 && health.hidden);
+  await wait('newer catalog', () => rows().length === 4 && !health);
   await inspect('table.m49_region');
   release();
   await new Promise(done => setTimeout(done, 0));
-  check(rows().length === 4 && health.hidden && JSON.parse(raw().textContent).operator_id === 'table.m49_region',
+  check(rows().length === 4 && !health && JSON.parse(raw().textContent).operator_id === 'table.m49_region',
     'late refresh cannot replace current detail');
   await observe({calls});
 """
@@ -443,6 +440,7 @@ SWAP = r"""
     }
     return reply;
   };
+  input('group','group'); input('value','value');
   input('csv', 'group,value,other\nF,bad,3\n');
   await click('quick');
   const failed = {run:field('run-id').value, capsule:field('capsule').value, rev:field('revision').textContent,

@@ -18,6 +18,8 @@ def test_csv_analysis_in_browser(tmp_path):
                     if (exe := shutil.which(name))), None)
     if not browser:
         pytest.skip('Chrome or Chromium required for the Studio browser regression')
+    from runtime_assets import install
+    install(tmp_path)
     workspace = Workspace(tmp_path, {'username': 'Alice', 'created_at': '2026-01-01'})
     catalog = discover()
     graph = deepcopy(catalog['example']['graph'])
@@ -80,7 +82,8 @@ async function verifyAnalysis() {
   await settled();
   const {revision, capsule_id:capsule, run_id:run} = records.run;
   const last = action => calls.filter(c => c.action === action).at(-1)?.args;
-  check(fieldA('csv').value === records.discover.example.inputs.csv && fieldA('build').disabled, 'sample');
+  check(!fieldA('csv').value && !fieldA('group').value && !fieldA('value').value &&
+        !fieldA('example') && fieldA('build').disabled && fieldA('quick').disabled, 'empty inputs');
   check(!last('run') && !last('save') && !last('build'), 'implicit side effect');
   inputA('group','team'); inputA('value','team');
   check(fieldA('save').disabled, 'duplicate parameters');
@@ -153,7 +156,7 @@ async function verifyAnalysis() {
   check(calls.every(c => c.url === '/api/execute'), 'local endpoint');
   records.discover.example = null;
   analysisPage.reset(); fieldA('refresh').click(); await settled();
-  check(fieldA('example').disabled && fieldA('capsules').options.length, 'history without operators');
+  check(!fieldA('example') && fieldA('quick').disabled && fieldA('capsules').options.length, 'history without operators');
   inputA('capsule', capsule);
   let release;
   stall = new Promise(resolve => { release = resolve; });

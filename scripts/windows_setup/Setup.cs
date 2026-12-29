@@ -113,7 +113,7 @@ namespace OperonSetup
             try
             {
                 System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-                log("Operon 1.0.1 setup");
+                log("Operon 1.0.2 setup");
                 log("target : " + root);
                 if (File.Exists(Path.Combine(root, "current.json"))) StopRunning(root, log);
                 log("system : " + Environment.OSVersion + ", .NET " + Environment.Version);
@@ -355,7 +355,7 @@ namespace OperonSetup
                 var current = ReadRecord(Path.Combine(root, "current.json"));
                 if (!Object.Equals(current["schema"], "installation/1") ||
                     !Object.Equals(current["product"], "operon") ||
-                    !Object.Equals(current["version"], "1.0.1") ||
+                    !Object.Equals(current["version"], "1.0.2") ||
                     !(current["build"] is int || current["build"] is long)) return null;
                 long build = Convert.ToInt64(current["build"]);
                 if (build < 0) return null;
@@ -382,7 +382,7 @@ namespace OperonSetup
 
         public SetupForm(string root)
         {
-            Text = "Operon 1.0.1 安装程序";
+            Text = "Operon 1.0.2 安装程序";
             Width = 720;
             Height = 670;
             StartPosition = FormStartPosition.CenterScreen;

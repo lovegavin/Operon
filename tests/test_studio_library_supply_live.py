@@ -79,8 +79,8 @@ MIXED = PICK + r"""
   check(q('#asset-dependencies').textContent.includes('sample-sales'), 'library dependency label');
   const edits = [...editor().querySelectorAll('[data-asset-resource-edit]')];
   const editable = edits.map(node => node.closest('[data-resource-index]').textContent);
-  check(edits.length === 2 && ['regions.csv', 'cpython-3.12.16'].every(name =>
-    editable.some(label => label.includes(name))), 'only local paths editable');
+  check(edits.length === 4 && ['regions.csv', 'cpython-3.12.16', 'prices.csv', 'totals.csv'].every(name =>
+    editable.some(label => label.includes(name))), 'workspace override for each source');
   for (const code of ['zh','en']) {
     changeLanguage(code);
     check(q('#asset-file-guidance').textContent.includes('HTTPS'), 'approved sources');

@@ -1,0 +1,202 @@
+"""Render the release and its installable files from one tree (docs/protocol/operator-library.md)."""
+
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+
+from operon.libraries import official
+
+
+def _text(zh, en):
+    return dict(zh=zh, en=en)
+
+
+LEGACY_IDS = {
+    "operon-library-main": _text("主库", "Main library"),
+    "operon-library": _text("独立库", "Independent library"),
+    "operon-library-fork1": _text("分支库", "Fork"),
+    "Operon-Library": _text("跨平台分发包", "Platform packages"),
+    "operon_builtin_library": _text("内置库", "Built-in library"),
+    "BioPipe-Library": _text("早期跨平台包", "Earlier platform packages"),
+    "biopipe_builtin_library": _text("早期内置库", "Earlier built-in library"),
+}
+GROUPS = [
+    (_text("数据读写与整理", "Data preparation"), {
+        "operon-seed": _text("基础读写与转换", "Input, output and transforms"),
+        "tables": _text("表格分析", "Tables"),
+        "operon-matrix": _text("矩阵运算", "Matrix operations"),
+        "operon-partition": _text("数据划分", "Partitioning"),
+    }),
+    (_text("统计与推断", "Statistics and inference"), {
+        "operon-statistics": _text("统计分析", "Statistics"),
+        "operon-association": _text("关联分析", "Association"),
+        "operon-twosample": _text("双样本检验", "Two-sample tests"),
+        "operon-analysis": _text("比较与推断", "Comparison and inference"),
+    }),
+    (_text("建模与评估", "Modeling and evaluation"), {
+        "operon-classification": _text("分类评估", "Classification"),
+        "operon-influence": _text("影响诊断", "Influence diagnostics"),
+        "operon-modeling": _text("模型诊断与预测", "Model diagnostics and forecasting"),
+    }),
+    (_text("空间分析", "Spatial analysis"), {
+        "operon-spatial": _text("空间数据处理", "Spatial data processing"),
+    }),
+    (_text("早期格式归档", "Legacy formats"), LEGACY_IDS),
+]
+LEGACY = re.compile(
+    r"([A-Za-z0-9_-]+?)-v?([0-9]+(?:\.[0-9]+){2,3})"
+    r"(?:-py3-none-any\.whl|(?:-Windows|-Linux)?\.(?:operon|biopipe)-library\.zip|-source\.zip)"
+)
+ARCHIVE = _text("历史原件", "Original archive")
+MAINTENANCE = _text("每项资产提供多个官方下载源，移除本地路径", "Multiple official sources per asset, local paths removed")
+ADDITION = _text("新增正式版本", "New release")
+
+
+def _archives(client):
+    """Keep distinct historical bytes. Prefer a stable original to a preview mirror."""
+    artifacts = {}
+    page = 1
+    while True:
+        rows = client.get(f"/repos/{client.repo}/releases?per_page=100&page={page}")[0]
+        for release in rows:
+            tag = release["tag_name"]
+            if release["draft"] or tag == official.TAG:
+                continue
+            for asset in release["assets"]:
+                name = asset["name"]
+                if "library" not in name.lower() or not name.endswith((".whl", ".zip")):
+                    continue
+                if official.WHEEL.fullmatch(name):
+                    key = official.identity(name)
+                else:
+                    match = LEGACY.fullmatch(name)
+                    if not match:
+                        raise ValueError("Unclassified library asset " + name)
+                    key = match.groups()
+                if (asset["state"] != "uploaded" or not re.fullmatch(r"sha256:[a-f0-9]{64}", asset["digest"])
+                        or asset["browser_download_url"] != f"{official.RELEASES}/download/{tag}/{name}"
+                        or not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9._+-]*", tag)):
+                    raise ValueError("Invalid original release attachment")
+                date = release["published_at"][:10]
+                item = dict(tag=tag, name=name, date=date, size=asset["size"],
+                            sha256=asset["digest"][7:], preview=release["prerelease"])
+                rank = item["preview"], date, tag
+                k = name, item["sha256"]
+                if k not in artifacts or rank < artifacts[k][0]:
+                    artifacts[k] = rank, key, item
+        if len(rows) < 100:
+            break
+        page += 1
+    return [(key, file) for _, key, file in sorted(artifacts.values(), key=lambda x: (x[0], x[1], x[2]['name']))]
+
+
+def _prior_tree(client, previous, pin):
+    name = official.tree_name(pin)
+    asset, = [a for a in previous["assets"] if a["name"] == name]
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / name
+        client.download_digest(asset, path)
+        raw = path.read_bytes()
+    if "sha256:" + sha256(raw).hexdigest() != asset["digest"]:
+        raise ValueError("Previous tree changed")
+    tree = json.loads(raw)
+    if (tree["manifest_sha256"] != pin or [h["manifest"] for h in tree["history"]] !=
+            official.MARKER.findall(previous["body"].replace("\r\n", "\n"))):
+        raise ValueError("Previous tree does not match the release log")
+    return tree
+
+
+def build(client, folder, report, pin, commit, previous=None):
+    if not re.fullmatch("[a-f0-9]{40}", commit):
+        raise ValueError("Expected an exact source commit")
+    versions, history, prior = {}, [], {}
+
+    def insert(key, item, change):
+        identifier, version = key
+        releases = versions.setdefault(identifier, {})
+        if version in releases and item["tag"] == official.TAG:
+            raise ValueError("A library version cannot be republished")
+        row = releases.setdefault(version, dict(version=version, date=item["date"], change=change, files=[]))
+        row["date"] = min(row["date"], item["date"])
+        row["files"].append(item)
+
+    if previous is None:
+        for key, item in _archives(client):
+            insert(key, item, ARCHIVE)
+    else:
+        tree = _prior_tree(client, previous, report["previous_manifest_sha256"])
+        history = tree["history"]
+        for group in tree["groups"]:
+            for library in group["libraries"]:
+                for row in library["versions"]:
+                    for item in row["files"]:
+                        insert((library["id"], row["version"]), item, row["change"])
+                        if item["tag"] == official.TAG:
+                            prior[item["name"]] = item["sha256"]
+    if prior != report["retained"] or not prior.items() < report["wheels"].items():
+        raise ValueError("Missing or changed prior tree entries")
+    date = datetime.now(timezone.utc).date().isoformat()
+    added = []
+    change = MAINTENANCE if "maintenance" in report else ADDITION
+    for name in sorted(report["wheels"].keys() - prior.keys()):
+        key = official.identity(name)
+        added.append(" ".join(key))
+        insert(key, dict(name=name, date=date, preview=False, tag=official.TAG, size=(folder / name).stat().st_size,
+                         sha256=report["wheels"][name]), change)
+    groups = []
+    for title, mapping in GROUPS:
+        libraries = []
+        for key, label in mapping.items():
+            if key in versions:
+                ordered = sorted(versions.pop(key).values(),
+                                 key=lambda r: (r["date"], tuple(map(int, r["version"].split(".")))), reverse=True)
+                libraries.append(dict(id=key, title=label, versions=ordered))
+        if libraries:
+            groups.append(dict(title=title, archive=mapping is LEGACY_IDS, libraries=libraries))
+    if versions:
+        raise ValueError("Unclassified library IDs " + repr(sorted(versions)))
+    history.insert(0, dict(date=date, change=change, added=added, manifest=pin, commit=commit))
+    dates = {}
+    for group in groups:
+        for library in group["libraries"]:
+            for row in library["versions"]:
+                if all(item["tag"] != official.TAG for item in row["files"]):
+                    dates.setdefault(row["date"], []).append(library["id"] + " " + row["version"])
+    archived = [dict(date=date, change=ARCHIVE, added=dates[date]) for date in sorted(dates, reverse=True)]
+    return dict(manifest_sha256=pin, groups=groups, history=history, archive_history=archived)
+
+
+def label(text):
+    return text["zh"] + " / " + text["en"]
+
+
+def render(tree):
+    lines = []
+    for group in tree["groups"]:
+        lines += ["<details>", "<summary>📁 " + label(group["title"]) + "</summary>", ""]
+        for library in group["libraries"]:
+            lines += [f'<details><summary>📁 <code>{library["id"]}</code> · {label(library["title"])}</summary>', ""]
+            logs = []
+            for row in library["versions"]:
+                names = []
+                for item in row["files"]:
+                    name, tag = item["name"], item["tag"]
+                    title = name if not group["archive"] else (
+                        "WHL" if name.endswith(".whl") else "Linux" if "-Linux." in name else
+                        "Windows" if "-Windows." in name else "Source" if "-source." in name else "ZIP")
+                    if item["preview"]:
+                        title += " (preview)"
+                    if sum(i["name"] == name for i in row["files"]) > 1:
+                        title += " " + item["sha256"][:8]
+                    names.append(f"[{title}]({official.RELEASES}/download/{tag}/{name})")
+                archived = all(f["tag"] != official.TAG for f in row["files"])
+                suffix = " · 归档 / Archive" if archived and not group["archive"] else ""
+                lines.append(f'- **{row["version"]}**{suffix} → ' + " · ".join(names))
+                logs.append(f'- {row["date"]} · {row["version"]} · {label(row["change"])}')
+            lines += ["", "<details><summary>更新日志 / Change log</summary>", "", *logs, "", "</details>", "",
+                      "</details>", ""]
+        lines += ["</details>", ""]
+    return "\n".join(lines)

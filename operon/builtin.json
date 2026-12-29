@@ -6,7 +6,7 @@
     {
       "name": "analysis.discover",
       "kind": "query",
-      "description": "For a graph, use bindings=true to list approved operators with evidence and matching example_graphs. Filter to one exact binding for a connection_template and localized operator_description. Use the default view for complete declarations and descriptions. Search installed operators or inspect an exact implementation, ports, parameters and requirements. Bind library_id, library_version and operator_id together. Use operator_descriptions for localized labels. Do not select ambiguous_operators or missing_validation for new capsules. missing_validation identifies older releases without evidence. One match with evidence includes operator_validation. unsupported_operators cannot run on this root. table_library reports the standalone CSV library even when filtering. Ask the host administrator to repair missing or conflicting definitions. Existing capsules do not need the installed operator library. Never substitute sample data for user data.",
+      "description": "For a graph, use bindings=true to list approved operators with evidence and matching example_graphs. Filter to one exact binding for a connection_template and localized operator_description. Use the default view for complete declarations and descriptions. Search installed operators or inspect an exact implementation, ports, parameters and requirements. Bind library_id, library_version and operator_id together. Use operator_descriptions for localized labels. Do not select ambiguous_operators or missing_validation for new capsules. missing_validation identifies older releases without evidence. One match with evidence includes operator_validation. unsupported_operators cannot run on this root. Ask the host administrator to repair missing or conflicting definitions. Existing capsules do not need the installed operator library. Never substitute sample data for user data.",
       "args": [
         {
           "name": "query",
@@ -2514,7 +2514,7 @@
       "name": "library-installer.install",
       "owner": "library-installer",
       "kind": "invoke",
-      "description": "Install a library product.",
+      "description": "Install a local wheel or the exact install link returned by library-installer.list with official enabled.",
       "args": [
         {
           "name": "replace",
@@ -2637,8 +2637,15 @@
       "name": "library-installer.list",
       "owner": "library-installer",
       "kind": "query",
-      "description": "List workspace libraries and the read-only status of the standalone CSV operator library.",
+      "description": "List installed libraries and the official release URL. Set official to include its file tree.",
       "args": [
+        {
+          "name": "official",
+          "flag": "--official",
+          "type": "boolean",
+          "required": false,
+          "description": "Fetch the official operator library file tree."
+        },
         {
           "name": "json",
           "flag": "--json",

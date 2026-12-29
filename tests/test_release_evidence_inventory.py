@@ -35,7 +35,7 @@ from scripts import build_association_library as association
 from scripts import build_diagnostics_library as diagnostics
 from scripts import build_twosample_library as twosample
 from test_delivered_operator_inventory import _contents, _delivered, _wheels
-from test_packaged_scientific_replay import MAPPING, TABLES, _compare, _runtime_measure, _write
+from test_packaged_scientific_replay import MAPPING, TABLES, _compare, _runtime_measure, _series, _write
 from test_source_evidence_inventory import _review
 from test_source_role_inventory import _inventory
 
@@ -173,14 +173,14 @@ def _current_rows(wheels, scratch, patch):
     mapping = Path(__file__).resolve().parents[1] / "assets/tables" / MAPPING
     blob_store.add_asset(data, str(mapping))
     for key, row in sorted(rows.items()):
-        name = key[2] if key[:2] == TABLES else key[2].split(".", 1)[1]
+        name = key[2] if _series(key) == TABLES else key[2].split(".", 1)[1]
         parts = {k: payloads[row["wheel"]][f"{name}/{k}"] for k in row["files"]}
         assert {k: _sha(v) for k, v in parts.items()} == row["files"]
         saved = json.loads(parts["validation.json"])
         metadata = json.loads(parts["operator.json"])
         root = scratch / key[0] / key[1]
         root.mkdir(parents=True, exist_ok=True)
-        if key[:2] == TABLES and not (root / MAPPING).exists():
+        if _series(key) == TABLES and not (root / MAPPING).exists():
             _write(root / MAPPING, mapping.read_bytes())
         with patch.context() as local:
             local.chdir(root)

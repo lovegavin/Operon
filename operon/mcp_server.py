@@ -1027,7 +1027,7 @@ def build_server(
 
     require_mcp_sdk()
     from mcp.server.lowlevel import Server
-    from mcp.types import CallToolResult, TextContent, Tool
+    from mcp.types import CallToolResult, ResourceLink, TextContent, Tool
 
     loaded = catalog if catalog is not None else command_catalog.load_catalog()
     specs = tool_definitions(loaded, module=module)
@@ -1079,8 +1079,12 @@ def build_server(
         ]
 
     def _result(payload: Mapping[str, Any], command_id: str = "") -> Any:
+        content = _text(payload)
+        if command_id == "library-installer.list" and payload.get("release_url"):
+            content.append(ResourceLink(type="resource_link", uri=payload["release_url"],
+                                        name="Operon Operator Libraries", mimeType="text/html"))
         return CallToolResult(
-            content=_text(payload),
+            content=content,
             isError=payload_is_error(payload, command_id=command_id),
         )
 

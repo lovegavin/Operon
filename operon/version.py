@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-PRODUCT = "1.0.1"
+PRODUCT = "1.0.2"
 
 #: Backwards-compatible alias.  ``operon.__version__`` resolves the same value
 #: from ``pyproject.toml`` or ``_version.txt`` at import time.

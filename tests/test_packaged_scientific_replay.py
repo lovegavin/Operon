@@ -50,6 +50,21 @@ MAPPING = "m49-regions.csv"
 TABLE_PACKAGE = "operon_table_library-1.4.0-py3-none-any.whl"
 
 
+# A source-only asset plan update uses the same reference harness. Execution,
+# validation and all recorded identities still use the exact new declaration.
+REFERENCE_SERIES = {
+    (pair[0], version): pair for pair, version in (
+        (SEED, "2.7.1"), (SPATIAL, "1.4.1"), (TABLES, "1.4.1"), (MATRIX, "1.3.1"),
+        (PARTITION, "1.1.1"), (CLASSIFICATION, "1.0.2"), (INFLUENCE, "1.0.1"),
+        (TWO_SAMPLE, "1.0.1"), (ASSOCIATION, "1.0.1"), (CONTINGENCY, "1.5.1"),
+    )
+}
+
+
+def _series(key):
+    return REFERENCE_SERIES.get(key[:2], key[:2])
+
+
 def _write(path, raw):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("xb") as stream:
@@ -129,7 +144,7 @@ def _measure(key, parts, root, monkeypatch):
     import test_tables_validation_evidence as tables
 
     library, _, operator = key
-    if key[:2] == TABLES:
+    if _series(key) == TABLES:
         assert operator in table_wheel.ALL
         for name in ("operator.py", "operator.json"):
             _write(root / operator / name, parts[name])
@@ -141,21 +156,21 @@ def _measure(key, parts, root, monkeypatch):
     assert name.isidentifier()
     path = root / library
     _write(path / (name + ".py"), parts["operator.py"])
-    if key[:2] == SEED:
+    if _series(key) == SEED:
         monkeypatch.setattr(seed, "SOURCES", path)
         return [seed._evidence(name)]
-    if key[:2] == SPATIAL:
+    if _series(key) == SPATIAL:
         monkeypatch.setattr(spatial, "ROOT", path)
         return [spatial._evidence(name)]
-    if key[:2] == PARTITION:
+    if _series(key) == PARTITION:
         import test_partition_evidence as partition
         return [partition.measurement(name, path / (name + ".py"))]
-    if key[:2] in STATISTICS_RELEASES:
+    if _series(key) in STATISTICS_RELEASES:
         if name in ("chi_square", "g_test"):
-            assert key[:2] == CONTINGENCY
+            assert _series(key) == CONTINGENCY
             import test_statistics_contingency_evidence as statistics
         elif name in ("agostino_test", "anscombe_test", "normaltest", "jarque_bera"):
-            assert key[:2] in (NORMALITY, CONTINGENCY)
+            assert _series(key) in (NORMALITY, CONTINGENCY)
             import test_statistics_normality_evidence as statistics
         elif name not in ("fisher_exact", "sign_test", "mcnemar", "bh_adjust", "by_adjust", "holm_adjust", "bonferroni"):
             import test_statistics_observation_evidence as statistics
@@ -201,71 +216,71 @@ def _runtime_measure(key, parts, root, data, monkeypatch):
             return {"run": isolated, "OUTPUTS": metadata["outputs"]}
 
         patch.setattr(runpy, "run_path", load_entry)
-        if key[:2] == FORECAST:
+        if _series(key) == FORECAST:
             import test_forecast_evidence as forecast
 
             measured = [forecast.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == GLM:
+        elif _series(key) == GLM:
             import test_glm_evidence as glm
 
             measured = [glm.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == ANNOTATION:
+        elif _series(key) == ANNOTATION:
             import test_annotation_evidence as annotation
 
             measured = [annotation.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == ALIGNMENT:
+        elif _series(key) == ALIGNMENT:
             import test_alignment_evidence as alignment
 
             measured = [alignment.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == BINOMIAL:
+        elif _series(key) == BINOMIAL:
             import test_binomial_evidence as binomial
 
             measured = [binomial.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == POSTHOC:
+        elif _series(key) == POSTHOC:
             import test_posthoc_evidence as posthoc
 
             measured = [posthoc.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == PROBABILITY:
+        elif _series(key) == PROBABILITY:
             import test_probability_evidence as probability
 
             measured = [probability.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == PARTIAL:
+        elif _series(key) == PARTIAL:
             import test_partial_evidence as partial
 
             measured = [partial.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == SIMILARITY:
+        elif _series(key) == SIMILARITY:
             import test_similarity_evidence as similarity
 
             measured = [similarity.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == GRAYSCALE:
+        elif _series(key) == GRAYSCALE:
             import test_grayscale_evidence as grayscale
 
             measured = [grayscale.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == CALIBRATION:
+        elif _series(key) == CALIBRATION:
             import test_calibration_evidence as calibration
 
             measured = [calibration.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == AGREEMENT:
+        elif _series(key) == AGREEMENT:
             import test_agreement_evidence as agreement
 
             measured = [agreement.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == DIAGNOSTICS:
+        elif _series(key) == DIAGNOSTICS:
             import test_diagnostics_evidence as diagnostics
 
             measured = [diagnostics.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == ASSOCIATION:
+        elif _series(key) == ASSOCIATION:
             import test_association_evidence as association
 
             measured = [association.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == TWO_SAMPLE:
+        elif _series(key) == TWO_SAMPLE:
             import test_twosample_evidence as twosample
 
             measured = [twosample.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == INFLUENCE:
+        elif _series(key) == INFLUENCE:
             import test_influence_evidence as influence
 
             measured = [influence.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
-        elif key[:2] == CLASSIFICATION:
+        elif _series(key) == CLASSIFICATION:
             import test_classification_evidence as classification
 
             measured = [classification.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
@@ -279,7 +294,7 @@ def _runtime_measure(key, parts, root, data, monkeypatch):
 def _count_positions(metadata, saved):
     # These are positions in the reviewed comparisons, including flattened log values.
     # An integer-valued measurement need not be a count (e.g. a score or a probability).
-    pair = metadata["library_id"], metadata.get("library_version")
+    pair = _series((metadata["library_id"], metadata.get("library_version")))
     name, source = metadata["operator_id"], saved["input"]
     if pair == FORECAST:
         return {(i,) for i in source["layout"]["discrete"]}

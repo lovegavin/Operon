@@ -1860,12 +1860,6 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
 #analysis-recovery { grid-column: 1 / -1; min-width: 0; }
 #analysis-recovery p { margin: 6px 0; }
 #analysis-queue-panel, #analysis-transfer { margin: 12px 0; }
-.table-library-info {
-  border-left: 2px solid var(--accent);
-  padding-left: 12px;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-}
 #analysis-watch, #analysis-checkpoint, #analysis-step-resume { overflow-wrap: anywhere; }
 #analysis-status, #analysis-progress-text, #analysis-job-status, #analysis-remote-status { overflow-wrap: anywhere; white-space: pre-line; }
 #analysis-jobs { max-width: 100%; }
@@ -2709,3 +2703,21 @@ body.canvas-mode #page-canvas #canvas-result:not([hidden]) { flex: 0 0 auto; max
 @media (prefers-reduced-motion: reduce) {
   #page-canvas *, .workspace-navigation .menu-chevron { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+#page-libraries .path-input { flex-basis: 22rem; min-width: 0; max-width: 100%; }
+#page-libraries .library-scroll { overflow-x: auto; }
+#page-libraries :is(pre, #library-status) { overflow-wrap: anywhere; }
+#page-libraries :is(.store-file, .store-file > div, details, summary) { min-width: 0; }
+#page-libraries h2 { margin: 0 auto 0 0; }
+#page-libraries a { color: var(--accent); overflow-wrap: anywhere; }
+#library-store-panel { margin: 14px 0; border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+#library-store-tree { overflow: auto; max-height: 54vh; overflow-wrap: anywhere; }
+#library-store-tree > details { border-top: 1px solid var(--line-soft); }
+#library-store-tree summary { padding: 9px 4px; cursor: pointer; font-weight: 550; }
+#library-store-tree summary:hover { background: var(--accent-soft); }
+#library-store-tree summary::marker { color: var(--accent); }
+#library-store-tree details details { margin-left: clamp(6px, 2vw, 22px); padding-left: 10px; border-left: 1px solid var(--line); }
+#library-store-tree code, #library-store-tree ul, .store-file small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.store-file { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; padding: 10px; background: var(--panel-2); border-radius: 8px; }
+.store-file small { display: block; margin-top: 5px; }
+#library-store-status { overflow-wrap: anywhere; }

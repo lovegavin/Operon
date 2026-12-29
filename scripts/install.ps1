@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Install, update or uninstall Operon 1.0.1 on Windows.
+  Install, update or uninstall Operon 1.0.2 on Windows.
 
 .DESCRIPTION
   Thin wrapper around ``scripts/install_server.py`` (the only component that

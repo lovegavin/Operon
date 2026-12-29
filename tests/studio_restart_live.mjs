@@ -366,33 +366,20 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     return {signedOut:true};
   }
   if (phase === "empty") {
-    const info = field("install");
-    await wait("first use", () => !info.hidden);
-    const language = code => {
-      el("lang").value = code;
-      el("lang").dispatchEvent(new Event("change", {bubbles:true}));
-    };
-    language("en");
-    check(info.textContent.includes("writable") && info.textContent.includes("not installed") &&
-      info.textContent.includes(launcher + " install") &&
-      info.textContent.includes(wheel) && field("quick").disabled && field("example").disabled, "first install command");
-    language("zh");
-    check(info.textContent.includes("可写") && info.textContent.includes("尚未安装") &&
-      info.textContent.includes(wheel), "Chinese first install");
+    check(!field("example") && !field("install") && !el("library-tables"), "no tutorial controls");
+    check(!field("csv").value && field("quick").disabled, "no prefilled CSV");
     enterDraft();
     check(field("save").disabled, "no saving before installation");
-    document.querySelector('#nav a[href="#/libraries"]').click();
-    await wait("independent library", () => !el("page-libraries").hidden &&
-      el("library-tables").textContent.includes(launcher + " install"));
-    const files = new DataTransfer();
-    files.items.add(new File(["unneeded"], wheel));
-    el("library-picker").files = files.files;
-    el("library-picker").dispatchEvent(new Event("change"));
-    check(!el("library-file").value && el("library-status").textContent.includes("Studio"), "picker rejected before upload");
-    el("library-file").value = "folder/" + wheel;
-    el("library-install").click();
-    check(!el("library-file").value && el("library-status").textContent.includes("Studio"), "path rejected before approval");
-    document.querySelector('#nav a[href="#/analysis"]').click();
+    location.hash = "#/libraries";
+    await wait("independent library", () => !el("page-libraries").hidden && !el("library-installer").hidden);
+    check(el("library-release").href.endsWith("/releases/tag/operator-libraries") &&
+      !el("library-rows").querySelector("button") && !el("library-file").value, "empty library page");
+    for (const [locale, label] of [["zh", "算子库商店"], ["en", "Operator library store"]]) {
+      el("lang").value = locale;
+      el("lang").dispatchEvent(new Event("change", {bubbles:true}));
+      await wait("store locale", () => el("library-store-toggle").textContent === label);
+    }
+    location.hash = "#/analysis";
     await wait("return", () => !el("page-analysis").hidden);
     checkDraft();
     return {absent:true};
@@ -400,18 +387,15 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     await click("refresh");
     checkDraft();
     if (phase === "incomplete") {
-      check(field("install").textContent.includes(launcher + " repair") &&
-        field("install").textContent.includes("table.group") && field("quick").disabled &&
+      check(field("status").textContent && field("quick").disabled &&
         field("save").disabled && field("build").disabled, "missing implementation");
       return {incomplete:true};
     }
-    check(field("install").hidden && !field("quick").disabled, "ready without reloading page");
-    document.querySelector('#nav a[href="#/libraries"]').click();
+    check(!field("quick").disabled, "ready without reloading page");
+    location.hash = "#/libraries";
     await wait("verified table operators", () => !el("page-libraries").hidden &&
-      el("library-tables").textContent.includes("table.m49_region"));
-    check(!el("library-tables").textContent.includes(" install ") &&
-      !el("library-rows").querySelector("button"), "standalone library is read only");
-    document.querySelector('#nav a[href="#/analysis"]').click();
+      el("library-rows").querySelector('[data-uninstall="tables"]'));
+    location.hash = "#/analysis";
     await wait("return", () => !el("page-analysis").hidden);
     checkDraft();
     return {operators:field("operator").options.length};
@@ -431,13 +415,13 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
       return {offline:true};
     }
     await click("refresh");
-    check(field("example").disabled === portable && field("capsule").value === capsule &&
+    check(!field("example") && field("operator").disabled === portable && field("capsule").value === capsule &&
       field("run-id").value === run && !field("result").hidden, "library refresh changed selected run");
   } else if (phase === "reload" || phase === "reopen") {
     await wait("session restored after reload", historyReady);
     check(field("result").hidden && !field("run-id").value && el("login-view").hidden, "expected clean restored editor");
     check(Array.from(field("saved").options).some(option => option.value === revision), "missing graph");
-    if (portable) check(field("example").disabled, "uninstalled table library still active");
+    if (portable) check(field("operator").disabled, "uninstalled table library still active");
     input("group", "门店");
     input("value", "实收");
     await click("find");

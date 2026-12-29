@@ -58,7 +58,7 @@ def test_gateway_without_token_serves_the_studio_shell(tmp_path) -> None:
     assert status["schema"] == "status/1"
     page = client.get("/")
     assert page.status_code == 200
-    assert "Operon 1.0.1" in page.text
+    assert "Operon 1.0.2" in page.text
 
 
 def test_mcp_endpoint_rejects_missing_token() -> None:

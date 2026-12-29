@@ -55,7 +55,7 @@ def test_bootstrap_is_anonymous_and_does_not_leak(tmp_path):
     assert response.status_code == 200
     body = response.json()
     assert body["schema"] == "bootstrap/1"
-    assert body["product"]["version"] == "1.0.1"
+    assert body["product"]["version"] == "1.0.2"
     assert body["bootstrap_required"] is True
     assert body["authenticated"] is False
     text = response.text
@@ -443,7 +443,7 @@ def test_status_projection(env):
     _, _, client = env
     body = client.get("/api/status", headers=_owner_headers(client)).json()
     assert body["schema"] == "status/1"
-    assert body["product"]["version"] == "1.0.1"
+    assert body["product"]["version"] == "1.0.2"
     assert set(body["counts"]) == {"accounts", "libraries", "receipts", "runs"}
     assert body["counts"]["accounts"] >= 2
 
@@ -481,7 +481,7 @@ def test_execute_version_command(env):
     assert body["ok"] is True
     assert body["exit_code"] == 0
     product = body["result"]
-    assert product["product"] == "1.0.1"
+    assert product["product"] == "1.0.2"
     assert product["data_schema"] == "data/1" and isinstance(product["build"], int)
     assert "protocols" not in product
 
@@ -734,7 +734,7 @@ def test_root_status_and_audit_through_execute(env):
         "/api/execute", headers=headers, json={"command": "root.status", "args": {}}
     ).json()
     assert status["ok"] is True, status
-    assert status["result"]["version"] == "1.0.1"
+    assert status["result"]["version"] == "1.0.2"
 
     audit = client.post(
         "/api/execute",
@@ -950,12 +950,8 @@ def test_numbered_setup_and_independent_cpu_builds_do_not_hide_portable_archives
             for name in expected:
                 row, = [item for item in html.split("<li>")[1:] if f'href="/downloads/{name}"' in item]
                 row = row.split("</li>")[0]
-                windows = name.endswith("-portable-windows-x86_64.zip")
-                linux = name.endswith("-portable-linux-x86_64.tar.gz")
-                assert (writable in row) == (windows or linux)
-                for tool in ("studio", "operon", "tables"):
-                    assert (f".\\{tool}.cmd" in row) == windows
-                    assert (f"./{tool}" in row) == linux
+                assert writable not in row
+                assert not any(link in row for link in ("./tables", ".\\tables.cmd", "Quickstart", "使用示例"))
             assert "Python 3.12+" in html
         (directory / "operon-1.0.0-portable-windows-x86_64.zip").unlink()
         assert "studio.cmd" not in web.get("/downloads").raise_for_status().text

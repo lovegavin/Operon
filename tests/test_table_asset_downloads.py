@@ -56,12 +56,12 @@ def test_index_separates_the_declared_reference_from_the_two_packages(release, m
                             'sha256': selector['sha256'], 'build': 0}
     page = client.get('/downloads?lang=zh').raise_for_status().text
     assert f'href="/downloads/{NAME}"' in page and selector['sha256'] in page
-    assert 'table.m49_region' in page and 'M49' in page and '独立' in page
+    assert 'table.m49_region' not in page and 'M49' in page and './tables' not in page
     assert 'lang="zh-CN"' in page and 'href="?lang=en"' in page
     assert client.get('/downloads', headers={'Accept-Language': 'zh-Hans,zh;q=0.9'}).text == page
     english = client.get('/downloads?lang=en', headers={'Accept-Language': 'zh-CN'}).text
     assert 'lang="en"' in english and 'href="?lang=zh"' in english
-    assert 'table.m49_region' in english and 'M49 region lookup' in english and 'Download Operon Studio' in english
+    assert 'table.m49_region' not in english and 'M49 region lookup' in english and 'Download Operon Studio' in english
     assert '大区对照表' not in english and f'href="/downloads/{NAME}"' in english
     assert client.get('/downloads', headers={'Accept-Language': 'en-US,zh;q=0.8'}).text == english
     reply = client.get('/downloads/' + NAME).raise_for_status()
@@ -97,8 +97,8 @@ def test_release_links_and_switch_work_even_without_local_files(release):
         assert all(name not in html for name in ("试用", "Trial", "MVP"))
         links = Links()
         links.feed(html)
-        assert links.hrefs == ["?lang=" + switch, latest, latest + "/download/Operon-zh-CN.html",
-                               latest + "/download/Operon-en.html", latest + "/download/Operon-Quickstart.zip"]
+        assert links.hrefs == ["?lang=" + switch, latest, latest.removesuffix("latest") + "tag/operator-libraries"]
+        assert "Quickstart" not in html and "/latest/download/" not in html
         url = "/downloads" + links.hrefs[0]
         explicit = "en-US" if locale == "en" else "zh-CN"
         direct = client.get("/downloads?lang=" + explicit, headers={"Accept-Language": preferred})
@@ -251,8 +251,8 @@ _PICK = """
   const view = releasePage.contentDocument;
   const actions = Array.from(view.querySelectorAll('nav a'), a => a.getAttribute('href'));
   const latest = 'https://github.com/lovegavin/Operon/releases/latest';
-  check(actions.length === 4 && actions[0] === latest && actions.slice(1).every(
-    href => href.startsWith(latest + '/download/')), 'official release links');
+  check(actions.length === 2 && actions[0] === latest &&
+    actions[1] === latest.replace('/latest','/tag/operator-libraries'), 'separate release links');
   const widths = [];
   for (const width of [1280, 390, 320]) {
     releasePage.width = String(width);

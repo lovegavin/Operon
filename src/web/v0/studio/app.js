@@ -1,4 +1,4 @@
-/* Operon 1.0.1 shell: one authenticated command surface (v0 HTTP API). */
+/* Operon 1.0.2 shell: one authenticated command surface (v0 HTTP API). */
 "use strict";
 
 const state = {
@@ -226,6 +226,7 @@ function resetSessionView() {
   // The asset editor is a separate form with account-scoped capabilities;
   // clear its DOM and every capability flag before another principal signs in.
   state.sessionEpoch += 1;
+  libraryStore.reset();
   assetRequests.reset();
   resetDeployment();
   resetFetchView();
@@ -330,7 +331,7 @@ function resetSessionView() {
   state.statusSeq += 1;
   for (const selector of [
     "#account-detail", "#capsule-detail",
-    "#operator-detail", "#library-detail", "#library-tables", "#plan-detail",
+    "#operator-detail", "#library-detail", "#plan-detail",
     "#remote-workspace", "#workspace-identity", "#root-audit-detail", "#token-detail", "#modules-status",
   ]) {
     const node = $(selector);
@@ -1173,8 +1174,6 @@ function renderOperatorList() {
   const list = $("#operator-list"), status = $("#operator-status"), picker = $("#operator-version");
   const index = catalogSource("operator", catalog, operatorView, renderOperatorList);
   $("#operator-version-filter").hidden = Boolean(index);
-  const info = catalog?.table_library;
-  renderTableLibrary($("#operator-install"), index || info?.state === "ready" ? null : info);
   const all = catalog?.operators || [];
   const versions = [...new Set(all.map(libraryLabel))];
   picker.replaceChildren(new Option(L("全部库版本", "All library versions"), ""), ...versions.map(v => new Option(v, v)));
@@ -1474,6 +1473,9 @@ async function withTicket(command, args, run, selection) {
       detail = L(`核对本根账户 ${args.name} 的计算额度。`, `Review compute limits for ${args.name} on this root.`) +
         " " + formatLimits(args) + " " +
         L(`降低额度可能中止运行。请输入 ${who} 的密码。`, `Lower limits may stop active runs. Enter the password for ${who}.`);
+    }
+    if (command === "library-installer.install" && args.file?.startsWith("https://")) {
+      detail = args.file.split("/").pop().replace("#sha256=", "\nSHA-256 ") + "\n" + detail;
     }
     if (command === "library-installer.deploy-assets" && selection) {
       detail = deploymentReview(selection, args["fetched-dir"]) + "\n" + detail;
@@ -3484,9 +3486,6 @@ function hideMcpClientConfig() {
   const activate = $("#token-activate");
   activate.hidden = true;
   delete activate.dataset.keyId;
-  $("#token-example").hidden = true;
-  $("#token-draft-example").hidden = true;
-  $("#token-results-example").hidden = true;
   const card = $("#token-client-config");
   const text = $("#token-client-config-text");
   const copy = $("#token-copy-config");
@@ -3574,9 +3573,6 @@ async function issueToken() {
     await loadTokens();
     if (!tokenOperationCurrent(op, epoch) || generation !== state.tokenGeneration) return;
     renderMcpClientConfig(issued.key, issued.mcp_config);
-    $("#token-example").hidden = scope !== "@analysis";
-    $("#token-draft-example").hidden = scope !== "@draft";
-    $("#token-results-example").hidden = scope !== "@results";
     const activate = $("#token-activate");
     if (issued.key_id && state.mcpService?.capability?.selectable && !state.mcpServiceError) {
       activate.dataset.keyId = issued.key_id;
@@ -8047,7 +8043,7 @@ function canvasClear() {
 
 
 // -- bilingual shell -------------------------------------------------
-const I18N_ZH = {"Historical graphs": "历史图", "View revision": "查看修订", "Profile": "个人", "Personal data": "个人数据", "Manage your own account information and password.": "管理个人账户信息和密码。", "Change password": "修改密码", "Username": "用户名", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "Password changed. Please sign in again with the new password.": "密码已修改，请使用新密码重新登录。", "Sign out": "退出", "Sign in": "登录", "Account": "账号", "Password": "密码", "Overview": "总览", "Commands": "命令", "Modules": "模块", "Plans": "计划", "Operators": "算子", "Libraries": "库", "Accounts": "账户", "Tokens": "令牌", "Root": "根", "Canvas": "画布", "Graphs": "图", "Capsules": "胶囊", "Assets": "资产", "Receipts": "回执", "Run command": "运行命令", "Declarative": "声明式", "ui/1 pages installed with modules. Actions that need a ticket stay in the CLI until a ticket field is provisioned.": "随模块安装的 ui/1 页面。需要票据的动作目前只在 CLI 中使用，直到票据字段可用。", "Refresh": "刷新", "plan": "计划", "bytes": "字节", "actions": "动作", "size": "大小", "file": "文件", "kind": "类型", "digest": "摘要", "Library": "库", "No library": "无库", "Build": "构建", "name": "名称", "version": "版本", "protocol": "协议", "path": "路径", "capabilities": "能力", "Uninstall": "卸载", "account": "账号", "role": "角色", "status": "状态", "created": "创建时间", "agent": "代理", "admin": "管理员", "Create": "创建", "MCP tokens": "MCP 令牌", "show revoked": "显示已撤销", "key": "密钥", "expires": "过期时间", "state": "状态", "Issue": "签发", "Refresh status": "刷新状态", "verify chain": "校验链", "Audit": "审计", "seq": "序号", "action": "操作", "actor": "执行者", "Graph": "图", "Save revision": "保存版本", "Open saved": "打开已保存", "Undo": "撤销", "Redo": "重做", "Auto layout": "自动布局", "Clear": "清空", "Drag an operator from the palette, or click it.": "从左侧拖入算子，或单击添加。", "Select a node to edit its parameters.": "选中节点后可编辑参数。", "No graph": "无图", "Build capsule": "构建胶囊", "capsule": "胶囊", "graph": "图", "steps": "步骤", "Library assets": "库资产", "Deploy an installed library's asset plan into this root's store.": "把已安装库的资产计划部署到本根的资产仓库。", "Version": "版本", "Mode": "模式", "auto": "自动", "link": "链接", "copy": "复制", "Store": "仓库", "Budget bytes": "预算字节", "Max bytes/asset": "单项最大字节", "dry run": "试运行", "Deploy assets": "部署资产", "Fetched files": "已获取文件", "Read a fetch loop's durable state and check downloaded files offline.": "读取抓取循环的持久状态，并离线校验已下载文件。", "Fetch dir": "抓取目录", "Fetch status": "抓取状态", "Verify files": "校验文件", "id": "ID", "command": "命令", "Installed libraries": "已安装的库", "Install": "安装", "Choose file": "选择文件", "No operator library installed.": "尚未安装算子库。", "Language": "语言", "connected": "已连接", "disconnected": "未连接", "unreachable": "无法连接", "no rows": "暂无数据", "no data": "暂无数据", "this module ships no declarative page": "该模块没有声明式页面", "No declarative module pages are installed.": "尚未安装声明式模块页面。", "No operator matches.": "没有匹配的算子。", "This command takes no arguments.": "该命令没有参数。", "No plans yet. Upload one from Graphs (Save revision) or POST /api/plans.": "暂无计划。请在“图”页保存版本，或调用 POST /api/plans。", "No accounts.": "暂无账户。", "No MCP tokens issued.": "尚未签发 MCP 令牌。", "No library installed": "未安装算子库", "no library installed": "未安装算子库", "install a library first": "请先安装算子库", "This library has no operators.": "该库没有算子。", "no saved graph yet — save one first": "尚未保存图，请先保存。", "Revision": "修订", "Updated": "更新时间", "Capsule": "胶囊", "Steps": "步骤", "Protocol": "协议", "Digest": "摘要", "Verify": "校验", "Delete": "删除", "Delete this graph?": "确定删除该图吗？", "Delete this capsule?": "确定删除该胶囊吗？", "List": "列表", "list": "列表", "Declarative ui/1 pages installed with modules. Actions that need a ticket prompt for an administrator password.": "随模块安装的声明式 ui/1 页面；需要票据的动作会在执行时提示输入管理员密码。", "Install an operator library package (.whl) from a file path, or uninstall an installed version.": "从文件路径安装算子库包（.whl），或卸载已安装的版本。", "Install operator library package": "安装算子库包", "Drag or click": "拖拽或单击", "Fit": "适配", "Add operator": "添加算子", "Advanced: edit all parameters as JSON": "高级模式：以 JSON 编辑全部参数", "Copy config": "复制配置", "Copied": "已复制", "Copy failed; select the configuration text manually": "复制失败，请手动选择并复制配置文本", "MCP client configuration": "MCP 客户端配置", "Copy this configuration into your MCP client. The configuration contains the new token and is shown only this time.": "把下方配置复制到 MCP 客户端即可。配置包含新令牌，只显示这一次。", "Zoom in": "放大", "Zoom out": "缩小", "Fit view": "适配画布", "System": "跟随系统", "Light": "浅色", "Dark": "深色", "Theme": "主题", "Readers": "读取器", "No reader matches.": "没有匹配的读取器。", "Remotes": "远端", "Add remote": "添加远端", "SSH host": "SSH 主机", "SSH user": "SSH 用户", "Identity": "身份文件", "Target": "目标地址", "Exec (loopback)": "执行命令（loopback）", "Capsule asset plan": "胶囊提取资产计划", "Extract an asset plan from an installed capsule's declared requirements.": "从已安装胶囊声明的需求中提取资产计划。", "Extract asset plan": "提取资产计划", "Operator library asset plan": "算子库合并资产计划", "Choose an installed library and merge asset plans for selected operators.": "选择已安装的算子库并合并所选算子的资产计划。", "Operator filter": "算子筛选", "Select visible": "全选可见", "Clear selection": "清空选择", "Merge asset plan": "合并资产计划", "Deploy library asset plan": "部署算子库资产计划", "Operon 1.0.1": "Operon 1.0.1", "connecting…": "正在连接…", "package": "包", "This root": "本根", "sdk": "SDK", "Bundled operator library packages": "随安装包附带的算子库包", "Install an operator library package from file": "从文件安装算子库包", "Installed libraries on this root": "本根已安装的库", "Saved graph": "已保存的图", "Match roots": "匹配根", "Build capsules": "打包胶囊", "Build on": "打包目标", "Local capsules": "本地胶囊", "Run a capsule": "运行胶囊", "Pick capsule": "选择胶囊", "Choose root / node": "选择根 / 节点", "Run": "运行", "No capsule available": "没有可用胶囊", "Run on": "运行目标", "Best available root": "最佳可用根", "Compute node": "计算节点", "Auto — best node": "自动 — 最佳节点", "Run capsule": "运行胶囊", "Name": "名称", "Channel": "通道", "channel": "通道", "target": "目标", "root id": "根 ID", "last connected": "上次连接", "Pick operators": "选择算子", "Generate asset plan": "生成资产计划", "Deploy to root": "部署到根", "Choose a library and the operators you need, generate an asset plan, then deploy that plan to a root. No dry runs and no extra modes.": "选择算子库和需要的算子，生成资产计划，再将计划部署到根。不需要干运行或额外模式。", "Deploy the plan to a root": "将计划部署到根", "Deploy to": "部署目标", "Deploy plan": "部署计划"};
+const I18N_ZH = {"Historical graphs": "历史图", "View revision": "查看修订", "Profile": "个人", "Personal data": "个人数据", "Manage your own account information and password.": "管理个人账户信息和密码。", "Change password": "修改密码", "Username": "用户名", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "Password changed. Please sign in again with the new password.": "密码已修改，请使用新密码重新登录。", "Sign out": "退出", "Sign in": "登录", "Account": "账号", "Password": "密码", "Overview": "总览", "Commands": "命令", "Modules": "模块", "Plans": "计划", "Operators": "算子", "Libraries": "库", "Accounts": "账户", "Tokens": "令牌", "Root": "根", "Canvas": "画布", "Graphs": "图", "Capsules": "胶囊", "Assets": "资产", "Receipts": "回执", "Run command": "运行命令", "Declarative": "声明式", "ui/1 pages installed with modules. Actions that need a ticket stay in the CLI until a ticket field is provisioned.": "随模块安装的 ui/1 页面。需要票据的动作目前只在 CLI 中使用，直到票据字段可用。", "Refresh": "刷新", "plan": "计划", "bytes": "字节", "actions": "动作", "size": "大小", "file": "文件", "kind": "类型", "digest": "摘要", "Library": "库", "No library": "无库", "Build": "构建", "name": "名称", "version": "版本", "protocol": "协议", "path": "路径", "capabilities": "能力", "Uninstall": "卸载", "account": "账号", "role": "角色", "status": "状态", "created": "创建时间", "agent": "代理", "admin": "管理员", "Create": "创建", "MCP tokens": "MCP 令牌", "show revoked": "显示已撤销", "key": "密钥", "expires": "过期时间", "state": "状态", "Issue": "签发", "Refresh status": "刷新状态", "verify chain": "校验链", "Audit": "审计", "seq": "序号", "action": "操作", "actor": "执行者", "Graph": "图", "Save revision": "保存版本", "Open saved": "打开已保存", "Undo": "撤销", "Redo": "重做", "Auto layout": "自动布局", "Clear": "清空", "Drag an operator from the palette, or click it.": "从左侧拖入算子，或单击添加。", "Select a node to edit its parameters.": "选中节点后可编辑参数。", "No graph": "无图", "Build capsule": "构建胶囊", "capsule": "胶囊", "graph": "图", "steps": "步骤", "Library assets": "库资产", "Deploy an installed library's asset plan into this root's store.": "把已安装库的资产计划部署到本根的资产仓库。", "Version": "版本", "Mode": "模式", "auto": "自动", "link": "链接", "copy": "复制", "Store": "仓库", "Budget bytes": "预算字节", "Max bytes/asset": "单项最大字节", "dry run": "试运行", "Deploy assets": "部署资产", "Fetched files": "已获取文件", "Read a fetch loop's durable state and check downloaded files offline.": "读取抓取循环的持久状态，并离线校验已下载文件。", "Fetch dir": "抓取目录", "Fetch status": "抓取状态", "Verify files": "校验文件", "id": "ID", "command": "命令", "Installed libraries": "已安装的库", "Install": "安装", "Choose file": "选择文件", "No operator library installed.": "尚未安装算子库。", "Language": "语言", "connected": "已连接", "disconnected": "未连接", "unreachable": "无法连接", "no rows": "暂无数据", "no data": "暂无数据", "this module ships no declarative page": "该模块没有声明式页面", "No declarative module pages are installed.": "尚未安装声明式模块页面。", "No operator matches.": "没有匹配的算子。", "This command takes no arguments.": "该命令没有参数。", "No plans yet. Upload one from Graphs (Save revision) or POST /api/plans.": "暂无计划。请在“图”页保存版本，或调用 POST /api/plans。", "No accounts.": "暂无账户。", "No MCP tokens issued.": "尚未签发 MCP 令牌。", "No library installed": "未安装算子库", "no library installed": "未安装算子库", "install a library first": "请先安装算子库", "This library has no operators.": "该库没有算子。", "no saved graph yet — save one first": "尚未保存图，请先保存。", "Revision": "修订", "Updated": "更新时间", "Capsule": "胶囊", "Steps": "步骤", "Protocol": "协议", "Digest": "摘要", "Verify": "校验", "Delete": "删除", "Delete this graph?": "确定删除该图吗？", "Delete this capsule?": "确定删除该胶囊吗？", "List": "列表", "list": "列表", "Declarative ui/1 pages installed with modules. Actions that need a ticket prompt for an administrator password.": "随模块安装的声明式 ui/1 页面；需要票据的动作会在执行时提示输入管理员密码。", "Install an operator library package (.whl) from a file path, or uninstall an installed version.": "从文件路径安装算子库包（.whl），或卸载已安装的版本。", "Install operator library package": "安装算子库包", "Drag or click": "拖拽或单击", "Fit": "适配", "Add operator": "添加算子", "Advanced: edit all parameters as JSON": "高级模式：以 JSON 编辑全部参数", "Copy config": "复制配置", "Copied": "已复制", "Copy failed; select the configuration text manually": "复制失败，请手动选择并复制配置文本", "MCP client configuration": "MCP 客户端配置", "Copy this configuration into your MCP client. The configuration contains the new token and is shown only this time.": "把下方配置复制到 MCP 客户端即可。配置包含新令牌，只显示这一次。", "Zoom in": "放大", "Zoom out": "缩小", "Fit view": "适配画布", "System": "跟随系统", "Light": "浅色", "Dark": "深色", "Theme": "主题", "Readers": "读取器", "No reader matches.": "没有匹配的读取器。", "Remotes": "远端", "Add remote": "添加远端", "SSH host": "SSH 主机", "SSH user": "SSH 用户", "Identity": "身份文件", "Target": "目标地址", "Exec (loopback)": "执行命令（loopback）", "Capsule asset plan": "胶囊提取资产计划", "Extract an asset plan from an installed capsule's declared requirements.": "从已安装胶囊声明的需求中提取资产计划。", "Extract asset plan": "提取资产计划", "Operator library asset plan": "算子库合并资产计划", "Choose an installed library and merge asset plans for selected operators.": "选择已安装的算子库并合并所选算子的资产计划。", "Operator filter": "算子筛选", "Select visible": "全选可见", "Clear selection": "清空选择", "Merge asset plan": "合并资产计划", "Deploy library asset plan": "部署算子库资产计划", "Operon 1.0.2": "Operon 1.0.2", "connecting…": "正在连接…", "package": "包", "This root": "本根", "sdk": "SDK", "Bundled operator library packages": "随安装包附带的算子库包", "Install an operator library package from file": "从文件安装算子库包", "Installed libraries on this root": "本根已安装的库", "Saved graph": "已保存的图", "Match roots": "匹配根", "Build capsules": "打包胶囊", "Build on": "打包目标", "Local capsules": "本地胶囊", "Run a capsule": "运行胶囊", "Pick capsule": "选择胶囊", "Choose root / node": "选择根 / 节点", "Run": "运行", "No capsule available": "没有可用胶囊", "Run on": "运行目标", "Best available root": "最佳可用根", "Compute node": "计算节点", "Auto — best node": "自动 — 最佳节点", "Run capsule": "运行胶囊", "Name": "名称", "Channel": "通道", "channel": "通道", "target": "目标", "root id": "根 ID", "last connected": "上次连接", "Pick operators": "选择算子", "Generate asset plan": "生成资产计划", "Deploy to root": "部署到根", "Choose a library and the operators you need, generate an asset plan, then deploy that plan to a root. No dry runs and no extra modes.": "选择算子库和需要的算子，生成资产计划，再将计划部署到根。不需要干运行或额外模式。", "Deploy the plan to a root": "将计划部署到根", "Deploy to": "部署目标", "Deploy plan": "部署计划"};
 Object.assign(I18N_ZH, {"Follow asset plans, capsule builds and capsule runs submitted from this root. Administrators see every account; other accounts see their own submissions.": "跟踪本根提交的资产计划、胶囊打包和胶囊运行。管理员可查看全部账户，其他账户只看到自己的提交。", "All accounts": "全部账户", "submitted": "提交时间", "task": "任务", "finished": "完成时间", "Receipts ledger": "回执记录", "Command receipts": "命令回执", "No background tasks yet.": "暂无后台任务。"});
 Object.assign(I18N_ZH, {"Manage accounts": "管理账户", "Endpoint: ·": "端点：·", "Undo (Ctrl+Z)": "撤销（Ctrl+Z）", "Redo (Ctrl+Shift+Z)": "重做（Ctrl+Shift+Z）", "Lay out nodes by dependency": "按依赖关系自动布局节点", "saved graph pool": "已保存的图库", "Build flow": "构建流程", "Run flow": "运行流程", "Remote connections and signed-in accounts": "远端连接与已登录账户", "Current identity": "当前身份", "Manage your account, preferences, and MCP access in one place.": "集中管理你的账户、偏好设置与 MCP 访问。", "Preferences": "偏好设置", "Saved in this browser only.": "仅保存在此浏览器中。", "Issue a scoped token for an MCP client. Choose permanent access only when the client should keep working without re-issuing a key.": "为 MCP 客户端签发限定范围的令牌。仅当客户端需要在不重新签发密钥的情况下持续工作时，才选择永久有效。", "Expiry": "有效期", "7 days": "7 天", "30 days": "30 天", "90 days": "90 天", "1 year": "1 年", "Permanent (never)": "永久（不过期）", "MCP service": "MCP 服务", "Select an active token in the list with": "在列表中选择一个有效令牌，点击", "Use for MCP": "用于 MCP", ". The built-in MCP endpoint then accepts that token (Bearer).": "。内置 MCP 端点随后即可接受该令牌（Bearer）。", "Endpoint:": "端点：", "Disable MCP service": "停用 MCP 服务", "0 nodes": "0 个节点", "0 edges": "0 条连接"});
 const I18N_PLACEHOLDERS = {"remote root": "远端根目录", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "filter catalog": "筛选命令", "version (empty = all)": "版本（空 = 全部）", "one-shot ticket": "一次性票据", "account name": "账号名", "one-shot ticket for account.create": "account.create 的一次性票据", "scope (e.g. root.read)": "范围（如 root.read）", "expires (7d or ISO date)": "有效期（7d 或 ISO 日期）", "Search operators": "搜索算子", "Select a graph, or paste a graph/1 document here.": "选择图，或粘贴 graph/1 文档。", "latest": "最新", "default": "默认", "unlimited": "不限", "account": "账号", "name": "名称", "data/asset-files": "data/asset-files", "D:\\path\\to\\library.whl": "算子库包完整路径（.whl）", "Search readers and operators": "搜索读取器或算子", "filter operators": "筛选算子", "peer": "对端名称", "Environment lock file (optional)": "环境锁文件（可选）", "host": "主机", "user": "用户", "path": "路径", "local command": "本地命令"};
@@ -8085,14 +8081,11 @@ Object.assign(I18N_ZH, {
   "CSV analysis assistant": "CSV 分析助手",
   "Graph drafting assistant": "计算图起草助手",
   "Can discover operators, create new graphs, inspect revisions by ID, build capsules from supplied inputs and preview them. Cannot edit existing graphs, run jobs or read results.": "可检索算子、新建计算图、按修订号查看和检查图，使用提供的输入打包并预览胶囊。不能修改已有图、运行任务或读取结果。",
-  "Try in your assistant: Draft a graph to group measurements by sample and plot mean intensity. Return the full revision for review in Saved graphs. Do not run it.": "可以对助手说：请起草一张计算图，按样本分组，绘制平均强度图。返回完整修订号，供我在画布打开并审阅。不要运行。",
   "Read-only results assistant": "只读结果助手",
   "Can search this account’s entire analysis history, read results and export them. Cannot run analyses or use remote or admin tools.": "可查询此账户的全部分析历史，读取并导出结果。不能运行分析，也不能使用远程或管理工具。",
-  "Try in your assistant: Find my sales results grouped by region. If several runs match, ask me which one to open.": "可以对助手说：找出我按地区分组的销售额分析结果。如果有多次运行，请先问我要打开哪一次。",
   "Custom scope": "自定义权限",
   "Enable this token for MCP": "启用此令牌作为 MCP 服务令牌",
   "Allows CSV grouping in this workspace and access to this account’s analysis history, results and exports. No remote or admin tools. Use a dedicated account for separate history.": "允许在当前工作空间按组统计 CSV，查看此账户的分析历史、读取和导出结果。不能使用远程或管理工具。若需隔离历史，请使用专用账户。",
-  "Try in your assistant: Group the attached CSV by region and calculate the mean of sales. Return the chart, report and run ID.": "可以对助手说：请按地区对附件 CSV 分组，计算销售额均值，给出图表、报告和运行编号。",
   "Compute locations": "计算位置",
   "Create graphs, build capsules and view results in this workspace.": "在当前工作空间编图、构建胶囊和查看结果。",
   "Choose where to run and track progress": "选择计算位置并查看进度",
@@ -8144,9 +8137,10 @@ function applyTheme() {
 Object.assign(I18N_ZH, {
   "CSV analysis": "CSV 分组分析", "Compare group means on this root": "在本根比较各组均值",
   "Refresh history": "刷新历史记录",
-  "Standalone CSV library": "独立表格算子库",
-  "The CSV library is managed separately on the computer running Studio.": "表格算子库由运行 Studio 的主机单独管理。",
-  "Install a workspace library": "安装工作空间算子库",
+  "Import a local file": "从本地导入",
+  "Operator library store": "算子库商店",
+  "Official release page": "官方发行页",
+  "Find a library or version": "搜索算子库或版本",
   "Installed workspace libraries": "工作空间已安装的算子库",
   "Graph outputs": "图的最终输出", "Output name": "输出名称",
   "Result revision": "结果修订",
@@ -8181,7 +8175,7 @@ Object.assign(I18N_ZH, {
   "Dismissing does not cancel the request. Starting another run uses a new ID and may repeat the work.": "放弃重试不会取消原请求。再次运行会使用新请求号，可能重复计算。",
   "Find runs by the two columns in step 1": "按第 1 步的两个列名查找运行", "Matching runs": "匹配的运行",
   "Saving stores the graph only. Building freezes the CSV with the saved revision. Runs stay on this root.": "保存时只记录图。打包时将 CSV 和已保存的图修订一起冻结。运行仅在当前根执行。",
-  "1 · Group data": "1 · 数据分组", "Use sample CSV": "使用示例 CSV",
+  "1 · Group data": "1 · 数据分组",
   "Grouping method": "分组方式", "Original column values": "按列原值分组", "UN M49 regions": "按联合国 M49 大区分组",
   "Check my compute limits": "查看我的计算额度", "Compute limits": "计算额度",
   "Stored plan bytes": "计划存储量（字节）", "Total accepted runs": "累计接收运行数",
@@ -8241,12 +8235,12 @@ function applyPageTitle(name) {
     page = appVisible ? ((location.hash || "#/canvas").slice(2) || "canvas") : "login";
   }
   if (page === "login") {
-    document.title = `${L("登录", "Sign in")} · Operon 1.0.1`;
+    document.title = `${L("登录", "Sign in")} · Operon 1.0.2`;
     return;
   }
   if (!PAGE_TITLES[page]) page = "overview";
   const labels = PAGE_TITLES[page];
-  document.title = `${currentLanguage() === "zh" ? labels[0] : labels[1]} · Operon 1.0.1`;
+  document.title = `${currentLanguage() === "zh" ? labels[0] : labels[1]} · Operon 1.0.2`;
 }
 function applyLanguage() {
   const language = currentLanguage();
@@ -8327,47 +8321,132 @@ function watchLanguageChanges() {
 }
 
 // -- operator libraries page ----------------------------------------
-function renderTableLibrary(panel, info, compact = false) {
-  const labels = {
-    ready: ["表格算子库已就绪", "CSV library ready"],
-    absent: ["尚未安装表格算子库", "CSV library not installed"],
-    incomplete: ["表格算子库缺少文件", "CSV library files missing"],
-    invalid: ["部分表格算子未通过核验", "CSV library verification failed"],
-  };
-  panel.hidden = !info;
-  panel.textContent = "";
-  if (!info) return;
-  if (!Object.hasOwn(labels, info.state) || ![info.operators, info.invalid, info.missing].every(Array.isArray)) {
-    panel.textContent = L("无法确认表格算子库状态，请刷新。", "Could not check the CSV library. Refresh to retry.");
-    return;
+const libraryStore = (() => {
+  let tree, busy, notice;
+  const node = id => document.getElementById("library-store-" + id);
+  const label = pair => L(pair.zh, pair.en);
+  const local = () => localRootRow()?.libraries || [];
+  function reset() {
+    tree = busy = notice = null;
+    const panel = node("panel");
+    if (!panel) return;
+    panel.hidden = true;
+    node("toggle").setAttribute("aria-expanded", "false");
+    node("filter").value = "";
+    node("tree").innerHTML = "";
+    node("status").textContent = "";
+    node("refresh").disabled = false;
   }
-  const lines = [L(...labels[info.state])];
-  if (info.operators.length) lines.push(L("已核验 ", "Verified ") + info.operators.join(", "));
-  if (info.state !== "ready" && !compact) {
-    if (info.invalid.length) lines.push(L("核验失败 ", "Invalid ") + info.invalid.join(", "));
-    if (info.missing.length) lines.push(L("缺少 ", "Missing ") + info.missing.join(", "));
-    lines.push(L("已打包的胶囊仍可运行或查询。", "You can still run existing capsules and look up results."));
-    const action = info.state === "absent" ? "install" : "repair";
-    const command = ' ' + action + ' "operon_table_library-' + TABLE_RELEASE + '-py3-none-any.whl"';
-    if (["windows", "linux", "macos"].includes(info.portable)) {
-      const launcher = info.portable === "windows" ? ".\\tables.cmd" : "./tables";
-      lines.push(L("在运行 Studio 的主机上，进入解压后可写的 Operon 文件夹，将文件名换成独立表库包的实际路径，执行以下命令后刷新。",
-        "On the Studio host, run this command in the writable Operon folder you unpacked. Use the actual path to the separate table wheel, then refresh."));
-      lines.push(launcher + command);
-    } else {
-      lines.push(L("标准安装请主机管理员在安装目录中运行对应命令，将文件名换成独立表格库包的实际路径。完成后刷新。",
-        "For a standard install, ask the host administrator to run the matching command from the installation folder with the actual path to the separate table wheel. Then refresh."));
-      lines.push("Linux · ./bin/tables" + command, "Windows · .\\bin\\tables.cmd" + command);
-      lines.push(L("使用 pip 安装时，请主机管理员将独立表格算子库与 Studio 安装到同一软件包目录，然后刷新。",
-        "For pip, ask the host administrator to install the separate operon-table-library wheel into the same package directory as Studio. Then refresh."));
+  function render() {
+    const host = node("tree");
+    if (!host || !tree && !busy && !notice) return;
+    node("refresh").disabled = !!busy;
+    node("status").textContent = busy === true ? L("正在读取发行页…", "Loading release…") :
+      busy ? L("正在下载、校验和安装 ", "Downloading, verifying and installing ") + busy :
+      notice ? label(notice) : "";
+    if (!tree) return;
+    const open = new Set([...host.querySelectorAll("details[open]")].map(d => d.dataset.folder));
+    const first = !host.childElementCount;
+    const query = node("filter").value.trim().toLowerCase();
+    const canInstall = hasCommand("library-installer.install");
+    const folder = (key, title, body, expand = false) =>
+      '<details data-folder="' + esc(key) + '"' + (open.has(key) || expand ? " open" : "") +
+      '><summary>' + title + '</summary>' + body + '</details>';
+    function leaf(file, library, version) {
+      const installed = local().find(row => row.name === library.id && row.version === version.version);
+      const status = !file.install ? (file.preview ? L("预发行存档", "Preview archive") : L("历史存档", "Archive")) :
+        installed ? (installed.digest === file.sha256 ? L("已安装", "Installed") : L("同版本内容不同", "Version conflict")) :
+        !canInstall ? L("只读", "Read only") : "";
+      const action = status ? '<span class="muted small">' + esc(status) + '</span>' :
+        '<button type="button" data-official-install="' + esc(file.name) + '"' + (busy ? " disabled" : "") +
+        '>' + esc(L("安装", "Install")) + '</button>';
+      return '<div class="store-file"><div><a target="_blank" rel="noopener noreferrer" href="' +
+        esc(file.url) + '" title="SHA-256 ' + esc(file.sha256) + '">' + esc(file.name) +
+        '</a><small>' + esc(file.date + " · " + Math.ceil(file.size / 1024) + " KiB · " + file.sha256.slice(0,12)) +
+        '</small></div>' + action + '</div>';
+    }
+    const groups = tree.groups.map((group, index) => {
+      const children = group.libraries.map(library => {
+        const title = label(library.title);
+        const versions = library.versions.filter(v => !query ||
+          [label(group.title), library.id, title, v.version, ...v.files.map(f => f.name)]
+            .join(" ").toLowerCase().includes(query));
+        if (!versions.length) return "";
+        const history = library.versions.map(v =>
+          '<li>' + esc(v.date + " · " + v.version + " · " + label(v.change)) + '</li>').join("");
+        const log = folder(library.id + "-log", esc(L("更新日志", "Change log")), "<ul>" + history + "</ul>");
+        const entries = versions.map(v => folder(library.id + "/" + v.version, esc(v.version),
+          v.files.map(f => leaf(f, library, v)).join(""), !!query || v === versions[0] && !group.archive)).join("");
+        return folder(library.id, esc(title) + ' <code>' + esc(library.id) + '</code>', entries + log, !!query);
+      }).join("");
+      return children ? folder("g" + index, esc(label(group.title)), children,
+        !!query || first && !group.archive) : "";
+    }).join("");
+    const log = tree.history.concat(tree.archive_history).map(h => '<li>' + esc(h.date + " · " + label(h.change) + " · " +
+      h.added.join(", ")) + '</li>').join("");
+    host.innerHTML = groups ? folder("history", esc(L("全库更新日志", "All changes")), "<ul>" + log + "</ul>") +
+      groups : '<p class="muted">' + esc(L("没有匹配的文件", "No matching files")) + '</p>';
+  }
+  async function load() {
+    if (busy || !hasCommand("library-installer.list")) return;
+    const epoch = state.sessionEpoch;
+    busy = true;
+    notice = null;
+    render();
+    try {
+      const listing = await runQuery("library-installer.list", {official:true});
+      if (epoch !== state.sessionEpoch) return;
+      tree = listing.official;
+      if (!Array.isArray(tree?.groups)) throw new Error("Missing library tree");
+    } catch (_) {
+      if (epoch !== state.sessionEpoch) return;
+      tree = null;
+      node("tree").innerHTML = "";
+      notice = {zh:"无法读取或核验发行目录，请重试。仍可从本地导入。", en:"Could not verify the release tree. Retry or import a local file."};
+    } finally {
+      if (epoch === state.sessionEpoch) { busy = null; render(); }
     }
   }
-  panel.textContent = lines.join("\n");
-}
+  async function install(name) {
+    if (!name || busy || !tree || !hasCommand("library-installer.install")) return;
+    const file = tree.groups.flatMap(g => g.libraries).flatMap(l => l.versions)
+      .flatMap(v => v.files).find(f => f.name === name && f.install);
+    if (!file) return;
+    const epoch = state.sessionEpoch;
+    busy = name;
+    notice = null;
+    render();
+    try {
+      const outcome = await commandWithTicket("library-installer.install", {file:file.install});
+      if (epoch !== state.sessionEpoch) return;
+      if (!outcome.ok) throw outcome.error;
+      notice = {zh:"已安装 " + name, en:"Installed " + name};
+      await loadLibrariesPage();
+    } catch (error) {
+      if (epoch !== state.sessionEpoch) return;
+      const reason = b80ErrorBrief(error);
+      notice = {zh:"未安装 · " + reason, en:"Not installed · " + reason};
+    } finally {
+      if (epoch === state.sessionEpoch) { busy = null; render(); }
+    }
+  }
+  function bind() {
+    node("toggle").addEventListener("click", () => {
+      const panel = node("panel");
+      panel.hidden = !panel.hidden;
+      node("toggle").setAttribute("aria-expanded", String(!panel.hidden));
+      if (!panel.hidden && !tree) load();
+    });
+    node("refresh").addEventListener("click", load);
+    node("filter").addEventListener("input", render);
+    node("tree").addEventListener("click", event => install(event.target.closest("[data-official-install]")?.dataset.officialInstall));
+  }
+  return {bind, reset, render};
+})();
 
 async function refreshInstalledLibraries() {
+  libraryStore.render();
   const root = localRootRow();
-  renderTableLibrary($("#library-tables"), root?.table_library);
   const rows = (root && Array.isArray(root.libraries)) ? root.libraries : [];
   const canRemove = hasCommand("library-installer.uninstall");
   const tbody = $("#library-rows");
@@ -8410,29 +8489,17 @@ function browsePackage(kind) {
 function applyPickedPackage(kind, path) {
   const target = packageTarget();
   if (!path) return;
-  if (standaloneWheel(kind, path)) return;
   target.input.value = path;
   target.input.dispatchEvent(new Event("input", { bubbles: true }));
   target.status.hidden = false;
   target.status.textContent = L(`已选择 ${path}`, `selected ${path}`);
 }
 
-function standaloneWheel(kind, path) {
-  if (kind !== "library" || !/(?:^|[\\/])operon_table_library-[^\\/]+\.whl$/i.test(path)) return false;
-  const target = packageTarget();
-  target.input.value = "";
-  target.detail.hidden = true;
-  target.status.hidden = false;
-  target.status.textContent = L("独立表格库需在 Studio 主机上安装，请查看上方说明。",
-    "Install the standalone CSV library on the Studio host. See the instructions above.");
-  return true;
-}
-
 async function handlePickedPackage(kind, file) {
   if (!hasCommand("library-installer.install")) return;
   const epoch = state.sessionEpoch;
   const target = packageTarget();
-  if (!file || standaloneWheel(kind, file.name)) return;
+  if (!file) return;
   target.status.hidden = false;
   target.status.textContent = L(`正在读取 ${file.name} …`, `reading ${file.name} ...`);
   try {
@@ -8454,7 +8521,6 @@ async function installExternalPackage(kind) {
   const epoch = state.sessionEpoch;
   const {input, status, detail} = packageTarget();
   const file = input.value.trim();
-  if (standaloneWheel(kind, file)) return;
   status.hidden = false;
   if (!file) {
     status.textContent = L("请指定包文件路径。", "Specify a package file path.");
@@ -9815,8 +9881,6 @@ const analysisPage = (() => {
     renderStepStatus();
     renderRecovery();
     renderJobs();
-    renderTableLibrary(field("install"), libraryInfo?.state === "ready" ? null : libraryInfo);
-    renderTableLibrary(field("installed"), libraryInfo, true);
     renderOperator();
     renderFiles();
     renderPreview();
@@ -9862,7 +9926,6 @@ const analysisPage = (() => {
     field("m49").disabled = !regionBinding;
     field("region-hint").hidden = !regional;
     field("quick").hidden = field("quick-hint").hidden = regional || fromStorage();
-    field("example").disabled = !example || (regional && !regionBinding);
     const selected = value("saved");
     const needsOpen = Boolean(selected && selected !== (revision || baseRevision));
     const missingRevision = selected && !graphNames.has(selected);
@@ -10229,18 +10292,6 @@ const analysisPage = (() => {
     revision = "";
   }
 
-  function useExample(source = example) {
-    openGraph(source.graph);
-    importedCSV = source.inputs[csvKey()];
-    field("source").value = "browser";
-    field("copy-path").value = "";
-    clearInput();
-    field("file").value = "";
-    field("csv").value = importedCSV;
-    notice = null;
-    update();
-  }
-
   function canImportCSV() {
     return Boolean(state.token && inputLimit && !fromStorage() && !$("#page-analysis").hidden && (!busy || activeRead));
   }
@@ -10442,12 +10493,8 @@ const analysisPage = (() => {
     if (!source || Boolean(regionNode(source.graph)) !== regional) {
       throw new Error(L("当前算子库无法提供这张图。", "This graph is unavailable in the installed library."));
     }
-    if (action === "sample") {
-      useExample(source);
-    } else {
-      openGraph(source.graph, "", {group: column("group"), value: column("value")});
-      notice = ["已切换分组方式，CSV 和列名保持不变。", "Grouping method changed. CSV and column names are unchanged."];
-    }
+    openGraph(source.graph, "", {group: column("group"), value: column("value")});
+    notice = ["已切换分组方式，CSV 和列名保持不变。", "Grouping method changed. CSV and column names are unchanged."];
     field("saved").value = "";
   }
 
@@ -10564,7 +10611,7 @@ const analysisPage = (() => {
         await loadRootTargets();
         if (epoch !== state.sessionEpoch) return;
       }
-      if (action === "mode" || action === "sample") {
+      if (action === "mode") {
         await changeTemplate(action, epoch);
       } else if (action === "search") {
         setOperators(null);
@@ -10589,11 +10636,7 @@ const analysisPage = (() => {
         regionBinding = region && operatorBinding(region);
         inputLimit = data.max_inputs_json_bytes;
         if (example && !graph && !capsule && !run) {
-          if (!fromStorage() && !csvText() && !value("group") && !value("value")) useExample();
-          else {
-            // The user may have filled in the form before the library was installed.
-            openGraph(example.graph, "", {group: value("group"), value: value("value")});
-          }
+          openGraph(example.graph, "", {group: value("group"), value: value("value")});
         }
       } else if (action === "find") {
         selectCapsule("");
@@ -11086,7 +11129,7 @@ const analysisPage = (() => {
     field("target").onchange = () => { leaveAssetRequest(); preview = notice = null; update(); };
     for (const [button, action] of Object.entries({refresh: "load", open: "show", save: "save",
       compare: "compare", keep: "keep", adopt: "adopt",
-      example: "sample", search: "search", "open-match": "match", "library-files": "library-files",
+      search: "search", "open-match": "match", "library-files": "library-files",
       "capsule-files": "capsule-files", "save-plan": "save-plan", link: "link",
       delegate: "delegate", collect: "collect", "cancel-remote": "cancel-remote", "request-assets": "request-assets",
       quick: "group", build: "build", preview: "preview", review: "review", run: "run", lookup: "result"})) field(button).onclick = () => perform(action);
@@ -11284,7 +11327,6 @@ function renderLocalizedSnapshots() {
   for (const panel of document.querySelectorAll(".reference-picker")) panel.refreshLabels();
   showHistoryWarning($("#asset-history-warning"), state.assetHistoryUnavailable);
   renderOperatorList();
-  renderTableLibrary($("#library-tables"), localRootRow()?.table_library);
   setRemoteNotice(state.remoteNotice);
   // A language refresh invalidates any in-flight issue whose post-load work
   // would otherwise re-show the one-time secret/client config after the
@@ -11494,6 +11536,7 @@ function bind() {
       try { localStorage.setItem(LANGUAGE_KEY, $("#lang").value); } catch (_) { /* ignore */ }
       applyLanguage();
       renderLocalizedSnapshots();
+      libraryStore.render();
       canvasRuns.localize();
       if (typeof refreshCanvasStatus === "function") refreshCanvasStatus();
       renderCapsulePool();
@@ -11535,6 +11578,7 @@ function bind() {
       $("#library-status").textContent = `${b80ErrorBrief(error)}`;
     });
   });
+  libraryStore.bind();
   $("#library-browse").addEventListener("click", () => browsePackage("library"));
   $("#library-picker").addEventListener("change", () => {
     const picker = $("#library-picker");
@@ -12631,7 +12675,7 @@ async function loadAssetPlanOperators() {
   try {
     let operators;
     const selectedLibrary = op => validBinding(op) && op.library_id === library && op.library_version === row.version;
-    if (library === "tables") {
+    if (row.standalone) {
       const catalog = await runQuery("analysis.discover");
       operators = catalog.operators.filter(op => validOperator(op) && selectedLibrary(op)).map(op => ({
         ...operatorBinding(op), descriptions: operatorDescription(catalog, op),
@@ -12685,8 +12729,8 @@ async function loadAssets() {
     installedLibraries = document.libraries || [];
     libraries = installedLibraries.filter(row => row.name && row.version);
     const tables = document.table_library;
-    if (tables?.library_id === "tables" && tables.library_version && tables.operators?.length) {
-      libraries = libraries.filter(row => row.name !== tables.library_id || row.version !== tables.library_version);
+    if (tables?.library_id === "tables" && tables.library_version && tables.operators?.length &&
+        !libraries.some(row => row.name === tables.library_id && row.version === tables.library_version)) {
       libraries.unshift({name: tables.library_id, version: tables.library_version, standalone:true});
     }
     if (tables?.state === "invalid" || tables?.state === "incomplete") {
@@ -15032,12 +15076,12 @@ function paintStatusProduct(status) {
   const brandVersion = document.querySelector(".brand strong .muted");
   const badge = $("#connection-state");
   if (status) {
-    const version = status.product?.version || "1.0.1";
+    const version = status.product?.version || "1.0.2";
     if (brandVersion) brandVersion.textContent = version;
     if (badge) badge.title = L(`产品 ${version}`, `Product ${version}`);
     return;
   }
-  if (brandVersion) brandVersion.textContent = "1.0.1";
+  if (brandVersion) brandVersion.textContent = "1.0.2";
   if (badge) badge.title = "";
 }
 

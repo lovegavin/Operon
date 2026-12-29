@@ -10,6 +10,7 @@ from typing import Any
 
 from operon import operator_runtime_asset
 from operon.github_release import DEFAULT_REPOSITORY
+from operon.libraries.official import PAGE as LIBRARY_PAGE
 from operon.table_data import REGION_DIGEST, REGION_FILE, REGION_SIZE, read_reference
 from operon.table_wheel import release_bytes
 
@@ -134,32 +135,9 @@ def _title(row, zh):
 
 def _file(row, zh):
     name = escape(row["name"])
-    steps = ""
-    if name == operator_runtime_asset.FILENAME:
-        steps = ("<p>适用于 Windows 和 Linux x86-64。请管理员将原始 ZIP 放入执行端的个人工作空间，"
-                 "再按算子库或胶囊的资产计划核验并部署。保留原文件名，无需解压。</p>" if zh else
-                 "<p>For Windows and Linux x86-64. An administrator should place the original ZIP in their "
-                 "workspace on the execution host, then verify and deploy it using the library or capsule "
-                 "asset plan. Keep the original filename and leave the archive compressed.</p>")
-    elif name.lower().endswith("-portable-windows-x86_64.zip"):
-        steps = (r"<p>解压到可写目录，在 Operon 文件夹中用 PowerShell 运行 <code>.\studio.cmd</code>。"
-                 r"另开一个 PowerShell 窗口，在同一文件夹用 <code>.\operon.cmd</code> 按登录页提示创建首个账户。"
-                 r"需要表格算子时，用 <code>.\tables.cmd</code> 安装独立表库。</p>"
-                 if zh else
-                 r"<p>Extract the ZIP to a writable folder. In the Operon folder, run <code>.\studio.cmd</code> in PowerShell. "
-                 r"Open a second PowerShell window there and follow the sign-in page using <code>.\operon.cmd</code> "
-                 r"to create the first account. Use <code>.\tables.cmd</code> to install the separate table library if needed.</p>")
-    elif name.lower().endswith("-portable-linux-x86_64.tar.gz"):
-        steps = ("<p>解压到可写的 Linux 目录，进入 Operon 文件夹运行 <code>./studio</code>。"
-                 "在同一文件夹另开终端，用 <code>./operon</code> 按登录页提示创建首个账户。"
-                 "需要表格算子时，用 <code>./tables</code> 安装独立表库。</p>"
-                 if zh else
-                 "<p>Extract the archive to a writable Linux directory. Run <code>./studio</code> in the Operon folder. "
-                 "Open a second terminal there and follow the sign-in page using <code>./operon</code> "
-                 "to create the first account. Use <code>./tables</code> to install the separate table library if needed.</p>")
     return (
         f'<li><div><h2>{_title(row, zh)}</h2>'
-        f'<a download href="/downloads/{name}">{name}</a>{steps}</div>'
+        f'<a download href="/downloads/{name}">{name}</a></div>'
         f'<strong>{row["bytes"]:,} B</strong>'
         f'<div class="hash">SHA-256 <code>{row["sha256"]}</code></div></li>'
     )
@@ -193,28 +171,24 @@ aside{background:#172c30;border-color:#4ccf8f}}
 def page(rows, version, *, zh):
     if zh:
         language, title = "zh-CN", "下载 Operon Studio"
-        release, example = "获取最新正式版", "入门示例"
+        release, libraries = "平台最新版", "算子库"
         local = "此服务器提供的文件"
         host = "服务器版本"
         switch = '<a lang="en" href="?lang=en">English</a>'
         hint = "按系统和处理器选择安装包。算子库和算子运行时需单独部署。下载后请核对 SHA-256。"
         empty = "此服务器当前没有提供下载文件。"
-        guidance = ("仅 <code>table.m49_region</code> 需要 M49 大区对照表。"
-                    "请让管理员在运行分析的主机上核对摘要，单独部署这份文件。")
     else:
         language, title = "en", "Download Operon Studio"
-        release, example = "Get the latest release", "Quickstart example"
+        release, libraries = "Latest Studio release", "Operator libraries"
         local = "Files on this server"
         host = "Server version"
         switch = '<a lang="zh-CN" href="?lang=zh">中文</a>'
         hint = ("Choose the app for your operating system and CPU. Deploy operator libraries and the operator runtime separately. "
                 "Check each SHA-256 after download.")
         empty = "This server has no files available for download."
-        guidance = ("Only <code>table.m49_region</code> requires the M49 lookup. "
-                    "Ask an administrator to verify and deploy it on the host running the analysis.")
     latest = f"https://github.com/{DEFAULT_REPOSITORY}/releases/latest"
     files = "".join(_file(row, zh) for row in rows) or f"<li>{empty}</li>"
-    note = f"<aside>{guidance}</aside>" if any(row["name"] == REGION_FILE for row in rows) else ""
+    channel = LIBRARY_PAGE
     return f"""<!doctype html>
 <html lang="{language}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -223,9 +197,7 @@ def page(rows, version, *, zh):
 <h1>{title}</h1>
 <nav aria-label="{title}">
 <a href="{latest}" rel="noreferrer">{release}</a>
-<a href="{latest}/download/Operon-zh-CN.html" rel="noreferrer" lang="zh-CN" hreflang="zh-CN">中文教程</a>
-<a href="{latest}/download/Operon-en.html" rel="noreferrer" lang="en" hreflang="en">English guide</a>
-<a href="{latest}/download/Operon-Quickstart.zip" rel="noreferrer">{example}</a>
+<a href="{channel}" rel="noreferrer">{libraries}</a>
 </nav>
 <h2>{local}</h2><p>{hint}</p>
-<ul>{files}</ul>{note}</main></body></html>"""
+<ul>{files}</ul></main></body></html>"""

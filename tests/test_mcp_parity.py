@@ -79,6 +79,7 @@ ALLOWLIST = {
     'GET /api/receipts/{receipt_id}/console': 'Stream the Studio console for one selected receipt.',
     'GET /api/mcp-service': 'Gateway key selection belongs to the management interface.',
     'POST /api/mcp-service': 'The active MCP client cannot switch its own gateway identity.',
+    'GET /api/libraries/release': 'Fixed navigation link to the public operator library release.',
     'GET /api/downloads': 'Browser index of downloadable release files.',
     'GET /downloads': 'HTML launcher download page.',
     'GET /downloads/{name}': 'Binary release file delivered directly to a browser.',
@@ -125,11 +126,11 @@ def test_api_method_count_is_pinned(surfaces):
 def test_every_api_method_is_classified(tmp_path):
     routes = [f'{method} {route.path}' for route in create_app(tmp_path).routes
               if route.name != 'openapi' for method in getattr(route, 'methods', ())]
-    assert len(routes) == len(set(routes)) == 33
+    assert len(routes) == len(set(routes)) == 34
     assert set(routes) == PARITY.keys() | ALLOWLIST.keys()
     enabled = [f'{method} {route.path}' for route in create_app(tmp_path, accept_capsules=True).routes
                if route.name != 'openapi' for method in getattr(route, 'methods', ())]
-    assert len(enabled) == 34 and set(enabled) == set(routes) | {'POST /api/compute/run'}
+    assert len(enabled) == 35 and set(enabled) == set(routes) | {'POST /api/compute/run'}
     assert not PARITY.keys() & ALLOWLIST.keys()
     for route, command_ids in PARITY.items():
         assert command_ids and command_ids <= IDS, route

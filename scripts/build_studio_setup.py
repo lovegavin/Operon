@@ -25,7 +25,7 @@ ICON = ROOT / "assets/branding/operon.ico"
 CSC = "Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 LAUNCHER = "Operon Studio.exe"
 STAMP = "python/Lib/site-packages/operon/__build__.py"
-REQUIRED = {"LICENSE", "NOTICE", "operon.cmd", "studio.cmd", "tables.cmd", "tables.py",
+REQUIRED = {"LICENSE", "NOTICE", "operon.cmd", "studio.cmd",
             "python/python.exe", STAMP}
 
 
@@ -45,7 +45,7 @@ def inspect(bundle, build):
         if (not re.fullmatch(r"[a-zA-Z0-9./_+@ ()-]+", name)
                 or any(not part or part.endswith((" ", ".")) or PureWindowsPath(part).is_reserved()
                        for part in parts)
-                or name.lower() in seen or len(name) > 180
+                or name.lower().endswith(".whl") or name.lower() in seen or len(name) > 180
                 or stat.S_IFMT(item.external_attr >> 16) not in (0, stat.S_IFREG)
                 or (name not in REQUIRED and parts[0] not in {"python", "THIRD_PARTY_NOTICES"})):
             raise ValueError("unexpected installer file: " + name)

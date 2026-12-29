@@ -3,9 +3,9 @@
 The root ZIP is platform neutral (pure Python entry points); this script wraps
 it into two clearly named, checksummed trial packages:
 
-* ``operon-1.0.1-<build>-windows-x86_64.zip`` - the release ZIP plus
+* ``operon-1.0.2-<build>-windows-x86_64.zip`` - the release ZIP plus
   ``install.cmd`` (runs the bundled ``install.py`` using Python on PATH).
-* ``operon-1.0.1-<build>-linux-x86_64.tar.gz`` - the release ZIP, bundled
+* ``operon-1.0.2-<build>-linux-x86_64.tar.gz`` - the release ZIP, bundled
   portable Python runtime, Studio, optional docs and ``install.sh`` for a clean
   Linux root install, with fixed tar metadata.
 
@@ -46,14 +46,14 @@ PY="$here/python/bin/python3"
 if [ ! -x "$PY" ]; then
     PY=python3
 fi
-"$PY" - "$here/operon-1.0.1-%BUILD%.zip" "$tmp" <<'PY'
+"$PY" - "$here/operon-1.0.2-%BUILD%.zip" "$tmp" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as handle:
     handle.extractall(sys.argv[2])
 PY
-set -- install --install-root "$root" --source "$here/operon-1.0.1-%BUILD%.zip"
-if [ -f "$here/studio-1.0.1-%BUILD%.zip" ]; then
-    set -- "$@" --studio "$here/studio-1.0.1-%BUILD%.zip"
+set -- install --install-root "$root" --source "$here/operon-1.0.2-%BUILD%.zip"
+if [ -f "$here/studio-1.0.2-%BUILD%.zip" ]; then
+    set -- "$@" --studio "$here/studio-1.0.2-%BUILD%.zip"
 fi
 if [ -d "$here/python" ]; then
     set -- "$@" --runtime "$here/python"
@@ -87,7 +87,7 @@ exec "$entry" "$@"
 INSTALL_PY = """import pathlib, subprocess, sys, tempfile, zipfile
 
 here = pathlib.Path(__file__).resolve().parent
-archive = here / "operon-1.0.1-%BUILD%.zip"
+archive = here / "operon-1.0.2-%BUILD%.zip"
 target = sys.argv[1] if len(sys.argv) > 1 else str(pathlib.Path.home() / "Operon")
 with tempfile.TemporaryDirectory(prefix="operon-install-") as work:
     with zipfile.ZipFile(archive) as handle:
@@ -178,10 +178,10 @@ def _add_tree(tar: tarfile.TarFile, source: Path, arcroot: str) -> None:
 
 
 def build_windows(release_zip: Path, out_dir: Path, build: int) -> Path:
-    target = out_dir / f"operon-1.0.1-{build}-windows-x86_64.zip"
+    target = out_dir / f"operon-1.0.2-{build}-windows-x86_64.zip"
     payload = _read(release_zip)
     members = {
-        f"operon-1.0.1-{build}.zip": payload,
+        f"operon-1.0.2-{build}.zip": payload,
         "install.cmd": INSTALL_CMD.replace("\n", "\r\n").encode("utf-8"),
         "install.py": INSTALL_PY.replace("%BUILD%", str(build)).encode("utf-8"),
         "README-WINDOWS.txt": README_WINDOWS.encode("utf-8"),
@@ -206,7 +206,7 @@ def build_linux(
 ) -> Path:
     payload = _read(release_zip)
     install = INSTALL_SH.replace("%BUILD%", str(build)).encode("utf-8")
-    target = out_dir / f"operon-1.0.1-{build}-linux-x86_64.tar.gz"
+    target = out_dir / f"operon-1.0.2-{build}-linux-x86_64.tar.gz"
     if runtime is not None and not (Path(runtime) / "bin" / "python3").is_file():
         raise SystemExit(f"missing Linux Python runtime: {runtime}")
     if studio is not None and not Path(studio).is_file():
@@ -225,7 +225,7 @@ def build_linux(
             tar.addfile(info, io.BytesIO(data))
 
         root = f"operon-{build}"
-        add(f"{root}/operon-1.0.1-{build}.zip", payload, 0o644)
+        add(f"{root}/operon-1.0.2-{build}.zip", payload, 0o644)
         add(f"{root}/install.sh", install, 0o755)
         add(f"{root}/uninstall.sh", UNINSTALL_SH.encode("utf-8"), 0o755)
         add(f"{root}/README-LINUX.txt", README_LINUX.encode("utf-8"), 0o644)
@@ -246,18 +246,18 @@ def main(argv=None) -> int:
     parser.add_argument("--linux-runtime", default="build/python-runtime-linux",
                         help="bundled portable Linux Python runtime (default: build/python-runtime-linux)")
     parser.add_argument("--studio", default=None,
-                        help="Studio bundle (default: <release-dir>/studio-1.0.1-<build>.zip)")
+                        help="Studio bundle (default: <release-dir>/studio-1.0.2-<build>.zip)")
     parser.add_argument("--docs", default="docs/user",
                         help="documentation directory to bundle (default: docs/user)")
     args = parser.parse_args(argv)
     release_dir = Path(args.release_dir)
-    release_zip = release_dir / f"operon-1.0.1-{args.build}.zip"
+    release_zip = release_dir / f"operon-1.0.2-{args.build}.zip"
     if not release_zip.is_file():
         raise SystemExit(f"missing {release_zip}")
     runtime = Path(args.linux_runtime) if args.linux_runtime else None
     if runtime is not None and not (runtime / "bin" / "python3").is_file():
         raise SystemExit(f"missing Linux Python runtime: {runtime}")
-    studio = Path(args.studio) if args.studio else release_dir / f"studio-1.0.1-{args.build}.zip"
+    studio = Path(args.studio) if args.studio else release_dir / f"studio-1.0.2-{args.build}.zip"
     if not studio.is_file():
         raise SystemExit(f"missing studio bundle: {studio}")
     docs = Path(args.docs) if args.docs else None

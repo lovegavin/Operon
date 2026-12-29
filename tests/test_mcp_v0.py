@@ -255,7 +255,7 @@ def test_version_tool_reaches_a_verbless_family(tmp_path):
     root, _accounts, key = _root(tmp_path)
     result = mcp_server.dispatch_tool(root, key, "version.version")
     assert "error" not in result, result
-    assert result.get("product") == "1.0.1"
+    assert result.get("product") == "1.0.2"
     assert set(result) == {"product", "build", "data_schema"}
     assert isinstance(result["build"], int) and result["data_schema"] == "data/1"
     assert "protocols" not in result

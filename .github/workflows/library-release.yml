@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       add:
-        description: Select a single library to publish from a library-v tag, or all for preview
+        description: Select a single library to publish from main, or all for preview
         type: choice
         options: [all, operon-analysis, operon-modeling]
         default: all
@@ -25,7 +25,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: libraries-${{ startsWith(github.ref, 'refs/tags/library-v') && 'publish' || github.ref }}
+  group: libraries-${{ github.ref }}
   cancel-in-progress: false
 env:
   PYTHONUTF8: '1'
@@ -72,7 +72,7 @@ jobs:
           path: artifacts
           if-no-files-found: error
       - name: Reject preview-only sets before granting publication access
-        if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/library-v') && inputs.add != 'all'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.add != 'all'
         shell: bash
         run: |
           set -euo pipefail
@@ -81,7 +81,7 @@ jobs:
 
   publish:
     needs: verify
-    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/library-v') && inputs.add != 'all'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.add != 'all'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -103,16 +103,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python scripts/library_delivery.py download previous --tag "$GITHUB_REF_NAME"
+          python scripts/library_delivery.py download previous --tag operator-libraries
           python scripts/library_delivery.py verify --released previous --manifest-sha256 "$(cat previous.pin)" \
+            --publish-commit "$GITHUB_SHA" --latest "$(cat previous.latest)" \
             --add "$ADD" --require-ready verified/libraries-ubuntu-latest verified/libraries-windows-latest
-          test "$(gh api 'repos/{owner}/{repo}/releases/latest' --jq '.tag_name')" = "$(cat previous.latest)"
-          cd verified/libraries-ubuntu-latest
-          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false \
-            --title "Operon Operator Libraries ${GITHUB_REF_NAME#library-v}" \
-            --generate-notes ./*.whl form-info.json inventory.json SHA256SUMS.txt
-          cd ../..
-          python scripts/library_delivery.py download published --expected "$GITHUB_REF_NAME"
+          python scripts/library_delivery.py download published --expected operator-libraries
           diff -qr verified/libraries-ubuntu-latest published
           cmp previous.latest published.latest
-          test "$(gh api 'repos/{owner}/{repo}/releases/latest' --jq '.tag_name')" = "$(cat previous.latest)"

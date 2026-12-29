@@ -261,6 +261,11 @@ def build(runtime: Path, sha256: str, wheel: Path, out: Path, wheelhouse: Path |
                         "--no-index", "--find-links", downloads, f"operon-studio=={version}"],
                        cwd=directory, check=True, timeout=120)
         _prune_shims(scripts, original)
+        # The installed platform has no need for CPython's offline pip installer.
+        for bootstrap in (directory / "python").glob("**/ensurepip/_bundled/*.whl"):
+            bootstrap.unlink()
+        if any(file.suffix.lower() == ".whl" for file in directory.rglob("*")):
+            raise ValueError("Unexpected wheel in platform package")
         subprocess.run([*pip, "check"], cwd=directory, check=True, timeout=60)
         # Verify the installed package from outside the source checkout, before publishing it.
         probe = """
@@ -287,10 +292,8 @@ assert product()["version"] == sys.argv[2], "Installed Studio version mismatch"
         for name in ("LICENSE", "NOTICE"):
             shutil.copyfile(ROOT / name, directory / name)
         shutil.copytree(ROOT / "THIRD_PARTY_NOTICES", directory / "THIRD_PARTY_NOTICES")
-        shutil.copyfile(ROOT / "scripts/portable_tables.py", directory / "tables.py")
         launcher(directory, "operon", "-m operon.entry")
         launcher(directory, "studio", "-m operon.entry host serve --open")
-        launcher(directory, "tables", '"%~dp0tables.py"' if windows else '"$here/tables.py"')
         if not windows:
             # RemoteAdapter invokes <remote-root>/bin/operon with --root.
             # Keep it relocatable and use the same runtime as the local CLI.

@@ -481,6 +481,43 @@ def _check_registered_identities(manifest, files):
                                    f"Operator {key} already has different contents", "operators") from error
 
 
+def _workspace_package(path):
+    """Index the original five files of the table distribution in the same workspace store."""
+    if not path.name.startswith("operon_table_library-"):
+        package = read_library_wheel(path)
+        return package, wheel_filename(package["name"], package["version"])
+
+    from hashlib import sha256
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from .. import table_wheel
+    from .package import _check_operators
+
+    try:
+        raw = table_wheel.release_bytes(path, require_region=True)
+        with ZipFile(BytesIO(raw)) as archive:
+            parts = table_wheel._contents(archive)
+    except (OSError, ValueError, KeyError) as exc:
+        raise LibraryError("library_wheel_invalid", str(exc), "wheel") from exc
+    files, entries = {}, []
+    for name in sorted(table_wheel.ALL):
+        folder = name.replace(".", "_")
+        for member in table_wheel.OPERATOR_FILES:
+            files[f"{folder}/{member}"] = parts[f"{name}/{member}"]
+        meta = json.loads(files[f"{folder}/operator.json"])
+        version = meta.pop("library_version")
+        meta.pop("library_id")
+        identifier = meta.pop("operator_id")
+        entries.append(dict(meta, id=identifier, title=name, entry=f"{folder}.operator:run"))
+    library = dict(name="tables", version=version)
+    manifest = validate_manifest(dict(library=library, operators=entries), files)
+    _check_operators(manifest, files, creating=True)
+    return (dict(**library, manifest=manifest, files=files, digest=sha256(raw).hexdigest(),
+                 package_sha256=payload_digest(manifest, files)),
+            f"operon_table_library-{version}-py3-none-any.whl")
+
+
 def install_library(
     root: str | Path,
     wheel: str | Path,
@@ -510,13 +547,12 @@ def install_library(
                 "sha256",
                 {"expected": expected, "computed": digest},
             )
-    package = read_library_wheel(path)
+    package, expected_name = _workspace_package(path)
     if package["digest"] != digest or file_sha256(path) != digest:
         raise LibraryError("library_digest_mismatch", "Wheel changed while reading it", "sha256")
     _check_registered_identities(package["manifest"], package["files"])
     name = package["name"]
     version = package["version"]
-    expected_name = wheel_filename(name, version)
     if path.name != expected_name:
         raise LibraryError(
             "library_wheel_invalid",

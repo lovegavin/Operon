@@ -24,7 +24,7 @@ def _text(path):
 
 
 def test_one_product_version_everywhere():
-    assert version.PRODUCT == "1.0.1"
+    assert version.PRODUCT == "1.0.2"
     assert version.APP_VERSION == version.PRODUCT
     assert operon.__version__ == version.PRODUCT
 
@@ -105,15 +105,15 @@ def test_version_guard_keeps_installer_and_desktop_checks_independent_of_protoco
 def test_guard_detects_active_surface_drift(tmp_path):
     shutil.copytree(ROOT / "src", tmp_path / "src")
     index = tmp_path / "src" / "web" / "v0" / "studio" / "index.html"
-    text = index.read_text(encoding="utf-8").replace("<title>Operon 1.0.1</title>", "<title>Operon 1.0.2</title>")
-    assert "1.0.2" in text
+    text = index.read_text(encoding="utf-8").replace("<title>Operon 1.0.2</title>", "<title>Operon 1.0.3</title>")
+    assert "1.0.3" in text
     index.write_text(text, encoding="utf-8")
     result = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "check_version_consistency.py"), "--root", str(tmp_path)],
         cwd=ROOT, capture_output=True, text=True, check=False,
     )
     assert result.returncode != 0
-    assert "Studio <title> is '1.0.2', expected '1.0.1'" in result.stderr
+    assert "Studio <title> is '1.0.3', expected '1.0.2'" in result.stderr
 
 
 def _guard_module():
@@ -138,7 +138,7 @@ def test_guard_accepts_a_current_manifest_and_rejects_a_stale_one(tmp_path):
     stale = tmp_path / "stale.json"
     stale.write_text(json.dumps({"product": "operon", "version": "0.0.0"}), encoding="utf-8")
     assert guard.check_manifest(current) == []
-    assert "expected '1.0.1'" in guard.check_manifest(stale)[0]
+    assert "expected '1.0.2'" in guard.check_manifest(stale)[0]
 
 
 def test_product_identity_contains_no_protocol_versions():

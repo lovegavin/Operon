@@ -327,7 +327,10 @@ def test_rechecking_a_pinned_wheel_detects_a_change_before_staging(tmp_path, whe
 def test_replacement_rollback_and_removal_leave_saved_work_unchanged(tmp_path, wheels, monkeypatch):
     from operon.analysis import Workspace
 
+    from runtime_assets import install
+
     root = tmp_path / "data"
+    install(root)
     ws = Workspace(root, {"username": "alice", "created_at": "fixture"})
     first = ws.group("组,数\nA,2\nA,3\n", "组", "数", "original")
     capsule = first["capsule_id"]

@@ -97,7 +97,7 @@ def _check_groups(actual, expected):
             assert abs(Decimal(value) - exact) <= Decimal(math.ulp(float(exact)))
 
 
-def _verify(directory, evidence, *, release=TABLE_RELEASE, runtime=None):
+def _verify(directory, evidence, *, release=TABLE_RELEASE, runtime=None, installed=None):
     from operon import analysis, analysis_files
 
     spec = json.loads((DATA / "expected.json").read_bytes())["iris"]
@@ -166,7 +166,7 @@ def _verify(directory, evidence, *, release=TABLE_RELEASE, runtime=None):
             key = field + "_" + port
             step = steps[key]
             name = PORTS[port]
-            folder = analysis.TABLES / name
+            folder = (installed / name.replace(".", "_") if installed is not None else analysis.TABLES / name)
             assert step["operator"] == {"library_id": "tables", "library_version": release, "operator_id": name}
             assert step["status"] == "succeeded"
             assert step["source_sha256"] == sha256((folder / "operator.py").read_bytes()).hexdigest()

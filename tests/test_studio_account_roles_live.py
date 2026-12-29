@@ -486,7 +486,7 @@ ROOT_TOOLS = SCENARIO + r"""
     };
     await visit('libraries');
     await wait('workspace library', () => q('#library-rows').innerText.includes('sample-sales'));
-    check(visible(q('#library-tables')) && q('#library-tables').textContent, 'standalone library status');
+    check(!q('#library-tables') && visible(q('#library-rows')), 'one library list');
     row.install = ['#library-browse','#library-file','#library-install'].map(id => visible(q(id)));
     row.uninstall = visible(q('[data-uninstall="sample-sales"]'));
     if (user === 'Curator') {
@@ -574,7 +574,7 @@ REMOVE_LIBRARY = SCENARIO + r"""
   await workspacePage('libraries');
   await wait('ordinary list', () => q('#library-rows').innerText.includes('2.0.0'));
   check(!q('#library-rows').innerText.includes('1.0.0') && !visible(q('#library-install')) &&
-        !q('[data-uninstall]') && visible(q('#library-tables')), 'ordinary view');
+        !q('[data-uninstall]') && !q('#library-tables') && visible(q('#library-rows')), 'ordinary view');
   await observe({remaining, approvals});
 """
 

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
@@ -86,7 +86,8 @@ def command_document(spec: Any) -> dict[str, Any]:
                 "flag": file_flag,
                 "enum": None,
                 "repeatable": False,
-                "help": "path to the JSON document this command consumes",
+                "help": ("Local wheel or pinned official install link" if spec.id == "library-installer.install"
+                         else "path to the JSON document this command consumes"),
             }
         )
     return {
@@ -1009,11 +1010,18 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
             raise ApiError("capsule_unknown", "capsule not found", status=404)
         return {"schema": "capsule-detail/1", "ok": True, "capsule": document}
 
+    @app.get("/api/libraries/release")
+    async def library_release_route() -> RedirectResponse:
+        from operon.libraries.official import PAGE
+
+        return RedirectResponse(PAGE, status_code=303, headers={"Referrer-Policy": "no-referrer"})
+
     @app.get("/api/libraries")
-    async def libraries_route(request: Request) -> dict[str, Any]:
+    async def libraries_route(request: Request, official: bool = False) -> dict[str, Any]:
         principal = _principal(request)
         spec = bridge.find_command(root_path, "library-installer.list")
-        outcome = bridge.execute(root_path, spec, {}, token=principal.token)
+        args = {"official": True} if official else {}
+        outcome = await run_in_threadpool(bridge.execute, root_path, spec, args, token=principal.token)
         return {"schema": LIBRARIES_SCHEMA, **outcome}
 
     @app.post("/api/libraries/uninstall")

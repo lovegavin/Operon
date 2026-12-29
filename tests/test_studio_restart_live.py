@@ -19,12 +19,14 @@ import httpx
 import pytest
 
 from scripts import build_portable
+from operon.libraries import install_library, uninstall_library, library_path
+from runtime_assets import install as supply_runtime
 from test_codex_restart_live import wait_for_endpoint
 from test_install_wheels import check_portable_resources, wheels
 from test_studio_analysis_live import studio_chrome, wait_for_downloads
 
 
-TABLE_BINDINGS = [dict(library_id="tables", library_version="1.3.0", operator_id=op)
+TABLE_BINDINGS = [dict(library_id="tables", library_version="1.4.1", operator_id=op)
                   for op in ("table.group", "chart.bar", "report.summary")]
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = Path(__file__).with_name("studio_restart_live.mjs")
@@ -231,9 +233,6 @@ assert browser.open('http://127.0.0.1/')
             return ["/bin/sh", "-c", 'exec "$@"', "sh", launcher(name), *args]
         return [launcher(name), *args]
 
-    def tables(*args):
-        subprocess.run(command("tables", *args), cwd=install, env=env, timeout=30, check=True)
-
     def api(action, **ids):
         response = web.post("/api/execute", json={"command": "analysis." + action, "args": ids})
         data = response.raise_for_status().json()
@@ -273,12 +272,13 @@ assert browser.open('http://127.0.0.1/')
                                  if row.startswith("One-time password: ")]
                 assert web.get("/api/bootstrap").raise_for_status().json()["bootstrap_required"] is False
                 if first or not conflict:
-                    state = studio("empty", account="admin", password=password, launcher=launcher("tables"),
-                                   wheel=library.name)
+                    state = studio("empty", account="admin", password=password)
                     assert state == {"absent": True}
                 if conflict and first:
                     shutil.copyfile(library, install / library.name)
-                    tables("install", library.name)
+                    supply_runtime(root / "data")
+                    installed = install_library(root / "data", install / library.name)
+                    assert installed["digest"] == hashlib.sha256(library.read_bytes()).hexdigest()
                     assert studio("installed") == {"operators": 4}
                     original = studio("create", account="admin", portable=True)
                     assert original["rows"] == [["北店", "2", "10", "5"], ["南店", "1", "-3", "-3"]]
@@ -340,7 +340,8 @@ assert browser.open('http://127.0.0.1/')
         assert not (home / ".operon").exists() and not any(Path(path).exists() for path in other.values())
         if conflict:
             if first:
-                tables("remove")
+                uninstall_library(root / "data", "tables", "1.4.1")
+                assert not library_path(root / "data", "tables", "1.4.1").exists()
                 assert not list((install / "python").glob("**/site-packages/library/tables"))
             assert not marker.exists() and snapshot() == saved
     assert starts[0]["pid"] != starts[1]["pid"]
@@ -375,7 +376,7 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
         env.update(HOME=str(home), USERPROFILE=str(home))
         suffix = ".cmd" if os.name == "nt" else ""
         command = [install / ("operon" + suffix)]
-        tables = install / ("tables" + suffix)
+        assert not (install / ("tables" + suffix)).exists()
         # Launch the packaged interpreter directly so even Windows has one killable gateway PID.
         python = install / ("python/python.exe" if os.name == "nt" else "python/bin/python3")
         gateway = [python, "-I", "-B", "-X", "utf8", "-m", "operon.entry", "--root", root]
@@ -457,18 +458,21 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
             "--remote-debugging-port=0", f"--user-data-dir={profile}", origin + "/",
         ], cwd=tmp_path, env=browser_env))
         stack.callback(browser.terminate)
+        supply_runtime(root / "data")
         if portable:
-            launcher = ".\\tables.cmd" if os.name == "nt" else "./tables"
-            state = studio("empty", password=password, launcher=launcher, wheel=library.name)
+            state = studio("empty", password=password)
             assert state == {"absent": True}
             assert not (root / "data/package-uploads").exists()
             assert api("list") == {"graphs": [], "capsules": []}
-            subprocess.run([tables, "install", library], cwd=cwd, env=env, check=True, timeout=30)
+            installed = install_library(root / "data", library)
             assert studio("installed") == {"operators": 4}
-            source, = (install / "python").glob("**/site-packages/library/tables/table.group/operator.py")
+            source = Path(installed["path"]) / "operon_library/tables/table_group/operator.py"
+            original_source = source.read_bytes()
             source.unlink()
-            assert studio("incomplete", launcher=launcher) == {"incomplete": True}
-            subprocess.run([tables, "repair", library], cwd=cwd, env=env, check=True, timeout=30)
+            assert studio("incomplete") == {"incomplete": True}
+            source.write_bytes(original_source)
+            repaired = install_library(root / "data", library, replace=True)
+            assert repaired["digest"] == installed["digest"]
         original = studio("create", password=password, portable=portable)
         assert original["rows"] == [["北店", "2", "10", "5"], ["南店", "1", "-3", "-3"]]
         ids = {"capsule": original["capsule"], "run": original["run"]}
@@ -497,7 +501,7 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
         assert cli("analysis", "export", *flags) == exported
         if portable:
             # Remove only this unpacked distribution's operator library during the outage.
-            subprocess.run([tables, "remove"], cwd=cwd, env=env, check=True, timeout=30)
+            uninstall_library(root / "data", "tables", "1.4.1")
             assert cli("analysis", "discover")["operators"] == []
 
         second = start("restart", first.pid)
@@ -533,15 +537,28 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
             record_property(name + "_sha256", item["sha256"])
 
 
+def _install_workspace_tables(app):
+    from test_codex_library_graph_live import _change
+
+    directory = os.environ.get("OPERON_TEST_WORKSPACE_LIBRARIES") or os.environ["OPERON_TEST_LIBRARY_DIR"]
+    library = Path(directory) / "operon_table_library-1.4.1-py3-none-any.whl"
+    app.login("owner", app.owner)
+    try:
+        result = _change(app, "install", "--file", str(library))
+        assert result["digest"] == hashlib.sha256(library.read_bytes()).hexdigest()
+    finally:
+        app.call("logout")
+    supply_runtime(app.root / "data")
+
+
 @pytest.mark.skipif(not os.getenv("OPERON_TEST_INITIATOR_ARCHIVE"), reason="Standalone archive required")
 def test_portable_studio_rebuilds_saved_named_input(tmp_path, record_property, studio_chrome):
     from operon.capsules import frozen
     from test_codex_portable_peer_live import Initiator, _browser
-    from test_codex_sync_recovery_live import _tables
 
     app = Initiator(tmp_path, record_property)
     assert app.proof["mode"] == "portable"
-    _tables(app, "install")
+    _install_workspace_tables(app)
     original = "门店,净额\n019,20\n"
     replacement = "\ufeff门店,净额\r\n002,5\r\n142,-2\r\n002,9\r\n"
     source = tmp_path / "新 订单.csv"
@@ -612,7 +629,9 @@ def test_portable_studio_rebuilds_saved_named_input(tmp_path, record_property, s
     assert chart["svg"] == result["result"]["chart"] == exported["files"]["chart.svg"]["content"]
     assert exported["groups_source"] == "grouped.groups"
     groups = result["steps"][0]["outputs"]["groups"]
-    assert [[str(row[k]) for k in ("group", "count", "sum", "mean")] for row in groups] == seen["rows"]
+    assert [(row["group"], row["count"], row["sum"], row["mean"]) for row in groups] == [
+        ("002", 2, 14.0, 7.0), ("142", 1, -2.0, -2.0)]
+    assert seen["rows"] == [["002", "2", "14", "7"], ["142", "1", "-2", "-2"]]
     assert exported["files"]["report.txt"]["content"] == result["result"]["report"]
     downloads = {}
     assert set(exported["files"]) == {"chart.svg", "report.txt"}
@@ -632,7 +651,6 @@ def test_grouped_chart_precision_and_downloads(tmp_path, record_property, studio
     from xml.etree import ElementTree
 
     from test_codex_portable_peer_live import Initiator, _browser
-    from test_codex_sync_recovery_live import _tables
     from test_table_group_precision import HEADER, MIXED
 
     node = shutil.which("node") or Path.home() / ".local/node/bin/node"
@@ -640,7 +658,9 @@ def test_grouped_chart_precision_and_downloads(tmp_path, record_property, studio
         pytest.skip("Node.js with WebSocket required for the private Chromium test tab")
     app = Initiator(tmp_path, record_property)
     if app.proof["mode"] == "portable":
-        _tables(app, "install")
+        _install_workspace_tables(app)
+    else:
+        supply_runtime(app.root / "data")
     example = HEADER + MIXED.replace("D,1e-400\nE,4e-324\nE,0\n", "")
     assert hashlib.sha256(example.encode()).hexdigest() == "d62289e2b94554fc0e6a36bdb4548d958f9a9bf0ee204647e444c1e144c82586"
     labels = HEADER + ("A&B: 0123456789甲,1e-12\nA&B: 0123456789乙,-1e-12\n"

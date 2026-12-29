@@ -256,7 +256,7 @@ def _upgrade_anchor(released, previous, root, preview):
     return updated
 
 
-def stage(released, pin, out, *, add=None):
+def stage(released, pin, out, *, add=None, maintenance_proofs=None):
     if os.path.lexists(out):
         raise FileExistsError(out)
     previous = _prior(released, pin)
@@ -268,8 +268,11 @@ def stage(released, pin, out, *, add=None):
     groups = _plan(base)
     existing = {name for name in groups if wheel_filename(name, CANDIDATE) in previous}
     available = groups.keys() - existing
-    selected = available if add is None else {add}
-    if not selected or not selected <= available:
+    maintenance = maintenance_proofs is not None
+    if maintenance and (not upgrading or add is not None):
+        raise ValueError("Maintenance requires the original Studio anchor and no new group")
+    selected = set() if maintenance else (available if add is None else {add})
+    if not maintenance and (not selected or not selected <= available):
         raise ValueError("Select a new, known library group")
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
@@ -313,6 +316,16 @@ def stage(released, pin, out, *, add=None):
                       deferred=sorted(available - selected), published=False, release_ready=False,
                       acceptance=False, make_latest=False,
                       scope="Package review only. New identities need target application approval and run evidence.")
+        if maintenance:
+            from scripts.library_maintenance import review
+
+            proof = review(preview, reviewed, maintenance_proofs)
+            for upgrade in superseded.values():
+                for row in upgrade["comparisons"]:
+                    row["fresh_execution"] = True
+            report.update(maintenance=proof, release_ready=True,
+                          scope="Independent operator wheels tested with Studio 1.0.2 on Windows and Linux. "
+                                "Studio 1.0.1 binaries cannot execute these new identities.")
         (preview / "inventory.json").write_bytes(validation.canonical(report))
         checked = {**sums, KEYWORDS: info["sha256"], "inventory.json": file_sha256(preview / "inventory.json")}
         (preview / "SHA256SUMS.txt").write_bytes("".join(f"{v}  {k}\n" for k, v in checked.items()).encode())
@@ -326,8 +339,10 @@ if __name__ == "__main__":
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--add", choices=sorted(GROUPS), help="Stage just one new group alongside prior wheels")
+    parser.add_argument("--maintenance-proofs", type=Path, help="Windows and Linux replay and asset receipts")
     args = parser.parse_args()
-    result = stage(args.released, args.manifest_sha256, args.out, add=args.add)
+    result = stage(args.released, args.manifest_sha256, args.out, add=args.add,
+                   maintenance_proofs=args.maintenance_proofs)
     print(json.dumps(dict(wheels=len(result["wheels"]), retained=len(result["retained"]),
                           superseded=len(result["superseded"]),
                           candidates={k: len(v) for k, v in result["regrouped"].items()},

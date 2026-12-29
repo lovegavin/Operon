@@ -23,7 +23,8 @@ def test_standalone_tables_are_read_only_across_workspace_interfaces(env, wheels
 
     def check_inventory():
         listed = web.get("/api/libraries", headers=headers).raise_for_status().json()["result"]
-        assert listed == {"action": "library_list", "libraries": [], "table_library": expected}
+        assert listed == {"action": "library_list", "libraries": [], "table_library": expected,
+                          "release_url": "https://github.com/lovegavin/Operon/releases/tag/operator-libraries"}
         assert mcp_server.dispatch_tool(root, key, "library-installer.list", {}) == listed
         targets = mcp_server.dispatch_tool(root, key, "root.targets", {})["targets"]
         local, = [row for row in targets if row["local"]]
@@ -42,9 +43,9 @@ def test_standalone_tables_are_read_only_across_workspace_interfaces(env, wheels
     }).raise_for_status().json()["ticket"]
     action = {"command": command, "args": {"file": staged.raise_for_status().json()["path"]}, "ticket": ticket}
     error = web.post("/api/execute", headers=headers, json=action).raise_for_status().json()["error"]
-    assert error["code"] == "standalone_table_library", error
+    assert error["code"] == "library_wheel_invalid", error
     for launcher in ("./tables", r".\tables.cmd", "./bin/tables", r".\bin\tables.cmd"):
-        assert launcher in error["message"], error
+        assert launcher not in error["message"], error
     assert not directory.exists()
     check_inventory()
     from scripts import portable_tables

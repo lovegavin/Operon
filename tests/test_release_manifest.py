@@ -31,7 +31,7 @@ def test_release_files_and_scientific_coverage(tmp_path, record_property):
     rows = _delivered(sorted(out.glob("*.whl")))
     versions = {key[:2] for key in rows}
     assert rows.keys() == {key for key in validation._REVIEWED if key[:2] in versions}
-    assert ("operon-association", "1.0.0") in versions
+    assert ("operon-association", "1.0.1") in versions
     assert ("operon-diagnostics", "1.0.0") in versions
     assert ("operon-agreement", "1.0.0") in versions
     assert ("operon-calibration", "1.0.0") in versions
@@ -69,7 +69,5 @@ def test_repository_download_links_follow_publisher_selection():
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     latest = "https://github.com/lovegavin/Operon/releases/latest"
     assert readme.count("(" + latest + ")") >= 2
-    for name in ("Operon-zh-CN.html", "Operon-en.html", "Operon-Quickstart.zip"):
-        assert f"({latest}/download/{name})" in readme
-    for name in (FILENAME, TABLE_WHEEL, "docs/protocol/README.md"):
-        assert name in readme
+    assert readme.count("(https://github.com/lovegavin/Operon/releases/tag/operator-libraries)") == 2
+    assert "/latest/download/" not in readme and "docs/protocol/README.md" in readme
