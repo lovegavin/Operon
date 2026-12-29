@@ -21,11 +21,9 @@ from operon import analysis
 from operon.capsules import exchange, frozen, interpreter
 from operon.libraries import install_library
 from runtime_assets import install
-from scripts import (
-    build_alignment_library, build_calibration_library, build_diagnostics_library,
-    build_forecast_library, build_glm_library, build_influence_library,
-)
+from scripts import build_official_library
 from scripts.build_operator_runtime import SHA256
+from scripts.build_studio_libraries import BUILDERS
 from test_forecast_evidence import DISCRETE
 from test_official_form_formats import _node, official, workspace
 
@@ -42,13 +40,21 @@ def _prepare(case, workspace, tmp_path):
         path = Path(parent) / case.graph["graph_id"]
         path.mkdir(parents=True)
     libraries = {node["operator"]["library_id"] for node in case.graph["nodes"]}
-    for library in (build_alignment_library, build_forecast_library, build_diagnostics_library,
-                    build_influence_library, build_calibration_library, build_glm_library):
-        if library.LIBRARY["name"] in libraries:
+    for library in BUILDERS:
+        if library is not build_official_library and library.LIBRARY["name"] in libraries:
             install_library(workspace.data, library.build(tmp_path / "wheels"))
     install(workspace.data)
+    assets_expected = [SHA256]
+    if "tables" in libraries:
+        from operon.assets import blob_store
+        from test_tables_validation_evidence import MAPPING
+
+        receipt = blob_store.add_asset(workspace.data, str(MAPPING))
+        assert receipt["sha256"] == case.details["mapping"]
+        assets_expected.append(receipt["sha256"])
     versions = {name: version(name) for name in ("numpy", "pandas", "scipy", "scikit-learn", "statsmodels",
                                                 "crepes", "ruptures", "hmmlearn")}
+    versions.update(case.details.get("reference_versions", {}))
     _save(path, "inputs.json", case.raw)
     _save(path, "expected.json", dict(methods=case.expected, provenance=case.details, software=versions,
           python=sys.version, platform=sys.platform, runtime_sha256=SHA256, acceptance=False,
@@ -72,7 +78,7 @@ def _prepare(case, workspace, tmp_path):
     graph, inputs, ops = frozen.verify(plan, check_operators=interpreter.check_trusted)
     assert graph == case.graph and inputs == case.raw
     assets = json.loads(plan["files"]["asset-plan.json"])
-    assert [item["sha256"] for item in assets["entries"]] == [SHA256]
+    assert sorted(item["sha256"] for item in assets["entries"]) == sorted(assets_expected)
     return cap, path, ops
 
 
@@ -81,7 +87,7 @@ def _compare(expected, observed):
     for k in ["dims", "labels", "axis_info", "info"]:
         assert analysis._encode(actual[k]) == analysis._encode(ref[k]), k
     assert set(actual) == set(ref)
-    differences, missing = [], []
+    differences, missing, relative_checks = [], [], []
     fields = sorted(ref["labels"]["feature"], key=ref["labels"]["feature"].get)
     integers = DISCRETE | {"n_valid", "n_missing", "df_num", "df_denom", "n", "df", "n_bins", "events"}
     # PRESS reports p as the number of fitted coefficients. Other models use p for a probability.
@@ -97,7 +103,12 @@ def _compare(expected, observed):
             for k, v in x.items():
                 check(key + "/" + k, v, y[k])
         elif isinstance(x, list):
-            assert analysis._encode(x) == analysis._encode(y), key
+            if key in expected.get("numeric_lists", []):
+                assert type(y) is list and len(x) == len(y), key
+                for index, (a, b) in enumerate(zip(x, y, strict=True)):
+                    check(f"{key}/{index}", a, b)
+            else:
+                assert analysis._encode(x) == analysis._encode(y), key
         elif type(x) in (int, float):
             assert type(y) in (int, float) and math.isfinite(x) and math.isfinite(y), key
             delta = abs(x-y)
@@ -116,6 +127,10 @@ def _compare(expected, observed):
             # read_table projects numeric CSV fields to binary64, including input symbols.
             # Integer output types are checked separately from exact input equality.
             integer = field in integers and expected["summary"] is not None
+            if field in expected.get("positive_relative", {}):
+                assert type(y) is float and y > 0 and x > 0
+                assert abs(y-x) <= expected["positive_relative"][field]*x, (field, x, y)
+                relative_checks.append([i, field, abs(y-x)/x])
             if field == "p" and "p" not in integers and expected["summary"] is not None and x is not None:
                 assert type(y) is float and 0 <= y <= 1
             if "solver" in expected and field == "p":
@@ -127,8 +142,9 @@ def _compare(expected, observed):
     if expected["summary"] is None:
         assert observed.keys() == {"form"}
     else:
-        assert observed.keys() == {"form", "summary"}
-        summary = observed["summary"].copy()
+        port = expected.get("log_port", "summary")
+        assert observed.keys() == {"form", port}
+        summary = observed[port].copy()
         if "solver" in expected:
             iterations = summary.pop("iterations")
             low, high = expected["solver"]["iterations"]
@@ -138,7 +154,8 @@ def _compare(expected, observed):
     return dict(conclusion="pass", sample_annotations=names, annotation_cells=len(actual["labels"]["sample"])*len(names),
                 axes_sha256=analysis._digest(actual["axis_info"]), info_sha256=analysis._digest(actual["info"]),
                 max_abs=max(e[1] for e in differences), max_relative=max(e[2] for e in differences),
-                errors_location_absolute_relative=differences, missing=missing)
+                errors_location_absolute_relative=differences, missing=missing,
+                positive_relative_by_row_field=relative_checks)
 
 
 def _writer(text, source):
@@ -146,7 +163,7 @@ def _writer(text, source):
     names = source["axis_info"].get("sample", [])
     rows = pd.read_csv(StringIO(text), dtype=str, na_filter=False)
     assert rows.columns.tolist() == fields + names
-    assert rows[names].to_dict("list") == {k: source["info"][k] for k in names}
+    assert rows[names].to_dict("list") == {k: list(map(str, source["info"][k])) for k in names}
     numeric = [[None if x == "" else float(x) for x in row] for row in rows[fields].to_numpy()]
     assert numeric == source["data"]
     # CSV headers can still mention original units after a transformation.
@@ -164,7 +181,14 @@ def audit(case, record):
         name, outputs = step["id"], step["outputs"]
         assert step["status"] == "succeeded"
         assert step["port_sha256"] == {k: analysis._digest(v) for k, v in outputs.items()}
-        if name.startswith("write_"):
+        if name == "to_mtx":
+            from field_formats import matrix_reread
+
+            for port, text in outputs.items():
+                assert record["result"][port] == text
+                assert record["file_sha256"][port] == sha256(text.encode()).hexdigest()
+            check = matrix_reread(outputs, forms["selected"])
+        elif name.startswith("write_"):
             key = name.removeprefix("write_")
             text = record["result"][key]
             assert outputs == {"csv": text} and record["file_sha256"][key] == sha256(text.encode()).hexdigest()
@@ -174,6 +198,17 @@ def audit(case, record):
             forms[name] = outputs["form"]
             node, = [n for n in case.graph["nodes"] if n["id"] == name]
             prev = [v.split(".")[0] for v in node["inputs"].values() if not v.startswith("input.")]
+            if "recheck_adjustment" in case.expected[name]:
+                from test_statistics_validation_evidence import LIMIT, reference
+
+                source, = prev
+                raw = [row[0] for row in forms[source]["data"]]
+                _, _, direct = reference(name, raw)
+                differences = [abs(x-y[0]) for x, y in zip(direct, forms[name]["data"], strict=True)]
+                assert max(differences) <= LIMIT
+                assert all(d <= x*5e-13 for d, x in zip(differences, direct, strict=True))
+                check["adjustment_on_observed_input"] = dict(expected=direct, max_abs=max(differences),
+                                                             atol=LIMIT, rtol=5e-13)
             annotations = set(check["sample_annotations"])
             check["omitted_by_input"] = {p: sorted(set(forms[p]["axis_info"].get("sample", []))-annotations)
                                          for p in prev}
@@ -186,7 +221,10 @@ def audit(case, record):
 @pytest.mark.parametrize("case_fn", [traits, conformal, hourly, iris_regression,
                                      penguin_calibration, penguin_mass, spray_counts])
 def test_field_comparisons(case_fn, workspace, tmp_path, record_property):
-    case = case_fn()
+    run_field_case(case_fn(), workspace, tmp_path, record_property)
+
+
+def run_field_case(case, workspace, tmp_path, record_property):
     cap, path, ops = _prepare(case, workspace, tmp_path)
     try:
         record = workspace.run(cap, retain_forms=True)
@@ -196,7 +234,12 @@ def test_field_comparisons(case_fn, workspace, tmp_path, record_property):
         raise
     _save(path, "record.json", dict(record=record, sha256=analysis._digest(record)))
     for key, text in record["result"].items():
-        _save(path, key + ".csv", text.encode())
+        filename = key + ".csv"
+        if case.graph["outputs"][key].startswith("to_mtx."):
+            from test_matrix_market_exchange import NAMES
+
+            filename = NAMES[key]
+        _save(path, filename, text.encode())
     interpreter.verify_record(record, case.graph, ops)
     results = audit(case, record)
     report = dict(run=record["run_id"], capsule=cap, steps=results, acceptance=False,
@@ -245,7 +288,10 @@ def _negative(mode):
 
 @pytest.mark.parametrize("mode", [*SOURCES, "gaps", "duplicate", "island"])
 def test_field_limits(mode, workspace, tmp_path, record_property):
-    case, node, message = _negative(mode)
+    run_field_rejection(*_negative(mode), workspace, tmp_path, record_property)
+
+
+def run_field_rejection(case, node, message, workspace, tmp_path, record_property):
     case.details["expected_failure"] = dict(node=node, message=message)
     cap, path, _ = _prepare(case, workspace, tmp_path)
     with pytest.raises(analysis.AnalysisError) as exc:

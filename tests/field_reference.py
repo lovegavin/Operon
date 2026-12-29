@@ -34,13 +34,14 @@ class Case:
         self.graph["nodes"].append(dict(node, id=key))
         self.expected[key] = dict(reference=method, atol=atol, rtol=rtol, form=expected, summary=summary)
 
-    def read(self, key, frame, fields, annotations):
+    def read(self, key, frame, fields, annotations, *, counts=False):
         # Select columns by name; keep original text annotations even when numeric-looking.
         self.graph["inputs"][key] = dict(type="text", file=key + ".csv")
         self.raw[key] = frame.to_csv(index=False, lineterminator="\n")
-        reader = _node("read_table", "input." + key, format="csv_header",
+        properties = dict(representation="counts") if counts else {}
+        reader = _node("read_table", "input." + key, format="csv_header", **properties,
                        columns=",".join(fields), info_columns=",".join(annotations))
-        self.add(key, reader, "pandas.read_csv and source projection", form(frame, fields, annotations))
+        self.add(key, reader, "pandas.read_csv and source projection", form(frame, fields, annotations, **properties))
 
     def write(self, key):
         name = "write_" + key

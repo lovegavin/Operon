@@ -106,7 +106,7 @@ def _frames(inputs, params):
     return frames
 
 
-def verify(case, inputs, params, outputs):
+def _reference(case, inputs, params):
     from scipy.linalg import qr
     from statsmodels.regression.linear_model import OLS
 
@@ -148,12 +148,19 @@ def verify(case, inputs, params, outputs):
                    imputed=imputed, sample_ids=ids.tolist(), control_names=c.columns.tolist(),
                    excluded={k: v.index.difference(ids, sort=False).tolist() for k, v in frames.items()},
                    pairing=pairing, samples=params.get("samples", "strict"), missing=missing)
-    assert outputs.keys() == {"form", "summary"} and outputs["summary"] == summary
-    f = outputs["form"]
     fields = [params["left_label"], params["right_label"]]
     info = {fields[0]: list(x), fields[1]: list(y), "representation": "partial.pearson", "missing_code": None}
     labels = dict(sample={k: i for i, k in enumerate(x)}, feature=dict(r=0, t=1, p=2, df=3))
-    assert f == dict(dims=["sample", "feature"], axis_info={"sample": fields}, data=f["data"], info=info, labels=labels)
+    return dict(dims=["sample", "feature"], axis_info={"sample": fields}, data=expected, info=info, labels=labels), summary
+
+
+def verify(case, inputs, params, outputs):
+    reference, summary = _reference(case, inputs, params)
+    assert outputs.keys() == {"form", "summary"} and outputs["summary"] == summary
+    f = outputs["form"]
+    expected, df = reference["data"], summary["df"]
+    fields, labels, info = reference["axis_info"]["sample"], reference["labels"], reference["info"]
+    assert f == dict(reference, data=f["data"])
     check_writes(f, selected=fields)
     assert len(f["data"]) == len(expected)
     assert all(type(r[3]) is int and r[3] == df and -1 < r[0] < 1 and 0 <= r[2] <= 1 for r in f["data"])

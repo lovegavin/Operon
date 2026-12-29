@@ -73,7 +73,7 @@ def fixture(case, side="less", rule="holm"):
     return {"form": form}, params
 
 
-def _reference(name, case, form, params):
+def _reference(name, case, form, params, *, external=None):
     import numpy as np
     from scipy import stats
     from statsmodels.regression.linear_model import OLS
@@ -87,7 +87,7 @@ def _reference(name, case, form, params):
     features = sorted(labels, key=labels.get)
     annotations = form["info"][params["group_key"]]
     order = next(csv.reader([params["group_order"]], skipinitialspace=True))
-    original = list(dict.fromkeys(annotations))
+    original = list(dict.fromkeys(annotations)) if external is None else order
     if case == "permuted":
         original = GROUPS[:len(order)]
     matrix = np.array([[int(g == k) for k in order] for g in annotations])
@@ -100,7 +100,7 @@ def _reference(name, case, form, params):
     data = []
     source = case if case in CONTROL["cases"] else "ordered"
     for j, column in enumerate(values.T):
-        control = CONTROL["cases"][source][j]
+        control = CONTROL["cases"][source][j] if external is None else external[j]
         ranks = stats.rankdata(column, method="average")
         model = OLS(ranks, matrix, hasconst=True).fit()
         distribution = stats.t(model.df_resid) if name == "conover" else stats.norm
