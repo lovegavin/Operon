@@ -39,6 +39,15 @@ def _parse_sums(text):
     return entries
 
 
+def _linux_portable(manifest, digest):
+    """Find a unique Linux package with the independently pinned archive digest."""
+    matches = [name for name, recorded in manifest.items()
+               if recorded == digest and re.fullmatch(r"operon-[0-9]+\.[0-9]+\.[0-9]+-portable-linux-x86_64\.tar\.gz", name)]
+    if len(matches) != 1:
+        raise ValueError("Expected one pinned Operon Linux portable archive")
+    return matches[0]
+
+
 def _release_sums(folder):
     # Public release attachments use .txt. Offline builds can also have the original name.
     published, local = folder / "SHA256SUMS.txt", folder / "SHA256SUMS"
@@ -71,6 +80,19 @@ def test_release_checksums_match_downloads_and_reject_ambiguity(tmp_path):
             _release_sums(tmp_path)
 
 
+def test_peer_archive_selection_uses_its_exact_release_checksum():
+    earlier = "operon-1.0.0-portable-linux-x86_64.tar.gz"
+    current = "operon-1.0.1-portable-linux-x86_64.tar.gz"
+    pin = "b" * 64
+    files = {earlier: "a" * 64, current: pin, current.replace("linux", "windows"): pin, TABLE_WHEEL: pin}
+    assert _linux_portable(files, pin) == current
+    assert _linux_portable(files, "a" * 64) == earlier
+    for manifest in ({}, {earlier: "a" * 64}, {"../" + current: pin}, {current.replace("linux", "windows"): pin},
+                     {current: pin, earlier: pin}):
+        with pytest.raises(ValueError, match="one pinned"):
+            _linux_portable(manifest, pin)
+
+
 class Peer:
     def __init__(self):
         assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", HOST)
@@ -100,12 +122,12 @@ class Peer:
 
     def install(self):
         started = time.monotonic()
-        archive = "../operon-1.0.0-portable-linux-x86_64.tar.gz"
         manifest = _parse_sums(self.shell(
             "if test -f ../SHA256SUMS.txt; then "
             "if test -f ../SHA256SUMS; then cmp ../SHA256SUMS.txt ../SHA256SUMS; fi; "
             "cat ../SHA256SUMS.txt; else cat ../SHA256SUMS; fi"
         ).stdout)
+        archive = "../" + _linux_portable(manifest, SHA)
         checks = [f"{SHA}  {archive}"]
         for name in (TABLE_WHEEL, "m49-regions.csv"):
             checks.append(f"{manifest[name]}  ../{name}")

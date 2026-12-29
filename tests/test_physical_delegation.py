@@ -21,7 +21,6 @@ from test_cross_system_delegation import PLATFORMS, SCHEDULE, _endpoint, _pipe, 
 from test_public_case_matrix import TASKS, _hash, _write
 
 CHANNEL = dict(transport="HTTPS over OpenSSH", independent_replays=0, acceptance=False)
-ARCHIVE = "operon-1.0.0-portable-linux-x86_64.tar.gz"
 
 
 def _digest(value):
@@ -64,7 +63,7 @@ def _driver_files():
     return {name: _hash(root / name) for name in ("test_physical_delegation.py", "test_cross_system_delegation.py",
                                                   "test_portable_https_spatial.py", "test_public_loopback.py",
                                                   "test_peer_outage_live.py", "test_public_case_matrix.py",
-                                                  "runtime_assets.py")}
+                                                  "test_codex_portable_peer_live.py", "runtime_assets.py")}
 
 
 def _run(folder, sync, ports, nonce):
@@ -80,10 +79,40 @@ def _run(folder, sync, ports, nonce):
     _write(folder / sys.platform / "peer.json", dict(endpoint_sha256=other, nonce=nonce))
 
 
+def _linux_archive(work, manifest_digest, archive_digest):
+    from test_codex_portable_peer_live import _linux_portable, _release_sums
+
+    if _hash(work / "SHA256SUMS.txt") != manifest_digest:
+        raise ValueError("Linux release checksums changed")
+    archive = work / _linux_portable(_release_sums(work), archive_digest)
+    if _hash(archive) != archive_digest:
+        raise ValueError("Linux archive changed")
+    return archive
+
+
+def test_physical_archive_requires_both_pins(tmp_path):
+    archive = tmp_path / "operon-1.0.1-portable-linux-x86_64.tar.gz"
+    archive.write_bytes(b"portable")
+    digest = _hash(archive)
+    sums = tmp_path / "SHA256SUMS.txt"
+    sums.write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+    pin = _hash(sums)
+    assert _linux_archive(tmp_path, pin, digest) == archive
+    with pytest.raises(ValueError, match="one pinned"):
+        _linux_archive(tmp_path, pin, "0" * 64)
+    archive.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="archive changed"):
+        _linux_archive(tmp_path, pin, digest)
+    sums.write_text(f"{_hash(archive)}  {archive.name}\n", encoding="ascii")
+    with pytest.raises(ValueError, match="checksums changed"):
+        _linux_archive(tmp_path, pin, _hash(archive))
+
+
 def _linux():
     assert sys.platform == "linux" and __debug__
     config = json.loads(sys.stdin.buffer.readline())
     work = Path.cwd()
+    archive = _linux_archive(work, config["linux_sums_sha256"], config["linux_sha256"])
     dest = work / ("pair-" + config["nonce"])
     dest.mkdir()
     for key in list(os.environ):
@@ -92,7 +121,7 @@ def _linux():
     os.environ.update(OPERON_CASE_LINUX=str(work / "driver" / config["baseline"]),
                       OPERON_SPATIAL_INPUTS=str(work / "driver/spatial"),
                       OPERON_PUBLIC_INPUTS=str(work / "driver/public"),
-                      OPERON_TEST_INITIATOR_ARCHIVE=str(work / ARCHIVE),
+                      OPERON_TEST_INITIATOR_ARCHIVE=str(archive),
                       OPERON_TEST_INITIATOR_SHA256=config["linux_sha256"],
                       OPERON_TEST_SUMS_SHA256=config["linux_sums_sha256"],
                       OPERON_TEST_CANVAS_BUILD=str(config["build"]))
