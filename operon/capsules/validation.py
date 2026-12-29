@@ -16,6 +16,16 @@ from .sources import SourceTree
 # Bind the reviewed evidence as well as the implementation. A recalculated
 # manifest alone cannot distinguish a rewritten comparison from an original.
 _REVIEWED = {
+    ("operon-forecast", "1.0.0", "forecast.binary_set"):
+        "c005de9c267aa0730b3be3f49bfae654a28ee3f1c0bcc01299cb1e974f430f49",
+    ("operon-forecast", "1.0.0", "forecast.changepoints"):
+        "a88e84931bf2901f2e55e893cda177cbd1952fc9e8bf0fff8f49b9ad3e70b882",
+    ("operon-forecast", "1.0.0", "forecast.interval"):
+        "a299e3807d94a7227d5c72dd4bdcdbdd0717c7fe7a07e6f2f60b47bb57bf00b2",
+    ("operon-forecast", "1.0.0", "forecast.local_level"):
+        "2faa103c9d5de1285d0940e44c30970491efdea8c862228a04851ee52cef885a",
+    ("operon-forecast", "1.0.0", "forecast.viterbi"):
+        "aa8bc208c2cb84ff23dd13a0ac947900e1ef9beb7d1430a6e1abc2d354b7e899",
     ("operon-glm", "1.0.0", "glm.gamma"):
         "d17a445a46791980ee7b74e7bf850c32adbe4c7d1748c3c5e7538518cbe6f23d",
     ("operon-glm", "1.0.0", "glm.inverse_gaussian"):

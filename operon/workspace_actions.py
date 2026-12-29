@@ -11,7 +11,7 @@ from xml.etree import ElementTree
 
 from . import analysis_files
 from .accounts import Accounts, AccountsError, _peer_generation
-from .analysis import (AnalysisError, Workspace, _CAPSULE, _MAX_INPUT, _REQUEST,
+from .analysis import (AnalysisError, Workspace, MAX_ANALYSIS_NODES, _CAPSULE, _MAX_INPUT, _REQUEST,
                        _REVISION, _RUN, _TABLE_RELEASES, _digest, _encode, _group_sources, _FORM_TABLE_RELEASES, _id, _parse_graph,
                        _retention, _static_chart, _unique, _valid_groups)
 from .analysis_queue import LocalQueue
@@ -92,7 +92,7 @@ def _check_graph(text):
             _filename(field['file'], 'input')
             if field['type'] != 'text':
                 raise ValueError
-        if not isinstance(graph['nodes'], list) or not 1 <= len(graph['nodes']) <= 16:
+        if not isinstance(graph['nodes'], list) or not 1 <= len(graph['nodes']) <= MAX_ANALYSIS_NODES:
             raise ValueError
         for node in graph['nodes']:
             _fields(node, 'node', {'id', 'operator', 'params', 'inputs'})
@@ -222,7 +222,7 @@ def _check_job(job, *, status=False):
         _fields(progress, 'progress', {'completed', 'total', 'reused', 'current', 'operator'})
         _require(all(type(progress[key]) is int for key in ('completed', 'total', 'reused')))
         done, total, current = progress['completed'], progress['total'], progress['current']
-        _require(0 <= progress['reused'] <= done <= total <= 16 and total > 0)
+        _require(0 <= progress['reused'] <= done <= total <= MAX_ANALYSIS_NODES and total > 0)
         if current is None:
             _require(done > 0 and progress['operator'] is None)
         else:
@@ -243,7 +243,7 @@ def _check_history(result):
         _id(_REVISION, row['revision'])
         _require(row['revision'] not in revisions and type(row['current']) is bool and _label(row['name']))
         _require(all(type(row[k]) is int and row[k] >= 0 for k in counts))
-        _require(1 <= row['node_count'] <= 16)
+        _require(1 <= row['node_count'] <= MAX_ANALYSIS_NODES)
         revisions.add(row['revision'])
     for row in _rows(result['capsules']):
         _fields(row, 'capsule', {'capsule_id', 'revision', 'runs'}, {'run_supported'})

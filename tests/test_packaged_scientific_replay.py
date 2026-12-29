@@ -25,6 +25,7 @@ PARTITION = ("operon-partition", "1.1.0")
 CLASSIFICATION = ("operon-classification", "1.0.1")
 INFLUENCE = ("operon-influence", "1.0.0")
 TWO_SAMPLE = ("operon-twosample", "1.0.0")
+FORECAST = ("operon-forecast", "1.0.0")
 GLM = ("operon-glm", "1.0.0")
 ANNOTATION = ("operon-annotation", "1.0.0")
 ALIGNMENT = ("operon-alignment", "1.0.0")
@@ -75,6 +76,8 @@ def _packages(folder, digest, tmp_path):
         libs.add(TWO_SAMPLE)
     if wheel_filename(*ASSOCIATION) in available:
         libs.add(ASSOCIATION)
+    if wheel_filename(*FORECAST) in available:
+        libs.add(FORECAST)
     if wheel_filename(*GLM) in available:
         libs.add(GLM)
     if wheel_filename(*ANNOTATION) in available:
@@ -198,7 +201,11 @@ def _runtime_measure(key, parts, root, data, monkeypatch):
             return {"run": isolated, "OUTPUTS": metadata["outputs"]}
 
         patch.setattr(runpy, "run_path", load_entry)
-        if key[:2] == GLM:
+        if key[:2] == FORECAST:
+            import test_forecast_evidence as forecast
+
+            measured = [forecast.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
+        elif key[:2] == GLM:
             import test_glm_evidence as glm
 
             measured = [glm.measurement(key[2].split(".", 1)[1], parts["operator.py"], isolated)]
@@ -274,6 +281,8 @@ def _count_positions(metadata, saved):
     # An integer-valued measurement need not be a count (e.g. a score or a probability).
     pair = metadata["library_id"], metadata.get("library_version")
     name, source = metadata["operator_id"], saved["input"]
+    if pair == FORECAST:
+        return {(i,) for i in source["layout"]["discrete"]}
     if pair == GLM:
         return {(len(source["terms"]), 1)}
     if pair == ANNOTATION:
@@ -433,6 +442,9 @@ def test_packaged_scientific_replay(tmp_path, monkeypatch, record_property):
     if INFLUENCE in modules:
         extra += 8
         cases += 32
+    if FORECAST in modules:
+        extra += 5
+        cases += 60
     if GLM in modules:
         extra += 4
         cases += 48

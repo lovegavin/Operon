@@ -15,6 +15,7 @@ from operon.libraries import install_library, uninstall_library
 from scripts import build_matrix_library, build_spatial_library, build_statistics_library
 from scripts import build_classification_library, build_influence_library, build_partition_library
 from scripts import build_agreement_library, build_association_library, build_calibration_library
+from scripts import build_forecast_library
 from scripts import build_glm_library
 from scripts import build_annotation_library
 from scripts import build_alignment_library
@@ -33,14 +34,15 @@ def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_
                    build_twosample_library, build_association_library, build_diagnostics_library,
                    build_agreement_library, build_calibration_library, build_grayscale_library,
                    build_similarity_library, build_partial_library, build_probability_library, build_posthoc_library,
-                   build_binomial_library, build_alignment_library, build_annotation_library, build_glm_library):
+                   build_binomial_library, build_alignment_library, build_annotation_library, build_glm_library,
+                   build_forecast_library):
         install_library(workspace.data, module.build(tmp_path / "wheels"))
     catalog, _, ambiguous = analysis._available(workspace.data, analysis._catalog())
     assert not ambiguous
     approved = {k for k in interpreter._APPROVED if k[:2] in validation.RELEASES}
     assert approved == validation._REVIEWED.keys()
     assert len(approved - catalog.keys()) == 117
-    assert catalog.keys() <= approved and len(catalog) == 112
+    assert catalog.keys() <= approved and len(catalog) == 117
     rows = []
     for key, pair in sorted(catalog.items()):
         files = catalog.companions[key]
@@ -64,13 +66,14 @@ def test_every_current_operator_has_matching_scientific_evidence(workspace, tmp_
                 ("operon-probability", "1.0.0"): (3, 61), ("operon-posthoc", "1.0.0"): (2, 72),
                 ("operon-binomial", "1.0.0"): (1, 55), ("operon-alignment", "1.0.0"): (1, 54),
                 ("operon-annotation", "1.0.0"): (1, 64),
-                ("operon-glm", "1.0.0"): (4, 48)}
+                ("operon-glm", "1.0.0"): (4, 48),
+                ("operon-forecast", "1.0.0"): (5, 60)}
     assert {key[:2] for key in catalog} == expected.keys()
     for pair, counts in expected.items():
         cases = [row["cases"] for row in rows if row["identity"][:2] == pair]
         assert (len(cases), sum(cases)) == counts
     current = rows
-    assert len(current) == 112 and sum(row["cases"] for row in current) == 752
+    assert len(current) == 117 and sum(row["cases"] for row in current) == 812
     record_property("scientific_evidence", json.dumps(current))
 
 

@@ -5,3 +5,8 @@ build>=1.2
 setuptools>=69
 # Reference software for synthetic grayscale validation only.
 scikit-image==0.25.2
+# Independent references for tests/test_forecast_evidence.py.
+crepes==0.9.1
+hmmlearn==0.3.3
+ruptures==1.1.10; python_version < '3.14'
+statsmodels>=0.14

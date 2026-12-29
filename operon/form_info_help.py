@@ -289,6 +289,22 @@ def description(binding):
                 "info.upper, info.alphabet or info.ploidy. Bind column names in order to output_key on the new "
                 f"sample axis. Write {name}_p with info.representation=pvalue. Drop original annotations, encodings "
                 "and units. Log statistics in column order. Stop on an invalid approximation or probability underflow.")
+    elif library == "operon-forecast" and version == "1.0.0":
+        from .operator_help import _FORECAST
+
+        if operator not in _FORECAST:
+            return None
+        pair = ("按 sample 和 feature 标签位置读表，支持转置。拒绝 info.encoders 编码的编号和数值列，"
+                "以及带 info.representation、info.transform、info.method、info.normal_score、info.lower、"
+                "info.upper、info.ploidy 或 info.alphabet 的表。仅保留输出行对应的样本标签与 sample_key 文本编号。"
+                "区间与预测集只输出预测行，变点表以各段首行标识该段。写入缺失标记，移除其余注释和编码。"
+                "CSV 保留数值和编号列，缺失值写空，标签位置和其他元信息不随文件导出。",
+                "Read sample and feature by label position in either orientation. Reject info.encoders on IDs "
+                "or measurements and tables with info.representation, info.transform, info.method, info.normal_score, "
+                "info.lower, info.upper, info.ploidy or info.alphabet. Retain sample labels and sample_key text IDs "
+                "for output rows only. Conformal outputs select test rows. Each segment uses its first row ID. "
+                "Write the missing marker and drop other annotations and encodings. CSV retains numbers and IDs, "
+                "with blanks for missing cells. Label positions and other metadata are lost on export.")
     elif library == "operon-glm" and version == "1.0.0":
         from .operator_help import _GLM
 
@@ -632,7 +648,7 @@ def usage(binding):
             if writes:
                 writes.add("missing_code")
     elif library in ("operon-partition", "operon-classification", "operon-influence", "operon-diagnostics",
-                     "operon-calibration", "operon-glm"):
+                     "operon-calibration", "operon-glm", "operon-forecast"):
         depends.update(_CLEARED | {"missing_code", "encoders"})
         writes.add("missing_code")
         removes.add("encoders")

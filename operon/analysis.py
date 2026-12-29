@@ -47,6 +47,7 @@ _MTX_FILES = {
 }
 _MAX_INPUT = 1024 * 1024
 _MAX_GRAPH = graph_exchange.MAX_GRAPH
+MAX_ANALYSIS_NODES = 64
 _MAX_EXCHANGE_PLAN = exchange.MAX_PLAN
 _MAX_EXCHANGE_RECORD = 32 * 1024 * 1024
 
@@ -145,8 +146,8 @@ def _parse_graph(text):
 
 
 def _check_graph_limits(graph):
-    if isinstance(graph.get('nodes'), list) and len(graph['nodes']) > 16:
-        raise ValueError('At most 16 nodes per local analysis')
+    if isinstance(graph.get('nodes'), list) and len(graph['nodes']) > MAX_ANALYSIS_NODES:
+        raise ValueError(f'At most {MAX_ANALYSIS_NODES} nodes per local analysis')
     # The stored representation can grow when decimal tokens are normalized.
     if len(_encode(graph)) > _MAX_GRAPH:
         raise ValueError('Graph exceeds the size limit')
@@ -379,7 +380,7 @@ def _retire_cache(cache, binding):
 def _valid_resume(source, run):
     return (isinstance(source, dict) and source.keys() == {'run_id', 'sha256', 'count'}
             and isinstance(source['run_id'], str) and _RUN.fullmatch(source['run_id'])
-            and source['run_id'] != run and type(source['count']) is int and 1 <= source['count'] <= 16
+            and source['run_id'] != run and type(source['count']) is int and 1 <= source['count'] <= MAX_ANALYSIS_NODES
             and isinstance(source['sha256'], str) and _REVISION.fullmatch(source['sha256']))
 
 
@@ -2372,7 +2373,7 @@ class Workspace(_RunStorage):
                 _identifier(graph_id, 'graph_id')
                 name = graph.get('name', graph_id)
                 if (not isinstance(name, str) or not name.strip() or not isinstance(graph['nodes'], list)
-                        or not 1 <= len(graph['nodes']) <= 16 or not isinstance(graph['inputs'], dict)
+                        or not 1 <= len(graph['nodes']) <= MAX_ANALYSIS_NODES or not isinstance(graph['inputs'], dict)
                         or not isinstance(graph['outputs'], dict)):
                     raise ValueError('Invalid graph summary')
                 count = self._graph_file_count(path.stem, graph)

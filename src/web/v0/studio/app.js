@@ -8561,6 +8561,7 @@ async function validFileDigests(record, verified = null, legacy = false) {
 }
 
 const CAPSULE_MEDIA_TYPE = "application/vnd.operon.capsule";
+const MAX_ANALYSIS_NODES = 64;
 const CAPSULE_ARCHIVE_LIMIT = 9 * 1024 * 1024;
 
 async function verifiedContent(file, type) {
@@ -10600,7 +10601,7 @@ const analysisPage = (() => {
         const data = await request("list", {group, value: measure});
         if (epoch !== state.sessionEpoch) return;
         if (group !== value("group") || measure !== value("value")) return;
-        const validSteps = ids => Array.isArray(ids) && ids.length > 0 && ids.length <= 16 &&
+        const validSteps = ids => Array.isArray(ids) && ids.length > 0 && ids.length <= MAX_ANALYSIS_NODES &&
           new Set(ids).size === ids.length && ids.every(id => typeof id === "string" && id !== "input" &&
             /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(id));
         if (data.group !== group || data.value !== measure || !Array.isArray(data.matches) ||

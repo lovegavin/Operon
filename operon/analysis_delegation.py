@@ -16,7 +16,7 @@ from .assets.plan import _exclusive as _asset_writer
 from .capsules.frozen import ASSET_PLAN, historical
 from .engine.fs import FileLock
 from .nodes import placement_fields
-from .analysis import (AnalysisError, Workspace, _CAPSULE, _REVISION, _RUN, _RunStorage, _create, _digest,
+from .analysis import (AnalysisError, Workspace, MAX_ANALYSIS_NODES, _CAPSULE, _REVISION, _RUN, _RunStorage, _create, _digest,
                        _encode, _id, _local_paths, _missing_execution_evidence, _publish, _read, _regular_file,
                        _request_claim, _retire_cache, _retention, _run_cache, _worker_lease)
 
@@ -62,7 +62,7 @@ def _check_request(request, target):
     if 'resume' in request:
         source = request['resume']
         if (not isinstance(source, dict) or source.keys() != {'run_id', 'sha256', 'count'}
-                or type(source['count']) is not int or not 1 <= source['count'] <= 16
+                or type(source['count']) is not int or not 1 <= source['count'] <= MAX_ANALYSIS_NODES
                 or source['run_id'] == request['run_id']):
             raise AnalysisError('invalid_argument', 'Expected a distinct source run and completed steps')
         _id(_RUN, source['run_id'])
@@ -75,7 +75,7 @@ def _valid_progress(value, request, graph=None):
             or any(type(value[key]) is not int for key in ('completed', 'total', 'reused'))):
         return False
     done, total = value['completed'], value['total']
-    if (not 0 <= value['reused'] <= done <= total <= 16 or not total
+    if (not 0 <= value['reused'] <= done <= total <= MAX_ANALYSIS_NODES or not total
             or (graph is not None and total != len(graph['nodes']))
             or value['reused'] != request.get('resume', {}).get('count', 0)):
         return False

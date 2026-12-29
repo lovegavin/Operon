@@ -972,6 +972,83 @@ for _name in _GLM:
     }
 
 
+_FORECAST = {
+    'forecast.interval': (
+        '分割共形预测区间。用独立校准行的绝对残差确定半宽。输出上下限、宽度及是否覆盖真值。'
+        '预测模型须在校准前固定，校准行与预测行须可交换。',
+        'Split conformal intervals. Use absolute calibration residuals for the half-width. Read the bounds, '
+        'width and coverage indicator per test row. Fix the model before calibration and use exchangeable rows.'),
+    'forecast.binary_set': (
+        '二分类共形预测集。用真实类别的 1 减概率作为校准分数。include_0、include_1 分别表示是否纳入该类，'
+        '可同时为 0 或 1。预测模型须在校准前固定，校准行与预测行须可交换。',
+        'Binary conformal sets. Calibrate on one minus the probability of the true class. include_0 and include_1 '
+        'show membership, including empty and two-class sets. Fix the model before calibration and use exchangeable rows.'),
+    'forecast.local_level': (
+        '局部水平卡尔曼滤波。先按等时间间隔排序。假设状态按随机游走变化，两类噪声独立。'
+        '每行先预测再更新。缺测时只预测，增益为 0，观测和新息留空。输出滤波均值与方差。',
+        'Local level Kalman filter. Order equally spaced observations before reading. Assume a random walk and '
+        'independent noises. Predict before each update. Missing observations skip the update with zero gain and '
+        'blank observation and innovation. Read the filtered mean and variance per row.'),
+    'forecast.changepoints': (
+        '均值变点检测。按行序最小化段内平方误差之和与变点惩罚之和。并列时优先分段少、最后一处分界较早的解。'
+        '输出从 0 开始、含起点不含终点的区间、长度、均值和总体标准差。日志保留各段全部编号。',
+        'Detect changes in mean in row order. Minimize within-segment squared error plus a penalty per change. '
+        'Break ties by fewer segments then earlier last cuts. Report zero-based start, exclusive end, length, '
+        'mean and population standard deviation. The log lists all IDs in each segment.'),
+    'forecast.viterbi': (
+        '离散隐马尔可夫模型的维特比解码。把观测、转移矩阵、发射矩阵分别接到 form、transition、emission。'
+        '矩阵行按状态编号对齐。转移列名为状态编号，列序决定从 0 起的状态码。发射列名为 0、1 等连续符号。'
+        '概率行和须在 1±1e-12 内。初态均匀，平局从末端起优先较小状态码。日志提供状态码表和路径对数概率。',
+        'Decode a categorical hidden Markov model. Connect observations to form and matrices to transition and '
+        'emission. Align rows by state ID. Name transition columns by state ID in code order starting at zero. '
+        'Name emission columns 0, 1 and so on. Each row must sum to one within 1e-12. Use a uniform prior. '
+        'Prefer lower codes on ties, starting at the end. The log gives the state lookup and log path probability.'),
+}
+_FORECAST_FIELDS = {
+    'sample_key': ('读表时在 info_columns 选取唯一文本编号列，如 sid。在这里填写同一列名，各输入均须有此列。',
+                   'Select unique text IDs such as sid in the reader’s info_columns. Enter that column name here '
+                   'and use it on every input.'),
+    'response': ('真值列。校准行必须填写。预测行可留空，此时 covered 也留空。二分类仅用 0 或 1。',
+                 'True outcome column. Required for calibration. A missing test outcome leaves covered blank. '
+                 'Use 0 or 1 for binary outcomes.'),
+    'phase': ('分组列。用 0 标记至少两行独立校准数据，用 1 标记需要预测的行。',
+              'Split column. Use 0 for at least two independent calibration rows and 1 for test rows.'),
+    'alpha': ('误覆盖率，介于 0 和 1。按 ceil((n+1)(1−α)) 取第几小的分数，边界计入。'
+              '例如 α=0.1 至少需要 9 行校准数据，否则停止。',
+              'Miscoverage between 0 and 1. Use ascending rank ceil((n+1)(1−α)) and include ties. '
+              'For example, alpha 0.1 requires at least 9 calibration rows for a finite cutoff.'),
+    'value': ('数值列名。按输入行顺序处理，请先排列好观测顺序。', 'Numeric column name. Order rows before reading.'),
+    'min_size': ('每段最少观测数，填正整数。完整序列须足以分两段。长序列在最坏情况下耗时随长度平方增长。',
+                 'Positive minimum segment length. Supply a complete series long enough for two segments. '
+                 'Worst-case time is quadratic in series length.'),
+    'penalty': ('每增加一个变点的正惩罚，单位是观测值单位的平方。较大值倾向于更少的分段。',
+                'Positive penalty per change, in squared measurement units. Larger values favor fewer segments.'),
+    'symbol': ('观测表中的符号列名。每行须有从 0 起的整数，对应发射矩阵列名。',
+               'Observation column of zero-based integer symbols matching the emission column names.'),
+    'process_variance': ('每步状态增量的方差，须大于 0。', 'Positive variance of the state increment per step.'),
+    'observation_variance': ('测量误差的方差，须大于 0。', 'Positive measurement error variance.'),
+    'initial_mean': ('可选。默认用首个观测值初始化，首行也参与更新。首行缺测时必须指定。',
+                     'Defaults to the first observation, which also enters the first update. '
+                     'Required when the first observation is missing.'),
+    'initial_variance': ('首次预测前的正方差，默认 1。首次预测时再加过程方差。',
+                         'Positive prior variance, default 1. Add process variance at the first prediction.'),
+}
+for _name, _fields in {
+    'forecast.interval': 'response phase alpha',
+    'forecast.binary_set': 'response phase alpha',
+    'forecast.local_level': 'value process_variance observation_variance initial_mean initial_variance',
+    'forecast.changepoints': 'value min_size penalty',
+    'forecast.viterbi': 'symbol',
+}.items():
+    _hints = {k: dict(zip(('zh', 'en'), _FORECAST_FIELDS[k], strict=True)) for k in ['sample_key', *_fields.split()]}
+    if _name == 'forecast.interval':
+        _hints['prediction'] = {'zh': '完整的点预测列名。', 'en': 'Column of complete point predictions.'}
+    if _name == 'forecast.binary_set':
+        _hints['prediction'] = {'zh': '类别 1 的预测概率列名，所有值须在 [0, 1] 内。',
+                                'en': 'Column of class 1 probabilities, all in [0, 1].'}
+    _PARAMETER_HELP['operon-forecast', '1.0.0', _name] = _hints
+
+
 def reviewed(key):
     """Call only for a verified declaration and source."""
     # The runtime-only releases retain the reviewed usage and Form annotations.
@@ -993,6 +1070,8 @@ def reviewed(key):
             labels = _TWO_SAMPLE.get(name)
         elif library == 'operon-diagnostics' and version == '1.0.0':
             labels = _DIAGNOSTICS.get(name)
+        elif library == 'operon-forecast' and version == '1.0.0':
+            labels = _FORECAST.get(name)
         elif library == 'operon-glm' and version == '1.0.0':
             labels = _GLM.get(name)
         elif key == ('operon-annotation', '1.0.0', 'annotation.expand'):

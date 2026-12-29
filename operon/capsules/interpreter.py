@@ -21,6 +21,26 @@ from ..graphs.bindings import (OperatorKey, _identity, inspect_form_graph, norma
 # SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
 # isolation is not a sandbox: never run arbitrary code, even from a valid plan.
 _APPROVED = {
+    ("operon-forecast", "1.0.0", "forecast.binary_set"): (
+        "339d07c9d8bc39f33d982e92e47495e6b30e74c39169aa054df5a684b42cf74e",
+        "5ec03c041c498de499ce25b588a71a713dd3311f7e585eba3f245d3bd80abb83",
+    ),
+    ("operon-forecast", "1.0.0", "forecast.changepoints"): (
+        "25aa9a8fcb5a283d073ccd644aeddccf0a2259f31bbd2405520286f2a8b4bea9",
+        "cc08f62d97345990cf0c10be773b3c67ec5cf2bd625a1fcdf5756631294bfec8",
+    ),
+    ("operon-forecast", "1.0.0", "forecast.interval"): (
+        "9c119f14f79453ff621f2c0c2f59bef5b3300516b48f01749a5f0ab356532f94",
+        "9d78fdc4c97304f052dc6e5856347876b9dbc6ffabf48086c7bb016a4427771c",
+    ),
+    ("operon-forecast", "1.0.0", "forecast.local_level"): (
+        "40d3ef1c798fb33f8d3a524fc2cfe4af1237a64dbbaae225ae25ee38cbce3411",
+        "b6df96082bdc9dac2d8c9a5a11294d0ba370007a29008b0035c4ce052ab67a37",
+    ),
+    ("operon-forecast", "1.0.0", "forecast.viterbi"): (
+        "8129f04e46c426d81d7497bb1e57c12891afbdd008112e31025c817ec1f0cfd5",
+        "4034105bb529bb7548f70ddc3c2b3ed35b008a7d135d8a336385e12516268f9f",
+    ),
     ("operon-glm", "1.0.0", "glm.gamma"): (
         "6e35e967abdf5ace6b9959e1086ea0bab49ead637548f78ffb3e870f68a10778",
         "67c81b9cce730446d0380339f41f0876762955b3c9a54c32b8a7aa4b81810099",

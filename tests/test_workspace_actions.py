@@ -203,7 +203,9 @@ def test_ssh_receipts_reject_flag_mismatch_noncanonical_booleans_and_extra_progr
     assert validate_result('status', {'run': RUN}, live) is None
     assert validate_result('status', {'run': RUN}, dict(live, state='cancel_requested',
                            progress=dict(progress, current=None, operator=None, reused=1))) is None
-    for change in ({'completed': True}, {'total': 17}, {'reused': 2}, {'current': True}, {'current': 3},
+    for total in (17, analysis.MAX_ANALYSIS_NODES):
+        assert validate_result('status', {'run': RUN}, dict(live, progress=dict(progress, total=total))) is None
+    for change in ({'completed': True}, {'total': analysis.MAX_ANALYSIS_NODES + 1}, {'reused': 2}, {'current': True}, {'current': 3},
                    {'current': None}, {'operator': None}, {'operator': dict(operator, source=PRIVATE)},
                    {'operator': {'operator_id': 'x'}}, {'outputs': {'form': PRIVATE}}):
         _denied('integrity_error', validate_result, 'status', {'run': RUN}, dict(live, progress=dict(progress, **change)))
