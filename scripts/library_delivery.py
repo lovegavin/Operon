@@ -27,6 +27,11 @@ SUMS = "SHA256SUMS.txt"
 REPOSITORY = "lovegavin/OperonSI"
 ANCHOR = "studio-v1.0.1"
 ANCHOR_PIN = staging.ANCHOR_PIN
+ARCHIVE_TAG = f"{channel.TAG}-archive-{staging.ARCHIVE_PIN[:16]}"
+FIRST_PIN = "dba5e3d28708442ca4bd906ed8154e56b146a53343a2a6bd925b53909bfe9c48"
+# Release ID and attachment IDs, sizes, digests and names at the OperonSI migration.
+ARCHIVED_FILES = "3239941eb4b73232234ec3c5da91ca528ed12ca7880f27886b745c881732a9b9"
+FIRST_FILES = "f41a8b7022f91fae4368a518faab398a0921e7444904237001098e4c720861e5"
 
 
 def _assets(release):
@@ -62,6 +67,68 @@ def _assets(release):
     return wheels, pin
 
 
+def _public_files(release):
+    tag = release["tag_name"]
+    assets = {a["name"]: a for a in release["assets"]}
+    url = channel.official.RELEASES
+    if (type(release.get("id")) is not int or release.get("html_url") != f"{url}/tag/{tag}"
+            or len(assets) != len(release["assets"])
+            or any(a.get("state") != "uploaded" or type(a.get("id")) is not int
+                   or type(a.get("size")) is not int or a["size"] <= 0
+                   or not re.fullmatch(r"sha256:[a-f0-9]{64}", a.get("digest") or "")
+                   or a.get("browser_download_url") != f"{url}/download/{tag}/{name}"
+                   for name, a in assets.items())
+            or len({a["id"] for a in assets.values()}) != len(assets)):
+        raise ValueError("Changed public library attachment")
+    return assets
+
+
+def _file_set_digest(release, assets, names):
+    rows = [f"{release['id']}\n"]
+    for name in sorted(names):
+        item = assets[name]
+        rows.append(f"{item['id']} {item['size']} {item['digest']}  {name}\n")
+    return sha256("".join(rows).encode()).hexdigest()
+
+
+def _check_migration(archive, release, wheels):
+    """Walk one-wheel additions back to the immutable first OperonSI snapshot."""
+    old = _public_files(archive)
+    if (_file_set_digest(archive, old, old) != ARCHIVED_FILES or release.get("name") != channel.TITLE
+            or archive["published_at"] >= release["published_at"]):
+        raise ValueError("Changed historical migration")
+    assets = _public_files(release)
+    body = release["body"].replace("\r\n", "\n")
+    pins = channel.MARKER.findall(body)
+    logs = channel.official.log_index(body, pins, assets)
+    if not logs or pins[-1] != FIRST_PIN:
+        raise ValueError("Missing initial OperonSI snapshot")
+
+    def matches(pin, filenames):
+        dated = channel.names(pin)
+        rows = [(name, name) for name in sorted(filenames)]
+        rows.extend((name, dated[name]) for name in (staging.KEYWORDS, "inventory.json"))
+        raw = "".join(f"{assets[remote]['digest'][7:]}  {name}\n" for name, remote in rows).encode("ascii")
+        public_digest = sha256(channel.checksums(raw, pin)).hexdigest()
+        return sha256(raw).hexdigest() == pin and assets[dated[SUMS]]["digest"] == "sha256:" + public_digest
+
+    retained = set(wheels)
+    if not matches(pins[0], retained):
+        raise ValueError("Changed cumulative library checksums")
+    for current, before in zip(pins, pins[1:]):
+        changed = logs[current].keys() - channel.official.LOG_BASES
+        added = [name for name in retained if changed == {"CHANGELOG-" + channel.official.identity(name)[0]}
+                 and matches(before, retained - {name})]
+        if len(added) != 1:
+            raise ValueError("Previous snapshot changed or expected one new library")
+        retained.remove(added[0])
+    retained.update(channel.names(FIRST_PIN).values())
+    retained.add(channel.official.tree_name(FIRST_PIN))
+    retained.update(channel.official.log_name(k, v) for k, v in logs[FIRST_PIN].items())
+    if _file_set_digest(release, assets, retained) != FIRST_FILES:
+        raise ValueError("Changed initial OperonSI attachments")
+
+
 def predecessor(releases, latest, tag=None):
     """Use publication order, including sets issued after a newer Studio."""
     if not APP_TAG.fullmatch(latest):
@@ -76,6 +143,8 @@ def predecessor(releases, latest, tag=None):
         raise ValueError("Missing original or Latest application")
     if channel.TAG in names and channel.TAG not in public:
         raise ValueError("Library channel is not public")
+    if ARCHIVE_TAG in names and (ARCHIVE_TAG not in public or channel.TAG not in public):
+        raise ValueError("Incomplete public library migration")
     apps = [r for name, r in public.items() if APP_TAG.fullmatch(name)]
     if public[latest]["published_at"] != max(app["published_at"] for app in apps):
         raise ValueError("Latest does not point to the newest Studio release")
@@ -93,6 +162,10 @@ def predecessor(releases, latest, tag=None):
                 raise ValueError("Unexpected cumulative release tag")
             continue
         current, pin = _assets(release)
+        if name == channel.TAG and previous is anchor and ARCHIVE_TAG in public:
+            _check_migration(public[ARCHIVE_TAG], release, current)
+            previous, wheels = release, current
+            continue
         if any(key.startswith("operonsi_") for key in current) and any(
                 key.startswith("operon_") for key in (*wheels, *current)):
             raise ValueError("Mixed historical and current wheel identities")
@@ -109,6 +182,8 @@ def predecessor(releases, latest, tag=None):
         elif not wheels.items() < current.items():
             raise ValueError("Previous wheel missing, renamed, changed or no library added")
         previous, wheels = release, current
+    if ARCHIVE_TAG in public and previous["tag_name"] != channel.TAG:
+        raise ValueError("Missing public library channel after migration")
     return previous, pin
 
 
@@ -196,13 +271,34 @@ def check_ready(report, folder):
                     raise ValueError("Missing execution evidence for the new identity")
 
 
-def verify(released, pin, folders, *, add=None, publish=False, maintenance_proofs=None):
+def verify_asset_reports(folder, reports):
+    """Match the two acquisition runs to the complete cumulative set."""
+    from scripts import library_maintenance
+
+    expected = staging.inventory(folder)
+    systems = set()
+    for path in reports:
+        report = json.loads(path.read_bytes())
+        system = report["system"]
+        if (system in systems or system not in library_maintenance.SYSTEMS
+                or report.get("acquisition") != "managed-download"
+                or report["operators"] != len(expected)
+                or report["wheels"] != len({row["wheel"] for row in expected.values()})):
+            raise ValueError("Unexpected acquisition platform or operator inventory")
+        library_maintenance._assets(report, expected)
+        systems.add(system)
+    if systems != set(library_maintenance.SYSTEMS):
+        raise ValueError("Supply both Windows and Linux acquisition reports")
+
+
+def verify(released, pin, folders, *, add=None, publish=False, maintenance_proofs=None, replays=None):
     """Compare every asset, including the keyword snapshot, to a clean rebuild."""
     if not folders:
         raise ValueError("Missing library artifacts")
     with tempfile.TemporaryDirectory() as tmp:
         baseline = Path(tmp) / "rebuilt"
-        report = staging.stage(released, pin, baseline, add=add, maintenance_proofs=maintenance_proofs)
+        report = staging.stage(released, pin, baseline, add=add, maintenance_proofs=maintenance_proofs,
+                               replays=replays)
         expected = {p.name: file_sha256(p) for p in baseline.iterdir()}
         if set(expected) != report["wheels"].keys() | {staging.KEYWORDS, "inventory.json", SUMS}:
             raise ValueError("Unexpected files in the cumulative set")
@@ -232,7 +328,9 @@ if __name__ == "__main__":
     check = commands.add_parser("verify")
     check.add_argument("--released", type=Path, required=True)
     check.add_argument("--manifest-sha256", required=True)
-    check.add_argument("--add", choices=sorted(staging.GROUPS))
+    check.add_argument("--add", help="Exact library ID selected for an update")
+    check.add_argument("--replays", type=Path, help="Directory with linux.json and win32.json replay evidence")
+    check.add_argument("--asset-reports", nargs=2, type=Path, help="Windows and Linux managed acquisition results")
     check.add_argument("--require-ready", action="store_true")
     check.add_argument("--maintenance-proofs", type=Path)
     check.add_argument("--publish-commit", help="Append both verified builds to the fixed library release")
@@ -242,12 +340,15 @@ if __name__ == "__main__":
     if args.command == "download":
         download(args.out, tag=args.tag, expected=args.expected)
     else:
-        result = verify(args.released, args.manifest_sha256, args.folders, add=args.add,
+        result = verify(args.released, args.manifest_sha256, args.folders, add=args.add, replays=args.replays,
                         publish=args.require_ready or bool(args.publish_commit), maintenance_proofs=args.maintenance_proofs)
+        if args.asset_reports:
+            verify_asset_reports(args.folders[0], args.asset_reports)
         if args.publish_commit:
             from scripts.release_proxy.publish_release import Client, read_token
-            if len({f.resolve() for f in args.folders}) != 2 or not args.latest:
-                parser.error("Publication requires both platform builds and a Studio Latest pin")
+            if (len({f.resolve() for f in args.folders}) != 2 or not args.latest
+                    or not args.asset_reports or not args.replays):
+                parser.error("Publication requires both builds, replay and asset reports, and a Studio Latest pin")
             result = channel.publish(Client(read_token(None), None, REPOSITORY), args.folders[0],
                                      args.publish_commit, previous_pin=args.manifest_sha256, latest=args.latest)
         print(json.dumps(result, sort_keys=True))

@@ -35,7 +35,7 @@ jobs:
       - name: Check access, HTTPS, personal mail and shared materials
         run: >-
           python -m pytest -q --junitxml=studio.xml
-          tests/test_documentation_policy.py tests/test_mail_notifications.py
+          tests/test_documentation_policy.py tests/test_mail_notifications.py tests/test_release_channels.py
           tests/test_lan_identity.py tests/test_workspace_plan_boundary.py
           tests/test_personal_mail.py::test_admin_reviews_verified_capsule_then_wheel_separately
           tests/test_unified_access.py::test_mail_workspace_and_receipt_scopes_cover_actual_payload

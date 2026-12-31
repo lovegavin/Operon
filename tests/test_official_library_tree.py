@@ -6,24 +6,25 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
+from zipfile import ZipFile
 
 import httpx
 import pytest
-from mcp.shared.memory import create_connected_server_and_client_session
 
-from operonsi import analysis, mcp_server
+from operonsi import analysis
 from operonsi.libraries import LibraryError, list_libraries, official
 from scripts import library_channel as channel, library_delivery as delivery, library_logs, library_tree
 from scripts import stage_library_set as staging
 from scripts.stage_library_set import BUILDERS, keyword_snapshot
 from scripts.verify_operator_assets import operators as wheel_operators
-from test_root_cli import invoke
-from test_studio_account_roles_live import SCENARIO
-from test_studio_analysis_live import live_studio, studio_chrome
-from test_web_v0 import env, _owner_headers
+from test_studio_account_roles_live import SCENARIO, _cli
+from test_studio_analysis_live import _studio_ca, live_studio, studio_chrome
+from test_workspace_contract_review import site
 
 
 COMMIT = "a" * 40
+SHARED = "@root/operator-packages/"
 
 
 class Repository:
@@ -75,6 +76,10 @@ class Repository:
                      state="uploaded", browser_download_url=official.DOWNLOAD + file.name)
         self.release["assets"].append(asset)
         return asset
+
+    def attachment(self, name):
+        item, = (asset for asset in self.release["assets"] if asset["name"] == name)
+        return item
 
     def download_digest(self, item, path):
         path.write_bytes(self.files[item["name"]])
@@ -175,38 +180,69 @@ def test_cumulative_publications_preserve_every_attachment(wheels, distribution,
     assert all("install" not in f for v in versions[2:] for f in v["files"])
     assert library_tree.render(tree, repo.files) in repo.release["body"] and repo.release["body"].count(channel.HISTORY) == 1
     assert repo.release["body"].count("Change log") == sum(len(g["libraries"]) for g in tree["groups"])
-    repo.release["assets"].pop()
+    sums = channel.names(updated["manifest"])[channel.SUMS]
+    repo.release["assets"].remove(repo.attachment(sums))
     with pytest.raises(ValueError, match="Incomplete"):
         channel.current(repo.release)
 
 
-def test_three_command_surfaces_share_link_and_files(distribution, env, record_property):
-    root, accounts, web = env
-    headers = _owner_headers(web)
-    key = accounts.issue_mcp_key("owner")["key"]
-    args = ["--token", headers["Authorization"].split()[1], "library-installer", "list"]
-    page = web.get("/api/libraries/release", headers=headers, follow_redirects=False)
+@pytest.fixture
+def admin_api(site):
+    return site.headers(site.call("api-token.issue", auth=site.owner, scope="@all")["key"])
+
+
+def test_three_command_surfaces_share_link_and_files(distribution, site, admin_api, record_property):
+    web = site.client
+    page = web.get("/api/libraries/release", headers=site.owner, follow_redirects=False)
     assert page.status_code == 303 and page.headers["location"] == official.PAGE
-    assert official.PAGE in invoke(root, args).out
-    assert web.get("/api/libraries", headers=headers).json()["result"]["release_url"] == official.PAGE
+    assert site.cli("library-installer", "list", owner=True)["result"]["release_url"] == official.PAGE
+    assert web.get("/api/libraries", headers=site.owner).json()["result"]["release_url"] == official.PAGE
+    assert "release_url" not in web.get("/api/libraries", headers=site.alice).json()["result"]
+    for path in ("/api/libraries/release", "/api/libraries?official=true"):
+        assert web.get(path, headers=site.alice, follow_redirects=False).status_code == 403
+    assert site.request("library-installer.list", official=True).status_code == 403
     assert not distribution.requests
 
     async def fetch():
-        async with create_connected_server_and_client_session(mcp_server.build_server(root, key)) as session:
+        async with site.mcp_session(owner=True) as session:
             return await session.call_tool("library_installer__list", {"official": True})
 
     result = asyncio.run(fetch())
     assert not result.isError and result.content[1].type == "resource_link"
     assert str(result.content[1].uri) == official.PAGE
-    cli = invoke(root, ["--json", *args, "--official"])
-    assert cli.code == 0, cli.err
-    listing = web.get("/api/libraries?official=true", headers=headers).raise_for_status().json()["result"]
-    assert listing == json.loads(cli.out) == json.loads(result.content[0].text)
+    cli = site.cli("library-installer", "list", "--args", '{"official":true}', owner=True)
+    listing = web.get("/api/libraries?official=true", headers=site.owner).raise_for_status().json()["result"]
+    api = site.call("library-installer.list", auth=admin_api, official=True)
+    assert listing == api == cli["result"] == json.loads(result.content[0].text)
     item = listing["official"]["groups"][0]["libraries"][0]["versions"][0]["files"][0]
-    grant = web.post("/api/elevated", headers=headers, json={"purpose": "library-installer.install",
-                     "password": "owner-pass-1"}).raise_for_status().json()["ticket"]
-    installed = mcp_server.dispatch_tool(root, key, "library-installer.install", dict(file=item["install"], ticket=grant))
-    assert installed["digest"] == item["sha256"]
+    assert "library_installer__install" not in site.mcp(owner=True)
+    assert not {"library__review", "library__apply"} & site.mcp()
+    retired = site.request("library-installer.install", auth=admin_api, file=item["install"])
+    assert retired.json()["error"]["code"] == "unknown_command"
+    assert site.request("library.review", auth=admin_api, file=item["install"]).status_code == 403
+    raw = distribution.files[item["name"]]
+    assert sha256(raw).hexdigest() == item["sha256"]
+    assert site.upload(item["name"], raw, SHARED).status_code == 403
+    assert site.upload(item["name"], raw, SHARED, admin_api).status_code == 201
+    file = SHARED + item["name"]
+    ordinary_api = site.headers(site.call("api-token.issue", scope="@all")["key"])
+    for auth in (site.alice, ordinary_api):
+        assert site.request("library.review", auth=auth, file=file).status_code == 403
+        assert site.request("library.apply", auth=auth, file=file, sha256=item["sha256"]).status_code == 403
+    _cli("--url", str(site.client.base_url), "--ca-file", site.root / "data/OperonSI-Trust.cer",
+         "--user", "alice", "--password-stdin", "library", "apply", "--args",
+         json.dumps({"file": file, "sha256": item["sha256"]}), secret="alice-Test-12345\n", error="permission_denied")
+    review = site.cli("library", "review", "--args", json.dumps({"file": file}), owner=True)["result"]
+    assert review["origin"] == file and review["sha256"] == item["sha256"] and review["operators"]
+    missing = site.request("library.apply", auth=admin_api, file=file)
+    assert missing.status_code == 400 and missing.json()["error"]["code"] == "invalid_argument"
+    stale = site.request("library.apply", auth=admin_api, file=file, sha256="0" * 64)
+    assert stale.status_code == 400 and stale.json()["error"]["code"] == "library_digest_mismatch"
+    assert not list_libraries(site.accounts.data_root)
+    installed = site.mcp("library__apply", owner=True, file=file, sha256=review["sha256"])
+    assert installed["digest"] == installed["sha256"] == item["sha256"]
+    assert installed["origin"] == file and installed["operators"] == review["operators"]
+    assert [r["digest"] for r in list_libraries(site.accounts.data_root)] == [item["sha256"]]
     record_property("release_url", listing["release_url"])
 
 
@@ -221,7 +257,7 @@ def test_reject_changed_selection_or_download(distribution, tmp_path, fault):
     elif fault == "replaced":
         repo.files[wheel["name"]] = b"x" * wheel["size"]
     elif fault == "redirect":
-        repo.release["assets"][0]["browser_download_url"] = "https://example.org"
+        repo.attachment(wheel["name"])["browser_download_url"] = "https://example.org"
     elif fault == "bad_name":
         url = "https://example.org/file.whl"
     elif fault == "bad_pin":
@@ -229,7 +265,7 @@ def test_reject_changed_selection_or_download(distribution, tmp_path, fault):
     elif fault == "wrong_file":
         url = url[:-1] + ("0" if url[-1] != "0" else "1")
     elif fault == "missing":
-        repo.release["assets"].pop()
+        repo.release["assets"].remove(repo.attachment(wheel["name"]))
     with pytest.raises(LibraryError):
         official.install(tmp_path / "data", url)
     assert not list_libraries(tmp_path / "data")
@@ -280,7 +316,7 @@ def test_release_documents_are_read_only_and_complete(distribution, wheels, tmp_
             for item in row["files"] if "install" in item} == available
 
 
-def test_log_maintenance_can_resume_and_cannot_replace_files(distribution, tmp_path, monkeypatch):
+def test_log_maintenance_can_resume_and_cannot_replace_files(distribution, wheels, tmp_path, monkeypatch):
     repo = distribution
     before = deepcopy(repo.release)
     before["assets"] = [a for a in before["assets"] if not a["name"].endswith(".md")]
@@ -306,7 +342,7 @@ def test_log_maintenance_can_resume_and_cannot_replace_files(distribution, tmp_p
     result = refresh()
     assert repo.files == expected and refresh() == result and result["release"] == before["id"]
     assert result["manifest"] == official.catalog()["manifest_sha256"]
-    repo.release["assets"][0]["digest"] = "sha256:" + "0" * 64
+    repo.attachment(wheels[0].name)["digest"] = "sha256:" + "0" * 64
     with pytest.raises(ValueError, match="Original attachment changed"):
         refresh()
 
@@ -318,118 +354,176 @@ def test_keyword_changes_and_retirements():
         "新增 / Added — `e`", "定义更新 / Definitions updated — `b`", "废弃 / Retired — `c`"]
 
 
-def test_only_whl_is_eligible_for_local_import(wheels, env, tmp_path, monkeypatch):
+def test_only_whl_is_eligible_for_local_import(wheels, site, admin_api, monkeypatch):
     from operonsi.libraries import installer
-
-    root, accounts, web = env
-    headers = _owner_headers(web)
-    key = accounts.issue_mcp_key("owner")["key"]
-    command = "library-installer.install"
-
-    def grant():
-        return web.post("/api/elevated", headers=headers, json={"purpose": command, "password": "owner-pass-1"}
-                        ).raise_for_status().json()["ticket"]
 
     def unexpected(*args, **kwargs):
         pytest.fail("Non-wheel reached package hashing")
 
-    monkeypatch.setattr(installer, "file_sha256", unexpected)
     raw = wheels[0].read_bytes()
-    for suffix in (".md", ".whl.json", ".zip", ".txt", ".WHL", ""):
-        package = tmp_path / ("library" + suffix)
-        package.write_bytes(raw)
-        staged = web.post("/api/packages/stage", params={"name": package.name}, headers=headers, content=raw)
-        assert staged.status_code == 400 and staged.json()["error"]["code"] == "invalid_argument"
-        body = dict(command=command, args=dict(file=str(package)), ticket=grant())
-        result = web.post("/api/execute", headers=headers, json=body).raise_for_status().json()
-        assert result["error"]["code"] == "library_wheel_invalid"
-        args = ["--json", "--token", headers["Authorization"].split()[1], "--ticket", grant(),
-                "library-installer", "install", "--file", str(package)]
-        cli = invoke(root, args)
-        assert cli.code and json.loads(cli.err)["error"]["code"] == "library_wheel_invalid", cli.err
-        result = mcp_server.dispatch_tool(root, key, command, dict(file=str(package), ticket=grant()))
-        assert result["error"]["code"] == "library_wheel_invalid", result
-    assert not list_libraries(root / "data")
-    assert not (root / "data/package-uploads").exists()
+    digest = sha256(raw).hexdigest()
+    blocked = ["library" + suffix for suffix in (".md", ".whl.json", ".zip", ".txt", ".WHL", "")]
+    for name in [*blocked, wheels[0].name]:
+        assert site.upload(name, raw, SHARED, admin_api).status_code == 201
+    picker = site.call("workspace.list", auth=admin_api, kind="library")
+    assert [entry["name"] for entry in picker["entries"]] == [wheels[0].name]
+    assert site.upload(wheels[0].name, raw, auth=admin_api).status_code == 201
+    staged = site.client.post("/api/packages/stage", params={"name": wheels[0].name},
+                              headers=site.owner, content=raw)
+    assert staged.status_code in (404, 405)
+    assert site.upload("wrong-name.whl", raw, SHARED, admin_api).status_code == 201
+    invalid = site.request("library.review", auth=admin_api, file=SHARED + "wrong-name.whl")
+    assert invalid.status_code == 400 and invalid.json()["error"]["code"] == "library_wheel_invalid"
+    monkeypatch.setattr(installer, "file_sha256", unexpected)
+    for file in (str(wheels[0]), "~/data/" + wheels[0].name):
+        assert site.request("library.review", auth=admin_api, file=file).status_code == 403
+        assert site.request("library.apply", auth=admin_api, file=file, sha256=digest).status_code == 403
+    for name in blocked:
+        args = {"file": SHARED + name, "sha256": digest}
+        for result in (site.request("library.review", auth=admin_api, file=args["file"]),
+                       site.request("library.apply", auth=admin_api, **args)):
+            assert result.status_code == 400 and result.json()["error"]["code"] == "invalid_argument"
+        _cli("--url", str(site.client.base_url), "--ca-file", site.root / "data/OperonSI-Trust.cer",
+             "--user", "owner", "--password-stdin", "library", "apply", "--args", json.dumps(args),
+             secret=site.password + "\n", error="invalid_argument")
+
+    async def reject_non_wheels():
+        async with site.mcp_session(owner=True) as session:
+            for name in blocked:
+                result = await session.call_tool("library__apply", {"file": SHARED + name, "sha256": digest})
+                assert result.isError and json.loads(result.content[0].text)["error"]["code"] == "invalid_argument"
+
+    asyncio.run(reject_non_wheels())
+    assert not list_libraries(site.accounts.data_root)
+    assert not (site.accounts.data_root / "package-uploads").exists()
 
 
-def _scenario(request):
-    if not os.getenv("OPERONSI_TEST_LIVE_STORE"):
-        request.getfixturevalue("distribution")
-    return "/* canvas */" + SCENARIO + r"""
-  await workspacePage('libraries');
-  const tree = q('#library-store-tree');
-  const toggle = () => q('#library-store-toggle').click();
-  const status = () => q('#library-store-status').textContent;
-  const ready = async predicate => {
-    const deadline = Date.now() + 120000;
-    while (!predicate()) {
-      if (Date.now() > deadline || /could not|无法|未安装|not installed/i.test(status())) throw Error(status());
-      await new Promise(resolve => setTimeout(resolve, 80));
+SHARED_INSTALLER = SCENARIO + r"""
+  const install = q('#library-install'), browse = q('#library-browse');
+  const status = () => q('#library-status').textContent;
+  const count = () => doc.querySelectorAll('#library-rows [data-uninstall]').length;
+  const calls = [], send = win.fetch.bind(win);
+  win.fetch = (url, options) => {
+    if (url === '/api/execute') {
+      const {command,args} = JSON.parse(options.body);
+      if (command.startsWith('library.')) calls.push([command, args.file, args.sha256 || null]);
     }
+    return send(url, options);
   };
-  check(!visible(q('#library-store-toggle')) && !visible(q('#library-release')), 'ordinary users see installed libraries only');
-  toggle();
-  check(q('#library-store-panel').hidden && !tree.childElementCount, 'hidden store cannot be opened');
+  const choose = async (index, total) => {
+    check(install.disabled && !q('#library-file').value, 'review before install');
+    browse.click();
+    const modal = '#server-input-picker[open]';
+    await wait('shared wheel picker', () => q(modal + ' .asset-file-name'));
+    check(q(modal+' [data-address]').value.replace(/\/$/,'') === '@root/operator-packages', 'shared only');
+    check(!q(modal+' input[type=file]'), 'no host file chooser');
+    const entries = [...doc.querySelectorAll(modal+' .asset-file-name')];
+    entries.sort((a,b) => a.textContent.localeCompare(b.textContent));
+    check(entries.length === total && entries.every(el => el.textContent.endsWith('.whl')), 'wheel filter');
+    const entry = entries[index], name = entry.textContent, before = count();
+    entry.click();
+    await wait('review '+name, () => !q(modal) && !browse.disabled && !install.disabled);
+    const file = '@root/operator-packages/' + name;
+    const digest = q('#library-sha256').textContent.match(/[a-f0-9]{64}/)?.[0];
+    const operators = [...doc.querySelectorAll('#library-reviewed-operators li')].map(el => el.textContent);
+    check(count() === before && q('#library-file').value === file && q('#library-origin').textContent === file &&
+          visible(q('#library-review')) && digest && operators.length, 'review before confirmation '+name);
+    return {name, digest, operators};
+  };
+  await workspacePage('libraries');
+  check(q('#library-installer').hidden && !visible(browse), 'ordinary users see installed libraries only');
   await logout();
   win.location.hash = '#/canvas';
   await login('Owner', 'canvas');
   await workspacePage('libraries');
-  check(!tree.childElementCount && q('#library-release').target === '_blank', 'lazy store');
-  const page = q('#library-release').href;
-  toggle();
-  const buttons = () => [...tree.querySelectorAll('[data-official-install]')];
-  await ready(() => buttons().length);
-  check(visible(q('#library-browse')) && visible(q('#library-install')), 'keep local import');
-  const files = buttons().map(b => b.dataset.officialInstall);
-  check(files.every(name => name.endsWith('.whl')), 'wheel buttons only');
-  check([...tree.querySelectorAll('a[href$=".md"]')].length >= 12, 'readable log links');
-  check(!q('input[type=file]'), 'server file picker');
-  q('#library-file').value = 'CHANGELOG.whl.md';
-  q('#library-install').click();
-  check(!q('#credential-dialog').open && !q('#library-file').value &&
-        q('#library-status').textContent.includes('.whl'), 'reject document before approval');
-  q('#library-browse').click();
-  await wait('wheel browser', () => q('#server-input-picker[open]')?.innerText.includes('.whl'));
-  q('#server-input-picker [data-dismiss]').click();
-  const filter = q('#library-store-filter');
-  function search(text) {filter.value=text;filter.dispatchEvent(new win.Event('input',{bubbles:true}));}
-  language('zh');
-  search('operonsi-seed');
-  check(buttons().length === 1 && visible(buttons()[0]) && buttons()[0].textContent === '安装', 'filter and locale');
-  fit('store','zh');
-  search('');
-  language('en');
-  fit('store','en');
-  const count = () => doc.querySelectorAll('#library-rows [data-uninstall]').length;
-  for (const [index,name] of files.entries()) {
-    search(name);
-    const button = buttons()[0];
-    check(buttons().length === 1 && visible(button) && button.textContent === 'Install', 'selection ' + name);
-    button.click();
-    await wait('confirm', () => q('#credential-dialog').open);
-    check(q('#credential-dialog').textContent.includes(name), 'exact filename in authorization');
-    approve('Owner');
-    await ready(() => count() === index + 1 && !buttons().length && status().includes('Installed'));
-    check(!q('#library-file').value, 'local selection stays independent');
-  }
-  search('');
-  await observe({names:files, page, widths, approvals, count:count(), remaining:buttons().length});
+  await wait('shared packages', () => visible(browse) && !browse.disabled);
+  check(!q('#library-store-toggle,#library-store-tree,[data-official-install]'), 'no direct store installation');
+  check(install.disabled && !count(), 'no automatic installation');
 """
 
 
-@pytest.mark.parametrize("live_studio", [_scenario], indirect=True, ids=["release-store"])
-def test_browser_install_all_from_store(wheels, live_studio, tmp_path, record_property):
-    observed, _, _, _ = live_studio
-    report = observed.get(timeout=600 if os.getenv("OPERONSI_TEST_LIVE_STORE") else 75)
-    assert report.get("page") == official.PAGE, report
-    assert sorted(report["names"]) == [p.name for p in wheels]
-    assert report["count"] == len(wheels) and not report["remaining"]
-    assert report["approvals"] == ["library-installer.install"] * len(wheels)
+@pytest.fixture
+def released_wheels(request, wheels, monkeypatch, tmp_path):
+    # Complete any optional public downloads before Chromium starts its bounded UI waits.
+    if os.getenv("OPERONSI_TEST_LIVE_STORE"):
+        monkeypatch.setattr(analysis, "TABLES", tmp_path / "absent")
+    else:
+        request.getfixturevalue("distribution")
+    tree = official.catalog()
+    libraries = [lib for group in tree["groups"] for lib in group["libraries"]]
+    assert all(lib["changelog"].endswith(".md") for lib in libraries)
+    assert len(libraries) + len(tree["history"][0]["logs"]) >= 12
+    available = {item["name"]: item for lib in libraries for row in lib["versions"]
+                 for item in row["files"] if "install" in item}
+    for wheel in wheels:
+        item = available[wheel.name]
+        content = official._checked(wheel.name, item["size"], item["sha256"])
+        assert content == wheel.read_bytes()
+    return {wheel.name: available[wheel.name]["sha256"] for wheel in wheels}
+
+
+def _scenario(request):
+    request.getfixturevalue("released_wheels")
+    return SHARED_INSTALLER + r"""
+  await observe({probe:'prepare'});
+  const reviewed = [];
+  for (let index=0; index<WHEEL_COUNT; index++) {
+    const lang = index % 2 ? 'en' : 'zh';
+    language(lang);
+    check(browse.textContent === (lang === 'zh' ? '选择共享算子库包' : 'Choose shared wheel'), 'picker language');
+    const row = await choose(index, WHEEL_COUNT);
+    check(install.textContent === (lang === 'zh' ? '确认安装' : 'Confirm installation'), 'confirmation language');
+    if (index < 2) fit('shared review',lang);
+    check(calls.length === index*2+1 && calls.at(-1)[0] === 'library.review', 'review is separate');
+    reviewed.push(row);
+    install.click();
+    await wait('installed '+row.name, () => !browse.disabled && count() === index+1);
+    check(status().includes(lang === 'zh' ? '安装完成' : 'Installed') && !q('#library-file').value &&
+          q('#library-detail').textContent.includes(row.digest), 'receipt for '+row.name);
+  }
+  await observe({reviewed, calls, widths, count:count()});
+""".replace("WHEEL_COUNT", str(len(request.getfixturevalue("wheels"))))
+
+
+def _login(web):
+    reply = web.post("/api/auth/login", json={"account": "owner", "password": "Owner-Test-12345"})
+    web.headers["Authorization"] = "Bearer " + reply.raise_for_status().json()["token"]
+
+
+@pytest.mark.parametrize("live_studio", [_scenario], indirect=True, ids=["release-shared-review"])
+def test_browser_install_all_from_shared_release(wheels, released_wheels, live_studio, tmp_path, record_property):
+    public = bool(os.getenv("OPERONSI_TEST_LIVE_STORE"))
+    observed, resume, _, url = live_studio
+    ready = observed.get(timeout=60)
+    assert ready == {"probe": "prepare"}, ready
+    with httpx.Client(base_url=url, verify=_studio_ca(tmp_path), trust_env=False, timeout=120) as web:
+        _login(web)
+        page = web.get("/api/libraries/release", follow_redirects=False)
+        assert page.status_code == 303 and page.headers["location"] == official.PAGE
+        for wheel in wheels:
+            assert web.post("/api/workspace/upload", params={"directory": SHARED, "name": wheel.name},
+                            content=wheel.read_bytes()).status_code == 201
+        for name in ("CHANGELOG.whl.md", "example.zip", "example.WHL"):
+            assert web.post("/api/workspace/upload", params={"directory": SHARED, "name": name},
+                            content=b"not a wheel").status_code == 201
+    resume.set()
+    report = observed.get(timeout=120)
+    assert report.get("count") == len(wheels) and len(report["widths"]) == 6, report
+    assert sorted(r["name"] for r in report["reviewed"]) == [p.name for p in wheels]
+    expected_calls = []
+    for row in report["reviewed"]:
+        name, digest = row["name"], row["digest"]
+        assert digest == released_wheels[name]
+        wheel = next(p for p in wheels if p.name == name)
+        expected = [f"{op['operator_id']} · {op['library_id']}@{op['library_version']}"
+                    for op, _ in wheel_operators(wheel)]
+        assert sorted(row["operators"]) == sorted(expected)
+        expected_calls.extend([["library.review", SHARED + name, None], ["library.apply", SHARED + name, digest]])
+    assert report["calls"] == expected_calls
     assert {row["digest"] for row in list_libraries(tmp_path / "data")} == {
         sha256(p.read_bytes()).hexdigest() for p in wheels}
     assert len(analysis.discover(data=tmp_path / "data")["operators"]) == 81
-    record_property("store", json.dumps(dict(report, public=bool(os.getenv("OPERONSI_TEST_LIVE_STORE")))))
+    record_property("shared_install", json.dumps(dict(report, public=public)))
 
 
 def _archive(monkeypatch):
@@ -444,9 +538,7 @@ def _archive(monkeypatch):
                 prerelease=False, html_url=official.PAGE, assets=[asset], body=body)
 
 
-def test_only_exact_archive_has_a_read_only_status(monkeypatch, env, tmp_path):
-    root, _, web = env
-    headers = _owner_headers(web)
+def test_only_exact_archive_has_a_read_only_status(monkeypatch, site, tmp_path):
     archive = _archive(monkeypatch)
     requests = []
 
@@ -455,12 +547,12 @@ def test_only_exact_archive_has_a_read_only_status(monkeypatch, env, tmp_path):
         return json.dumps(archive).encode()
 
     monkeypatch.setattr(official, "_get", fetch)
-    listing = web.get("/api/libraries?official=true", headers=headers).raise_for_status().json()["result"]
+    listing = site.client.get("/api/libraries?official=true", headers=site.owner).raise_for_status().json()["result"]
     assert listing["official"] == dict(status="archive_only", groups=[], history=[], archive_history=[],
                                        manifest_sha256=official.ARCHIVE_PIN)
     assert listing["release_url"] == official.PAGE
-    assert "No installable OperonSI" in invoke(root, [
-        "--token", headers["Authorization"].split()[1], "library-installer", "list", "--official"]).out
+    cli = site.cli("library-installer", "list", "--args", '{"official":true}', owner=True)
+    assert cli["result"] == listing
     selection = official.DOWNLOAD + "operonsi_library-operonsi-seed-2.7.1-py3-none-any.whl#sha256=" + "c" * 64
     with pytest.raises(LibraryError, match="verified file"):
         official.install(tmp_path, selection)
@@ -493,11 +585,7 @@ def test_only_exact_archive_has_a_read_only_status(monkeypatch, env, tmp_path):
     (0, {}, "library_offline"),
     (200, {}, "library_catalog_invalid"),
 ])
-def test_catalog_problem_reaches_studio(monkeypatch, env, status, headers, code):
-    _, _, web = env
-    auth = _owner_headers(web)
-    original = httpx.Client
-
+def test_catalog_problem_reaches_studio(monkeypatch, site, admin_api, status, headers, code):
     def handle(request):
         assert str(request.url) == official.API
         assert "authorization" not in request.headers and "cookie" not in request.headers
@@ -505,11 +593,17 @@ def test_catalog_problem_reaches_studio(monkeypatch, env, status, headers, code)
             raise httpx.ConnectTimeout("test failure")
         return httpx.Response(status, headers=headers, content=b"{}")
 
-    monkeypatch.setattr(httpx, "Client", lambda **kw: original(transport=httpx.MockTransport(handle), **kw))
-    result = web.post("/api/execute", headers=auth, json=dict(command="library-installer.list",
-                                                              args={"official": True})).raise_for_status().json()
-    assert not result["ok"] and result["error"]["code"] == code
-    assert web.get("/api/libraries", headers=auth).raise_for_status().json()["ok"]
+    # Only the simulated release host is offline. All calls to the local gateway use real TLS.
+    def catalog_client(**kwargs):
+        return httpx.Client(transport=httpx.MockTransport(handle), **kwargs)
+
+    monkeypatch.setattr(official, "httpx", SimpleNamespace(Client=catalog_client, HTTPError=httpx.HTTPError))
+    assert site.client.get("/api/libraries?official=true", headers=site.alice).status_code == 403
+    for reply in (site.client.get("/api/libraries?official=true", headers=site.owner),
+                  site.request("library-installer.list", auth=admin_api, official=True)):
+        result = reply.raise_for_status().json()
+        assert not result["ok"] and result["error"]["code"] == code
+    assert site.client.get("/api/libraries", headers=site.owner).raise_for_status().json()["ok"]
 
 
 @pytest.mark.parametrize("name", [
@@ -534,6 +628,35 @@ def test_archives_do_not_reintroduce_test_packages():
     repo = Repository([dict(draft=False, tag_name="studio-v1.0.1",
                             assets=[dict(name=name + "-py3-none-any.whl") for name in names])])
     assert library_tree._archives(repo) == []
+
+
+def test_public_tree_groups_every_independent_library_and_retains_the_earlier_matrix(tmp_path):
+    repo = Repository()
+    current = {staging._wheel(builder) for builder in BUILDERS}
+    matrix = next(name for name in current if official.identity(name)[0] == "operonsi-matrix")
+    old = staging.wheel_filename("operonsi-matrix", "1.3.1")
+    initial = current - {matrix} | {old}
+    digests = {}
+    for name in initial | current:
+        (tmp_path / name).write_bytes(name.encode())
+        digests[name] = sha256(name.encode()).hexdigest()
+    retained = {name: digests[name] for name in initial}
+    tree = library_tree.build(repo, tmp_path, dict(wheels=retained, retained={}), delivery.FIRST_PIN, COMMIT)
+    assert [len(group["libraries"]) for group in tree["groups"]] == [5, 9, 7, 2]
+    name = official.tree_name(delivery.FIRST_PIN)
+    raw = repo.files[name] = json.dumps(tree).encode()
+    previous = dict(assets=[dict(name=name, digest="sha256:" + sha256(raw).hexdigest())],
+                    body=f"<!-- operonsi-set:{delivery.FIRST_PIN} -->")
+    report = dict(wheels=digests, retained=retained, previous_manifest_sha256=delivery.FIRST_PIN)
+    appended = library_tree.build(repo, tmp_path, report, "b" * 64, COMMIT, previous)
+    rows = [library for group in appended["groups"] for library in group["libraries"]]
+    assert len(rows) == len(current) == 23
+    assert {row["id"] for row in rows} == {builder.LIBRARY["name"] for builder in BUILDERS}
+    assert {f["name"]: f["sha256"] for row in rows for v in row["versions"] for f in v["files"]} == digests
+    assert appended["history"][1:] == tree["history"]
+    assert appended["history"][0]["added"] == [" ".join(official.identity(matrix))]
+    versions = next(row["versions"] for row in rows if row["id"] == "operonsi-matrix")
+    assert [v["version"] for v in versions] == [official.identity(matrix)[1], "1.3.1"]
 
 
 def test_delivery_checks_every_retained_package(wheels):
@@ -572,44 +695,60 @@ def _unavailable(request):
         return json.dumps(response).encode()
 
     monkeypatch.setattr(official, "_get", fetch)
-    return SCENARIO + r"""
-  await workspacePage('libraries');
-  check(!visible(q('#library-store-toggle')) && !visible(q('#library-release')), 'user has no store');
+    return SHARED_INSTALLER + r"""
+  await observe({probe:'catalog'});
+  const messages = [];
+  for (const lang of ['zh','en']) {
+    language(lang);
+    const row = await choose(0,1);
+    await observe({probe:lang, digest:row.digest});
+    install.click();
+    await wait('changed file', () => !browse.disabled && q('#library-status').classList.contains('error'));
+    check(!count() && install.disabled && !q('#library-file').value, 'discard outdated review');
+    messages.push(status());
+    fit('review error',lang);
+  }
   await logout();
-  await login('Owner', 'canvas');
+  await login('Owner','canvas');
   await workspacePage('libraries');
-  language('zh');
-  const status = () => q('#library-store-status').textContent;
-  const refresh = () => q('#library-store-refresh').click();
-  const empty = () => !q('#library-store-tree').childElementCount && !visible(q('#library-store-filter'));
-  q('#library-store-toggle').click();
-  await wait('archive read only', () => status().includes('旧版 Operon 归档'));
-  check(empty() && visible(q('#library-browse')) && visible(q('#library-release')), 'read only archive');
-  language('en');
-  check(status().includes('legacy Operon archive'), 'English archive notice');
-  refresh();
-  await wait('rate limit', () => status().includes('rate-limited'));
-  check(empty() && visible(q('#library-install')), 'retain offline installation');
-  language('zh');
-  check(status().includes('请求次数'), 'localized rate limit');
-  refresh();
-  await wait('offline', () => status().includes('检查网络'));
-  refresh();
-  await wait('invalid', () => status().includes('未通过校验'));
-  await logout();
-  await login('Owner', 'canvas');
-  await workspacePage('libraries');
-  language('zh');
-  q('#library-store-toggle').click();
-  await wait('archive on new session', () => status().includes('仅有旧版'));
-  check(empty() && visible(q('#library-install')) && visible(q('#library-browse')), 'local import available');
-  fit('archive', 'zh');
-  await observe({archive:true, widths});
+  await wait('available after sign-in', () => visible(browse) && !browse.disabled && install.disabled);
+  check(!q('#library-status').textContent && !count(), 'fresh review required after login');
+  await observe({messages,widths});
 """
 
 
 @pytest.mark.parametrize("live_studio", [_unavailable], indirect=True, ids=["archive-and-errors"])
-def test_store_diagnostics_in_both_languages(live_studio):
-    observations, _, _, _ = live_studio
+def test_shared_review_diagnostics_in_both_languages(live_studio, wheels, tmp_path):
+    observations, resume, accounts, url = live_studio
+    ready = observations.get(timeout=60)
+    assert ready == {"probe": "catalog"}, ready
+    with httpx.Client(base_url=url, verify=_studio_ca(tmp_path), trust_env=False) as web:
+        for expected in ("archive_only", "library_rate_limited", "library_offline", "library_catalog_invalid",
+                         "archive_only"):
+            if expected == "archive_only":
+                _login(web)
+            result = web.get("/api/libraries?official=true").raise_for_status().json()
+            if expected == "archive_only":
+                tree = result["result"]["official"]
+                assert tree["status"] == expected and not tree["groups"]
+            else:
+                assert not result["ok"] and result["error"]["code"] == expected
+            assert web.get("/api/libraries").raise_for_status().json()["ok"]
+        wheel = wheels[0]
+        assert web.post("/api/workspace/upload", params={"directory": SHARED, "name": wheel.name},
+                        content=wheel.read_bytes()).status_code == 201
+    shared = accounts.data_root / "root-workspace/operator-packages" / wheel.name
+    resume.set()
+    for lang in ("zh", "en"):
+        report = observations.get(timeout=60)
+        assert report == {"probe": lang, "digest": sha256(shared.read_bytes()).hexdigest()}, report
+        # A host administrator replaces the reviewed material before the separate confirmation.
+        with ZipFile(shared, mode="a") as changed:
+            changed.comment = lang.encode()
+        assert sha256(shared.read_bytes()).hexdigest() != report["digest"]
+        resume.set()
     result = observations.get(timeout=60)
-    assert result.get("archive") and len(result["widths"]) == 3, result
+    assert result.get("messages") == ["算子库包已变更。请重新选择并核对。",
+                                      "The wheel changed. Select it again for review."], result
+    assert len(result["widths"]) == 6
+    assert not list_libraries(accounts.data_root)

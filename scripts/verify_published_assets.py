@@ -70,6 +70,14 @@ def main() -> int:
         print(f"release {args.tag} was not found", file=sys.stderr)
         return 1
     published = {asset["name"]: asset for asset in client.assets(release["id"])}
+    if args.tag.startswith("studio-v"):
+        try:
+            publisher.check_channel(args.tag, published)
+            if args.assets is not None:
+                publisher.check_batch(args.tag, [p for p in args.assets.iterdir() if p.is_file()])
+        except publisher.ConfigError as error:
+            print(error, file=sys.stderr)
+            return 1
     report: dict = {"tag": args.tag, "release_id": release["id"], "assets": [], "passed": False}
     if args.assets is None:
         if args.download is None:
@@ -93,6 +101,12 @@ def main() -> int:
         expected: dict[str, str] = {}
         if sums_file.is_file():
             expected = parse_sums(sums_file.read_text(encoding="utf-8"))
+        if args.tag.startswith("studio-v") and all("downloaded_sha256" in e for e in report["assets"]):
+            try:
+                publisher.check_batch(args.tag, [args.download / name for name in published])
+            except publisher.ConfigError as error:
+                print(error, file=sys.stderr)
+                return 1
         for entry in report["assets"]:
             entry["expected_sha256"] = expected.get(entry["name"])
             if entry.get("state") == "error":

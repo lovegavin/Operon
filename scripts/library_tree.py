@@ -27,21 +27,35 @@ GROUPS = [
     (_text("数据读写与整理", "Data preparation"), {
         "operonsi-seed": _text("基础读写与转换", "Input, output and transforms"),
         "operonsi-matrix": _text("矩阵运算", "Matrix operations"),
+        "operonsi-alignment": _text("数据对齐", "Data alignment"),
+        "operonsi-annotation": _text("注释展开", "Annotation expansion"),
         "operonsi-partition": _text("数据划分", "Partitioning"),
     }),
     (_text("统计与推断", "Statistics and inference"), {
         "operonsi-statistics": _text("统计分析", "Statistics"),
         "operonsi-association": _text("关联分析", "Association"),
         "operonsi-twosample": _text("双样本检验", "Two-sample tests"),
+        "operonsi-agreement": _text("一致性检验", "Agreement tests"),
+        "operonsi-binomial": _text("二项区间", "Binomial intervals"),
+        "operonsi-bivariate": _text("双变量统计", "Bivariate statistics"),
+        "operonsi-partial": _text("偏相关", "Partial correlation"),
+        "operonsi-posthoc": _text("事后检验", "Post-hoc tests"),
+        "operonsi-probability": _text("概率与多重校正", "Probability and multiple testing"),
         "operonsi-analysis": _text("比较与推断", "Comparison and inference"),
     }),
     (_text("建模与评估", "Modeling and evaluation"), {
         "operonsi-classification": _text("分类评估", "Classification"),
         "operonsi-influence": _text("影响诊断", "Influence diagnostics"),
+        "operonsi-calibration": _text("模型校准", "Model calibration"),
+        "operonsi-diagnostics": _text("回归诊断", "Regression diagnostics"),
+        "operonsi-glm": _text("广义线性模型", "Generalized linear models"),
+        "operonsi-forecast": _text("预测与时间序列", "Forecasting and time series"),
+        "operonsi-similarity": _text("样本相似性", "Sample similarity"),
         "operonsi-modeling": _text("模型诊断与预测", "Model diagnostics and forecasting"),
     }),
-    (_text("空间分析", "Spatial analysis"), {
+    (_text("空间与图像", "Spatial and image analysis"), {
         "operonsi-spatial": _text("空间数据处理", "Spatial data processing"),
+        "operonsi-grayscale": _text("灰度图像分割", "Grayscale segmentation"),
     }),
     (_text("早期格式归档", "Legacy formats"), LEGACY_IDS),
 ]

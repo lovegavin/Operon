@@ -1,5 +1,6 @@
 """Cumulative wheel staging checks for docs/protocol/operator-library.md."""
 
+from copy import deepcopy
 from hashlib import sha256
 import json
 import os
@@ -517,6 +518,97 @@ def test_historical_channel_is_read_only_and_not_a_current_release(chain, monkey
             channel.read_snapshot(dict(previous, assets=[changed_asset, *previous["assets"][1:]]))
 
 
+@pytest.fixture
+def migrated_channel(chain, monkeypatch):
+    def attach(row, files):
+        prefix = f"{official.RELEASES}/download/{row['tag_name']}/"
+        for name, digest in files.items():
+            row["assets"].append(dict(name=name, id=len(row["assets"]) + 1, size=12, state="uploaded",
+                                      digest="sha256:" + digest, browser_download_url=prefix + name))
+
+    archive = _release(delivery.ARCHIVE_TAG, 11, html_url=f"{official.RELEASES}/tag/{delivery.ARCHIVE_TAG}")
+    attach(archive, {name: "b" * 64 for name in release.SOURCE_UPGRADES.values()})
+    page = _release(channel.TAG, 12, name=channel.TITLE, html_url=official.PAGE, body=channel.HISTORY + "\n")
+    wheels = {}
+
+    def extend(version):
+        name = release.wheel_filename("operonsi-matrix", version)
+        digest = wheels[name] = sha256(name.encode()).hexdigest()
+        entries = {**dict(sorted(wheels.items())), release.KEYWORDS: "a" * 64, "inventory.json": digest}
+        sums = "".join(f"{value}  {file}\n" for file, value in entries.items()).encode()
+        pin = sha256(sums).hexdigest()
+        dated = channel.names(pin)
+        logs = {k: sha256((k + pin).encode()).hexdigest() for k in official.LOG_BASES | {"CHANGELOG-operonsi-matrix"}}
+        attach(page, {name: digest, official.tree_name(pin): digest, dated[release.KEYWORDS]: "a" * 64,
+                      dated["inventory.json"]: digest, dated[channel.SUMS]: sha256(channel.checksums(sums, pin)).hexdigest(),
+                      **{official.log_name(k, v): v for k, v in logs.items()}})
+        markers = f"<!-- operonsi-set:{pin} -->\n<!-- operonsi-logs:{pin} {json.dumps(logs)} -->\n"
+        page["body"] = page["body"].replace(channel.HISTORY + "\n", channel.HISTORY + "\n" + markers)
+        return pin
+
+    monkeypatch.setattr(delivery, "FIRST_PIN", extend("1.3.1"))
+    for row, field in [(archive, "ARCHIVED_FILES"), (page, "FIRST_FILES")]:
+        files = {a["name"]: a for a in row["assets"]}
+        monkeypatch.setattr(delivery, field, delivery._file_set_digest(row, files, files))
+    first = deepcopy(page)
+    current = extend("1.3.2")
+    return chain[0], archive, first, page, current
+
+
+def test_migrated_channel_preserves_previous_distribution_and_each_new_version(migrated_channel):
+    anchor, archive, first, page, current = migrated_channel
+    app = _release("studio-v1.1.1", 13)
+    for row, pin in [(first, delivery.FIRST_PIN), (page, current)]:
+        row["assets"].reverse()
+        rows = [row, anchor, app, archive]
+        assert delivery.predecessor(rows, app["tag_name"], channel.TAG) == (row, pin)
+        assert delivery.predecessor(rows, app["tag_name"]) == (row, pin)
+        assert not set(release.SOURCE_UPGRADES.values()) & channel.current(row)[1].keys()
+
+
+@pytest.mark.parametrize("fault", [
+    "missing_archive", "missing_channel", "archive_digest", "moved_archive", "missing_initial", "replaced_channel",
+    "old_wheel", "old_tree", "old_sums", "old_log", "old_url", "changed_addition", "mixed", "intermediate",
+])
+def test_migrated_channel_cannot_drop_rebind_or_mix_attachments(migrated_channel, chain, fault):
+    anchor, archive, first, page, current = migrated_channel
+    rows = [anchor, archive, page]
+    assets = {a["name"]: a for a in page["assets"]}
+    old = assets[release.wheel_filename("operonsi-matrix", "1.3.1")]
+    if fault == "missing_archive":
+        rows.remove(archive)
+    elif fault == "missing_channel":
+        rows.remove(page)
+    elif fault == "archive_digest":
+        archive["assets"][0]["digest"] = "sha256:" + "c" * 64
+    elif fault == "moved_archive":
+        archive["id"] += 100
+    elif fault == "missing_initial":
+        page["body"] = page["body"].removesuffix(first["body"].removeprefix(channel.HISTORY + "\n"))
+        prior = {a["name"] for a in first["assets"] if not a["name"].endswith(".whl")}
+        page["assets"] = [a for a in page["assets"] if a["name"] not in prior]
+    elif fault == "replaced_channel":
+        page["id"] += 100
+    elif fault == "old_wheel":
+        old["id"] += 100
+    elif fault == "old_tree":
+        assets[official.tree_name(delivery.FIRST_PIN)]["digest"] = "sha256:" + "c" * 64
+    elif fault == "old_sums":
+        assets[channel.names(delivery.FIRST_PIN)[channel.SUMS]]["digest"] = "sha256:" + "c" * 64
+    elif fault == "old_log":
+        next(a for a in page["assets"] if a["name"].endswith(".md"))["size"] += 1
+    elif fault == "old_url":
+        old["browser_download_url"] = "https://example.invalid/" + old["name"]
+    elif fault == "changed_addition":
+        assets[release.wheel_filename("operonsi-matrix", "1.3.2")]["digest"] = "sha256:" + "c" * 64
+    elif fault == "mixed":
+        page["assets"].append(archive["assets"][0])
+    elif fault == "intermediate":
+        rows.append(chain[1])
+    with pytest.raises(ValueError):
+        delivery.predecessor(rows, delivery.ANCHOR)
+
+
 def test_cannot_reuse_historical_evidence_for_a_new_release(baseline, tmp_path):
     folder, pin = baseline
     previous = release._prior(folder, pin)
@@ -559,10 +651,14 @@ def test_publication_only_appends_one_explicit_library_and_keeps_studio_latest()
         assert token not in workflow
     assert "gh release create" not in workflow and "library-v" not in workflow
     assert "python scripts/verify_operator_assets.py artifacts" in workflow.split("\n  publish:\n")[0]
+    assert "test_packaged_scientific_replay.py::test_packaged_scientific_replay" in workflow
+    assert 'args+=(--add "$ADD" --replays replays)' in workflow
+    assert 'operonsi-analysis' not in workflow and 'operonsi-modeling' not in workflow
     publish = workflow.split("\n  publish:\n")[1]
     assert "needs: verify" in publish and "inputs.add != 'all'" in publish
     assert "github.ref == 'refs/heads/main'" in publish
     assert '--add "$ADD" --require-ready verified/libraries-ubuntu-latest verified/libraries-windows-latest' in publish
     assert '--publish-commit "$GITHUB_SHA" --latest "$(cat previous.latest)"' in publish
+    assert '--replays replays --asset-reports' in publish
     assert 'download published --expected operator-libraries' in publish
     assert "diff -qr verified/libraries-ubuntu-latest published" in publish and "cmp previous.latest published.latest" in publish

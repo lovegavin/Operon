@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       add:
-        description: Select a single library to publish from main, or all for preview
-        type: choice
-        options: [all, operonsi-analysis, operonsi-modeling]
+        description: Exact library ID to append from main (e.g. operonsi-matrix), or all for preview
+        type: string
+        required: true
         default: all
   push:
     branches: ['library/**', 'maintenance/independent-library-releases']
@@ -20,6 +20,8 @@ on:
       - 'operonsi/assets/**'
       - 'tests/test_official_asset_sources.py'
       - 'tests/test_stage_library_set.py'
+      - 'tests/test_release_channels.py'
+      - 'tests/test_packaged_scientific_replay.py'
       - '.github/workflows/library-release.yml'
 
 permissions:
@@ -32,7 +34,8 @@ env:
   ADD: ${{ inputs.add || 'all' }}
 
 jobs:
-  verify:
+  replay:
+    if: inputs.add && inputs.add != 'all'
     strategy:
       fail-fast: false
       matrix:
@@ -45,15 +48,64 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install pytest build "setuptools>=77" wheel "httpx>=0.27" "pydantic>=2.7" "packaging>=24"
+      - run: python -m pip install -e ".[dev,analysis]" wheel
+      - name: Measure freshly built components in the declared runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          from operonsi.assets import library_files, official
+          from operonsi.operator_runtime_asset import SHA256, SIZE, FILENAME
+          from scripts.build_studio_libraries import build
+          runtime = Path(FILENAME)
+          sources = official.sources(SHA256, SIZE)
+          entry = dict(id="cpython_3_12_16_x86_64", sha256=SHA256, size=SIZE, sources=sources)
+          library_files._download(entry, [s["url"] for s in sources], runtime, SIZE)
+          build(runtime, Path("components"))
+          PY
+          export OPERONSI_TEST_LIBRARY_DIR=components
+          export OPERONSI_TEST_SUMS_SHA256="$(python -c 'import hashlib;print(hashlib.sha256(open("components/SHA256SUMS.txt","rb").read()).hexdigest())')"
+          export OPERONSI_SCIENTIFIC_OUT="$(python -c 'import sys;print(sys.platform)').json"
+          python -m pytest -q tests/test_packaged_scientific_replay.py::test_packaged_scientific_replay
+      - uses: actions/upload-artifact@v4
+        with:
+          name: replay-${{ matrix.os }}
+          path: |
+            linux.json
+            win32.json
+          if-no-files-found: error
+
+  verify:
+    needs: replay
+    if: ${{ !cancelled() && (needs.replay.result == 'success' || (needs.replay.result == 'skipped' && (!inputs.add || inputs.add == 'all'))) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e . pytest build "setuptools>=77" wheel "pandas>=2"
       - run: python scripts/check_docs.py --strict
-      - run: python -m pytest -q tests/test_stage_library_set.py
+      - run: python -m pytest -q tests/test_stage_library_set.py tests/test_release_channels.py
+      - uses: actions/download-artifact@v4
+        if: inputs.add && inputs.add != 'all'
+        with:
+          pattern: replay-*
+          path: replays
+          merge-multiple: true
       - name: Stage the cumulative set for inspection
         shell: bash
         run: |
           set -euo pipefail
           args=()
-          if [[ "$ADD" != all ]]; then args+=(--add "$ADD"); fi
+          if [[ "$ADD" != all ]]; then args+=(--add "$ADD" --replays replays); fi
           python scripts/library_delivery.py download previous
           python scripts/stage_library_set.py --released previous --manifest-sha256 "$(cat previous.pin)" \
             --out artifacts "${args[@]}"
@@ -77,7 +129,7 @@ jobs:
         run: |
           set -euo pipefail
           python scripts/library_delivery.py verify --released previous --manifest-sha256 "$(cat previous.pin)" \
-            --add "$ADD" --require-ready artifacts
+            --replays replays --add "$ADD" --require-ready artifacts
 
   publish:
     needs: verify
@@ -92,7 +144,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install build "setuptools>=77" wheel "httpx>=0.27" "pydantic>=2.7" "packaging>=24"
+      - run: python -m pip install -e . build "setuptools>=77" wheel "pandas>=2"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: replay-*
+          path: replays
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: operator-assets-*
+          path: verified
       - uses: actions/download-artifact@v4
         with:
           pattern: libraries-*
@@ -105,6 +166,7 @@ jobs:
           set -euo pipefail
           python scripts/library_delivery.py download previous --tag operator-libraries
           python scripts/library_delivery.py verify --released previous --manifest-sha256 "$(cat previous.pin)" \
+            --replays replays --asset-reports verified/operator-assets-{ubuntu,windows}-latest/operator-assets.json \
             --publish-commit "$GITHUB_SHA" --latest "$(cat previous.latest)" \
             --add "$ADD" --require-ready verified/libraries-ubuntu-latest verified/libraries-windows-latest
           python scripts/library_delivery.py download published --expected operator-libraries

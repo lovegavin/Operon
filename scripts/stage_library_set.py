@@ -288,7 +288,102 @@ def _rebuild_base(preview):
     return result
 
 
-def stage(released, pin, out, *, add=None, maintenance_proofs=None):
+def _replayed_updates(folder, filename, reviewed, replays):
+    """Bind fresh measurements to the exact new wheel on each platform."""
+    from scripts import library_maintenance
+    from scripts.build_operator_runtime import SHA256
+
+    expected = {key: row for key, row in reviewed.items() if row["wheel"] == filename}
+    runs, systems = {}, {}
+    if replays is not None:
+        executables = set()
+        for system in library_maintenance.SYSTEMS:
+            raw = (replays / (system + ".json")).read_bytes()
+            report = json.loads(raw)
+            if report["platform"] != system or report["runtime_sha256"] != SHA256:
+                raise ValueError("Wrong replay platform or operator runtime")
+            selected = [r for r in report["results"] if r["wheel"] == filename]
+            systems[system] = library_maintenance._indexed(selected, expected)
+            binaries = {r["execution"]["executable_sha256"] for r in selected}
+            if len(binaries) != 1 or binaries & executables:
+                raise ValueError("Expected separate Windows and Linux operator runtimes")
+            executables.update(binaries)
+            runs[system] = sha256(raw).hexdigest()
+
+    rows = []
+    for meta, files in wheel_operators(folder / filename):
+        key = meta["library_id"], meta["library_version"], meta["operator_id"]
+        interpreter.check_trusted({key: (meta, files["operator.py"].decode())})
+        cases = json.loads(files["validation.json"])["cases"]
+        measurements = {}
+        inputs = None
+        for system, index in systems.items():
+            calls = library_maintenance._measure(index[key], meta, cases)
+            current = [(call["inputs_sha256"], call["parameters"]) for call in calls]
+            if inputs is not None and current != inputs:
+                raise ValueError("Different operator inputs across platforms")
+            inputs = current
+            measurements[system] = dict(calls=len(calls), comparisons=len(cases))
+        rows.append(dict(candidate=list(key), fresh_execution=bool(systems), systems=measurements))
+    return rows, runs
+
+
+def _stage_updates(released, pin, out, previous, add, replays):
+    """Append an independent version without regrouping published components."""
+    from scripts import library_delivery
+
+    require_current(pin, previous)
+    builders = {builder.LIBRARY["name"]: builder for builder in BUILDERS}
+    available = {name for name, builder in builders.items() if _wheel(builder) not in previous}
+    if add is not None and add not in available:
+        raise ValueError("Select an unpublished official library version")
+    if replays is not None and add is None:
+        raise ValueError("Select a single new library for publication")
+    selected = sorted(available) if add is None else [add]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        folder = Path(tmp) / "cumulative"
+        folder.mkdir()
+        for name, digest in previous.items():
+            target = folder / name
+            target.write_bytes((released / name).read_bytes())
+            if file_sha256(target) != digest:
+                raise ValueError("Retained package changed")
+        added = []
+        for name in selected:
+            builder = builders[name]
+            filename = _wheel(builder)
+            if builder.build(folder) != folder / filename:
+                raise ValueError("Unexpected official library output")
+            added.append(filename)
+        expected = previous.keys() | set(added)
+        if {p.name for p in folder.iterdir()} != expected:
+            raise ValueError("Unexpected cumulative release files")
+        wheels = {name: file_sha256(folder / name) for name in sorted(expected)}
+        if not previous.items() <= wheels.items():
+            raise ValueError("Retained package changed")
+        reviewed = inventory(folder)
+        updates, runs = {}, {}
+        for filename in added:
+            updates[filename], runs = _replayed_updates(folder, filename, reviewed, replays)
+        snapshot = keyword_snapshot()
+        (folder / KEYWORDS).write_bytes(validation.canonical(snapshot))
+        info = dict(file=KEYWORDS, sha256=file_sha256(folder / KEYWORDS),
+                    source_sha256=snapshot["sha256"], active=len(snapshot["active"]), retired=len(snapshot["retired"]))
+        report = dict(previous_manifest_sha256=pin, retained=previous, superseded={}, wheels=wheels,
+                      form_info=info, operator_plans=len(reviewed), regrouped=updates, runs=runs,
+                      published=False, acceptance=False, make_latest=False, release_ready=bool(runs),
+                      deferred=sorted(available - set(selected)))
+        if runs:
+            library_delivery.check_ready(report, folder)
+        (folder / "inventory.json").write_bytes(validation.canonical(report))
+        sums = {**wheels, KEYWORDS: info["sha256"], "inventory.json": file_sha256(folder / "inventory.json")}
+        (folder / "SHA256SUMS.txt").write_bytes("".join(f"{v}  {k}\n" for k, v in sums.items()).encode())
+        folder.rename(out)
+    return report
+
+
+def stage(released, pin, out, *, add=None, maintenance_proofs=None, replays=None):
     if os.path.lexists(out):
         raise FileExistsError(out)
     previous, prior_report = _prior(released, pin, with_report=True)
@@ -296,6 +391,13 @@ def stage(released, pin, out, *, add=None, maintenance_proofs=None):
         raise ValueError("The historical Studio maintenance transition is read-only")
     if {p.name for p in released.glob("*.whl")} != previous.keys():
         raise ValueError("Unexpected wheel outside the previous checksum list")
+    if pin != ARCHIVE_PIN and prior_report.get("release_ready") is True:
+        from scripts import library_delivery
+
+        library_delivery.check_ready(prior_report, released)
+        return _stage_updates(released, pin, out, previous, add, replays)
+    if replays is not None:
+        raise ValueError("Replay evidence requires a released OperonSI predecessor")
     if pin == ARCHIVE_PIN:
         # Old bytes stay in their archive. Build all current identities from local sources.
         historical = dict(manifest_sha256=pin, wheels=previous, form_info_sha256=file_sha256(released / KEYWORDS),
@@ -369,13 +471,14 @@ if __name__ == "__main__":
     parser.add_argument("--released", type=Path, required=True)
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--add", choices=sorted(GROUPS), help="Stage just one new group alongside prior wheels")
+    parser.add_argument("--add", help="Stage one new library version alongside prior wheels")
+    parser.add_argument("--replays", type=Path, help="Directory with linux.json and win32.json replay evidence")
     parser.add_argument("--maintenance-proofs", type=Path, help="Retired Studio 1.0.1 option, rejected for current builds")
     args = parser.parse_args()
-    result = stage(args.released, args.manifest_sha256, args.out, add=args.add,
+    result = stage(args.released, args.manifest_sha256, args.out, add=args.add, replays=args.replays,
                    maintenance_proofs=args.maintenance_proofs)
     print(json.dumps(dict(wheels=len(result["wheels"]), retained=len(result["retained"]),
                           superseded=len(result["superseded"]), rebuilt=len(result.get("rebuilt", {})),
-                          historical=len(result.get("historical", {}).get("wheels", {})), release_ready=False,
+                          historical=len(result.get("historical", {}).get("wheels", {})), release_ready=result["release_ready"],
                           candidates={k: len(v) for k, v in result["regrouped"].items()},
                           deferred=result["deferred"], published=False)))

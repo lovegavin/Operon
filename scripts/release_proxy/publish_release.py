@@ -28,8 +28,11 @@ import re
 import socket
 import ssl
 import sys
+import tarfile
+import tempfile
 import time
 import urllib.parse
+import zipfile
 from pathlib import Path
 
 API_HOST = "api.github.com"
@@ -486,8 +489,84 @@ def collect_assets(values: list[str]) -> list[Path]:
             raise ConfigError(f"asset path does not exist: {path}")
     unique: dict[str, Path] = {}
     for asset in assets:
+        if asset.name in unique and unique[asset.name] != asset:
+            raise ConfigError(f"multiple files named {asset.name}")
         unique[asset.name] = asset
     return list(unique.values())
+
+
+def check_channel(tag: str, names) -> None:
+    """Keep the generic uploader separate from the cumulative library publisher."""
+    if tag == "operator-libraries" or tag.startswith(("operator-libraries-", "library-v")):
+        raise ConfigError("Use scripts/library_delivery.py for the fixed operator-libraries release")
+    if not tag.startswith("studio-v"):
+        for name in names:
+            if re.search(r"operator[-_]librar|(?:^|[_-])library[-_].*\.whl$", name, re.I):
+                raise ConfigError(f"{name} belongs on operator-libraries")
+        return
+    version = re.escape(tag.removeprefix("studio-v").split("-build.", 1)[0])
+    portable = rf"operonsi-{version}-portable-(?:windows-x86_64\.zip|linux-x86_64\.tar\.gz)"
+    update = rf"operonsi-{version}-update-from-\d+\.\d+\.\d+-(?:linux|windows)-x86_64\.zip"
+    allowed = re.compile(
+        rf"(?:{portable}|{update}|operonsi-{version}-setup-windows-x86_64\.exe"
+        rf"|operonsi_studio-{version}-py3-none-any\.whl|OperonSI-Trust\.exe|SHA256SUMS\.txt|LICENSE|NOTICE|README\.md)"
+    )
+    for name in names:
+        if not allowed.fullmatch(name):
+            raise ConfigError(f"Unexpected Studio attachment {name!r}. Operator packages belong on operator-libraries")
+
+
+def check_batch(tag: str, paths: list[Path]) -> None:
+    check_channel(tag, (p.name for p in paths))
+    if not tag.startswith("studio-v"):
+        return
+    try:
+        _check_studio_files(tag, paths)
+    except (zipfile.BadZipFile, tarfile.TarError, EOFError, UnicodeError, OSError) as exc:
+        raise ConfigError(f"Unreadable Studio package or checksum file: {exc}") from exc
+
+
+def _check_studio_files(tag: str, paths: list[Path]) -> None:
+    def inspect(members):
+        for name in members:
+            base = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+            if base.endswith((".whl", ".opcapsule", ".zip", ".tar.gz")) or base == "library.json":
+                raise ConfigError(f"Studio archive contains an operator package or capsule: {name}")
+
+    def archive_contents(path):
+        if path.name.endswith((".zip", ".whl")):
+            with zipfile.ZipFile(path) as archive:
+                inspect(archive.namelist())
+        elif path.name.endswith(".tar.gz"):
+            with tarfile.open(path, mode="r|gz") as archive:
+                inspect(member.name for member in archive)
+
+    for path in paths:
+        if path.name == "SHA256SUMS.txt":
+            seen = set()
+            for line in path.read_text(encoding="ascii").splitlines():
+                match = re.fullmatch(r"[0-9a-f]{64}  (update-from-\d+\.\d+\.\d+/)?([^/]+)", line)
+                if not match or line[66:] in seen or match[2] == path.name:
+                    raise ConfigError("Invalid Studio checksum entry")
+                check_channel(tag, [match[2]])
+                if match[1] and "-portable-" not in match[2]:
+                    raise ConfigError("Expected a portable package in the compatibility directory")
+                seen.add(line[66:])
+            if not seen:
+                raise ConfigError("Empty Studio checksum list")
+        elif "-update-from-" in path.name:
+            prefix, origin = path.name.split("-update-from-")
+            previous, target = origin.split("-", 1)
+            portable = prefix + "-portable-" + target
+            if target.startswith("linux-"):
+                portable = portable.removesuffix(".zip") + ".tar.gz"
+            entry = f"update-from-{previous}/{portable}"
+            with zipfile.ZipFile(path) as archive, tempfile.TemporaryDirectory() as tmp:
+                if archive.namelist() != [entry]:
+                    raise ConfigError(f"Expected a single portable package in {path.name}")
+                archive_contents(Path(archive.extract(entry, tmp)))
+        else:
+            archive_contents(path)
 
 
 def command_verify(client: Client, arguments) -> int:
@@ -506,6 +585,7 @@ def command_list(client: Client, arguments) -> int:
 
 
 def command_create(client: Client, arguments) -> int:
+    check_channel(arguments.tag, ())
     body = Path(arguments.body_file).read_text(encoding="utf-8") if arguments.body_file else ""
     release = client.create_release(
         arguments.tag,
@@ -523,6 +603,9 @@ def command_upload(client: Client, arguments) -> int:
     assets = collect_assets(arguments.assets)
     if not assets:
         raise ConfigError("no assets selected")
+    release, _ = client.get(f"/repos/{client.repo}/releases/{arguments.release_id}")
+    check_batch(release["tag_name"], assets)
+    check_channel(release["tag_name"], (a["name"] for a in release["assets"]))
     uploaded = []
     for asset in assets:
         uploaded.append(client.upload(arguments.release_id, asset))
@@ -531,6 +614,10 @@ def command_upload(client: Client, arguments) -> int:
 
 
 def command_publish(client: Client, arguments) -> int:
+    assets = collect_assets(arguments.assets)
+    if not assets:
+        raise ConfigError("no assets selected")
+    check_batch(arguments.tag, assets)
     body = Path(arguments.body_file).read_text(encoding="utf-8") if arguments.body_file else ""
     release = client.create_release(
         arguments.tag,
@@ -540,9 +627,9 @@ def command_publish(client: Client, arguments) -> int:
         prerelease=arguments.prerelease,
         target=arguments.target,
     )
-    assets = collect_assets(arguments.assets)
-    if not assets:
-        raise ConfigError("no assets selected")
+    if release["tag_name"] != arguments.tag:
+        raise ConfigError("Unexpected release tag")
+    check_channel(arguments.tag, (a["name"] for a in release["assets"]))
     uploaded = [client.upload(int(release["id"]), asset) for asset in assets]
     print(
         json.dumps(
@@ -563,7 +650,11 @@ def command_publish(client: Client, arguments) -> int:
 
 def command_check(client: Client, arguments) -> int:
     local = {path.name: path for path in collect_assets(arguments.assets)}
+    release, _ = client.get(f"/repos/{client.repo}/releases/{arguments.release_id}")
     remote = {asset["name"]: asset for asset in client.assets(arguments.release_id)}
+    if release["tag_name"].startswith("studio-v"):
+        check_channel(release["tag_name"], remote)
+        check_batch(release["tag_name"], list(local.values()))
     failures = 0
     for name, path in sorted(local.items()):
         asset = remote.get(name)
@@ -584,7 +675,8 @@ def command_check(client: Client, arguments) -> int:
     for name in sorted(set(remote) - set(local)):
         print(f"EXTRA    {name}")
     print(f"{len(local) - failures}/{len(local)} assets verified")
-    return 0 if failures == 0 else 1
+    extra = release["tag_name"].startswith("studio-v") and remote.keys() - local.keys()
+    return 0 if failures == 0 and not extra else 1
 
 
 def command_selftest(client: Client, arguments) -> int:
@@ -640,6 +732,8 @@ def command_selftest(client: Client, arguments) -> int:
 def command_delete_release(client: Client, arguments) -> int:
     if not arguments.yes:
         raise SystemExit("refusing to delete a release without --yes")
+    release, _ = client.get(f"/repos/{client.repo}/releases/{arguments.release_id}")
+    check_channel(release["tag_name"], ())
     client.delete_release(arguments.release_id)
     print(f"deleted release {arguments.release_id}")
     return 0
@@ -713,6 +807,9 @@ def main(argv: list[str] | None = None) -> int:
     }
     try:
         return handlers[arguments.command](client, arguments)
+    except ConfigError as exc:
+        print(f"configuration error: {exc}", file=sys.stderr)
+        return 2
     except GithubError as exc:
         print(f"GitHub error: {exc}", file=sys.stderr)
         return 1

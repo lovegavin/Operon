@@ -81,11 +81,14 @@ def page(repo, report, tree, logs):
     documents = tree["history"][0]["logs"]
     header = [
         f"**[Studio 最新版 / Latest Studio]({root}/latest)**",
+        f'{len({official.identity(name)[0] for name in report["wheels"]})} 个算子库 / libraries · '
         f'{len(report["wheels"])} 个可安装版本 / installable versions · '
-        f'{report["operator_plans"]} 个算子 / operators · '
+        f'{report["operator_plans"]} 个算子（含历史版本） / operators across versions · '
         f'{report["form_info"]["active"]} 个 Form info 关键字 / keywords',
-        "仅正式 `.whl` 支持商店安装。历史原件和文档可单独下载。  \n"
-        "The store installs verified `.whl` releases only. Archives and documents are available for download.",
+        "算子库统一在本页独立发行。选择所需版本的 `.whl`，由管理员上传到根共享工作区的 "
+        "`@root/operator-packages/`，核对后安装。旧版本继续保留。  \n"
+        "Download individual library wheels here. An administrator uploads the chosen `.whl` to "
+        "`@root/operator-packages/` for review and installation. Earlier versions remain available.",
         "## 文件树 · Files",
         "<details open>\n<summary>📁 发行日志 / Release logs</summary>",
         f"📄 [CHANGELOG.md]({documents['CHANGELOG']}) · 全库累计日志 / All releases  \n"
@@ -96,6 +99,7 @@ def page(repo, report, tree, logs):
     ]
     for row in tree["history"]:
         pin = row["manifest"]
+        origin = "仓库基线 / Repository base" if row.get("commit_role") == "repository_base_only" else "源码 / Source"
         files = names(pin)
         links = [(official.tree_name(pin), "tree.json"), (files["form-info.json"], "form-info.json"),
                  (files["inventory.json"], "inventory.json"), (files[SUMS], SUMS)]
@@ -105,7 +109,7 @@ def page(repo, report, tree, logs):
                        f'<details><summary>📁 {row["date"]} UTC · {pin[:8]}</summary>',
                        library_tree.label(row["change"]), " · ".join(row["added"]),
                        f'[CHANGELOG.md]({row["logs"]["release"]}) · [form-info.md]({row["logs"]["form-info"]})',
-                       metadata + f' · [源码 / Source](https://github.com/{repo}/commit/{row["commit"]})',
+                       metadata + f' · [{origin}](https://github.com/{repo}/commit/{row["commit"]})',
                        "</details>"])
     header.extend(["</details>", "</details>", library_tree.render(tree, documents_by_name)])
     return "\n\n".join(header).strip()
@@ -215,13 +219,14 @@ def _append(client, previous, body, pin, latest, files, *, commit=None, wheels=N
     address = base + "/releases/" + str(release["id"])
     expected = {a["name"]: a["digest"] for a in release["assets"]}
     with tempfile.TemporaryDirectory() as tmp:
-        staged = dict(wheels or {})
+        staged = {}
         for name, data in files.items():
             file = Path(tmp) / name
             file.write_bytes(data)
             staged[name] = file
-        if not wheels and any(name in expected and expected[name] != "sha256:" + delivery.file_sha256(file)
-                              for name, file in staged.items()):
+        staged.update(wheels or {})
+        if any(name in expected and expected[name] != "sha256:" + delivery.file_sha256(file)
+               for name, file in staged.items()):
             raise ValueError("Conflicting release attachment")
         for name, file in staged.items():
             digest = "sha256:" + delivery.file_sha256(file)
